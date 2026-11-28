@@ -158,8 +158,8 @@ agent switcher at its top are that agent's own conversation (`main conversation`
 pinned ones, then the rest by last use or name. Conversations of other agents stay in their tabs.
 Drag the edge to resize; `⌘B` hides it.
 
-**Other agents' activity.** Right under the switcher, each other agent that needs something has a
-line: its name, what it needs and its mark. A click opens its conversation that needs it. Three
+**Other agents' activity.** Right under the switcher, a section, Other agents (its title folds it),
+gives each other agent that needs something a line: its name, what it needs and its mark. A click opens its conversation that needs it. Three
 lines at most, then `N more`, which opens the switcher. With nothing going on there are no lines.
 
 | Mark | What it means |
