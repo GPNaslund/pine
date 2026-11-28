@@ -262,7 +262,7 @@ export function SettingsItem(props: SettingsItemProps) {
 	if (props.skeleton) {
 		const { skeleton: _, title: _t, description: _d, media: _m, actions: _a, children: _c, ...rest } = props;
 		return (
-			<Item data-slot="settings-item" variant="outline" size="sm" {...rest}>
+			<Item data-slot="settings-item-skeleton" variant="outline" size="sm" {...rest}>
 				<ItemContent className="min-w-0 gap-2">
 					<Skeleton className="h-4 w-32" />
 					<Skeleton className="h-3.5 w-3/4" />
