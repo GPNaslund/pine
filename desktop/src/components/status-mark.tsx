@@ -1,6 +1,8 @@
-import { CircleXIcon } from "lucide-react";
+import type { ComponentProps } from "react";
+import { XIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Pulse } from "@/components/pulse";
+import { cn } from "@/lib/utils";
 
 /** What a conversation, a group or an agent calls for (`standing` in model.ts). */
 export type Standing = "waits" | "working" | "failed" | "unread";
@@ -12,13 +14,19 @@ export const STANDING_WEIGHT: Record<Standing, number> = { waits: 4, working: 3,
 export const STANDING_WORD: Record<Standing, string> = { waits: "needs you", working: "working", failed: "failed", unread: "new answer" };
 
 /**
- * What a side-bar line calls for, as every line draws it: a red `!` where the owner is waited for, the pulse where an
- * agent works, a red cross where its last run failed, a dot where there is something new. Nothing when it calls for nothing.
+ * What a side-bar line or a tab calls for, as every one draws it: one round mark in the same square box for every
+ * state, centred, so that marks line up in any column. Where the owner is needed, a red disc: `!` where they are
+ * waited for, a cross where the last run failed. Where an agent works, the pulse; where something is new, a dot.
+ * Nothing when it calls for nothing.
  */
-export function StatusMark({ standing }: { standing?: Standing }) {
-	if (standing === "waits") return <Badge variant="destructive" data-standing="waits" className="size-4 p-0">!</Badge>;
-	if (standing === "working") return <Pulse data-standing="working" />;
-	if (standing === "failed") return <CircleXIcon data-standing="failed" aria-label="failed" className="size-4 shrink-0 text-destructive" />;
-	if (standing === "unread") return <Badge data-standing="unread" className="size-2 p-0" />;
-	return null;
+export function StatusMark({ standing, className, ...props }: { standing?: Standing } & ComponentProps<"span">) {
+	if (!standing) return null;
+	return (
+		<span data-slot="status-mark" data-standing={standing} className={cn("grid size-4 shrink-0 place-items-center", className)} {...props}>
+			{standing === "waits" ? <Badge variant="destructive" aria-label={STANDING_WORD.waits} className="size-4 p-0">!</Badge>
+				: standing === "failed" ? <Badge variant="destructive" aria-label={STANDING_WORD.failed} className="size-4 p-0"><XIcon /></Badge>
+				: standing === "working" ? <Pulse label={STANDING_WORD.working} />
+				: <Badge aria-label={STANDING_WORD.unread} className="size-2 p-0" />}
+		</span>
+	);
 }

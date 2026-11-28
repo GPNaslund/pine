@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { StatusMark as Mark } from "./status-mark.tsx";
+import { StatusMark as Mark, type Standing } from "./status-mark.tsx";
 
-// What a side-bar line calls for: the owner is waited for, an agent works, something is new.
+// What a side-bar line or a tab calls for: the owner is waited for, an agent works, a run failed, something is new.
 const meta = { title: "Components/StatusMark", component: Mark } satisfies Meta<typeof Mark>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -17,3 +17,19 @@ export const StatusMarkUnread: Story = { args: { standing: "unread" } };
 
 /** The last run failed, and the owner has not looked at it. */
 export const StatusMarkFailed: Story = { args: { standing: "failed" } };
+
+const ALL: Standing[] = ["waits", "working", "failed", "unread"];
+
+/** Every state in one column, as the side bar stacks them: each mark is the same box, and their centres line up. */
+export const StatusMarkColumn: Story = {
+	render: () => (
+		<div data-marks="" className="flex flex-col gap-2 text-sm">
+			{ALL.map((s) => (
+				<div key={s} className="flex items-center gap-2">
+					<span className="w-16 text-muted-foreground">{s}</span>
+					<Mark standing={s} />
+				</div>
+			))}
+		</div>
+	),
+};

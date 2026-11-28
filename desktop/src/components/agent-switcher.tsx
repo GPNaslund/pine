@@ -52,7 +52,7 @@ export function AgentSwitcher({ agents, current, standing, onSelect, onNewAgent,
 					<CommandList className="max-h-none">
 						<CommandEmpty>No agent found.</CommandEmpty>
 						<CommandGroup heading="Agents">
-							<ScrollArea className="*:data-[slot=scroll-area-viewport]:max-h-72" data-slot="agent-list">
+							<ScrollArea className="*:data-[slot=scroll-area-viewport]:max-h-72 *:data-[slot=scroll-area-viewport]:scroll-fade" data-slot="agent-list">
 								{byStanding(agents, standing).map((a) => (
 									<CommandItem key={a.id} value={a.id} onSelect={() => (close(), onSelect(a.id))} data-slot="agent-option" data-agent={a.id} data-standing={standing?.(a.id)} data-checked={a.id === current.id} aria-current={a.id === current.id || undefined}>
 										<AgentAvatar agent={a} size="sm" />
