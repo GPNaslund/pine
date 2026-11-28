@@ -399,7 +399,7 @@ test("with many agents only the switcher's list scrolls, those that call for som
 	const order = await page.$$eval(`${SWITCHER_MENU} [data-slot=agent-option]`, (els: Element[]) => els.map((e) => e.getAttribute("data-agent")));
 	assert.ok(order.indexOf("crowd-20") < order.indexOf("crowd-01"), order.join());
 	// The agents scroll inside their list; the actions are not in it, and can be reached without scrolling it.
-	const list = `${SWITCHER_MENU} [data-slot=agent-list] [data-slot=scroll-area-viewport]`;
+	const list = `${SWITCHER_MENU} [data-slot=agent-list]`;
 	assert.ok(await page.$eval(list, (el: Element) => el.scrollHeight > el.clientHeight), "the list of agents does not scroll on its own");
 	assert.equal(await page.locator(`${SWITCHER_MENU} [data-slot=agent-list] [data-action=new-agent]`).count(), 0);
 	assert.ok(await page.$eval(`${SWITCHER_MENU} [data-action=new-agent]`, (el: Element) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }), "New agent is out of reach");
