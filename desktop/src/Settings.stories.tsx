@@ -472,7 +472,7 @@ export const SettingsItemSkeleton: Story = {
 	args: { section: "general" },
 	render: () => <SettingsItem skeleton />,
 	play: async ({ canvasElement }) => {
-		await expect(canvasElement.querySelector("[data-slot=settings-item] [data-slot=skeleton]")).not.toBeNull();
+		await expect(canvasElement.querySelector("[data-slot=settings-item-skeleton] [data-slot=skeleton]")).not.toBeNull();
 	},
 };
 

@@ -272,3 +272,19 @@
 		background-color: color-mix(in oklab, currentColor 16%, transparent);
 	}
 }
+
+/* A skeleton that is gone within a moment only flickers (a tab whose data comes back at once): every skeleton
+   stays invisible for its first 300ms and fades in after, so only a wait that lasts is shown. That holds for the
+   frame a skeleton is drawn in too (a part named `<something>-skeleton`: an outlined row, a card), whose border
+   would flash on its own. Both are in the page from the start, with their size, so nothing moves when the content
+   takes their place. */
+[data-slot$="-skeleton"] {
+	animation: skeleton-wait 450ms ease-out both;
+}
+[data-slot="skeleton"] {
+	animation: skeleton-wait 450ms ease-out both, pulse 2s cubic-bezier(0.4, 0, 0.6, 1) 450ms infinite;
+}
+@keyframes skeleton-wait {
+	0%, 66% { opacity: 0; }
+	100% { opacity: 1; }
+}
