@@ -2,6 +2,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { ChevronsUpDownIcon, PlusIcon } from "lucide-react";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { SidebarMenuButton } from "@/components/ui/sidebar";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { type Standing, STANDING_WEIGHT, StatusMark } from "@/components/status-mark";
@@ -51,8 +52,8 @@ export function AgentSwitcher({ agents, current, standing, onSelect, onNewAgent,
 					<CommandList className="max-h-none">
 						<CommandEmpty>No agent found.</CommandEmpty>
 						<CommandGroup heading="Agents">
-							{/* Scrolls as stock CommandList does: no bar, the edges fade. */}
-							<div data-slot="agent-list" className="no-scrollbar max-h-72 scroll-py-1 overflow-y-auto scroll-fade">
+							{/* The agents scroll on their own; the bar shows while the pointer is over it or the list moves, the edges fade. */}
+							<ScrollArea data-slot="agent-list" className="*:data-[slot=scroll-area-viewport]:max-h-72 *:data-[slot=scroll-area-viewport]:scroll-fade *:data-[slot=scroll-area-scrollbar]:opacity-0 *:data-[slot=scroll-area-scrollbar]:transition-opacity *:data-[slot=scroll-area-scrollbar]:data-hovering:opacity-100 *:data-[slot=scroll-area-scrollbar]:data-scrolling:opacity-100">
 								{byStanding(agents, standing).map((a) => (
 									<CommandItem key={a.id} value={a.id} onSelect={() => (close(), onSelect(a.id))} data-slot="agent-option" data-agent={a.id} data-standing={standing?.(a.id)} data-checked={a.id === current.id} aria-current={a.id === current.id || undefined}>
 										<AgentAvatar agent={a} size="sm" />
@@ -60,7 +61,7 @@ export function AgentSwitcher({ agents, current, standing, onSelect, onNewAgent,
 										<StatusMark standing={standing?.(a.id)} />
 									</CommandItem>
 								))}
-							</div>
+							</ScrollArea>
 						</CommandGroup>
 						{children ? (
 							<>
