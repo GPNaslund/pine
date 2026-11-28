@@ -41,6 +41,8 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 		["telegram pairing code", /^source-types#telegram$/],
 		["where can I read the documentation myself in the app", /^desktop#the-manual$/],
 		["the app's side bar only lists one agent, how do I see another agent's conversations", /^desktop#the-window/],
+		["how do I see which of my other agents needs me or failed while the side bar shows one agent", /^desktop#the-window/],
+		["I have fifty agents, how do I find one in the switcher", /^desktop#(the-window|in-the-agent-switcher)/],
 		["where in the app do I see the schedules and routes one agent made for itself", /^desktop#settings/],
 		["my owner typed a message instead of picking one of the answers I offered", /^(agents#when-the-agent-asks-you-something|agents#a-message-while-the-agent-works|desktop#when-the-agent-asks-you-something|setup)/],
 		["turn off the card that shows an agent's questions above the input", /^desktop#/],

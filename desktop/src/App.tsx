@@ -46,7 +46,9 @@ import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { AgentColorPicker, AgentNameInput } from "@/components/agent-identity";
-import { AgentSwitcher } from "@/components/agent-switcher";
+import { AgentSwitcher, byStanding } from "@/components/agent-switcher";
+import { AgentActivity } from "@/components/agent-activity";
+import { CommandGroup, CommandItem } from "@/components/ui/command";
 import { StatusMark } from "@/components/status-mark";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Kbd } from "@/components/ui/kbd";
@@ -604,8 +606,9 @@ let focusSwitcherUntil = 0;
  */
 function SidebarAgent({ a }: { a: AgentInfo }) {
 	const s = store;
-	const { isMobile } = useSidebar();
+	const { isMobile, setOpenMobile } = useSidebar();
 	const item = useRef<HTMLLIElement>(null);
+	const [picking, setPicking] = useState(false);
 	const [renaming, setRenaming] = useState(false);
 	// The name's field gone, the keyboard goes back to the switcher, also the one drawn anew under the new name, as long
 	// as nothing else took it meanwhile.
@@ -623,33 +626,44 @@ function SidebarAgent({ a }: { a: AgentInfo }) {
 		if (next === "color") setColoring(true);
 		setNext(undefined);
 	};
+	// The other agents that call for something, the weightiest first: a line each under the switcher, a click goes to
+	// the conversation that calls for it.
+	const calling = byStanding(s.agents.filter((o) => o.id !== a.id), (id) => s.standing(id)).flatMap((o) => {
+		const standing = s.standing(o.id);
+		return standing ? [{ agent: o, standing }] : [];
+	});
+	const go = (id: string) => {
+		setOpenMobile(false);
+		const at = s.calling(id);
+		void (at ? s.showAgent(at.agent, at.session) : s.showAgent(id));
+	};
 	return (
-		<SidebarMenuItem ref={item} className="[-webkit-app-region:no-drag]">
-			<AgentColorPicker agent={a} open={coloring} onOpenChange={setColoring} onChange={(c) => void s.colorAgent(a.id, c)} nativeButton={false} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-2 left-2 size-8" />} />
-			{renaming ? (
-				<div className="flex h-12 items-center gap-2 p-2">
-					<AgentAvatar agent={a} />
-					<AgentNameInput id={a.id} className="h-8" onDone={(to) => ((focusSwitcherUntil = Date.now() + 3000), setRenaming(false), to && void s.renameAgent(a.id, to))} />
-				</div>
-			) : (
-				<AgentSwitcher agents={s.agents} current={a} standing={(id) => s.standing(id)} onSelect={(id) => (id === a.id ? undefined : isMobile ? s.listAgent(id) : void s.showAgent(id))} onNewAgent={() => ((s.newAgent = true), s.touch())} onClosed={closed} returnFocus={!next}>
-					<DropdownMenuGroup>
-						<DropdownMenuItem data-agent-action="rename" onClick={() => setNext("rename")}><PencilLineIcon />Rename…</DropdownMenuItem>
-						<DropdownMenuItem data-agent-action="color" onClick={() => setNext("color")}><PaletteIcon />Color…</DropdownMenuItem>
-						<DropdownMenuItem data-agent-action="settings" onClick={() => s.openSettings("agents", a.id)}><SettingsIcon />Agent settings…</DropdownMenuItem>
-					</DropdownMenuGroup>
-					{/* The main agent administers pine and stays. */}
-					{a.main ? null : (
-						<>
-							<DropdownMenuSeparator />
-							<DropdownMenuGroup>
-								<DropdownMenuItem variant="destructive" data-agent-action="remove" onClick={() => void s.removeAgent(a.id)}><Trash2Icon />Remove {a.id}…</DropdownMenuItem>
-							</DropdownMenuGroup>
-						</>
+		<>
+			<SidebarMenu>
+				<SidebarMenuItem ref={item} className="[-webkit-app-region:no-drag]">
+					<AgentColorPicker agent={a} open={coloring} onOpenChange={setColoring} onChange={(c) => void s.colorAgent(a.id, c)} nativeButton={false} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-2 left-2 size-8" />} />
+					{renaming ? (
+						<div className="flex h-12 items-center gap-2 p-2">
+							<AgentAvatar agent={a} />
+							<AgentNameInput id={a.id} className="h-8" onDone={(to) => ((focusSwitcherUntil = Date.now() + 3000), setRenaming(false), to && void s.renameAgent(a.id, to))} />
+						</div>
+					) : (
+						<AgentSwitcher agents={s.agents} current={a} standing={(id) => s.standing(id)} onSelect={(id) => (id === a.id ? undefined : isMobile ? s.listAgent(id) : void s.showAgent(id))} onNewAgent={() => ((s.newAgent = true), s.touch())} onClosed={closed} returnFocus={!next} open={picking} onOpenChange={setPicking}>
+							{(close) => (
+								<CommandGroup forceMount>
+									<CommandItem forceMount value="rename" data-agent-action="rename" onSelect={() => (setNext("rename"), close())}><PencilLineIcon />Rename…</CommandItem>
+									<CommandItem forceMount value="color" data-agent-action="color" onSelect={() => (setNext("color"), close())}><PaletteIcon />Color…</CommandItem>
+									<CommandItem forceMount value="agent settings" data-agent-action="settings" onSelect={() => (close(), s.openSettings("agents", a.id))}><SettingsIcon />Agent settings…</CommandItem>
+									{/* The main agent administers pine and stays. */}
+									{a.main ? null : <CommandItem forceMount value="remove" data-agent-action="remove" className="text-destructive data-selected:text-destructive" onSelect={() => (close(), void s.removeAgent(a.id))}><Trash2Icon />Remove {a.id}…</CommandItem>}
+								</CommandGroup>
+							)}
+						</AgentSwitcher>
 					)}
-				</AgentSwitcher>
-			)}
-		</SidebarMenuItem>
+				</SidebarMenuItem>
+			</SidebarMenu>
+			<AgentActivity calling={calling} onOpen={go} onMore={() => setPicking(true)} />
+		</>
 	);
 }
 
@@ -671,7 +685,7 @@ export function Sidebar() {
 			</SidebarHeader>
 			{/* Which agent the side bar shows, and the way to another: above what scrolls, as shadcn's sidebar switches teams. */}
 			<SidebarHeader className="pt-0">
-				<SidebarMenu>{scoped ? <SidebarAgent key={scoped.id} a={scoped} /> : <SidebarMenuItem><RowSkeleton width="50%" className="h-12" /></SidebarMenuItem>}</SidebarMenu>
+				{scoped ? <SidebarAgent key={scoped.id} a={scoped} /> : <SidebarMenu><SidebarMenuItem><RowSkeleton width="50%" className="h-12" /></SidebarMenuItem></SidebarMenu>}
 			</SidebarHeader>
 			<SidebarContent>
 				<ScrollArea className="flex min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade flex-1">

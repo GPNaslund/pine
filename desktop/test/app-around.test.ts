@@ -29,7 +29,7 @@ const frontNamed = (text: string, timeout?: number) => sees(`${FRONT} [data-slot
 /** The switcher at the top of the side bar: it names the agent whose conversations the side bar lists. */
 const SWITCHER = "[data-slot=sidebar] [data-slot=agent-switcher]";
 /** The switcher's menu, once open. */
-const SWITCHER_MENU = "[data-slot=dropdown-menu-content]:has([data-slot=agent-option])";
+const SWITCHER_MENU = "[data-slot=popover-content]:has([data-slot=agent-option])";
 /** The conversations the side bar lists while it shows this agent. */
 const shownConversations = (id: string) => page.locator(`[data-slot=sidebar-agent-conversations][data-agent="${id}"]`);
 const openSwitcher = async () => {
@@ -282,7 +282,7 @@ test("a conversation is opened from the side bar with the keyboard alone, and so
 	await page.focus(SWITCHER);
 	assert.match((await page.getAttribute(SWITCHER, "aria-label")) ?? "", /scout/);
 	await page.keyboard.press("Enter");
-	await sees(`${SWITCHER_MENU} [data-slot=agent-option][data-agent=scout][aria-checked=true]`);
+	await sees(`${SWITCHER_MENU} [data-slot=agent-option][data-agent=scout][data-checked=true]`);
 	await closeSwitcher();
 	await page.waitForFunction(() => document.activeElement?.getAttribute("data-slot") === "agent-switcher");
 	// Its conversations come after it, the search and the action at the head of their list, named for the agent:
@@ -359,6 +359,61 @@ test("the search after the tabs lists every tab of the row, the one in front che
 	await page.locator("[data-slot=combobox-content]").waitFor({ state: "detached" });
 	await frontNamed(names[0]!);
 	await page.click(`${TAB}[data-kind=events] ${CLOSE}`);
+});
+
+test("what another agent calls for has a line of its own under the switcher, which leads there; an answer or a failure in a conversation no tab shows stays marked until it is looked at", async () => {
+	await showAgent("main");
+	const row = (id: string) => `[data-slot=sidebar] [data-agent-activity] [data-activity="${id}"]`;
+	// An answer in a conversation of scout's that no tab shows: once the run is over, scout's line says something is new.
+	assert.ok((await api("POST", "/agents/scout/prompt", { prompt: mockMsg([{ text: "quiet answer" }], "QUIET "), session: "quiet" })).ok);
+	await sees(`${row("scout")}[data-standing=unread]`);
+	assert.equal(await page.locator(`${TAB}[data-agent=scout][data-session=quiet]`).count(), 0, "no tab was opened for it");
+	// A run that fails in another one: the failure weighs more than something new.
+	mock.state.failNext.push({ status: 400, body: { error: { message: "refused by the test" } } });
+	assert.ok((await api("POST", "/agents/scout/prompt", { prompt: "this one fails", session: "broken" })).ok);
+	await sees(`${row("scout")}[data-standing=failed]`);
+	// The line leads to the conversation that calls for the most, and goes once scout is the agent shown.
+	await page.click(`${row("scout")} [data-slot=sidebar-menu-button]`);
+	await sees(`${SWITCHER}[data-agent=scout]`);
+	await sees(`${FRONT}[data-agent=scout][data-session=broken]`);
+	assert.equal(await page.locator(row("scout")).count(), 0);
+	// Looked at, the failure is gone; the answer no tab showed is still marked on its line, until it is opened.
+	await sees(`${lineOf("broken")}:not(:has([data-standing]))`);
+	await sees(`${lineOf("quiet")} [data-standing=unread]`);
+	await page.click(`${lineOf("quiet")} [data-session=quiet]:not([data-slot=sidebar-menu-item])`);
+	await sees(`${FRONT}[data-session=quiet]`);
+	await sees(`${lineOf("quiet")}:not(:has([data-standing]))`);
+	for (const session of ["quiet", "broken"]) assert.ok((await api("POST", "/agents/scout/remove", { session })).ok);
+	await showAgent("main");
+});
+
+test("with many agents only the switcher's list scrolls, those that call for something come first, the actions stay in reach, and a word finds one", async () => {
+	const crowd = Array.from({ length: 24 }, (_, i) => `crowd-${String(i + 1).padStart(2, "0")}`);
+	for (const id of crowd) assert.equal((await ask(home, "POST", "/agents", { id, description: `One of a crowd, ${id}`, instructions: `You are ${id}.` })).status, 200);
+	await visit();
+	await until(agentIds, (ids) => crowd.every((id) => ids.includes(id)), "the switcher does not list the crowd", patient(20_000));
+	// One of them answered somewhere: it comes first in the list.
+	assert.ok((await api("POST", "/agents/crowd-20/prompt", { prompt: mockMsg([{ text: "here" }], "CROWD "), session: "crowd" })).ok);
+	await sees(`[data-slot=sidebar] [data-agent-activity] [data-activity=crowd-20][data-standing=unread]`);
+	await openSwitcher();
+	const order = await page.$$eval(`${SWITCHER_MENU} [data-slot=agent-option]`, (els: Element[]) => els.map((e) => e.getAttribute("data-agent")));
+	assert.ok(order.indexOf("crowd-20") < order.indexOf("crowd-01"), order.join());
+	// The agents scroll inside their list; the actions are not in it, and can be reached without scrolling it.
+	const list = `${SWITCHER_MENU} [data-slot=agent-list] [data-slot=scroll-area-viewport]`;
+	assert.ok(await page.$eval(list, (el: Element) => el.scrollHeight > el.clientHeight), "the list of agents does not scroll on its own");
+	assert.equal(await page.locator(`${SWITCHER_MENU} [data-slot=agent-list] [data-action=new-agent]`).count(), 0);
+	assert.ok(await page.$eval(`${SWITCHER_MENU} [data-action=new-agent]`, (el: Element) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }), "New agent is out of reach");
+	// The field takes the keyboard: a word leaves the agents it fits, the actions stay, Enter picks the first.
+	await page.keyboard.type("crowd-07");
+	await page.waitForFunction((sel: string) => document.querySelectorAll(sel).length === 1, `${SWITCHER_MENU} [data-slot=agent-option]`);
+	assert.equal(await page.getAttribute(`${SWITCHER_MENU} [data-slot=agent-option]`, "data-agent"), "crowd-07");
+	assert.ok(await page.locator(`${SWITCHER_MENU} [data-agent-action=rename]`).count());
+	await page.keyboard.press("Enter");
+	await sees(`${SWITCHER}[data-agent=crowd-07]`);
+	await page.waitForSelector(SWITCHER_MENU, { state: "detached" });
+	await showAgent("main");
+	for (const id of crowd) assert.equal((await ask(home, "POST", `/agents/${id}/erase`, { agent: id, keepFiles: false })).status, 200);
+	await until(agentIds, (ids) => !ids.some((id) => id.startsWith("crowd-")), "the crowd is still listed", patient(20_000));
 });
 
 test("the switcher's menu renames the agent it shows in place, colors it, and offers to remove it, and never the main agent", async () => {

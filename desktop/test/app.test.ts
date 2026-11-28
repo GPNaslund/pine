@@ -48,7 +48,7 @@ const until = async (what: string, test: () => unknown) => {
 
 /** The switcher at the top of the side bar, and the agents its menu lists (opened and closed again). */
 const SWITCHER = "[data-slot=sidebar] [data-slot=agent-switcher]";
-const OPTION = "[data-slot=dropdown-menu-content] [data-slot=agent-option]";
+const OPTION = "[data-slot=popover-content] [data-slot=agent-option]";
 const agentsListed = async (): Promise<string[]> => {
 	await page.click(SWITCHER);
 	await sees(OPTION);

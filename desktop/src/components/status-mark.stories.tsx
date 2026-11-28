@@ -14,3 +14,6 @@ export const StatusMarkWorking: Story = { args: { standing: "working" } };
 
 /** Something new that the owner has not seen. */
 export const StatusMarkUnread: Story = { args: { standing: "unread" } };
+
+/** The last run failed, and the owner has not looked at it. */
+export const StatusMarkFailed: Story = { args: { standing: "failed" } };

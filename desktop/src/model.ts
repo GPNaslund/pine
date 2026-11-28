@@ -17,7 +17,7 @@ import type { Bookmark, NewBookmark } from "../../src/bookmarks.ts";
 import { computerWord, deviceWord, homeScreenKeeps, httpService, isPaired, machineName, machinesView, pairingEnded, readPairLink, type MachinesViewName, type NearbyComputer, type PairLink } from "./machines.ts";
 import { applyLook, cleanLook, type ThemeEntry } from "./theme.ts";
 import * as dock from "./dock.ts";
-import type { Standing } from "@/components/status-mark";
+import { STANDING_WEIGHT, type Standing } from "@/components/status-mark";
 
 /** The reasoning levels, each with what it means for the answer. */
 export const REASONING_ABOUT: Record<string, string> = { off: "answers at once", minimal: "a moment of thought", low: "thinks briefly", medium: "thinks it through", high: "thinks long", xhigh: "thinks very long", max: "as long as the model can" };
@@ -419,6 +419,11 @@ export class Store extends Model {
 	sidebarAgent?: string;
 	/** Conversations in which an agent is at work right now, whether a tab shows them or not: "agent:session". */
 	busy = new Map<string, Set<number>>();
+	/**
+	 * What a conversation's last run left that the owner has not looked at, open in a tab or not: an answer
+	 * (`unread`) or an error (`failed`). "agent:session"; it goes when that conversation is brought to the front.
+	 */
+	ended = new Map<string, "unread" | "failed">();
 	/** What was said lately, in every conversation: for finding one by its words, and for naming one that has no name of its own. */
 	said: Task[] = [];
 	titles = new Map<string, string>();
@@ -717,7 +722,7 @@ export class Store extends Model {
 		if (!done) return false;
 		const moved = (key: string) => (key === from ? to : key.startsWith(`${from}:`) ? `${to}${key.slice(from.length)}` : key);
 		for (const t of this.tabs) if (t.kind === "chat" && t.agent === from) ((t.agent = to), t.touch());
-		for (const map of [this.conversations, this.groups, this.placed, this.taints, this.sessionModes, this.busy, this.titles] as Array<Map<string, unknown>>) {
+		for (const map of [this.conversations, this.groups, this.placed, this.taints, this.sessionModes, this.busy, this.ended, this.titles] as Array<Map<string, unknown>>) {
 			for (const [key, value] of [...map]) {
 				if (moved(key) === key) continue;
 				map.delete(key);
@@ -1059,6 +1064,7 @@ export class Store extends Model {
 		this.sessionModes = new Map();
 		this.pins = new Set();
 		this.busy = new Map();
+		this.ended = new Map();
 		// A wait for the end of the work was for that pine's work: the next one's would install in the middle of it.
 		this.updateWhenDone = false;
 		this.said = [];
@@ -1454,14 +1460,41 @@ export class Store extends Model {
 
 	/**
 	 * What an agent's conversations (all of them, or those named) call for, the weightiest first: one waits for the
-	 * owner (`!`), one is at work, one has something new. The one rule for a row, a group and the agent switcher.
+	 * owner (`!`), one is at work, one's last run failed, one has something new. The one rule for a row, a group, the
+	 * agent switcher and the lines under it.
 	 */
 	standing(agent: string, sessions?: string[]): Standing | undefined {
 		const tabs = this.tabs.filter((t) => t.kind === "chat" && t.agent === agent && (!sessions || sessions.includes(t.session)));
-		if (tabs.some((t) => this.waits(t))) return "waits";
+		// What this agent asks waits for the owner wherever it was put: an approval asked where no tab of its own was is in the tab in front.
+		if (tabs.some((t) => this.openQuestions(t) || this.approvalOf(t, agent)) || (!sessions && this.tabs.some((t) => this.approvalOf(t, agent)))) return "waits";
 		if (tabs.some((t) => t.busy) || (sessions ? sessions.some((session) => this.isBusy(agent, session)) : this.isBusy(agent))) return "working";
-		if (tabs.some((t) => t.unread)) return "unread";
+		const ended = [...this.ended].filter(([key]) => key.startsWith(`${agent}:`) && (!sessions || sessions.includes(key.slice(agent.length + 1)))).map(([, v]) => v);
+		if (ended.includes("failed")) return "failed";
+		if (ended.length || tabs.some((t) => t.unread)) return "unread";
 		return undefined;
+	}
+
+	/** Whether a tab holds an approval that an agent asks for. */
+	private approvalOf(tab: Tab, agent: string): boolean {
+		for (const item of tab.approvals.values()) if (item.req.agent === agent) return true;
+		return false;
+	}
+
+	/**
+	 * The conversation of an agent that calls for the most (`standing`), and what it calls for; none when nothing does.
+	 * An approval asked where the agent had no tab is answered where it was put: that tab's conversation, another agent's.
+	 */
+	calling(agent: string): { agent: string; session: string; standing: Standing } | undefined {
+		const sessions = new Set<string>();
+		for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent) sessions.add(t.session);
+		for (const key of [...this.busy.keys(), ...this.ended.keys()]) if (key.startsWith(`${agent}:`)) sessions.add(key.slice(agent.length + 1));
+		let most: { agent: string; session: string; standing: Standing } | undefined;
+		for (const session of sessions) {
+			const standing = this.standing(agent, [session]);
+			if (standing && (!most || STANDING_WEIGHT[standing] > STANDING_WEIGHT[most.standing])) most = { agent, session, standing };
+		}
+		const holder = most?.standing === "waits" ? undefined : this.tabs.find((t) => t.kind === "chat" && t.agent !== agent && this.approvalOf(t, agent));
+		return holder ? { agent: holder.agent, session: holder.session, standing: "waits" } : most;
 	}
 
 	/** The agent the side bar shows: the one it was set to while it is there, else the agent of the conversation in front, else the main agent. */
@@ -1476,10 +1509,10 @@ export class Store extends Model {
 	}
 
 	/** The switcher's pick: the side bar shows that agent, with the conversation of its used last in front (its main one when none was). */
-	async showAgent(id: string): Promise<void> {
+	async showAgent(id: string, session?: string): Promise<void> {
 		this.listAgent(id);
 		const last = (this.conversations.get(id) ?? []).filter((c) => c.tasks && !c.session.endsWith("~u")).sort((x, y) => y.last - x.last)[0];
-		await this.openTab(id, last?.session ?? "main");
+		await this.openTab(id, session ?? last?.session ?? "main");
 	}
 
 	/** Whether an agent is at work in a conversation, open in a tab or not. */
@@ -1831,6 +1864,7 @@ export class Store extends Model {
 	}
 
 	private seen(tab: Tab): void {
+		if (tab.kind === "chat" && this.ended.delete(`${tab.agent}:${tab.session}`)) this.touch();
 		if (tab.unread) {
 			tab.unread = false;
 			this.touch();
@@ -1861,7 +1895,7 @@ export class Store extends Model {
 		if (!tab) return;
 		this.active = tab;
 		tab.unread = false;
-		if (tab.kind === "chat") ((this.chatLast = tab), (this.sidebarAgent = tab.agent));
+		if (tab.kind === "chat") ((this.chatLast = tab), (this.sidebarAgent = tab.agent), this.ended.delete(`${tab.agent}:${tab.session}`));
 		this.placeNoModelNotice(tab);
 		this.place(tab);
 		this.dock = dock.setFront(this.dock, tab.item);
@@ -3076,6 +3110,7 @@ export class Store extends Model {
 
 	/** A conversation is gone: a tab that showed it has nothing left to show. */
 	private dropTabs(agent: string, session: string): void {
+		this.ended.delete(`${agent}:${session}`);
 		const showing = this.tabs.filter((t) => t.kind === "chat" && t.agent === agent && t.session === session);
 		if (!showing.length) return;
 		this.tabs = this.tabs.filter((t) => !showing.includes(t));
@@ -3657,6 +3692,10 @@ export class Store extends Model {
 				this.dirty.add(this);
 			} else if (kind === "done" || kind === "failed") {
 				for (const tasks of this.busy.values()) tasks.delete(p.task);
+				// What the run left stays marked on its conversation, also one no tab shows, until the owner looks at it.
+				const status = typeof p.status === "string" ? p.status : kind;
+				const front = this.active?.kind === "chat" && this.active.agent === p.agent && this.active.session === p.session;
+				if (!front && (status === "failed" || status === "done")) this.ended.set(key, this.ended.get(key) === "failed" || status === "failed" ? "failed" : "unread");
 				this.dirty.add(this);
 				this.installWhenDone();
 				// What an agent just did may have been making, changing or removing an agent.
@@ -3776,6 +3815,8 @@ export class Store extends Model {
 			if (showing.length) this.saveTabs();
 			const tasks = this.busy.get(`${agent}:${session}`);
 			if (tasks) this.busy.delete(`${agent}:${session}`), this.busy.set(`${agent}:${p.to}`, new Set([...(this.busy.get(`${agent}:${p.to}`) ?? []), ...tasks]));
+			const ended = this.ended.get(`${agent}:${session}`);
+			if (ended) this.ended.delete(`${agent}:${session}`), this.ended.set(`${agent}:${p.to}`, ended);
 			void this.refreshTaints();
 		} else if (p.change === "remove") this.dropTabs(agent, session);
 		// Its folder was changed, or a worktree made or discarded, elsewhere (a terminal UI): the chip and the side bar say where it works now.

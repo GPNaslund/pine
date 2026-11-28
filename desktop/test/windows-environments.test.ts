@@ -72,7 +72,7 @@ const FIRST = "[data-slot=no-tab], [data-slot=tab][data-active]";
 
 /** The agents a window's side bar switcher lists, in its order: its menu opened and closed again, none while there is no switcher. */
 const agentsIn = async (p: Page): Promise<string> => {
-	const option = "[data-slot=dropdown-menu-content] [data-slot=agent-option]";
+	const option = "[data-slot=popover-content] [data-slot=agent-option]";
 	try {
 		await p.click("[data-slot=sidebar] [data-slot=agent-switcher]", { timeout: 2000 });
 		await p.waitForSelector(option, { timeout: 2000 });

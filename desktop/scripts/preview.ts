@@ -47,7 +47,7 @@ const write = (file: string, content: string) => {
  * its color. Enough of them, with names a developer would give, for the side bar to be judged as it
  * looks after some months of use rather than on its first day.
  */
-const AGENTS: Array<{ id: string; purpose: string; color: string }> = [
+const AGENTS: Array<{ id: string; purpose: string; color?: string; approve?: string[] }> = [
 	{ id: "main", purpose: "The main agent: it administers pine and hands work to the others.", color: "#e0805a" },
 	{ id: "scout", purpose: "Looks things up on the web and says what it found, with its sources.", color: "#5a9be0" },
 	{ id: "coder", purpose: "Works in my repositories: fixes, reviews, refactors and benches.", color: "#7cc46a" },
@@ -55,6 +55,25 @@ const AGENTS: Array<{ id: string; purpose: string; color: string }> = [
 	{ id: "home", purpose: "Runs the house: heating, lights, the plants and the alarms.", color: "#4ac0b0" },
 	{ id: "finance", purpose: "Keeps track of bills, subscriptions and the tax paperwork.", color: "#a77ce0" },
 	{ id: "writer", purpose: "Drafts and edits posts, talks and longer texts with me.", color: "#e06a9b" },
+	// More than the switcher's list shows at once, some without a color: its scroll and its search have something to work on.
+	{ id: "research", purpose: "Reads papers and long reports and sums them up.", color: "#5ab0e0" },
+	{ id: "ops", purpose: "Watches the servers and asks before it touches one.", color: "#e05a5a", approve: ["bash"] },
+	{ id: "legal", purpose: "Reads contracts and terms before I sign anything." },
+	{ id: "travel", purpose: "Plans trips: trains, flights, places to stay.", color: "#e0a05a" },
+	{ id: "health", purpose: "Keeps appointments, prescriptions and results in order." },
+	{ id: "garden", purpose: "The vegetable garden: what to sow, water and pick.", color: "#6ac46a" },
+	{ id: "music", purpose: "Playlists, concerts and the records I am after." },
+	{ id: "photos", purpose: "Sorts, tags and backs up the photo library.", color: "#c47ce0" },
+	{ id: "reader", purpose: "Keeps my reading list and notes on what I read." },
+	{ id: "support", purpose: "Answers the issues people open on my projects.", color: "#7c9ee0" },
+	{ id: "chef", purpose: "Plans the week's meals and the shopping list." },
+	{ id: "fitness", purpose: "Training plans and how the week went.", color: "#e07c5a" },
+	{ id: "calendar", purpose: "Finds time for things and keeps the week sane." },
+	{ id: "kids", purpose: "School, activities and the forms that come with them.", color: "#e0d05a" },
+	{ id: "notes", purpose: "Turns meeting notes into tasks and summaries." },
+	{ id: "translator", purpose: "Translates between French and English, keeping the tone." },
+	{ id: "archivist", purpose: "Files documents and finds them again.", color: "#8a8a8a" },
+	{ id: "news", purpose: "A short morning digest of what happened." },
 ];
 
 /**
@@ -69,7 +88,7 @@ function throwawayHome(modelServer: string, bare: boolean): string {
 	const agents = bare ? AGENTS.slice(0, 2) : AGENTS;
 	for (const a of agents) {
 		const config = a.id === "main" ? { delegates: agents.filter((o) => o.id !== "main").map((o) => o.id) } : {};
-		write(path.join(home, "agents", a.id, "agent.json"), JSON.stringify(bare ? config : { ...config, color: a.color }));
+		write(path.join(home, "agents", a.id, "agent.json"), JSON.stringify(bare ? config : { ...config, color: a.color, approve: a.approve }));
 		write(path.join(home, "agents", a.id, "workspace", "AGENTS.md"), `${a.purpose}\n\nYou are ${a.id}.\n`);
 	}
 	return home;
@@ -142,7 +161,7 @@ const CONVERSATIONS: Record<string, Seeded[]> = {
  * echoes each message. One conversation stays working for ten minutes (its answer streams slowly),
  * so that a working conversation can be looked at too. Says what it made, for the terminal.
  */
-async function seedThrowaway(daemon: Service, model: { state: { scripts: Record<string, unknown[]> } }): Promise<string> {
+async function seedThrowaway(daemon: Service, model: { state: { scripts: Record<string, unknown[]>; failNext: unknown[] } }): Promise<string> {
 	const call = async (url: string, body: unknown) => {
 		const res = await callDaemon(daemon, "POST", url, body);
 		if (!res.ok) throw new Error(`${url}: ${JSON.stringify(res.data)}`);
@@ -160,6 +179,18 @@ async function seedThrowaway(daemon: Service, model: { state: { scripts: Record<
 		// The one that works on: a long answer that comes 24 letters every two seconds.
 		model.state.scripts.bench = [{ text: "Running the bench on mm against next. ".repeat(160), chunkDelayMs: 2000 }];
 		await call("/agents/coder/prompt", { prompt: "Run the whole bench on mm and tell me if anything got slower @@REF:bench@@", session: "nightly-bench", wait: false });
+		// Other agents that call for something, one state each, for the lines under the switcher: one more at work,
+		// one waiting for a yes, one whose run failed, one with an answer.
+		model.state.scripts.digest = [{ text: "Reading the reports one by one. ".repeat(160), chunkDelayMs: 2000 }];
+		await call("/agents/research/prompt", { prompt: "Sum up this quarter's reports @@REF:digest@@", session: "quarter", wait: false });
+		model.state.scripts.restart = [{ tools: [{ name: "bash", args: { command: "uptime" } }] }, { text: "The web server is up again." }];
+		await call("/agents/ops/prompt", { prompt: "The web server looks down, restart it @@REF:restart@@", session: "web-down", wait: false });
+		// What a run left is marked by the page that saw it end: these end once a page has had time to open.
+		await new Promise((r) => setTimeout(r, 10_000));
+		model.state.failNext.push({ status: 400, body: { error: { message: "The preview's model refused this one." } } });
+		await call("/agents/legal/prompt", { prompt: "Read the lease before Friday", session: "lease", wait: false });
+		await new Promise((r) => setTimeout(r, 2000));
+		await call("/agents/travel/prompt", { prompt: "Trains to Lyon on Saturday morning", session: "lyon", wait: false });
 		// Groups in the order the side bar should show them, then the conversations into them.
 		const groups = [...new Set(named.filter((c) => c.group).map((c) => `${c.agent}\n${c.group}`))];
 		for (const g of groups) {
