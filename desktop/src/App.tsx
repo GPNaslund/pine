@@ -505,8 +505,18 @@ function Conversations({ a }: { a: AgentInfo }) {
 	// A conversation that is open in a tab and has not been said anything in yet is not in the daemon's list.
 	for (const t of s.tabs) if (t.kind === "chat" && t.agent === a.id && !rows.some((c) => c.session === t.session)) rows.push({ session: t.session, tasks: 0, last: Date.now(), pinned: s.pins.has(t.key), open: true, group: s.placed.get(`${a.id}:${t.session}`) });
 	const names = grouping.groups.map((g) => g.name);
-	// The agent's own conversation is in no group: it heads the list, whatever group it was given.
-	const groupOf = (c: Conv) => (c.session !== "main" && c.group && names.includes(c.group) ? c.group : undefined);
+	// The agent's own conversation and what was branched from it are in no group: they head the list, whatever group
+	// they were given (the daemon moves a conversation with its branches, so one group for all of them at most).
+	const from = new Map(rows.map((c) => [c.session, c.branch?.from]));
+	const ownThread = (session: string) => {
+		const seen = new Set<string>();
+		for (let at: string | undefined = session; at !== undefined && !seen.has(at); at = from.get(at)) {
+			if (at === "main") return true;
+			seen.add(at);
+		}
+		return false;
+	};
+	const groupOf = (c: Conv) => (!ownThread(c.session) && c.group && names.includes(c.group) ? c.group : undefined);
 	// In every list the agent's own conversation first, then what is pinned, then by the agent's order.
 	const byName = grouping.order === "name";
 	const sort = (cs: Conv[]) => [...cs].sort((x, y) => Number(y.session === "main") - Number(x.session === "main") || Number(y.pinned) - Number(x.pinned) || (byName ? s.titleOf(a.id, x.session).localeCompare(s.titleOf(a.id, y.session)) : y.last - x.last));
@@ -583,6 +593,9 @@ function ConversationsHead({ a }: { a: AgentInfo }) {
 	);
 }
 
+/** Until when the switcher takes the keyboard back after its name was edited (a rename draws it anew, under the new name). */
+let focusSwitcherUntil = 0;
+
 /**
  * The switcher at the top of the side bar, with what can be done with the agent it shows. Its name and its color are
  * changed where they are shown: the name turns into a field, the color opens over the avatar, once the menu is closed.
@@ -592,7 +605,15 @@ function ConversationsHead({ a }: { a: AgentInfo }) {
 function SidebarAgent({ a }: { a: AgentInfo }) {
 	const s = store;
 	const { isMobile } = useSidebar();
+	const item = useRef<HTMLLIElement>(null);
 	const [renaming, setRenaming] = useState(false);
+	// The name's field gone, the keyboard goes back to the switcher, also the one drawn anew under the new name, as long
+	// as nothing else took it meanwhile.
+	useEffect(() => {
+		if (renaming || Date.now() > focusSwitcherUntil) return;
+		if (document.activeElement && document.activeElement !== document.body) return;
+		item.current?.querySelector<HTMLElement>("[data-slot=agent-switcher]")?.focus();
+	});
 	const [coloring, setColoring] = useState(false);
 	// Rename and Color wait for the menu to be closed, and the menu gives no focus back for them: the switcher's trigger
 	// is gone by then, and what had the focus before would take it from the field and end it at once.
@@ -603,15 +624,15 @@ function SidebarAgent({ a }: { a: AgentInfo }) {
 		setNext(undefined);
 	};
 	return (
-		<SidebarMenuItem className="[-webkit-app-region:no-drag]">
+		<SidebarMenuItem ref={item} className="[-webkit-app-region:no-drag]">
 			<AgentColorPicker agent={a} open={coloring} onOpenChange={setColoring} onChange={(c) => void s.colorAgent(a.id, c)} nativeButton={false} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-2 left-2 size-8" />} />
 			{renaming ? (
 				<div className="flex h-12 items-center gap-2 p-2">
 					<AgentAvatar agent={a} />
-					<AgentNameInput id={a.id} className="h-8" onDone={(to) => (setRenaming(false), to && void s.renameAgent(a.id, to))} />
+					<AgentNameInput id={a.id} className="h-8" onDone={(to) => ((focusSwitcherUntil = Date.now() + 3000), setRenaming(false), to && void s.renameAgent(a.id, to))} />
 				</div>
 			) : (
-				<AgentSwitcher agents={s.agents} current={a} standing={(id) => s.standing(id)} onSelect={(id) => (isMobile ? s.listAgent(id) : void s.showAgent(id))} onNewAgent={() => ((s.newAgent = true), s.touch())} onClosed={closed} returnFocus={!next}>
+				<AgentSwitcher agents={s.agents} current={a} standing={(id) => s.standing(id)} onSelect={(id) => (id === a.id ? undefined : isMobile ? s.listAgent(id) : void s.showAgent(id))} onNewAgent={() => ((s.newAgent = true), s.touch())} onClosed={closed} returnFocus={!next}>
 					<DropdownMenuGroup>
 						<DropdownMenuItem data-agent-action="rename" onClick={() => setNext("rename")}><PencilLineIcon />Rename…</DropdownMenuItem>
 						<DropdownMenuItem data-agent-action="color" onClick={() => setNext("color")}><PaletteIcon />Color…</DropdownMenuItem>

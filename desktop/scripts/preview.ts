@@ -351,10 +351,11 @@ try {
 	});
 	await server.listen();
 	console.log(`preview  ${server.resolvedUrls?.local[0]}`);
-	if (!chosen) console.log(`pine     ${service.base} on a throwaway home in ${home} (removed when the preview stops)`);
-	// After the page is served: the page shows the conversations as they come.
-	if (!chosen && !bare) void seedThrowaway(service, mock!).then((said) => console.log(`seeded   ${said}`));
-	else console.log(`pine     ${service.base} on ${home} (${service.started ? "started for the preview, left running after it" : "the daemon that runs there, left running"})`);
+	if (!chosen) {
+		console.log(`pine     ${service.base} on a throwaway home in ${home} (removed when the preview stops)`);
+		// After the page is served: the page shows the conversations as they come.
+		if (!bare) void seedThrowaway(service, mock!).then((said) => console.log(`seeded   ${said}`));
+	} else console.log(`pine     ${service.base} on ${home} (${service.started ? "started for the preview, left running after it" : "the daemon that runs there, left running"})`);
 } catch (e) {
 	const message = e instanceof Error ? e.message : String(e);
 	// The port is strict, so that the pane finds the preview where launch.json says: a clash is said, never moved past.

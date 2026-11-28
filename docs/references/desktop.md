@@ -176,7 +176,8 @@ A conversation's right click: Open, Pin, Rename, Branch, Move to Group…, Open 
 go within seconds.
 
 **Groups of conversations** ([agents.md](agents.md#groups-of-conversations)): New Group… is in the
-`+` menu at the head of the conversations. Drag a conversation onto a group, or among the conversations in no group to take it out; its
+`+` menu at the head of the conversations. The agent's own conversation and its branches are in no
+group: they stay at the top. Drag a conversation onto a group, or among the conversations in no group to take it out; its
 branches go along. Without a mouse: Move to Group…, or `Move conversation to group` in the palette
 (`/group`). A group's Remove Group… asks, then removes the group and all its conversations for good.
 
@@ -187,10 +188,11 @@ Move to New Window, Pin or Unpin. Closing a tab keeps the conversation and your 
 side bar. With no tab open, `⌘W` closes the window. Close Others and the like keep a tab that waits
 for your answer, and an approval with no tab open opens the agent's main conversation.
 
-**With the keyboard.** Tab moves through agents, groups and conversations. Arrows move and Enter
-opens. A row of tabs is one Tab stop (arrows, then Enter or Space). A line's buttons (gear, folder,
-a group's `+`, remove) show on hover or keyboard focus, always in a narrow window, and are Tab stops
-after their line. An agent's `+` always shows.
+**With the keyboard.** In the side bar, Tab moves from the agent switcher to Search, the `+` at the
+head of the conversations, then the conversations: the agent's own one, each group, the rest.
+Arrows move and Enter opens. A row of tabs is one Tab stop (arrows, then Enter or Space). A row's
+buttons (a group's `+`, remove) show on hover or keyboard focus, always in a narrow window, and are
+Tab stops after their row. The `+` at the head of the conversations always shows.
 
 **A conversation.** An empty one shows its agent: purpose, model, mode, whom it delegates to, and
 its skills, sources, schedules and MCP servers. Each turn's work (tool calls, thoughts, sub-tasks)

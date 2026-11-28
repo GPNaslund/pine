@@ -478,6 +478,23 @@ test("conversations are kept in groups: one made from the head of the list is fi
 	assert.equal(await groupOf("okapi-web"), undefined);
 	assert.ok((await api("POST", "/agents/scout/group", { session: "llama", group: "Okapi" })).ok);
 	await group("Okapi").locator(lineOf("llama")).waitFor();
+	// Dropped on the agent's own conversation at the top of the list, a conversation leaves its group too; put back after.
+	await drag(group("Okapi").locator(lineOf("llama")), scout.locator("[data-slot=own-conversation]"));
+	await until(() => groupOf("llama"), (g) => g === undefined, "llama is still in its group after the drop on the agent's own conversation");
+	await page.waitForSelector(`[data-slot=conversation-group] ${lineOf("llama")}`, { state: "detached" });
+	assert.ok((await api("POST", "/agents/scout/group", { session: "llama", group: "Okapi" })).ok);
+	await group("Okapi").locator(lineOf("llama")).waitFor();
+	// Put into a group by another hand, the agent's own conversation still heads the list, in no group.
+	// (Said something first, so that the daemon lists it with its group.)
+	assert.ok((await api("POST", "/agents/scout/prompt", { prompt: "work on main", session: "main" })).ok);
+	await until(async () => ((await api("GET", "/agents/scout/sessions")).data as any[]).some((c) => c.session === "main"), Boolean, "the daemon does not list main");
+	assert.ok((await api("POST", "/agents/scout/group", { session: "main", group: "Okapi" })).ok);
+	await until(() => groupOf("main"), (g) => g === "Okapi", "the daemon did not put main into the group");
+	// What the side bar is told of that move is drawn within a moment; main must not be drawn in the group then either.
+	await page.waitForTimeout(300);
+	assert.equal(await group("Okapi").locator(lineOf("main")).count(), 0);
+	assert.equal(await scout.locator(`[data-slot=own-conversation] ${lineOf("main")}`).count(), 1);
+	assert.ok((await api("POST", "/agents/scout/group", { session: "main", group: null })).ok);
 
 	// Sorted by name, from the same menu: the daemon keeps the order, and the group's conversations stand in it.
 	await conversationsAction("name");
