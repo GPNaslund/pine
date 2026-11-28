@@ -19,7 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "cn";
-import { type ComponentProps, Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Activity, type ComponentProps, Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type AgentDetail, api, type Decisions, type Extension, type ExtensionProposal, type ModelServer, type Provider, type Route, type Schedule, type Setting, type Skill, type SourceInfo, type SourceType } from "./api.ts";
 import { bridge } from "./bridge.ts";
 import { AgentFiles, changedFiles, FilesSkeleton, FileTabs, UnsavedBar } from "./AgentFiles.tsx";
@@ -3454,6 +3454,12 @@ function Found({ query, list, pick, back }: { query: string; list: Entry[]; pick
 	);
 }
 
+const PAGE_SCROLL = "flex min-h-0 min-w-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade";
+
+function page(section: string) {
+	return section === "agents" ? <Agents /> : section === "models" ? <Models /> : section === "mcp" ? <Mcp /> : section === "skills" ? <Skills /> : section === "extensions" ? <Extensions /> : section === "events" ? <EventsPage /> : section === "environments" ? <Environments /> : section === "access" ? <Access /> : <General />;
+}
+
 export function Settings() {
 	const s = useModel(store);
 	const sections = offeredSections(s);
@@ -3462,6 +3468,8 @@ export function Settings() {
 	const asked = s.section === "app" ? "general" : s.section === "instructions" ? "agents" : s.section;
 	const section = sections.some((x) => x.id === asked) ? asked : "general";
 	const [query, setQuery] = useState("");
+	const [visited, setVisited] = useState<string[]>([]);
+	if (!visited.includes(section)) setVisited([...visited, section]);
 	const searching = query.trim() !== "";
 	const index = useSettingsIndex(searching);
 	const found = searching ? search(index, query) : [];
@@ -3531,11 +3539,19 @@ export function Settings() {
 						</SidebarContent>
 					</SidebarRoot>
 				</SidebarProvider>
-				<ScrollArea className="flex min-h-0 min-w-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade" key={searching ? "search" : section}>
-					{searching ? (
+				{/* A page that was open stays mounted while hidden (React's Activity), with what it loaded and where it was
+				    scrolled, so going back to it shows it at once instead of its skeletons. The page in front comes first,
+				    so that what looks for a part of the page finds it there and not in a hidden one. */}
+				{searching ? (
+					<ScrollArea className={PAGE_SCROLL} key="search">
 						<Found query={query} list={found} pick={pick} back={() => field.current?.focus()} />
-					) : section === "agents" ? <Agents /> : section === "models" ? <Models /> : section === "mcp" ? <Mcp /> : section === "skills" ? <Skills /> : section === "extensions" ? <Extensions /> : section === "events" ? <EventsPage /> : section === "environments" ? <Environments /> : section === "access" ? <Access /> : <General />}
-				</ScrollArea>
+					</ScrollArea>
+				) : null}
+				{[section, ...visited.filter((x) => x !== section)].map((id) => (
+					<Activity key={id} mode={!searching && id === section ? "visible" : "hidden"}>
+						<ScrollArea className={PAGE_SCROLL}>{page(id)}</ScrollArea>
+					</Activity>
+				))}
 			</div>
 		</div>
 	);

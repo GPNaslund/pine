@@ -272,3 +272,14 @@
 		background-color: color-mix(in oklab, currentColor 16%, transparent);
 	}
 }
+
+/* A skeleton that is gone within a moment only flickers (a tab whose data comes back at once): every skeleton
+   stays invisible for its first 300ms and fades in after, so only a wait that lasts is shown. It is still in
+   the page from the start, with its size, so nothing moves when the content takes its place. */
+[data-slot="skeleton"] {
+	animation: skeleton-wait 450ms ease-out both, pulse 2s cubic-bezier(0.4, 0, 0.6, 1) 450ms infinite;
+}
+@keyframes skeleton-wait {
+	0%, 66% { opacity: 0; }
+	100% { opacity: 1; }
+}
