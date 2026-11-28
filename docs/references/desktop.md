@@ -144,7 +144,7 @@ needs something new says so: update pine and restart it.
 
 ## The window
 
-The side bar at the left lists agents and conversations, with the event log, Settings, the Manual
+The side bar at the left shows one agent and its conversations, with the event log, Settings, the Manual
 and whether pine answers at its foot. Tabs hold conversations, Settings, the event log, the side
 panel (a conversation's files, terminal and browser) and the view.
 
@@ -153,23 +153,45 @@ On Linux and Windows the menu button (☰) at the right of the tab bar replaces 
 type `Pine <folder>` in a terminal, for a conversation that works in it. The icon's badge counts
 conversations that wait for you.
 
-**The side bar.** An agent with several conversations is a group. It lists the agent's groups, its
-own conversation (`main conversation`), pinned ones, then the rest by last use or name. Drag the edge to resize;
-`⌘B` hides it.
+**The side bar.** It shows one agent at a time: the agent of the conversation in front. Under the
+agent switcher at its top are that agent's own conversation (`main conversation`), in no group, then its groups,
+pinned ones, then the rest by last use or name. Conversations of other agents stay in their tabs.
+Drag the edge to resize; `⌘B` hides it.
 
-| On an agent's line | What it does |
+**Other agents' activity.** Right under the switcher, a section, Other agents (its title folds it),
+gives each other agent that needs something a line: its name, what it needs and its mark. A click opens its conversation that needs it. Three
+lines at most, then `N more`, which opens the switcher. With nothing going on there are no lines.
+
+| Mark | What it means |
 |---|---|
-| A click | Opens its one conversation, or folds its list. A pulsing grey dot: it works; `!`: it waits for you; a dot: something new |
-| `+`, the folder, the gear | A new conversation; one in a folder you pick; the agent's page in Settings |
-| A right click | New conversation, a folder, New Group…, sorting, **Rename**, **Color**, settings, and **Remove** (not the main agent; asks whether to keep its folder) |
-| `+` beside "Agents" | A new agent (name, instructions, model); its conversation opens in a tab |
+| `!` (`needs you`) | It waits for you: an approval or a question |
+| A pulsing dot (`working`) | It works, in a conversation open in a tab or not |
+| A red cross (`failed`) | Its last run stopped with an error, and you have not opened that conversation since |
+| A dot (`new answer`) | It answered, in a tab or in a conversation no tab shows, and you have not opened it since |
+
+The marks of a run that ended are kept while the window is open; reloading it clears them.
+
+| In the agent switcher | What it does |
+|---|---|
+| The switcher | The agent shown, with what it is for. Opens a list of every agent with its mark: those that need you first, then working, failed, new answer, then the rest |
+| Find an agent | The field at the top of that list: type part of a name. Only the list of agents scrolls; the actions below stay in reach |
+| An agent | Shows it, and brings its conversation used last to the front (its own when none was). In a phone-wide window the side bar stays open on its conversations, for you to pick one |
+| **Rename…**, **Color…**, Agent settings… | Its name, turned into a field; its color, over its avatar; its page in Settings |
+| **Remove…** | Not the main agent; asks whether to keep its folder |
+| New agent… | Name, instructions, model; its conversation opens in a tab |
+
+| At the head of the conversations (Conversations) | What it does |
+|---|---|
+| `+` New conversation, Open a folder…, New Group… | For the agent shown: a new conversation; one in a folder you pick; an empty group |
+| `+` Sort by Last Used, Name | The order of its conversations and groups |
 
 A conversation's right click: Open, Pin, Rename, Branch, Move to Group…, Open in New Window, Remove
 (Start over for an agent's own). Agents made or removed elsewhere (by the main agent, `pine agent add`, the terminal UI) show up or
 go within seconds.
 
 **Groups of conversations** ([agents.md](agents.md#groups-of-conversations)): New Group… is in the
-agent's right click. Drag a conversation onto a group, or onto the agent's line to take it out; its
+`+` menu at the head of the conversations. The agent's own conversation and its branches are in no
+group: they stay at the top. Drag a conversation onto a group, or among the conversations in no group to take it out; its
 branches go along. Without a mouse: Move to Group…, or `Move conversation to group` in the palette
 (`/group`). A group's Remove Group… asks, then removes the group and all its conversations for good.
 
@@ -180,10 +202,11 @@ Move to New Window, Pin or Unpin. Closing a tab keeps the conversation and your 
 side bar. With no tab open, `⌘W` closes the window. Close Others and the like keep a tab that waits
 for your answer, and an approval with no tab open opens the agent's main conversation.
 
-**With the keyboard.** Tab moves through agents, groups and conversations. Arrows move and Enter
-opens. A row of tabs is one Tab stop (arrows, then Enter or Space). A line's buttons (gear, folder,
-a group's `+`, remove) show on hover or keyboard focus, always in a narrow window, and are Tab stops
-after their line. An agent's `+` always shows.
+**With the keyboard.** In the side bar, Tab moves from the agent switcher to Search, the `+` at the
+head of the conversations, then the conversations: the agent's own one, each group, the rest.
+Arrows move and Enter opens. A row of tabs is one Tab stop (arrows, then Enter or Space). A row's
+buttons (a group's `+`, remove) show on hover or keyboard focus, always in a narrow window, and are
+Tab stops after their row. The `+` at the head of the conversations always shows.
 
 **A conversation.** An empty one shows its agent: purpose, model, mode, whom it delegates to, and
 its skills, sources, schedules and MCP servers. Each turn's work (tool calls, thoughts, sub-tasks)

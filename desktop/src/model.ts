@@ -17,6 +17,7 @@ import type { Bookmark, NewBookmark } from "../../src/bookmarks.ts";
 import { computerWord, deviceWord, homeScreenKeeps, httpService, isPaired, machineName, machinesView, pairingEnded, readPairLink, type MachinesViewName, type NearbyComputer, type PairLink } from "./machines.ts";
 import { applyLook, cleanLook, type ThemeEntry } from "./theme.ts";
 import * as dock from "./dock.ts";
+import { STANDING_WEIGHT, type Standing } from "./standing.ts";
 
 /** The reasoning levels, each with what it means for the answer. */
 export const REASONING_ABOUT: Record<string, string> = { off: "answers at once", minimal: "a moment of thought", low: "thinks briefly", medium: "thinks it through", high: "thinks long", xhigh: "thinks very long", max: "as long as the model can" };
@@ -105,6 +106,8 @@ export type { Bookmark, QuoteSource, SentQuote };
  * (`truncate` in the daemon), so a long one, which quotes make common, is compared by its beginning.
  */
 const ownMessage = (prompt: unknown, sent: string) => String(prompt ?? "").startsWith(sent.slice(0, 2000));
+/** Why the agent's own conversation is never put into a group: it heads the list of its conversations. */
+const NO_GROUP_FOR_OWN = "The agent's own conversation is in no group: it stays at the top of the list, with what was branched from it.";
 
 export interface Quote extends SentQuote {
 	id: number;
@@ -405,10 +408,22 @@ export class Store extends Model {
 	settingsFind?: { find?: string; filter?: string };
 	/** Where the Manual tab stands: a chapter, the section in it to show (its top without one), the row of a table in it; `n` rises with each move. */
 	manualAt: { chapter: string; section?: string; row?: string; n: number } = { chapter: "pine", n: 0 };
-	/** Whether the dialog that makes a new agent is open: over whatever is in front, from the side bar's + and from Settings > Agents. */
+	/** Whether the dialog that makes a new agent is open: over whatever is in front, from the side bar's agent switcher and from Settings > Agents. */
 	newAgent = false;
+	/**
+	 * The agent whose conversations the side bar shows. It follows the conversation in front (`activate`), and the
+	 * switcher sets it, with that agent's conversation brought to the front (`showAgent`), or on a phone-wide window
+	 * alone (`listAgent`), so that one of its conversations is picked there: until then the side bar shows another
+	 * agent than the conversation in front.
+	 */
+	sidebarAgent?: string;
 	/** Conversations in which an agent is at work right now, whether a tab shows them or not: "agent:session". */
 	busy = new Map<string, Set<number>>();
+	/**
+	 * What a conversation's last run left that the owner has not looked at, open in a tab or not: an answer
+	 * (`unread`) or an error (`failed`). "agent:session"; it goes when that conversation is brought to the front.
+	 */
+	ended = new Map<string, "unread" | "failed">();
 	/** What was said lately, in every conversation: for finding one by its words, and for naming one that has no name of its own. */
 	said: Task[] = [];
 	titles = new Map<string, string>();
@@ -418,7 +433,7 @@ export class Store extends Model {
 	private saidLater?: number;
 	/** A conversation that is to open with something looked for in it. */
 	pendingFind?: { key: string; query: string };
-	/** Agents whose list of conversations is folded away in the side bar. */
+	/** Groups of conversations folded away in the side bar ("agent:group:name"). */
 	folded = new Set<string>(JSON.parse(localStorage.getItem("pine.folded") ?? "[]"));
 	/** Whether the side bar shows as a column in a wide window. Kept like its width, so that it is after a restart as it was left. */
 	sidebar = localStorage.getItem("pine.sidebar") !== "hidden";
@@ -664,7 +679,7 @@ export class Store extends Model {
 
 	/**
 	 * Remove an agent, after asking how: with everything it has, or with its folder kept. The
-	 * settings page and the side bar's menu both come here. Says whether it is gone.
+	 * settings page and the side bar's agent switcher both come here. Says whether it is gone.
 	 */
 	async removeAgent(id: string): Promise<boolean> {
 		const d = await this.attempt(() => api.agentDetail(id));
@@ -686,6 +701,8 @@ export class Store extends Model {
 		this.agents = await this.askAgents().catch(() => this.agents);
 		this.tabs = this.tabs.filter((t) => t.agent !== id || t.kind === "events");
 		if (this.active?.agent === id) this.active = this.tabs[0];
+		// The side bar showed it: it shows the agent of the conversation now in front, else the main agent.
+		if (this.sidebarAgent === id) this.sidebarAgent = this.active?.kind === "chat" ? this.active.agent : this.agents.find((a) => a.main)?.id;
 		this.syncDock();
 		if (!this.tabs.length && this.agents[0]) await this.openTab((this.agents.find((a) => a.main) ?? this.agents[0]).id, "main", false);
 		this.conversations.delete(id);
@@ -694,7 +711,7 @@ export class Store extends Model {
 	}
 
 	/**
-	 * Give an agent another id (its name on its settings page, or Rename in the side bar's menu).
+	 * Give an agent another id (its name on its settings page, or Rename in the side bar's agent switcher).
 	 * The daemon moves everything that carries its name; here its tabs, its folded group and what
 	 * is known about its conversations follow it. Says whether it is renamed.
 	 */
@@ -705,7 +722,7 @@ export class Store extends Model {
 		if (!done) return false;
 		const moved = (key: string) => (key === from ? to : key.startsWith(`${from}:`) ? `${to}${key.slice(from.length)}` : key);
 		for (const t of this.tabs) if (t.kind === "chat" && t.agent === from) ((t.agent = to), t.touch());
-		for (const map of [this.conversations, this.groups, this.placed, this.taints, this.sessionModes, this.busy, this.titles] as Array<Map<string, unknown>>) {
+		for (const map of [this.conversations, this.groups, this.placed, this.taints, this.sessionModes, this.busy, this.ended, this.titles] as Array<Map<string, unknown>>) {
 			for (const [key, value] of [...map]) {
 				if (moved(key) === key) continue;
 				map.delete(key);
@@ -715,6 +732,9 @@ export class Store extends Model {
 		for (const set of [this.pins, this.folded]) for (const key of [...set]) if (moved(key) !== key) set.delete(key), set.add(moved(key));
 		if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.folded", JSON.stringify([...this.folded]));
 		if (this.settingsAgent === from) this.settingsAgent = to;
+		// Renamed here first, so that the side bar finds the agent it shows under its new name before the daemon's list comes.
+		this.agents = this.agents.map((a) => (a.id === from ? { ...a, id: to } : a));
+		if (this.sidebarAgent === from) this.sidebarAgent = to;
 		this.saveTabs();
 		this.agents = await this.askAgents().catch(() => this.agents);
 		void this.refreshConversations(to);
@@ -1036,6 +1056,7 @@ export class Store extends Model {
 		this.dock = dock.group();
 		this.focus = undefined;
 		this.chatLast = undefined;
+		this.sidebarAgent = undefined;
 		this.conversations = new Map();
 		// What was typed in that pine's tabs was for its conversations: another pine's of the same name never gets it.
 		this.drafts.clear();
@@ -1043,6 +1064,7 @@ export class Store extends Model {
 		this.sessionModes = new Map();
 		this.pins = new Set();
 		this.busy = new Map();
+		this.ended = new Map();
 		// A wait for the end of the work was for that pine's work: the next one's would install in the middle of it.
 		this.updateWhenDone = false;
 		this.said = [];
@@ -1428,12 +1450,69 @@ export class Store extends Model {
 		this.ask_("find");
 	}
 
-	toggleFold(agent: string): void {
-		if (this.folded.has(agent)) this.folded.delete(agent);
-		else this.folded.add(agent);
+	private toggleFold(key: string): void {
+		if (this.folded.has(key)) this.folded.delete(key);
+		else this.folded.add(key);
 		if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.folded", JSON.stringify([...this.folded]));
 		this.reportLayout();
 		this.touch();
+	}
+
+	/**
+	 * What an agent's conversations (all of them, or those named) call for, the weightiest first: one waits for the
+	 * owner (`!`), one is at work, one's last run failed, one has something new. The one rule for a row, a group, the
+	 * agent switcher and the lines under it.
+	 */
+	standing(agent: string, sessions?: string[]): Standing | undefined {
+		const tabs = this.tabs.filter((t) => t.kind === "chat" && t.agent === agent && (!sessions || sessions.includes(t.session)));
+		// What this agent asks waits for the owner wherever it was put: an approval asked where no tab of its own was is in the tab in front.
+		if (tabs.some((t) => this.openQuestions(t) || this.approvalOf(t, agent)) || (!sessions && this.tabs.some((t) => this.approvalOf(t, agent)))) return "waits";
+		if (tabs.some((t) => t.busy) || (sessions ? sessions.some((session) => this.isBusy(agent, session)) : this.isBusy(agent))) return "working";
+		const ended = [...this.ended].filter(([key]) => key.startsWith(`${agent}:`) && (!sessions || sessions.includes(key.slice(agent.length + 1)))).map(([, v]) => v);
+		if (ended.includes("failed")) return "failed";
+		if (ended.length || tabs.some((t) => t.unread)) return "unread";
+		return undefined;
+	}
+
+	/** Whether a tab holds an approval that an agent asks for. */
+	private approvalOf(tab: Tab, agent: string): boolean {
+		for (const item of tab.approvals.values()) if (item.req.agent === agent) return true;
+		return false;
+	}
+
+	/**
+	 * The conversation of an agent that calls for the most (`standing`), and what it calls for; none when nothing does.
+	 * An approval asked where the agent had no tab is answered where it was put: that tab's conversation, another agent's.
+	 */
+	calling(agent: string): { agent: string; session: string; standing: Standing } | undefined {
+		const sessions = new Set<string>();
+		for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent) sessions.add(t.session);
+		for (const key of [...this.busy.keys(), ...this.ended.keys()]) if (key.startsWith(`${agent}:`)) sessions.add(key.slice(agent.length + 1));
+		let most: { agent: string; session: string; standing: Standing } | undefined;
+		for (const session of sessions) {
+			const standing = this.standing(agent, [session]);
+			if (standing && (!most || STANDING_WEIGHT[standing] > STANDING_WEIGHT[most.standing])) most = { agent, session, standing };
+		}
+		const holder = most?.standing === "waits" ? undefined : this.tabs.find((t) => t.kind === "chat" && t.agent !== agent && this.approvalOf(t, agent));
+		return holder ? { agent: holder.agent, session: holder.session, standing: "waits" } : most;
+	}
+
+	/** The agent the side bar shows: the one it was set to while it is there, else the agent of the conversation in front, else the main agent. */
+	get scopedAgent(): AgentInfo | undefined {
+		return (this.sidebarAgent ? this.agent(this.sidebarAgent) : undefined) ?? (this.active?.kind === "chat" ? this.agent(this.active.agent) : undefined) ?? this.agents.find((a) => a.main) ?? this.agents[0];
+	}
+
+	/** The side bar lists that agent's conversations, and nothing else changes: the conversation in front stays. */
+	listAgent(id: string): void {
+		this.sidebarAgent = id;
+		this.touch();
+	}
+
+	/** The switcher's pick: the side bar shows that agent, with the conversation of its used last in front (its main one when none was). */
+	async showAgent(id: string, session?: string): Promise<void> {
+		this.listAgent(id);
+		const last = (this.conversations.get(id) ?? []).filter((c) => c.tasks && !c.session.endsWith("~u")).sort((x, y) => y.last - x.last)[0];
+		await this.openTab(id, session ?? last?.session ?? "main");
 	}
 
 	/** Whether an agent is at work in a conversation, open in a tab or not. */
@@ -1785,6 +1864,7 @@ export class Store extends Model {
 	}
 
 	private seen(tab: Tab): void {
+		if (tab.kind === "chat" && this.ended.delete(`${tab.agent}:${tab.session}`)) this.touch();
 		if (tab.unread) {
 			tab.unread = false;
 			this.touch();
@@ -1815,7 +1895,7 @@ export class Store extends Model {
 		if (!tab) return;
 		this.active = tab;
 		tab.unread = false;
-		if (tab.kind === "chat") this.chatLast = tab;
+		if (tab.kind === "chat") ((this.chatLast = tab), (this.sidebarAgent = tab.agent), this.ended.delete(`${tab.agent}:${tab.session}`));
 		this.placeNoModelNotice(tab);
 		this.place(tab);
 		this.dock = dock.setFront(this.dock, tab.item);
@@ -2462,6 +2542,7 @@ export class Store extends Model {
 
 	/** Put a conversation into a group (made if there is none of that name), or with null take it out. */
 	async moveToGroup(agent: string, session: string, group: string | null): Promise<void> {
+		if (session === "main" && group) return this.flash(NO_GROUP_FOR_OWN);
 		const done = await this.attempt(() => api.setGroup(agent, session, group));
 		if (!done) return;
 		if (group) this.placed.set(`${agent}:${session}`, done.group ?? group);
@@ -2471,8 +2552,9 @@ export class Store extends Model {
 
 	/** Where a conversation goes: one of the agent's groups, a new one, or out of the one it is in. */
 	async askMoveToGroup(agent: string, session: string, now?: string): Promise<void> {
+		if (session === "main") return this.flash(NO_GROUP_FOR_OWN);
 		const names = (this.groups.get(agent)?.groups ?? []).map((g) => g.name).filter((n) => n !== now);
-		const items = [...names.map((n) => ({ value: `in:${n}`, label: n })), { value: "new", label: "New group…" }, ...(now ? [{ value: "out", label: `Out of ${now}`, about: `Back under ${agent}` }] : [])];
+		const items = [...names.map((n) => ({ value: `in:${n}`, label: n })), { value: "new", label: "New group…" }, ...(now ? [{ value: "out", label: `Out of ${now}`, about: "Out of any group" }] : [])];
 		const picked = await this.pick({ title: `Move ${this.titleOf(agent, session)} to`, items, placeholder: "A group" });
 		if (!picked) return;
 		if (picked === "out") return this.moveToGroup(agent, session, null);
@@ -2526,7 +2608,7 @@ export class Store extends Model {
 		if (await this.attempt(() => api.sortConversations(agent, order))) await this.refreshConversations(agent);
 	}
 
-	/** Fold or unfold a group in the side bar; kept like a folded agent, in this window's storage. */
+	/** Fold or unfold a group in the side bar; kept in this window's storage. */
 	toggleGroupFold(agent: string, name: string): void {
 		this.toggleFold(`${agent}:group:${name}`);
 	}
@@ -3028,6 +3110,7 @@ export class Store extends Model {
 
 	/** A conversation is gone: a tab that showed it has nothing left to show. */
 	private dropTabs(agent: string, session: string): void {
+		this.ended.delete(`${agent}:${session}`);
 		const showing = this.tabs.filter((t) => t.kind === "chat" && t.agent === agent && t.session === session);
 		if (!showing.length) return;
 		this.tabs = this.tabs.filter((t) => !showing.includes(t));
@@ -3609,6 +3692,10 @@ export class Store extends Model {
 				this.dirty.add(this);
 			} else if (kind === "done" || kind === "failed") {
 				for (const tasks of this.busy.values()) tasks.delete(p.task);
+				// What the run left stays marked on its conversation, also one no tab shows, until the owner looks at it.
+				const status = typeof p.status === "string" ? p.status : kind;
+				const front = this.active?.kind === "chat" && this.active.agent === p.agent && this.active.session === p.session;
+				if (!front && (status === "failed" || status === "done")) this.ended.set(key, this.ended.get(key) === "failed" || status === "failed" ? "failed" : "unread");
 				this.dirty.add(this);
 				this.installWhenDone();
 				// What an agent just did may have been making, changing or removing an agent.
@@ -3728,6 +3815,8 @@ export class Store extends Model {
 			if (showing.length) this.saveTabs();
 			const tasks = this.busy.get(`${agent}:${session}`);
 			if (tasks) this.busy.delete(`${agent}:${session}`), this.busy.set(`${agent}:${p.to}`, new Set([...(this.busy.get(`${agent}:${p.to}`) ?? []), ...tasks]));
+			const ended = this.ended.get(`${agent}:${session}`);
+			if (ended) this.ended.delete(`${agent}:${session}`), this.ended.set(`${agent}:${p.to}`, ended);
 			void this.refreshTaints();
 		} else if (p.change === "remove") this.dropTabs(agent, session);
 		// Its folder was changed, or a worktree made or discarded, elsewhere (a terminal UI): the chip and the side bar say where it works now.
