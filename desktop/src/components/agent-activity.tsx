@@ -2,7 +2,8 @@ import { ChevronDownIcon } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { AgentAvatar } from "@/components/agent-avatar";
-import { type Standing, STANDING_WORD, StatusMark } from "@/components/status-mark";
+import { StatusMark } from "@/components/status-mark";
+import { type Standing, STANDING_WORD } from "@/standing";
 
 type Calling = { agent: { id: string; color?: string; main?: boolean }; standing: Standing };
 

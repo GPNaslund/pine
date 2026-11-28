@@ -5,7 +5,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SidebarMenuButton } from "@/components/ui/sidebar";
 import { AgentAvatar } from "@/components/agent-avatar";
-import { type Standing, STANDING_WEIGHT, StatusMark } from "@/components/status-mark";
+import { StatusMark } from "@/components/status-mark";
+import { type Standing, STANDING_WEIGHT } from "@/standing";
 
 type Agent = { id: string; color?: string; main?: boolean; description?: string; model?: string };
 

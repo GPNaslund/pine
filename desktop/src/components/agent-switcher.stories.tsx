@@ -4,7 +4,7 @@ import { PaletteIcon, PencilLineIcon } from "lucide-react";
 import { CommandGroup, CommandItem } from "@/components/ui/command";
 import { SidebarMenu, SidebarMenuItem, SidebarProvider } from "@/components/ui/sidebar";
 import { AgentSwitcher as Switcher } from "./agent-switcher.tsx";
-import type { Standing } from "./status-mark.tsx";
+import type { Standing } from "../standing.ts";
 
 // The agent the side bar shows, and the way to another, at the top of the side bar.
 const AGENTS = [

@@ -3,15 +3,7 @@ import { XIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Pulse } from "@/components/pulse";
 import { cn } from "@/lib/utils";
-
-/** What a conversation, a group or an agent calls for (`standing` in model.ts). */
-export type Standing = "waits" | "working" | "failed" | "unread";
-
-/** How much each calls for: the owner waited for first, then work under way, a run that failed, something new. */
-export const STANDING_WEIGHT: Record<Standing, number> = { waits: 4, working: 3, failed: 2, unread: 1 };
-
-/** A few words for each, after an agent's name: "scout working". */
-export const STANDING_WORD: Record<Standing, string> = { waits: "needs you", working: "working", failed: "failed", unread: "new answer" };
+import { type Standing, STANDING_WORD } from "../standing.ts";
 
 /**
  * What a side-bar line or a tab calls for, as every one draws it: one round mark in the same square box for every

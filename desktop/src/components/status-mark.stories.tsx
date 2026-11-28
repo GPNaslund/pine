@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { StatusMark as Mark, type Standing } from "./status-mark.tsx";
+import { StatusMark as Mark } from "./status-mark.tsx";
+import type { Standing } from "../standing.ts";
 
 // What a side-bar line or a tab calls for: the owner is waited for, an agent works, a run failed, something is new.
 const meta = { title: "Components/StatusMark", component: Mark } satisfies Meta<typeof Mark>;
