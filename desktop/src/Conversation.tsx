@@ -4,7 +4,7 @@
 // is Message Scroller, a turn is Message (and Bubble for the owner's), the work of a turn is Trace
 // (Task, Tool, Reasoning, Subagent and Plan), a request is an Item (Confirmation), a note is a Marker.
 import { ArrowUpRightIcon, BookmarkIcon, BrainIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CircleCheckIcon, CircleDotIcon, CircleIcon, ClockIcon, FolderIcon, GitBranchIcon, InfoIcon, ListChecksIcon, type LucideIcon, MessageCircleQuestionIcon, PaperclipIcon, PlayIcon, QuoteIcon, ReplyIcon, SearchIcon, SettingsIcon, SquareIcon, StarIcon, TargetIcon, TriangleAlertIcon, CopyIcon, Undo2Icon, UsersIcon, XIcon, ZapIcon } from "lucide-react";
-import { Fragment, memo, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { Fragment, memo, type ReactNode, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Sound } from "@/components/sound";
 import { contextMenu } from "@/components/page-menu";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -230,8 +230,10 @@ function workHead(parts: Part[], done: boolean): string {
 
 /** The work of a turn (Task): a summary line that opens into its steps as they are taken. */
 function Work({ item }: { item: Extract<Item, { t: "work" }> }) {
-	const [open, setOpen] = useState(item.open);
+	const mode = useSyncExternalStore(store.subscribe, () => store.toolCalls);
+	const [opened, setOpen] = useState(item.open);
 	const parts = item.parts;
+	const open = opened ?? (!item.done && mode === "extended");
 	// A turn with a single call or thought is that call or thought itself, with no line above it.
 	if (parts.length === 1 && item.done)
 		return (
@@ -239,9 +241,9 @@ function Work({ item }: { item: Extract<Item, { t: "work" }> }) {
 				<PartLine part={parts[0]} live={false} />
 			</Trace>
 		);
-	const shown = open ? parts : item.done ? [] : parts.slice(-6);
+	const shown = open ? parts : item.done || mode !== "standard" ? [] : parts.slice(-6);
 	const head = workHead(parts, item.done) || "working";
-	const description = item.done ? (item.ms !== undefined ? took(item.ms) : "") : !open && parts.length > 6 ? "show all" : "";
+	const description = item.done ? (item.ms !== undefined ? took(item.ms) : "") : !open && parts.length > shown.length ? "show all" : "";
 	// While the turn runs its last lines show under the head; a click shows all of them, another folds it.
 	return (
 		<TraceCollapsible open={shown.length > 0} onOpenChange={() => ((item.open = !open), setOpen(!open))} data-item="work" data-open={open || undefined} data-tools={parts.filter((p) => p.p === "tool").length}>

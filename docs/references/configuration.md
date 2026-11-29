@@ -127,6 +127,7 @@ settings").
 | `security.askAccess` | `true` | pine asks you when a call in the sandbox needs a file, folder or the network outside it; `false`: only `request_access` asks ([security.md](security.md), "When a call needs something outside: pine asks you"). |
 | `ui.theme` | `pmndre` | The Pine app's theme: a file in the home's `themes` folder, without `.json` ([desktop.md](desktop.md), "Themes"). |
 | `ui.view` | a view in the folder | The Pine app's panel view: a file in the home's `views` folder, without `.ts`, or `off` ([views.md](views.md)). |
+| `ui.toolCalls` | `standard` | How a turn's tool calls show while an agent works, in the terminal UI, the Pine app and the web client: `compact` (the summary line alone), `standard` (it and the last six calls), `extended` (it and every call). Folded to one line after the turn whichever it is, unless you opened it ([tui.md](tui.md), "The tool calls of a turn"). |
 | `http` | on | Control API and webhooks; `false` turns both off, and the CLI's commands for a running daemon with them. |
 | `http.host`, `http.port` | `127.0.0.1`, `7463` | Where the control API listens. `pine check` reports anything but loopback. |
 | `http.token` | generated | The control API's bearer token, written to `data/http-token` when unset. |

@@ -63,7 +63,7 @@ export type Item = Base &
 	(
 		| { t: "user"; text: string; from?: string; files?: string[]; quotes?: SentQuote[]; /** The owner's message as a task, to branch from and to go back to. */ task?: number; /** When it was sent. */ at?: number; /** It was given to work that was running (`into`), as task `task`: when that work read it. */ steer?: Steer }
 		| { t: "answer"; task: number; agent: string; text: string; live: boolean; /** It arrived while the owner was looking at its conversation: its first sound plays by itself, once. */ arrived?: { heard: boolean } }
-		| { t: "work"; parts: Part[]; done: boolean; open: boolean; startedAt: number; ms?: number }
+		| { t: "work"; parts: Part[]; done: boolean; open?: boolean; startedAt: number; ms?: number }
 		| { t: "note"; tone: Tone; text: string; kind?: string; lines?: Array<{ text: string; tone?: Tone }>; /** What is behind the line, shown on a click (an undo's details). */ more?: string[]; action?: { label: string; /** What the button does, when its label alone does not say it. */ aria?: string; run: () => void } }
 		| { t: "event"; label: string; body: string; /** A note of pine's to the agent (`notify`): what it reports, never the owner's words. */ pine?: boolean }
 		/** A message was not answered because the agent has no model that answers (`ModelNotice`). */
@@ -347,6 +347,7 @@ export class Store extends Model {
 	/** Whether `refreshThemes` has answered once, read or not: Settings draws skeletons until then. */
 	themesRead = false;
 	theme = "pmndre";
+	toolCalls: "compact" | "standard" | "extended" = "standard";
 	platform = "darwin";
 	/** Whether there is a "this computer" whose pine the app can use: not under a bridge that only reaches other machines (`AppState.local`). */
 	local = true;
@@ -1285,6 +1286,7 @@ export class Store extends Model {
 		void this.pending();
 		void this.refreshThemes();
 		void this.refreshViews();
+		void this.refreshToolCalls();
 		this.touch();
 		// A pine whose agents cannot answer is set up first (a window opened for one conversation is left to it).
 		if (!this.hasModel && !initialTab && !startNoTab) await this.openSetup();
@@ -1307,6 +1309,14 @@ export class Store extends Model {
 			this.sentLook = serialized;
 			this.prefs = await bridge.prefs({ look }).catch(() => this.prefs);
 		}
+		this.touch();
+	}
+
+	async refreshToolCalls(): Promise<void> {
+		const now = (await api.settings().catch(() => [])).find((s) => s.key === "ui.toolCalls")?.now;
+		const mode = now === "compact" || now === "extended" ? now : "standard";
+		if (mode === this.toolCalls) return;
+		this.toolCalls = mode;
 		this.touch();
 	}
 
@@ -3745,7 +3755,7 @@ export class Store extends Model {
 		// A theme chosen in another UI, or by the main agent: the window follows.
 		// The model agents run on: whether it can answer is in what is said about each agent (modelProblem).
 		if (e.topic === "pine/skills") return void this.checkSkills();
-		if (e.topic === "pine/settings") return void (p.key === "ui.theme" ? this.refreshThemes() : p.key === "ui.view" ? this.refreshViews() : p.key === "defaults.model" && this.refreshAgents());
+		if (e.topic === "pine/settings") return void (p.key === "ui.theme" ? this.refreshThemes() : p.key === "ui.view" ? this.refreshViews() : p.key === "ui.toolCalls" ? this.refreshToolCalls() : p.key === "defaults.model" && this.refreshAgents());
 		if (ns !== "agent") return;
 		if (kind === "goal") return this.goalEvent(p);
 		if (kind === "swarm") return this.swarmEvent(p);
@@ -3916,7 +3926,7 @@ export class Store extends Model {
 	private workOf(tab: Tab): Of<"work"> {
 		if (tab.work && tab.items.at(-1) === tab.work) return tab.work;
 		this.endWork(tab);
-		tab.work = tab.add({ t: "work", parts: [], done: false, open: false, startedAt: Date.now() });
+		tab.work = tab.add({ t: "work", parts: [], done: false, startedAt: Date.now() });
 		return tab.work;
 	}
 
