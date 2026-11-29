@@ -755,7 +755,7 @@ async function main(): Promise<void> {
 		if (!list.length && unread.length) return cannot();
 		if (!list.length) return out("no skills yet. An agent writes one when you ask it to (\"make a skill for this\"), or put a folder with a SKILL.md into the skills folder of pine's home or of an agent; see docs/references/agents.md");
 		for (const s of list) {
-			out(`${s.name}  ${s.scope === "global" ? "all agents" : s.scope === "agent" ? `agent ${s.agent}` : `conversation ${s.session} of ${s.agent}`}${s.managed ? "" : "  [yours, from the configuration]"}`);
+			out(`${s.name}  ${s.scope === "global" ? "all agents" : s.scope === "agent" ? `agent ${s.agent}` : `conversation ${s.session} of ${s.agent}`}${s.managed ? "" : s.own ? "  [in a skill folder of the agent, which it edits itself]" : "  [yours, from the configuration]"}`);
 			out(`    ${s.description}`);
 			out(`    ${s.dir}`);
 		}

@@ -407,9 +407,23 @@ export interface Skill {
 	scope: "local" | "agent" | "global";
 	dir: string;
 	managed: boolean;
+	/** In a skill folder of the agent's: a file in the agent's workspace, which the agent edits itself. */
+	own?: boolean;
+	folder?: string;
 	agent?: string;
 	session?: string;
 	instructions?: string;
+}
+
+/** A folder in an agent's workspace whose skills the agent keeps itself, as files. */
+export interface SkillFolder {
+	agent: string;
+	dir: string;
+	/** From the agent's workspace. */
+	folder: string;
+	skills: string[];
+	/** The agent's own entry, which can be taken away here (one for all agents in pine.json cannot). */
+	listed: boolean;
 }
 
 export interface Schedule {
@@ -742,6 +756,10 @@ export const api = {
 	skills: () => get<Skill[]>("/skills"),
 	addSkill: (body: { name: string; description: string; instructions: string; agent?: string }) => post<{ name: string; dir: string; replaced: boolean }>("/skills", body),
 	removeSkill: (name: string, agent?: string, session?: string) => post<{ removed: boolean }>("/skills/remove", { name, agent, session }),
+	/** The skill folders agents keep themselves. An older pine has no such call. */
+	skillFolders: () => get<SkillFolder[]>("/skills/folders"),
+	addSkillFolder: (agent: string, folder: string) => post<{ agent: string; dir: string; skills: string[]; unread: number }>("/skills/folder", { agent, folder }),
+	removeSkillFolder: (agent: string, folder: string) => post<{ removed: boolean; skills: string[] }>("/skills/folder/remove", { agent, folder }),
 	mcp: () => get<McpServer[]>("/mcp"),
 	mcpStates: () => get<Record<string, string>>("/mcp/states"),
 	addMcp: (name: string, server: Record<string, unknown>, agent?: string) => post<{ ok: boolean }>("/mcp", { name, server, agent }),

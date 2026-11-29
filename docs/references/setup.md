@@ -312,6 +312,8 @@ and conversations are in the sections above.
 | `skills` | Lists this conversation's skills and whom each is for |
 | `add_skill` `name` `description` `instructions` [`files`] [`scope`] | Writes or replaces a skill; `files` is a workspace folder to copy along ([agents.md](agents.md), "Skills") |
 | `remove_skill` `name` | Deletes a skill from pine's skill folders (not one you listed under `skills`) |
+| `add_skill_folder` `folder` | Makes a folder in the agent's workspace a skill folder: every `SKILL.md` in it is a skill the agent edits itself as a file. You are asked in every mode ([agents.md](agents.md), "Two kinds of skills") |
+| `remove_skill_folder` `folder` | Stops using a folder as a skill folder; you confirm, the files stay |
 | **Agents** | |
 | `create_agent` `id` `instructions` [`model`] [`tools`] [`color`] | Main agent only. See "Creating an agent" |
 | **Model servers and models** | |
@@ -361,8 +363,10 @@ which tells pine whose it is.
 
 Removing "taxes" removes its source, subscription and read access; the server and schedule stay.
 
-A skill needs no entry: its folder, holding a `SKILL.md` and its files, says whom it is for. Agents
-read these folders but cannot write them, and `pine skills` lists them.
+A skill that pine keeps needs no entry: its folder, holding a `SKILL.md` and its files, says whom
+it is for. Agents read these folders but cannot write them, and `pine skills` lists them. A skill
+folder in an agent's workspace, which the agent writes itself, is the one kind with an entry:
+`skills` in its `agent.json`.
 
 ```
 ~/.pine/

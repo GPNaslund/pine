@@ -1828,6 +1828,22 @@ test("settings: a setting is changed, an agent made, a schedule added, a provide
 	// It is in the side bar's switcher at once, with the others.
 	assert.deepEqual(await agentsListed(), ["main", "scout", "books"]);
 	await shot("07-settings-agent");
+	// A skill folder: a folder of its workspace whose skills the agent keeps itself, added and taken away on its page.
+	const kb = path.join(home, "agents", "books", "workspace", "kb");
+	fs.mkdirSync(path.join(kb, "ledger"), { recursive: true });
+	fs.writeFileSync(path.join(kb, "ledger", "SKILL.md"), '---\nname: ledger\ndescription: "Keep the ledger."\n---\n\nAdd a row.\n');
+	// (Read so that a file that is being written is "not yet".)
+	const listed = () => { try { return JSON.stringify(read("agents", "books", "agent.json").skills ?? null); } catch { return undefined; } };
+	await page.click("[data-slot=settings-page] [data-action=new-skill-folder]");
+	await page.fill(formField("folder"), "kb");
+	await submit();
+	await until("the folder is listed in the agent's own configuration", () => listed() === '["workspace/kb"]');
+	await sees("[data-slot=settings-page] [data-find^='skill-folder:']");
+	await sees("[data-slot=settings-page] [data-find^='skill:'] [data-slot=item-title] >> text=ledger");
+	await page.click("[data-slot=settings-page] [data-find^='skill-folder:'] [data-action=remove]");
+	await page.click("[role=alertdialog] [data-slot=alert-dialog-action]");
+	await until("the entry is gone and the files are where they were", () => listed() === "null" && fs.existsSync(path.join(kb, "ledger", "SKILL.md")));
+	await page.waitForSelector("[data-slot=settings-page] [data-find^='skill-folder:']", { state: "detached" });
 	// Events: a schedule.
 	await settingsPage("events");
 	await page.click("[data-find=schedules] [data-action=new-schedule]");

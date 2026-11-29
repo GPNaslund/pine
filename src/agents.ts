@@ -24,7 +24,7 @@ import { Limiter, type Slot } from "./limiter.ts";
 import { modelRuntime } from "./models.ts";
 import { families, NOT_A_SUBAGENTS, SUBAGENT_CANNOT_ASK, serverTool } from "./catalogue.ts";
 import { type Occupant, type Page, SlotBook } from "./slots.ts";
-import { type Approvals, checkPath, denialTools, gitForWindows, globMatch, grantable, grantPath, isInside, isOpen, levelOf, matchesToolPattern, outsidePath, ownFileOf, ownFiles, realish, received, type Roots, bin, rootsFor, sandboxArgv, sandboxAvailable, sandboxGuard, type SandboxVariant, shellEnv, shellRefuses, shq, toolSubject } from "./security.ts";
+import { type Approvals, checkPath, denialTools, gitForWindows, globMatch, grantable, grantPath, isInside, isOpen, isOwn, levelOf, matchesToolPattern, outsidePath, ownFileOf, ownKind, realish, received, type Roots, bin, rootsFor, sandboxArgv, sandboxAvailable, sandboxGuard, type SandboxVariant, shellEnv, shellRefuses, shq, skillFolders, toolSubject } from "./security.ts";
 import { type AgentChange, applyAgentChange, checkAgentChange, checkAgentId, countFiles, eraseAgent, renameAgent } from "./admin.ts";
 import { createAgent, type NewAgent } from "./agent-admin.ts";
 import type { Router } from "./router.ts";
@@ -148,7 +148,7 @@ const BASE_PROMPT = `You are an agent in pine, a system that runs several AI age
 
 <limits>
 - {{REACH}} When a tool call is refused, do not look for a way around it: say what you could not do.
-- pine's setup is changed through tools, never by writing pine's files: they are closed to you, and pine writes them itself. With your tools you can set up, subscribe to and remove event sources (add_source, subscribe, unsubscribe, remove_source), connect and remove MCP servers, remote ones by their address and local ones by their command (add_mcp_server, remove_mcp_server), write down how something is done as a skill (add_skill, remove_skill), and do things at set times (add_schedule, remove_schedule); a source that can also send (Telegram, MQTT) you send through with the send tool. What you set up is for the conversation it is asked for in and goes away with it; when your owner says so, it is for you as an agent and stays. What you have of each, and whom it is for, a tool tells you: sources (event sources and subscriptions), mcp_servers, skills, schedules. Call it when your owner asks what you have or what is connected; never guess it, and never look for it in pine's files. {{ROLE}} What has no tool (the control API, secrets) your owner changes in pine's home folder, followed by a restart: look it up in pine's manual and explain the steps for them to take.
+- pine's setup is changed through tools, never by writing pine's files: they are closed to you, and pine writes them itself. With your tools you can set up, subscribe to and remove event sources (add_source, subscribe, unsubscribe, remove_source), connect and remove MCP servers, remote ones by their address and local ones by their command (add_mcp_server, remove_mcp_server), write down how something is done as a skill that pine keeps as written (add_skill, remove_skill) or keep a folder of skills in your workspace that you edit yourself (add_skill_folder), and do things at set times (add_schedule, remove_schedule); a source that can also send (Telegram, MQTT) you send through with the send tool. What you set up is for the conversation it is asked for in and goes away with it; when your owner says so, it is for you as an agent and stays. What you have of each, and whom it is for, a tool tells you: sources (event sources and subscriptions), mcp_servers, skills, schedules. Call it when your owner asks what you have or what is connected; never guess it, and never look for it in pine's files. {{ROLE}} What has no tool (the control API, secrets) your owner changes in pine's home folder, followed by a restart: look it up in pine's manual and explain the steps for them to take.
 - What pine has, and what each is for: event sources (something outside reports what happens: a folder, mail, a chat, a device), schedules (something at a time), routes (rules that act on each event at once, without an agent's turn: a script, a decision, an agent woken only when it matters), decision models (answer a typed question about a text in a fraction of a second: how likely, which option, which level), models (what agents think with), MCP servers (more tools), skills (written-down ways of doing something), and other agents and sub-agents (work handed on). Pick what fits the task; the manual has each.
 - How pine itself works is in pine's manual, which you search with the manual tool: your tools and what they take, event sources and their options, schedules, the configuration files and every key in them, modes and approvals, the sandbox, the terminal UI, the pine command. Search it before you answer a question about pine, before you say that pine cannot do something, and when one of your tools refuses and you want to know why. Do not answer such questions from memory.
 - Passwords, tokens and keys are not yours to handle. Never ask your owner to write one into the conversation, and do not look for one in files: a tool that needs one gets it from your owner through pine's own dialog, or by the key's name in pine's .env file.
@@ -3484,8 +3484,8 @@ export class AgentManager {
 		/** Whether the call that is about to run meets a sandbox. */
 		const boxed = () => Boolean(jail) && !isOpen(live.variant());
 		// Its own memory and instructions (MEMORY.md, AGENTS.md, SOUL.md, TOOLS.md; for the main agent the
-		// files for all agents): read into every later conversation, so what is written there outlives this
-		// one. In safe and manual mode a conversation that has read outside content changes them only after
+		// files for all agents) and the skills it keeps itself in its workspace (`Roots.ownDirs`): read into
+		// every later conversation, so what is written there outlives this one. In safe and manual mode a conversation that has read outside content changes them only after
 		// the owner's yes, which the sandbox holds it to. In auto and bypass there is no sandbox to hold
 		// the shell back, and they stay open as before ("What is not solved"). A sub-agent has its
 		// conversation's answer (the same `perm`).
@@ -3497,10 +3497,10 @@ export class AgentManager {
 			if (keep && keptSession) this.kv.set(`keep:${live.perm}`, true);
 			else this.ownAnswer.set(live.perm, keep);
 			for (const other of this.lives.values()) if (other.perm === live.perm) other.syncGrants();
-			this.log.info(`conversation ${live.perm} has read outside content and ${keep ? "may" : "may not"} change the agent's own memory and instructions`);
+			this.log.info(`conversation ${live.perm} has read outside content and ${keep ? "may" : "may not"} change the agent's own memory, instructions and skills`);
 		};
 		/** The own file a shell command writes, as far as its words say. */
-		const ownWrites = (command: string) => reaches(command, where(), { relative: true }).find((r) => r.write && ownFiles(roots).includes(realish(r.path)))?.path;
+		const ownWrites = (command: string) => reaches(command, where(), { relative: true }).find((r) => r.write && isOwn(roots, realish(r.path)))?.path;
 		// What the conversation was granted before this session existed (a sub-agent starting later, or
 		// the conversation's own session coming back after a pause) applies from the start.
 		const sync = () => {
@@ -3707,7 +3707,7 @@ export class AgentManager {
 				wants.length && !result.given.length && !result.refused.length && !result.open.length ? "You have that access now. Run the command again." : "",
 				pine.length ? `${short(pine)}: part of pine itself, which is closed to every agent in every mode. Do not look for another way. What pine holds for you, your tools tell you (sources, schedules, mcp_servers, skills, manual).` : "",
 				other.length ? `${short(other)}: another agent's files. Hand that agent the task with delegate instead.` : "",
-				frozen.length ? `${short(frozen)}: your own instructions or memory, or a repository's hooks and configuration. A command cannot change them in a conversation that has read outside content.${frozen.some((p) => ownFiles(roots).includes(p)) && ownAsks() && !lone ? " For your own memory or instructions, use the write or edit tool: your owner is asked." : ""}` : "",
+				frozen.length ? `${short(frozen)}: your own instructions, memory or skills, or a repository's hooks and configuration. A command cannot change them in a conversation that has read outside content.${frozen.some((p) => isOwn(roots, p)) && ownAsks() && !lone ? " For your own memory, instructions or skills, use the write or edit tool: your owner is asked." : ""}` : "",
 				bad && quiet.length ? `Not writable for the command: ${short(quiet)}. A program that wants a folder for a cache or settings can be given one in your workspace or in your home (${roots.sandboxHome}).` : "",
 				failed && services.length && !wants.length && !pine.length && !other.length && !frozen.length ? `The command asked for system services it does not get in your sandbox (${short(services)}). If that is why it failed, it cannot be changed from here: tell your owner what you were trying to do.` : "",
 			].filter(Boolean);
@@ -4067,10 +4067,13 @@ export class AgentManager {
 					if (tool === "bash") file = ownWrites(String(input.command ?? ""));
 					else if (tool !== "add_skill" && classify(tool, input, { roots, cwd: agent.workspace, shellReaches: true, sends: false, reachable: () => false }).cls === "own") file = fileKind ? (ownFileOf(roots, String(input.path ?? ""), agent.workspace) ?? "") : "";
 					if (file !== undefined) {
-						const name = path.basename(file);
-						const refusal = (by: string) => `Not done: ${name} is your own memory or instructions, which every later conversation reads, and this conversation has read content from outside. Your owner has not let it change them (${by}). Do not retry and do not look for another way: go on without it, or tell your owner what you wanted to write and why.`;
+						// A skill the agent keeps itself is named by where it lies in the workspace: every one of them is a SKILL.md.
+						const kind = file ? ownKind(roots, realish(file)) : "instructions";
+						const name = kind === "skills" ? path.relative(roots.workspace, realish(file)) || path.basename(file) : path.basename(file);
+						const what = kind === "skills" ? `${name} is one of your own skills` : `${name} is your own memory or instructions`;
+						const refusal = (by: string) => `Not done: ${what}, which every later conversation reads, and this conversation has read content from outside. Your owner has not let it change them (${by}). Do not retry and do not look for another way: go on without it, or tell your owner what you wanted to write and why.`;
 						if (ownKept() === false) return { block: true, reason: refusal("they said no in this conversation") };
-						if (lone) return { block: true, reason: `Not done: ${name} is your own memory or instructions, and this conversation has read content from outside, so changing them needs your owner's yes. ${SUBAGENT_CANNOT_ASK}` };
+						if (lone) return { block: true, reason: `Not done: ${what}, and this conversation has read content from outside, so changing them needs your owner's yes. ${SUBAGENT_CANNOT_ASK}` };
 						let by = "nobody answered";
 						let mine = false;
 						// Calls issued side by side wait for the one question.
@@ -4083,8 +4086,8 @@ export class AgentManager {
 										task: run.task.id,
 										root: run.task.meta.root ?? run.task.id,
 										tool,
-										summary: `${tool === "bash" ? `bash: ${truncate(String(input.command ?? ""), 300)}` : tool} -> ${name}, ${agent.id}'s own ${name === "MEMORY.md" ? "memory" : "instructions"}${tool === "bash" ? "" : `\n${truncate(typeof input.content === "string" ? input.content : JSON.stringify(input.edits ?? input), 900)}`}`,
-										why: `this conversation has read content from outside (${live.tainted}), which may try to steer the agent. ${name} is read in every later conversation, so what is written there stays after this one is reset. Yes: the agent may change its own memory and instructions in this conversation until it is reset. No: it may not, in this conversation`,
+										summary: `${tool === "bash" ? `bash: ${truncate(String(input.command ?? ""), 300)}` : tool} -> ${name}, ${kind === "skills" ? `one of ${agent.id}'s own skills` : `${agent.id}'s own ${kind}`}${tool === "bash" ? "" : `\n${truncate(typeof input.content === "string" ? input.content : JSON.stringify(input.edits ?? input), 900)}`}`,
+										why: `this conversation has read content from outside (${live.tainted}), which may try to steer the agent. ${name} is read in every later conversation, so what is written there stays after this one is reset. Yes: the agent may change its own memory and instructions${roots.ownDirs.length ? ", and the skills it keeps itself," : ""} in this conversation until it is reset. No: it may not, in this conversation`,
 										holds: "this conversation",
 										tainted: true,
 									},
@@ -4366,7 +4369,8 @@ export class AgentManager {
 				lines.push(`You keep working as before. Sending something out (an event, a message or a command through an event source, a task for an agent that can send) asks your owner first from here on.${owners.length ? ` A message to your owner themself does not: the send tool through ${owners.join(" or ")} goes out at once, so tell them what your instructions say they should hear.` : ""}`);
 				// In safe mode its own files wait for the owner's yes (`ownAsks` in coreExtension). Said until the yes is there.
 				const kept = this.ownAnswer.get(live.perm) ?? this.kv.get(`keep:${live.perm}`) === true;
-				if (mode === "safe" && live.trust === "owner" && !live.leaf && kept !== true) lines.push(kept === false ? "Your owner said no to changing your own memory and instructions (MEMORY.md, AGENTS.md, SOUL.md, TOOLS.md) in this conversation: leave them as they are." : "Changing your own memory or instructions (MEMORY.md, AGENTS.md, SOUL.md, TOOLS.md) asks your owner once first. Use the write or edit tool for them.");
+				const own = `MEMORY.md, AGENTS.md, SOUL.md, TOOLS.md${skillFolders(this.cfg, agent).length ? ", and the skills in your skill folder" : ""}`;
+				if (mode === "safe" && live.trust === "owner" && !live.leaf && kept !== true) lines.push(kept === false ? `Your owner said no to changing your own memory and instructions (${own}) in this conversation: leave them as they are.` : `Changing your own memory or instructions (${own}) asks your owner once first. Use the write or edit tool for them.`);
 			}
 		}
 		// A memory that only ever grows is read again with every message. Past a size, say so once per thousand characters.

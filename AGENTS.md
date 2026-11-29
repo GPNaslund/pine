@@ -279,7 +279,7 @@ These are invariants. A change that breaks one needs a test that shows why it is
    configuration only through the setup tools in `src/tools.ts`. There are four things an
    agent can be given, each with the same three scopes (a conversation, the agent, all agents):
    events (`add_source`, `remove_source`, `subscribe`, `unsubscribe`), MCP servers
-   (`add_mcp_server`, `remove_mcp_server`; `mcp_servers` lists them), skills (`add_skill`, `remove_skill`) and schedules
+   (`add_mcp_server`, `remove_mcp_server`; `mcp_servers` lists them), skills (`add_skill`, `remove_skill`; `add_skill_folder`, `remove_skill_folder`) and schedules
    (`add_schedule`, `remove_schedule`); the main
    agent also has `create_agent`, `add_source_type` and `remove_source_type`, `add_model_server` and
    `remove_model_server`, and the sign-ins `sign_in`, `sign_out` and `sign_in_mcp_server`, which run
@@ -348,6 +348,18 @@ These are invariants. A change that breaks one needs a test that shows why it is
    whom it is for (`src/skills.ts`). They are written by `add_skill` into pine's home, which
    the agent reads and cannot write. In a tainted conversation `add_skill` is put to the
    owner with its instructions, as `add_schedule` does with a task.
+   The one kind an agent writes itself is a skill folder: a folder in its own workspace, listed
+   under `skills` in its `agent.json` (`add_skill_folder`, `remove_skill_folder`, or the owner's
+   own entry). Where a folder lies decides it, not who listed it (`skillFolders` in
+   `src/security.ts`). The tools take only a folder inside the agent's workspace and are put to
+   the owner in every mode, with what a skill folder costs said in the dialog. What lies in one
+   is guarded as the agent's own files are (`Roots.ownDirs`, `isOwn`): a tainted conversation
+   asks once in `safe` and `manual` mode (`ownAsks`), both sandboxes close the folder until the
+   yes and hold the folders above it in place (`pinned`), an `AGENTS.md` or a repository's hooks
+   stay closed inside it after the yes, and a run started from outside never writes it. The
+   tool descriptions, the `skills` list and the manual tell an agent how the two kinds differ
+   (`SKILL_KINDS` in `src/skills.ts`): keep them true to each other. `test/skills.test.ts` fails
+   without the deny and without the pins.
 2. **The mode says whether there is a sandbox, and where there is one the OS enforces file
    access, not a path check.** One setting says how much an agent asks and how far it reaches
    (`Level` in `src/config.ts`): `safe` and `manual` work in the sandbox, `auto` and `bypass`

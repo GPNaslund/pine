@@ -26,7 +26,7 @@ export const LOOK_TOOLS = ["read", "grep", "find", "ls", "state_get", "sources",
 /** The tools that write on a board (src/boards.ts). */
 const BOARD_WRITES = ["board_post", "board_claim", "board_done", "board_answer"];
 /** Tools that change pine's setup or ask for access. Each asks the owner where it matters, so the gate does not ask again. */
-export const SETUP_TOOLS = ["request_access", "add_mcp_server", "remove_mcp_server", "add_source", "remove_source", "add_source_type", "remove_source_type", "add_extension", "update_extension", "remove_extension", "add_skill", "remove_skill", "add_schedule", "remove_schedule", "create_agent", "update_agent", "rename_agent", "remove_agent", "set_setting", "add_route", "remove_route", "add_decision_model", "remove_decision_model", "add_model_server", "remove_model_server", "add_model", "configure_model", "remove_model", "sign_in", "sign_out", "sign_in_mcp_server", "set_conversation", "remove_conversation", "rename_group", "remove_group"];
+export const SETUP_TOOLS = ["request_access", "add_mcp_server", "remove_mcp_server", "add_source", "remove_source", "add_source_type", "remove_source_type", "add_extension", "update_extension", "remove_extension", "add_skill", "remove_skill", "add_skill_folder", "remove_skill_folder", "add_schedule", "remove_schedule", "create_agent", "update_agent", "rename_agent", "remove_agent", "set_setting", "add_route", "remove_route", "add_decision_model", "remove_decision_model", "add_model_server", "remove_model_server", "add_model", "configure_model", "remove_model", "sign_in", "sign_out", "sign_in_mcp_server", "set_conversation", "remove_conversation", "rename_group", "remove_group"];
 
 /**
  * Files and folders in the owner's home that make other programs run, or that are the keys to
@@ -188,13 +188,13 @@ export function classify(tool: string, input: any, ctx: ActionContext): Action {
 		const command = String(input?.command ?? "");
 		const critical = criticalCommand(command) ?? (readOnlyCommand(command) ? undefined : ctx.names?.(command));
 		if (critical) return { cls: "critical", note: critical };
-		if (ctx.ownWrites?.(command)) return { cls: "own", note: "the agent's own memory or instructions" };
+		if (ctx.ownWrites?.(command)) return { cls: "own", note: "the agent's own memory, instructions or skills" };
 		if (readOnlyCommand(command)) return { cls: "look" };
 		return { cls: ctx.shellReaches ? "reach" : "local" };
 	}
 	if (tool === "write" || tool === "edit") {
 		const given = typeof input?.path === "string" && input.path ? input.path : ".";
-		if (ownFileOf(ctx.roots, given, ctx.cwd)) return { cls: "own", note: "the agent's own memory or instructions" };
+		if (ownFileOf(ctx.roots, given, ctx.cwd)) return { cls: "own", note: "the agent's own memory, instructions or skills" };
 		const target = tilde(given);
 		const p = realish(path.isAbsolute(target) ? target : path.join(ctx.cwd, target));
 		if (isProtectedPath(p)) return { cls: "critical", note: "a file that makes other programs run or holds the keys to the account" };

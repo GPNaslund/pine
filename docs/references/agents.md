@@ -453,12 +453,62 @@ In manual mode or after outside content, you are always asked, with the instruct
 is used once among the skills a conversation sees: the same place replaces, another scope or one
 you set up refuses ([setup.md](setup.md), "Three scopes").
 
+### Two kinds of skills
+
+Where a skill lies decides who can change it. An agent cannot edit a skill pine keeps. It can keep
+a folder of skills in its own workspace, a skill folder, and edit and update those skills itself.
+
+| Kind | Where it lies | Who changes it | Use it for |
+|---|---|---|---|
+| A skill pine keeps (`add_skill`) | pine's home, which the agent reads and cannot write | Only `add_skill`, called again with the same name | A way of doing something that should stay as it is. Most skills |
+| A skill folder (`add_skill_folder`) | A folder in the agent's workspace | The agent, by editing the files | Knowledge that grows and is corrected all the time: one skill per machine, building or subject, with its reference files beside it |
+
+A skill pine keeps is safe and dependable: it reads the same tomorrow as today, and nothing the
+agent reads can rewrite it. A skill folder is only as safe as the agent's workspace: whatever
+writes there changes what the agent is told in every later conversation, and nobody is asked.
+Choose a skill folder only when the skills have to change as the agent works.
+
+### A skill folder
+
+A folder of skills in an agent's workspace that the agent keeps, edits and updates itself.
+
+> Make the folder skills in your workspace a skill folder.
+
+The agent calls `add_skill_folder` with a folder inside its workspace. You are asked in every
+mode, and see the folder and the names and descriptions of the skills in it, not what they say.
+After your yes the folder is listed under `skills` in the agent's `agent.json`, and every folder in
+it that holds a `SKILL.md` is a skill of that agent, in all its conversations.
+
+```
+workspace/skills/
+  tractor/SKILL.md       name, description, how to answer questions about the tractor
+  tractor/manual.md      what the skill refers to
+  boiler/SKILL.md
+```
+
+| The agent wants to | It does |
+|---|---|
+| add a skill | makes a folder with a `SKILL.md` in the skill folder |
+| change a skill | edits its files. What a skill says counts when it is read again; a new skill, name or description is listed once the conversation's session starts again |
+| remove one skill | deletes or moves that skill's folder |
+| stop using the folder | `remove_skill_folder`: you confirm, the entry goes, the files stay as ordinary files |
+
+`add_skill` and `remove_skill` leave these skills alone. A skill folder is the agent's own: there
+is none for a single conversation or for all agents, a folder outside the workspace is refused,
+and a skill named like one the agent has already must be renamed first.
+
+After a conversation has read outside content, changing anything in a skill folder is asked about
+like the agent's memory: once for the conversation in `safe` and `manual` mode, not at all in
+`auto` and `bypass` ([security.md](security.md), "Its own memory and instructions after outside
+content"). A run started from outside never writes there.
+
 ### Put it there yourself
 
 A folder with a `SKILL.md` in `~/.pine/skills/<name>/` is for all agents, in
-`~/.pine/agents/<id>/skills/<name>/` for that agent. Agents can replace and remove these. A skill
-elsewhere is listed under `skills` in `pine.json` or `agent.json`; agents use it but cannot change
-it.
+`~/.pine/agents/<id>/skills/<name>/` for that agent. Agents can replace and remove these with
+their tools, and cannot edit them. A folder of skills elsewhere is listed under `skills` in
+`pine.json` or `agent.json`. One that lies in an agent's workspace is a skill folder of that agent,
+as if `add_skill_folder` had made it. Any other the agents read and cannot change.
 
 Names: lowercase letters, digits and single hyphens, at most 64 characters; `pine` is taken.
 Description up to 1024 characters, instructions 40 000, files at most 200 and 4 MB, no links.

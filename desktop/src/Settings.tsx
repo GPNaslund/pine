@@ -3,7 +3,7 @@
 // checks every change as it checks the main agent's, and nothing here writes a file itself.
 import { AudioLinesIcon, BlocksIcon, BookIcon, MonitorSmartphoneIcon, LaptopIcon, ServerIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, CpuIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, InfoIcon, MessageSquareIcon, PlugIcon, PlusIcon, RotateCwIcon, SearchIcon, SlidersHorizontalIcon, Trash2Icon, TriangleAlertIcon, Undo2Icon, UsersIcon, XIcon, ZapIcon, TerminalSquareIcon } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -731,7 +731,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 			</Section>
 			<FieldSeparator />
 			{/* What the agent has of its own, each where it can be opened, added and removed; things for all agents are on their pages. */}
-			<SkillList agent={d.id} />
+			<SkillList agent={d.id} workspace={d.workspace} />
 			<FieldSeparator />
 			<ExtensionList agent={d.id} />
 			<FieldSeparator />
@@ -1593,7 +1593,7 @@ function SkillDialog({ draft, close, lockAgent }: { draft: SkillDraft; close: ()
 			<DialogContent showCloseButton={false} className="sm:max-w-3xl">
 				<DialogHeader>
 					<DialogTitle>{was ? was.name : "New skill"}</DialogTitle>
-					<DialogDescription>{managed ? "Steps an agent follows for one kind of task. The agent always sees the “when to use it” line and reads the steps only when that applies." : was?.scope === "local" ? `This skill exists only in ${was.agent}'s conversation “${was.session}”. Ask the agent there to change it.` : "This skill is in one of your folders, listed in pine.json. Change it there."}</DialogDescription>
+					<DialogDescription>{managed ? "Steps an agent follows for one kind of task. The agent always sees the “when to use it” line and reads the steps only when that applies." : was?.own ? `This skill is a file in ${was.agent}'s skill folder. ${was.agent} writes and edits it itself, in ${tilde(was.dir)}.` : was?.scope === "local" ? `This skill exists only in ${was.agent}'s conversation “${was.session}”. Ask the agent there to change it.` : "This skill is in one of your folders, listed in pine.json. Change it there."}</DialogDescription>
 				</DialogHeader>
 				<ScrollArea className="-mx-4 flex max-h-[65vh] min-w-0 wrap-break-word min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 					<FieldGroup className="px-4 select-text">
@@ -1631,18 +1631,88 @@ function SkillDialog({ draft, close, lockAgent }: { draft: SkillDraft; close: ()
 	);
 }
 
-/** Skills: those for all agents (no `agent`), or one agent's own and its conversations'. A row opens the skill. */
-function SkillList({ agent }: { agent?: string }) {
+/** A folder of an agent's workspace made a skill folder: where it is, and what that means next to a skill pine keeps. */
+function SkillFolderDialog({ agent, workspace, close }: { agent: string; workspace?: string; close: () => void }) {
+	const [folder, setFolder] = useState("");
+	const field = useId();
+	const add = async () => {
+		const done = await store.attempt(() => api.addSkillFolder(agent, folder.trim()));
+		if (!done) return;
+		store.flash(`${tilde(done.dir)} is a skill folder of ${agent} now, with ${plural(done.skills.length, "skill")}.`, "good");
+		changed();
+		close();
+	};
+	return (
+		<Dialog open onOpenChange={(open) => open || close()}>
+			<DialogContent showCloseButton={false}>
+				<DialogHeader>
+					<DialogTitle>Add a skill folder</DialogTitle>
+					<DialogDescription>A folder in {agent}'s workspace whose skills {agent} writes and edits itself. Every folder in it that holds a SKILL.md is a skill.</DialogDescription>
+				</DialogHeader>
+				<FieldGroup>
+					<Field>
+						<FieldLabel htmlFor={`${field}-folder`}>Folder</FieldLabel>
+						<Input id={`${field}-folder`} className="font-mono" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="skills" onKeyDown={(e) => e.key === "Enter" && folder.trim() && void add()} />
+						<FieldDescription>{workspace ? `Inside ${tilde(workspace)}. It has to be there already.` : `Inside ${agent}'s workspace. It has to be there already.`}</FieldDescription>
+					</Field>
+					<Alert>
+						<InfoIcon />
+						<AlertTitle>{agent} changes these skills without asking you</AlertTitle>
+						<AlertDescription>Good for knowledge that keeps growing. After {agent} has read something from outside, pine asks you first in safe and manual mode, and not in auto and bypass mode. For a skill that should stay as it is written, use New skill.</AlertDescription>
+					</Alert>
+				</FieldGroup>
+				<DialogFooter>
+					<DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+					<Button disabled={!folder.trim()} data-action="submit" onClick={() => void add()}>Add skill folder</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+/** Skills: those for all agents (no `agent`), or one agent's own and its conversations'. A row opens the skill. An agent's also lists its skill folders. */
+function SkillList({ agent, workspace }: { agent?: string; workspace?: string }) {
 	useModel(LISTS);
 	const skills = useLoad(() => api.skills(), [LISTS.v]);
+	// (An older pine has no skill folders to list.)
+	const folders = useLoad(() => (agent ? api.skillFolders().catch(() => []) : Promise.resolve([])), [LISTS.v, agent]);
+	const [adding, setAdding] = useState(false);
 	const list = skills.data?.filter((x) => (agent ? x.agent === agent : x.scope === "global"));
+	const mine = (folders.data ?? []).filter((f) => f.agent === agent);
+	const removeFolder = async (dir: string) => {
+		if (!agent || !(await store.attempt(() => api.removeSkillFolder(agent, dir)))) return;
+		store.flash(`${tilde(dir)} is no longer a skill folder. Its files are where they were.`);
+		changed();
+	};
 	return (
 		<Section
 			title={agent ? "Skills" : "For all agents"}
 			data-find={agent ? "agent-skills" : undefined}
 			about={agent ? `Skills only ${agent} uses.` : undefined}
-			actions={<Button variant="outline" data-action="new-skill" onClick={() => openThing({ kind: "skill", agent })}><PlusIcon data-icon="inline-start" />New skill</Button>}
+			actions={<>
+					{agent ? <Button variant="outline" data-action="new-skill-folder" onClick={() => setAdding(true)}><FolderIcon data-icon="inline-start" />Add skill folder</Button> : null}
+					<Button variant="outline" data-action="new-skill" onClick={() => openThing({ kind: "skill", agent })}><PlusIcon data-icon="inline-start" />New skill</Button>
+				</>}
 		>
+			{agent && adding ? <SkillFolderDialog agent={agent} workspace={workspace} close={() => setAdding(false)} /> : null}
+			{mine.length ? (
+				<ItemGroup>
+					{mine.map((f) => (
+						<SettingsItem
+							key={f.dir}
+							data-find={`skill-folder:${f.dir}`}
+							media={<FolderIcon />}
+							mediaVariant="icon"
+							title={<>
+									<span className="font-mono">{f.folder}</span>
+									<Badge variant="secondary">skill folder</Badge>
+								</>}
+							description={`${f.skills.length ? plural(f.skills.length, "skill") : "No skills yet"}. ${agent} writes and edits them itself, in ${tilde(f.dir)}.`}
+							actions={f.listed ? <RemoveButton what={`${f.folder} as a skill folder (its files stay)`} onRemove={() => removeFolder(f.dir)} /> : null}
+						/>
+					))}
+				</ItemGroup>
+			) : null}
 			<Listed load={skills} list={list} bars={agent ? 1 : 3} empty={<NoneYet agent={agent} icon={BookIcon} title="No skills for all agents">Ask an agent to make one (“make a skill of this”), or add one here.</NoneYet>}>
 				{(x) => (
 					<SettingsItem
@@ -1653,7 +1723,7 @@ function SkillList({ agent }: { agent?: string }) {
 						title={<>
 								{x.name}
 								<OnlyIn session={x.session} />
-								{x.managed ? null : <Badge variant="secondary">in your own folder</Badge>}
+								{x.managed ? null : <Badge variant="secondary">{x.own ? "in a skill folder" : "in your own folder"}</Badge>}
 							</>}
 						description={short(x.description, 220)}
 						actions={<ChevronRightIcon />}

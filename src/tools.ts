@@ -15,10 +15,10 @@ import { addServer, findServer, mcpEnvName, piMcp, removeServer, splitCommand, v
 import { addDecision, checkDecision, decisionsText, removeDecision, signInTypesafe, signOutTypesafe, TYPESAFE, usersOf, whereIs } from "./decisions.ts";
 import { login, logout, type Prompter } from "./login.ts";
 import { setEnv } from "./env-file.ts";
-import { type ApprovalRequest, isInside, levelOf, type QuestionOption, realish } from "./security.ts";
+import { type ApprovalRequest, isInside, levelOf, type QuestionOption, realish, skillFolders } from "./security.ts";
 import { type Part, pineManual, showRead, showSearch } from "./manual.ts";
 import { addModelServer, checkServerName, listModelServers, lookAt, modelServerUsers, removeModelServer, type ServerModel, servedBy, serverUrl } from "./models.ts";
-import { allSkills, checkSkill, deleteSkill, listSkills, skillDir, skillsBeside, unreadSkills, unreadText, writeSkill } from "./skills.ts";
+import { allSkills, checkSkill, checkSkillFolder, deleteSkill, findSkillFolder, listSkills, SKILL_KINDS, skillDir, skillFolderChange, skillsBeside, unreadSkills, unreadText, writeSkill } from "./skills.ts";
 import { describeOptions, FRESH } from "./sources.ts";
 import { type ExtensionInfo, install as installExtension, listExtensions, newer as newerExtension, proposalText, propose as proposeExtension, uninstall as uninstallExtension } from "./extensions.ts";
 import { localTime } from "./timers.ts";
@@ -51,7 +51,7 @@ function parseWhen(when: string | undefined): unknown {
 /** The `worktree` argument of subagent and delegate, said once. */
 const WORKTREE_PARAM = "true: each works on a separate checkout and branch of your folder's git repository, from the last commit, so that changes do not collide. What it did comes back as a branch for you to merge";
 
-export const FOR_ANY_AGENT = ["sources", "subscribe", "unsubscribe", "add_source", "remove_source", "mcp_servers", "add_mcp_server", "remove_mcp_server", "schedules", "add_schedule", "remove_schedule", "skills", "add_skill", "remove_skill"];
+export const FOR_ANY_AGENT = ["sources", "subscribe", "unsubscribe", "add_source", "remove_source", "mcp_servers", "add_mcp_server", "remove_mcp_server", "schedules", "add_schedule", "remove_schedule", "skills", "add_skill", "remove_skill", "add_skill_folder", "remove_skill_folder"];
 
 /** A file of an agent's, read without following a link: what lies there is the agent's to put. */
 function readOwn(file: string, max: number): string | undefined {
@@ -1456,18 +1456,19 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 				execute: async () => {
 					const session = here();
 					const mine = listSkills(cfg, agent, session);
-					const lines = mine.map((sk) => `- ${sk.name}: ${truncate(sk.description, 300)}\n    ${sk.scope === "local" ? "only this conversation has it" : sk.scope === "agent" ? "yours as an agent, in all your conversations" : "for all agents"}${sk.managed ? "" : "; your owner put it there, so add_skill and remove_skill leave it alone"}`);
+					const lines = mine.map((sk) => `- ${sk.name}: ${truncate(sk.description, 300)}\n    ${sk.scope === "local" ? "only this conversation has it" : sk.scope === "agent" ? "yours as an agent, in all your conversations" : "for all agents"}${sk.managed ? "; kept by pine, fixed" : sk.own ? `; in your skill folder, you edit it yourself: ${path.join(sk.dir, "SKILL.md")}` : "; your owner put it there, so add_skill and remove_skill leave it alone"}`);
 					const other = allSkills(cfg)
 						.filter((sk) => sk.agent === agent.id && sk.session !== undefined && sk.session !== safeName(session) && !mine.some((m) => m.name === sk.name))
 						.map((sk) => `- ${sk.name}: only your conversation "${sk.session}" has it. To have it in all your conversations, write it again with add_skill and scope "agent".`);
 					const unread = unreadSkills(cfg, agent, session);
-					return ok(`${lines.length ? `Your skills in this conversation (read one's instructions when a task calls for it):\n${lines.join("\n")}` : "This conversation has no skills."}${other.length ? `\n\nNOT in this conversation:\n${other.join("\n")}` : ""}${unread.length ? `\n\n${unreadText(unread, agent.workspace)}` : ""}\n\nadd_skill writes down how something is done, remove_skill takes a skill away.`);
+					const folders = skillFolders(cfg, agent);
+					return ok(`${lines.length ? `Your skills in this conversation (read one's instructions when a task calls for it):\n${lines.join("\n")}` : "This conversation has no skills."}${other.length ? `\n\nNOT in this conversation:\n${other.join("\n")}` : ""}${unread.length ? `\n\n${unreadText(unread, agent.workspace)}` : ""}\n\n${folders.length ? `Your skill folder${folders.length === 1 ? "" : "s"}: ${folders.join(", ")}. A new skill there is a new folder with a SKILL.md; it is in your list once this conversation's session starts again.\n\n` : ""}${SKILL_KINDS} remove_skill takes a skill of pine's away, remove_skill_folder a skill folder.`);
 				},
 			}),
 			defineTool({
 				name: "add_skill",
 				label: "Add skill",
-				description: `Write down how something is done, as a skill, so that you can do it again later without being told: a procedure your owner explained, the way through a system you worked out, a format they want. A skill has a name, a description (one or two sentences on what it is for and when to use it: that line is always in front of you, and you decide by it whether to read the rest) and instructions (the steps, written to yourself, with the paths and commands that matter). Files the instructions refer to (scripts, templates, references) can go along: put them into a folder in your workspace and name it in "files". Calling this again with the same name replaces the skill. A skill is for this conversation, for yourself as an agent${isMain ? ", or for all agents" : ""}.${isMain ? "" : ` One for all agents is the main agent's to add (${mainId}).`} Use it when your owner says "remember how to do this" or "make a skill for this"; what is a fact rather than a way of doing something belongs into your MEMORY.md instead. In a conversation that has read outside content it is checked before it is written, or your owner is asked.`,
+				description: `Write down how something is done, as a skill, so that you can do it again later without being told: a procedure your owner explained, the way through a system you worked out, a format they want. A skill has a name, a description (one or two sentences on what it is for and when to use it: that line is always in front of you, and you decide by it whether to read the rest) and instructions (the steps, written to yourself, with the paths and commands that matter). Files the instructions refer to (scripts, templates, references) can go along: put them into a folder in your workspace and name it in "files". Calling this again with the same name replaces the skill. pine keeps the skill in a folder of its own, which you read and cannot write: it stays exactly as written until this is called again, and nothing you read later can change it. That is what most skills should be. Only for knowledge you keep adding to and correcting as files, use add_skill_folder instead. A skill is for this conversation, for yourself as an agent${isMain ? ", or for all agents" : ""}.${isMain ? "" : ` One for all agents is the main agent's to add (${mainId}).`} Use it when your owner says "remember how to do this" or "make a skill for this"; what is a fact rather than a way of doing something belongs into your MEMORY.md instead. In a conversation that has read outside content it is checked before it is written, or your owner is asked.`,
 				parameters: Type.Object({
 					name: Type.String({ description: "Short name: lowercase letters, digits and single hyphens (for example invoices, solar-yield)" }),
 					description: Type.String({ description: "One or two sentences: what it is for and when to use it" }),
@@ -1483,6 +1484,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					// One name, one skill, as far as anyone who would get it can see.
 					const seen = skillsBeside(cfg, agent, scope, here());
 					const there = seen.find((x) => x.name === skill.name && realish(x.dir) !== realish(dir));
+					if (there?.own) throw new Error(`a skill named "${skill.name}" is in your skill folder already (${there.dir}). That one you change yourself, by editing ${path.join(there.dir, "SKILL.md")}; or pick another name`);
 					if (there) throw new Error(`a skill named "${skill.name}" exists already${there.managed ? ` (${there.scope === "global" ? "for all agents" : there.scope === "agent" ? "an agent's own" : "one conversation's own"})` : ", set up by your owner"}; pick another name${there.managed ? ", or remove that one first" : ""}`);
 					const replaces = seen.some((x) => x.name === skill.name);
 					// Its own thing needs no question; what reaches beyond this conversation does. And a
@@ -1505,13 +1507,14 @@ ${truncate(skill.instructions, 1200)}`;
 			defineTool({
 				name: "remove_skill",
 				label: "Remove skill",
-				description: `Remove a skill that was added with add_skill, when your owner no longer wants it or it is wrong. You can remove a skill of this conversation or of your own agent${isMain ? ", and as the main agent one that is for all agents" : "; one that is for all agents is the main agent's to remove"}. Your owner confirms it unless it is this conversation's own. To change a skill, add it again under the same name instead.`,
+				description: `Remove a skill that was added with add_skill, when your owner no longer wants it or it is wrong. (A skill in a skill folder of yours is a folder of files: delete it there.) You can remove a skill of this conversation or of your own agent${isMain ? ", and as the main agent one that is for all agents" : "; one that is for all agents is the main agent's to remove"}. Your owner confirms it unless it is this conversation's own. To change a skill, add it again under the same name instead.`,
 				parameters: Type.Object({ name: Type.String({ description: "The skill's name, as it is listed among your skills" }) }),
 				execute: async (_id, p, signal) => {
 					run();
 					const mine = listSkills(cfg, agent, here());
 					const found = mine.find((x) => x.name === p.name);
 					if (!found) throw new Error(`there is no skill called "${p.name}". Yours: ${mine.map((x) => `${x.name} (${x.scope === "global" ? "all agents" : x.scope})`).join(", ") || "none"}`);
+					if (found.own) throw new Error(`"${found.name}" is in your skill folder (${found.dir}): a folder of files that you keep yourself. To take this one skill away, delete or move its folder with your shell. To stop using the whole skill folder, use remove_skill_folder.`);
 					if (!found.managed) throw new Error(`"${found.name}" was put there by your owner (${found.dir}) and is theirs to remove.`);
 					if (found.scope === "global") mainOnly("remove a skill");
 					const own = found.scope === "local" || (found.scope === "agent" && inMain);
@@ -1523,6 +1526,56 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 					deleteSkill(found.dir, found.scope === "global" ? cfg.home : agent.dir);
 					await manager.refreshSessions(found.scope === "global" ? undefined : [agent.id]);
 					return ok(`Removed the skill "${found.name}". It is gone from your next message on.`);
+				},
+			}),
+			// A skill folder: skills that lie in the agent's workspace, which the agent keeps itself as files.
+			// It is an entry in the agent's configuration, so the owner confirms it in every mode. What the
+			// agent may then change by itself is what it could write before; what changes is that it is read
+			// as instructions, and so guarded like its memory after outside content (`Roots.ownDirs`).
+			defineTool({
+				name: "add_skill_folder",
+				label: "Add skill folder",
+				description: `Make a folder in your workspace a skill folder: every folder in it that holds a SKILL.md is then one of your skills, in all your conversations, and stays a file that you edit. Use it for knowledge that grows and is corrected all the time: a collection with one skill per subject and its reference files beside it. From then on you add a skill by writing <folder>/<name>/SKILL.md and change one by editing its files, with your file tools, without a tool call and without a question. The price: such a skill is only as safe as your workspace. Whatever writes there changes what you are told in every later conversation; so once a conversation has read outside content, pine asks your owner before you change these skills (in auto and bypass mode it cannot ask, and nothing holds them). A skill written with add_skill is the opposite: fixed, kept by pine, changed only by add_skill. Use add_skill for a way of doing something that should stay as it is, which is most skills, and this only when the skills have to change as you work. Your owner sees the folder and its skills and confirms. A SKILL.md starts with a line ---, then name: and description: (the description in double quotes), then ---, then the instructions.`,
+				parameters: Type.Object({ folder: Type.String({ description: "The folder, inside your workspace, for example skills. It has to exist; it may be empty" }) }),
+				execute: async (_id, p, signal) => {
+					run();
+					const found = checkSkillFolder(cfg, agent, p.folder);
+					const names = found.skills.slice(0, 15).map((sk) => `- ${sk.name}: ${truncate(sk.description, 160)}`);
+					const summary = `make ${found.dir} a skill folder of agent ${agent.id}
+${found.skills.length ? `${found.skills.length} skill${found.skills.length === 1 ? "" : "s"} in it now:\n${names.join("\n")}${found.skills.length > names.length ? `\n... and ${found.skills.length - names.length} more` : ""}` : "No skill in it yet."}${found.unread.length ? `\n${found.unread.length} SKILL.md in it cannot be loaded yet.` : ""}`;
+					const decision = await confirm(
+						"add_skill_folder",
+						summary,
+						`every SKILL.md in this folder becomes part of what ${agent.id} is told, in all of the agent's conversations, now and whenever one is added or changed. The folder is in the agent's workspace: the agent changes these skills itself, without asking you. After a conversation has read outside content, pine asks you once before the agent changes them, in safe and manual mode; in auto and bypass mode it does not ask. You see names and descriptions here, not what the skills say: look into the folder for that. A skill written with add_skill is the safer kind: pine keeps it and it stays as written${careful()}`,
+						signal,
+					);
+					if (!decision.allow) throw new Error(`not made a skill folder (${decision.by}). Do not retry; tell your owner what it was for. The folder is as it was.`);
+					applyAgentChange(cfg, agent, { json: skillFolderChange(agent, found.dir, found.entry) });
+					await manager.refreshSessions([agent.id]);
+					return ok(`Your owner confirmed it. ${found.dir} is a skill folder of yours now${found.skills.length ? `, with ${found.skills.length} skill${found.skills.length === 1 ? "" : "s"}: ${found.skills.map((sk) => sk.name).join(", ")}` : ", empty so far"}. From your next message on they are listed among your skills.
+- To add a skill: make ${path.join(found.dir, "<name>")} and write a SKILL.md into it (a line ---, then name: and description: with the description in double quotes, then ---, then the instructions). Files it refers to go beside it.
+- To change one: edit its files. What a skill says counts as soon as you read it again; a new skill, or a new name or description, is in your list once this conversation's session starts again.
+- These skills are files of your workspace: nothing but you keeps them right. After reading outside content, changing them asks your owner first.${found.unread.length ? `\n\n${unreadText(found.unread, agent.workspace)}` : ""}`);
+				},
+			}),
+			defineTool({
+				name: "remove_skill_folder",
+				label: "Remove skill folder",
+				description: "Stop using a folder in your workspace as a skill folder, when your owner asks for it: its skills leave your list, in all your conversations. The folder and its files stay where they are, as ordinary files, and are no longer read as skills. Your owner confirms it. To take away one skill of the folder, delete or move that skill's folder with your shell instead. A skill written with add_skill is removed with remove_skill, not with this.",
+				parameters: Type.Object({ folder: Type.String({ description: "The skill folder, as the skills tool names it" }) }),
+				execute: async (_id, p, signal) => {
+					run();
+					const found = findSkillFolder(cfg, agent, p.folder);
+					const decision = await confirm(
+						"remove_skill_folder",
+						`${found.dir} is no longer a skill folder of agent ${agent.id}\n${found.skills.length ? `${found.skills.length} skill${found.skills.length === 1 ? "" : "s"} leave${found.skills.length === 1 ? "s" : ""} the agent's list: ${found.skills.map((sk) => sk.name).join(", ")}` : "There is no skill in it."}`,
+						`this takes away what ${agent.id} was told how to do, in all of the agent's conversations. The folder and its files stay where they are${careful()}`,
+						signal,
+					);
+					if (!decision.allow) throw new Error(`not changed (${decision.by}). Do not retry; tell your owner.`);
+					applyAgentChange(cfg, agent, { json: skillFolderChange(agent, found.dir) });
+					await manager.refreshSessions([agent.id]);
+					return ok(`Your owner confirmed it. ${found.dir} is no longer a skill folder${found.skills.length ? `: ${found.skills.map((sk) => sk.name).join(", ")} ${found.skills.length === 1 ? "is" : "are"} gone from your skills from your next message on` : ""}. The folder and its files are where they were.`);
 				},
 			}),
 		);

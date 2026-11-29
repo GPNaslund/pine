@@ -170,7 +170,7 @@ The main agent changes them with `update_agent`, you with `pine agent update`
 | `sources` | `{}` | Event sources only this agent can subscribe to; with `"session"`, one conversation's ([sources.md](sources.md)). |
 | `subscribe` | `[]` | Its subscriptions: names, objects with `note`, `when`, `throttle`, `debounce`, `separate`, `prompt`, or entries with `source` and `session` ([sources.md](sources.md), "In the configuration"). |
 | `schedules` | `[]` | `{ "name", "cron" or "every" or "at", "task" }`, with `"session"` for one conversation ([events.md](events.md), "Schedules"). |
-| `extensions`, `skills` | `[]` | Further pi extension files and skill folders; its own `skills/` needs no entry. |
+| `extensions`, `skills` | `[]` | Further pi extension files and skill folders; its own `skills/` needs no entry. A skill folder inside the agent's workspace is one the agent edits itself (`add_skill_folder` writes this entry); one elsewhere it only reads. |
 | `bashTimeoutSec` | from `defaults` | Longest shell command. |
 | `bashDeny` | `[]` | Regular expressions that refuse a matching shell command. A convenience, not a boundary. |
 
