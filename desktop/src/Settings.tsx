@@ -3555,7 +3555,6 @@ export function Settings() {
 	useEffect(() => {
 		if (searching || !want) return;
 		let tries = 0;
-		let unmark: ReturnType<typeof setTimeout> | undefined;
 		const look = setInterval(() => {
 			const el = want.find ? root.current?.querySelector<HTMLElement>(`[data-slot=settings-page] ${want.find}`) : undefined;
 			if (!el && ++tries < 30) return;
@@ -3564,9 +3563,16 @@ export function Settings() {
 			if (!el) return;
 			el.scrollIntoView({ block: "center" });
 			el.setAttribute("data-found", "");
-			unmark = setTimeout(() => el.removeAttribute("data-found"), 1600);
+			// The mark goes after its moment whatever is drawn again meanwhile: this effect ends with the next
+			// drawing (what was looked for is no longer wanted), and a timer that ended with it left the mark for good.
+			setTimeout(() => el.removeAttribute("data-found"), 1600);
 		}, 100);
-		return () => (clearInterval(look), clearTimeout(unmark));
+		return () => {
+			clearInterval(look);
+			// Left before it was found (another page, Settings put away): it is not looked for at the next visit,
+			// where the page would jump to it under the owner's hand.
+			if (store.settingsFind === want) store.settingsFind = undefined;
+		};
 	}, [want, searching, section, s.settingsAgent]);
 	const keys = (e: React.KeyboardEvent<HTMLInputElement>) => {
 		if (e.key === "Enter" && found[0]) (e.preventDefault(), pick(found[0]));

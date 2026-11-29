@@ -2124,7 +2124,8 @@ test("settings are searched: what fits is listed in place of the page, and a pic
 	await field.press("Escape");
 	assert.equal(await field.inputValue(), "");
 	await sees(`${NAV("models")}[aria-current=page]`);
-	// The palette finds settings too, and opens them the same way.
+	// The palette finds settings too, and opens them the same way. (The mark of the search above is gone by now: it is for a moment.)
+	await page.waitForSelector("[data-slot=settings-page] [data-found]", { state: "detached" });
 	await menu("palette");
 	await sees("[data-slot=command-input]");
 	await page.keyboard.type("maxDownloadMb");
