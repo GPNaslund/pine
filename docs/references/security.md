@@ -179,7 +179,7 @@ outside-content mark, so what a page talks it into writing there outlives a rese
 an agent that has read a web page asks you once before it first changes them, for example to save
 a note in its memory. Calls made side by side wait for the one question.
 
-The same holds for a skill folder of the agent's own (`add_skill_folder`): its skills are files in
+The same holds for a skill folder of the agent's own (`add_skill` with `folder`): its skills are files in
 the workspace that every later conversation is told about. The question and its answer cover the
 memory, the instructions and these skills together. Until a yes, nothing in a skill folder is
 written, and the folders above it cannot be moved aside. An `AGENTS.md` or `CLAUDE.md` and a

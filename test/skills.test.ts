@@ -223,12 +223,13 @@ test("skill folders: with the owner's yes a folder of the agent's workspace beco
 	const kb = path.join(ws, "kb");
 	const config = () => JSON.parse(fs.readFileSync(path.join(h.home, "agents", "books", "agent.json"), "utf8"));
 	assert.deepEqual(await look("books"), ["tone"]);
-	assert.ok(h.toolsOffered(h.mock.state.requests.at(-1)).includes("add_skill_folder") && h.toolsOffered(h.mock.state.requests.at(-1)).includes("remove_skill_folder"));
+	// One pair of tools for both kinds of skill: what it is given decides which.
+	assert.ok(!h.toolsOffered(h.mock.state.requests.at(-1)).some((t: string) => /skill_folder/.test(t)));
 
 	// What is said before anybody is asked: only an ordinary folder of its own workspace, that exists, with names that are free.
-	await run("books", undefined, [call("add_skill_folder", { folder: " " }), call("add_skill_folder", { folder: "../.." }), call("add_skill_folder", { folder: "." }), call("add_skill_folder", { folder: "nowhere" }), call("add_skill_folder", { folder: ".hidden" }), call("add_skill_folder", { folder: "clash" }), call("add_skill_folder", { folder: path.join(h.home, "house-rules") })]);
+	await run("books", undefined, [call("add_skill", { folder: " " }), call("add_skill", { folder: "../.." }), call("add_skill", { folder: "." }), call("add_skill", { folder: "nowhere" }), call("add_skill", { folder: ".hidden" }), call("add_skill", { folder: "clash" }), call("add_skill", { folder: path.join(h.home, "house-rules") })]);
 	const no = h.toolResults().slice(-7);
-	assert.match(no[0], /"folder" is missing/);
+	assert.match(no[0], /give "name", "description" and "instructions" for a skill that pine keeps as written, or "folder" alone/);
 	assert.match(no[1], /a skill folder is a folder inside your workspace/);
 	assert.match(no[2], /a skill folder is a folder inside your workspace/);
 	assert.match(no[3], /is not a folder that exists\. Make it first/);
@@ -239,18 +240,18 @@ test("skill folders: with the owner's yes a folder of the agent's workspace beco
 
 	// The owner is asked in every case, and is told what it means. A no changes nothing.
 	answer = false;
-	await run("books", undefined, [call("add_skill_folder", { folder: "kb" })]);
+	await run("books", undefined, [call("add_skill", { folder: "kb" })]);
 	assert.match(h.toolResults().at(-1)!, /not made a skill folder \(test\)/);
 	assert.equal(asked.length, 1);
-	assert.equal(asked[0].tool, "add_skill_folder");
+	assert.equal(asked[0].tool, "add_skill");
 	assert.ok(asked[0].summary.includes(`make ${kb} a skill folder of agent books`) && /1 skill in it now:\n- solis: How the solis is handled\./.test(asked[0].summary) && /1 SKILL\.md in it cannot be loaded yet/.test(asked[0].summary), asked[0].summary);
-	assert.match(asked[0].why, /the agent changes these skills itself, without asking you.*in auto and bypass mode it does not ask.*A skill written with add_skill is the safer kind/s);
+	assert.match(asked[0].why, /the agent changes these skills itself, without asking you.*in auto and bypass mode it does not ask.*A skill the agent writes down with name and instructions is the safer kind/s);
 	assert.equal(config().skills, undefined);
 	assert.deepEqual(await look("books"), ["tone"]);
 
 	// A yes: one entry in the agent's own configuration, written from the agent's folder, and the skills are the agent's in every conversation.
 	answer = true;
-	await run("books", undefined, [call("add_skill_folder", { folder: "kb" })]);
+	await run("books", undefined, [call("add_skill", { folder: "kb" })]);
 	assert.match(h.toolResults().at(-1)!, new RegExp(`^Your owner confirmed it\\. ${kb.replace(/[.\\]/g, "\\$&")} is a skill folder of yours now, with 1 skill: solis\\.`));
 	assert.match(h.toolResults().at(-1)!, /To add a skill: make .*<name>.* and write a SKILL\.md into it.*To change one: edit its files.*After reading outside content, changing them asks your owner first.*pine cannot load 1 skill file/s);
 	assert.deepEqual(config().skills, ["workspace/kb"]);
@@ -263,7 +264,7 @@ test("skill folders: with the owner's yes a folder of the agent's workspace beco
 	const list = h.toolResults().at(-1)!;
 	assert.ok(list.includes(`- solis: How the solis is handled.\n    yours as an agent, in all your conversations; in your skill folder, you edit it yourself: ${path.join(kb, "solis", "SKILL.md")}`), list);
 	assert.match(list, /- tone: .*\n    for all agents; your owner put it there, so add_skill and remove_skill leave it alone/);
-	assert.ok(list.includes(`Your skill folder: ${kb}.`) && /A skill written with add_skill is kept by pine: it stays exactly as it was written.*A skill folder \(add_skill_folder\) is a folder in your workspace whose skills are files you edit yourself.*only as safe as your workspace is/s.test(list), list);
+	assert.ok(list.includes(`Your skill folder: ${kb}.`) && /it writes a skill that pine keeps: it stays exactly as it was written.*Given "folder", it makes a folder in your workspace a skill folder, whose skills are files you edit yourself.*only as safe as your workspace is.*remove_skill with "name" takes away a skill that pine keeps; with "folder" it stops using a skill folder/s.test(list), list);
 
 	// The agent keeps them itself: a new skill is a new folder with a SKILL.md, written with its file tools and without a question.
 	const before = asked.length;
@@ -273,12 +274,18 @@ test("skill folders: with the owner's yes a folder of the agent's workspace beco
 	assert.deepEqual(await look("books", "may"), ["pump", "solis", "tone"]);
 
 	// The tools for skills that pine keeps leave these alone, and say what to do instead.
-	await run("books", undefined, [call("add_skill", { name: "solis", description: "x", instructions: "y" }), call("remove_skill", { name: "solis" }), call("add_skill_folder", { folder: "kb" }), call("add_skill_folder", { folder: "kb/solis" })]);
+	await run("books", undefined, [call("add_skill", { name: "solis", description: "x", instructions: "y" }), call("remove_skill", { name: "solis" }), call("add_skill", { folder: "kb" }), call("add_skill", { folder: "kb/solis" })]);
 	const kept = h.toolResults().slice(-4);
 	assert.match(kept[0], /a skill named "solis" is in your skill folder already.*That one you change yourself, by editing/);
-	assert.match(kept[1], /"solis" is in your skill folder.*delete or move its folder with your shell.*remove_skill_folder/s);
+	assert.match(kept[1], /"solis" is in your skill folder.*delete or move its folder with your shell.*call remove_skill with "folder"/s);
 	assert.match(kept[2], /is a skill folder of yours already/);
 	assert.match(kept[3], /lie inside one another/);
+	// One kind or the other in a call, never a mix, and a skill folder is one agent's own.
+	await run("books", undefined, [call("add_skill", { folder: "other", name: "saw", description: "x", instructions: "y" }), call("add_skill", { folder: "other", files: "kb" }), call("add_skill", { folder: "other", scope: "global" })]);
+	assert.match(h.toolResults().at(-3)!, /give either "folder" .* or "name", "description" and "instructions" .*, not both/);
+	assert.match(h.toolResults().at(-2)!, /give either "folder" .*, not both/);
+	assert.match(h.toolResults().at(-1)!, /a skill folder lies in one agent's workspace and is that agent's own: it cannot be for all agents/);
+	assert.equal(config().skills.length, 1, "nothing was added by a call that mixed them");
 	assert.ok(fs.existsSync(path.join(kb, "solis", "SKILL.md")));
 	// A skill that pine keeps is fixed where the agent cannot write, beside them.
 	await run("books", undefined, [call("add_skill", { name: "invoices", description: "File an invoice.", instructions: "Read the total.", scope: "agent" })]);
@@ -286,25 +293,48 @@ test("skill folders: with the owner's yes a folder of the agent's workspace beco
 	assert.match(h.toolResults().at(-1)!, /- invoices: File an invoice\.\n    yours as an agent, in all your conversations; kept by pine, fixed/);
 
 	// The main agent does it for another agent, as that agent would.
-	await run("main", undefined, [call("add_skill_folder", { folder: "other", agent: "books" }), call("add_skill_folder", { folder: "other" })]);
+	await run("main", undefined, [call("add_skill", { folder: "other", agent: "books" }), call("add_skill", { folder: "other" })]);
 	assert.match(h.toolResults().at(-2)!, /is a skill folder of yours now, with 1 skill: saw/);
 	assert.match(h.toolResults().at(-1)!, /is not a folder that exists/, "its own workspace has no such folder");
 	assert.deepEqual(config().skills, ["workspace/kb", "workspace/other"]);
 	assert.equal(asked.at(-1).agent, "main");
 
 	// Taking one away again: the owner confirms, the entry goes, the files stay as ordinary files.
-	await run("books", undefined, [call("remove_skill_folder", { folder: "nowhere" }), call("remove_skill_folder", { folder: path.join(h.home, "house-rules") })]);
+	await run("books", undefined, [call("remove_skill", { folder: "nowhere" }), call("remove_skill", { folder: path.join(h.home, "house-rules") })]);
 	assert.match(h.toolResults().at(-2)!, /is not a skill folder of yours\. Your skill folders: /);
 	assert.match(h.toolResults().at(-1)!, /is a folder of skills your owner set up.*theirs to take away/);
 	answer = false;
-	await run("books", undefined, [call("remove_skill_folder", { folder: "other" })]);
+	await run("books", undefined, [call("remove_skill", { folder: "other" })]);
 	assert.match(h.toolResults().at(-1)!, /not changed \(test\)/);
 	assert.deepEqual(config().skills, ["workspace/kb", "workspace/other"]);
 	answer = true;
-	await run("books", undefined, [call("remove_skill_folder", { folder: "other" }), call("remove_skill_folder", { folder: kb })]);
-	assert.match(h.toolResults().at(-2)!, /is no longer a skill folder: saw is gone from your skills from your next message on\. The folder and its files are where they were\./);
+	await run("books", undefined, [call("remove_skill", { folder: "other" })]);
+	assert.match(h.toolResults().at(-1)!, /is no longer a skill folder: saw is gone from your skills from your next message on\. The folder and its files are where they were\./);
+	assert.deepEqual(config().skills, ["workspace/kb"]);
+	// remove_skill takes a skill folder away too: named as "folder", or given where the name goes, also as the entry stands in the agent.json.
+	await run("books", undefined, [call("remove_skill", {}), call("remove_skill", { folder: "nowhere" }), call("remove_skill", { name: "nowhere" })]);
+	assert.match(h.toolResults().at(-3)!, /give "name" \(a skill that pine keeps\) or "folder" \(a skill folder of yours\)/);
+	assert.match(h.toolResults().at(-2)!, /is not a skill folder of yours\. Your skill folders: /);
+	assert.match(h.toolResults().at(-1)!, /there is no skill called "nowhere"\. Yours: .*Your skill folders: /);
+	const questions = asked.length;
+	await run("books", undefined, [call("remove_skill", { folder: "kb" })]);
+	assert.match(h.toolResults().at(-1)!, /^Your owner confirmed it\. .* is no longer a skill folder: .* are gone from your skills from your next message on\. The folder and its files are where they were\./);
+	assert.equal(asked.length, questions + 1, "the owner confirms it");
+	assert.equal(asked.at(-1).tool, "remove_skill");
 	assert.match(asked.at(-1).summary, /is no longer a skill folder of agent books\n2 skills leave the agent's list: (pump, solis|solis, pump)/);
 	assert.equal(config().skills, undefined, "as it was before a folder was added");
+	await run("books", undefined, [call("add_skill", { folder: "kb" })]);
+	await run("books", undefined, [call("remove_skill", { name: "workspace/kb" })]);
+	assert.match(h.toolResults().at(-1)!, /is no longer a skill folder/);
+	assert.equal(config().skills, undefined);
+	await run("books", undefined, [call("add_skill", { folder: "kb" })]);
+	await run("books", undefined, [call("remove_skill", { name: "kb" })]);
+	assert.match(h.toolResults().at(-1)!, /is no longer a skill folder/);
+	assert.equal(config().skills, undefined);
+	// A skill that pine keeps is still removed by its name, and no folder is taken for it.
+	await run("books", undefined, [call("remove_skill", { name: "invoices" })]);
+	assert.match(h.toolResults().at(-1)!, /^Removed the skill "invoices"/);
+	await run("books", undefined, [call("add_skill", { name: "invoices", description: "File an invoice.", instructions: "Read the total.", scope: "agent" })]);
 	assert.ok(fs.existsSync(path.join(kb, "pump", "SKILL.md")) && fs.existsSync(path.join(ws, "other", "saw", "SKILL.md")));
 	assert.deepEqual(await look("books", "june"), ["invoices", "tone"]);
 	await h.close();

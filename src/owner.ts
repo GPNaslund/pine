@@ -465,7 +465,7 @@ export class OwnerApi {
 			return { removed: true };
 		}
 		// A skill folder: a folder in an agent's workspace becomes one whose skills the agent keeps itself.
-		// The same check and the same entry as the agent's add_skill_folder, without the question.
+		// The same check and the same entry as the agent's add_skill with a folder, without the question.
 		if (at === "skills/folder") {
 			const agent = this.agent(String(body.agent ?? ""));
 			const found = checkSkillFolder(cfg, agent, String(body.folder ?? ""));

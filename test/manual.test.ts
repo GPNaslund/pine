@@ -295,7 +295,7 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 		["approval dialog always allow in this conversation", /^(security#4|tui#approvals)/],
 		["clicking allow for every single skill, can I confirm them all at once", /^(tui#several-at-once|tui#approvals|desktop#|security#4)/],
 		["write down how to do something as a skill", /^agents#(skills|ask-the-agent)/],
-		["can an agent edit its own skills, or keep a folder of skills in its workspace that it updates itself", /^agents#(two-kinds-of-skills|a-skill-folder)|^setup#add_skill_folder/],
+		["can an agent edit its own skills, or keep a folder of skills in its workspace that it updates itself", /^agents#(two-kinds-of-skills|a-skill-folder)|^setup#add_skill/],
 		["which kind of skill is safer, one that stays fixed or one the agent changes", /^agents#(two-kinds-of-skills|a-skill-folder)/],
 		["my skill does not show up in the list and could not be loaded", /^agents#(a-skill-that-cannot-be-loaded|skills|troubleshooting)/],
 		["install a plugin from npm that gives agents more tools", /^extensions#/],

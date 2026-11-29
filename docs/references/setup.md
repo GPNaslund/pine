@@ -310,10 +310,8 @@ and conversations are in the sections above.
 | `remove_mcp_server` `name` | Removes a server, also from the conversation it belongs to |
 | **Skills** | |
 | `skills` | Lists this conversation's skills and whom each is for |
-| `add_skill` `name` `description` `instructions` [`files`] [`scope`] | Writes or replaces a skill; `files` is a workspace folder to copy along ([agents.md](agents.md), "Skills") |
-| `remove_skill` `name` | Deletes a skill from pine's skill folders (not one you listed under `skills`) |
-| `add_skill_folder` `folder` | Makes a folder in the agent's workspace a skill folder: every `SKILL.md` in it is a skill the agent edits itself as a file. You are asked in every mode ([agents.md](agents.md), "Two kinds of skills") |
-| `remove_skill_folder` `folder` | Stops using a folder as a skill folder; you confirm, the files stay |
+| `add_skill` `name` `description` `instructions` [`files`] [`scope`], or `folder` | With a name: writes or replaces a skill that pine keeps; `files` is a workspace folder to copy along. With `folder` alone: makes that folder of the agent's workspace a skill folder, whose skills the agent edits itself as files; you are asked in every mode ([agents.md](agents.md), "Two kinds of skills") |
+| `remove_skill` `name` or `folder` | With a name: deletes a skill that pine keeps (not one you listed under `skills`). With `folder`: stops using a skill folder; you confirm, the files stay |
 | **Agents** | |
 | `create_agent` `id` `instructions` [`model`] [`tools`] [`color`] | Main agent only. See "Creating an agent" |
 | **Model servers and models** | |

@@ -279,7 +279,7 @@ These are invariants. A change that breaks one needs a test that shows why it is
    configuration only through the setup tools in `src/tools.ts`. There are four things an
    agent can be given, each with the same three scopes (a conversation, the agent, all agents):
    events (`add_source`, `remove_source`, `subscribe`, `unsubscribe`), MCP servers
-   (`add_mcp_server`, `remove_mcp_server`; `mcp_servers` lists them), skills (`add_skill`, `remove_skill`; `add_skill_folder`, `remove_skill_folder`) and schedules
+   (`add_mcp_server`, `remove_mcp_server`; `mcp_servers` lists them), skills (`add_skill`, `remove_skill`) and schedules
    (`add_schedule`, `remove_schedule`); the main
    agent also has `create_agent`, `add_source_type` and `remove_source_type`, `add_model_server` and
    `remove_model_server`, and the sign-ins `sign_in`, `sign_out` and `sign_in_mcp_server`, which run
@@ -349,10 +349,12 @@ These are invariants. A change that breaks one needs a test that shows why it is
    the agent reads and cannot write. In a tainted conversation `add_skill` is put to the
    owner with its instructions, as `add_schedule` does with a task.
    The one kind an agent writes itself is a skill folder: a folder in its own workspace, listed
-   under `skills` in its `agent.json` (`add_skill_folder`, `remove_skill_folder`, or the owner's
-   own entry). Where a folder lies decides it, not who listed it (`skillFolders` in
-   `src/security.ts`). The tools take only a folder inside the agent's workspace and are put to
-   the owner in every mode, with what a skill folder costs said in the dialog. What lies in one
+   under `skills` in its `agent.json` (`add_skill` and `remove_skill` given `folder` in place of
+   a name, `addSkillFolder` and `dropSkillFolder` in `src/tools.ts`; or the owner's own entry).
+   There is one pair of tools for both kinds, and what it is given decides which: do not add a
+   second pair. Where a folder lies decides the kind, not who listed it (`skillFolders` in
+   `src/security.ts`). With `folder` the tools take only a folder inside the agent's workspace
+   and are put to the owner in every mode, with what a skill folder costs said in the dialog. What lies in one
    is guarded as the agent's own files are (`Roots.ownDirs`, `isOwn`): a tainted conversation
    asks once in `safe` and `manual` mode (`ownAsks`), both sandboxes close the folder until the
    yes and hold the folders above it in place (`pinned`), an `AGENTS.md` or a repository's hooks

@@ -23,8 +23,8 @@ import { safeName, truncate } from "./util.ts";
  * stays as it was written.
  *
  * The other kind is a skill folder: a folder in the agent's workspace, listed under `skills` in
- * its agent.json, whose skills the agent keeps itself as files (`add_skill_folder`, or the owner's
- * own entry). Where a folder lies decides which kind it is (`skillFolders` in src/security.ts): in
+ * its agent.json, whose skills the agent keeps itself as files (`add_skill` with a folder, or the
+ * owner's own entry). Where a folder lies decides which kind it is (`skillFolders` in src/security.ts): in
  * the workspace the agent writes it, anywhere else it only reads it. What it writes itself is
  * guarded like its memory once a conversation has read outside content (`Roots.ownDirs`).
  */
@@ -212,9 +212,20 @@ export function checkSkillFolder(cfg: PineConfig, agent: AgentConfig, given: str
 	return { dir, entry: isInside(base, dir) ? path.relative(base, dir) : dir, skills, unread: unreadIn(folder) };
 }
 
+/**
+ * The skill folder of an agent that a name means, if it means one: the folder from the agent's
+ * workspace ("kb"), its full path, or the entry as it stands in the agent.json ("workspace/kb").
+ */
+export function skillFolderNamed(cfg: PineConfig, agent: AgentConfig, given: unknown): string | undefined {
+	const text = typeof given === "string" ? given.trim() : "";
+	if (!text) return undefined;
+	const have = skillFolders(cfg, agent);
+	return [path.resolve(agent.workspace, text), path.resolve(agent.dir, text)].map(realish).find((d) => have.includes(d));
+}
+
 /** The skill folder of an agent that a path means, for taking it out of the agent's list again. */
 export function findSkillFolder(cfg: PineConfig, agent: AgentConfig, given: string): { dir: string; skills: SkillInfo[] } {
-	const dir = inWorkspace(agent, given);
+	const dir = skillFolderNamed(cfg, agent, given) ?? inWorkspace(agent, given);
 	const have = skillFolders(cfg, agent);
 	if (!have.includes(dir)) {
 		const owners = [...agent.skills, ...cfg.skills].map(realish).includes(dir);
@@ -237,7 +248,10 @@ export const skillFolderChange = (agent: AgentConfig, dir: string, entry?: strin
  * the list, so that the difference is in front of the agent where it chooses.
  */
 export const SKILL_KINDS =
-	"There are two kinds of skills. A skill written with add_skill is kept by pine: it stays exactly as it was written, you cannot edit its files, and nothing you read can change it; add_skill under the same name replaces it. That is right for most skills. A skill folder (add_skill_folder) is a folder in your workspace whose skills are files you edit yourself: right for knowledge that grows and is corrected all the time, and only as safe as your workspace is.";
+	'There are two kinds of skills, and add_skill makes both. Given "name", "description" and "instructions", it writes a skill that pine keeps: it stays exactly as it was written, you cannot edit its files, and nothing you read can change it; the same name replaces it. That is right for most skills. Given "folder", it makes a folder in your workspace a skill folder, whose skills are files you edit yourself: right for knowledge that grows and is corrected all the time, and only as safe as your workspace is.';
+
+/** How each kind is taken away again, said with the list. */
+export const SKILL_REMOVAL = 'remove_skill with "name" takes away a skill that pine keeps; with "folder" it stops using a skill folder, whose files stay.';
 
 export interface SkillSpec {
 	name: string;

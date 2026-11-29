@@ -457,11 +457,12 @@ you set up refuses ([setup.md](setup.md), "Three scopes").
 
 Where a skill lies decides who can change it. An agent cannot edit a skill pine keeps. It can keep
 a folder of skills in its own workspace, a skill folder, and edit and update those skills itself.
+`add_skill` makes both, and what it is given decides which; `remove_skill` takes both away.
 
 | Kind | Where it lies | Who changes it | Use it for |
 |---|---|---|---|
-| A skill pine keeps (`add_skill`) | pine's home, which the agent reads and cannot write | Only `add_skill`, called again with the same name | A way of doing something that should stay as it is. Most skills |
-| A skill folder (`add_skill_folder`) | A folder in the agent's workspace | The agent, by editing the files | Knowledge that grows and is corrected all the time: one skill per machine, building or subject, with its reference files beside it |
+| A skill pine keeps (`add_skill` with `name`, `description`, `instructions`) | pine's home, which the agent reads and cannot write | Only `add_skill`, called again with the same name | A way of doing something that should stay as it is. Most skills |
+| A skill folder (`add_skill` with `folder`) | A folder in the agent's workspace | The agent, by editing the files | Knowledge that grows and is corrected all the time: one skill per machine, building or subject, with its reference files beside it |
 
 A skill pine keeps is safe and dependable: it reads the same tomorrow as today, and nothing the
 agent reads can rewrite it. A skill folder is only as safe as the agent's workspace: whatever
@@ -474,7 +475,7 @@ A folder of skills in an agent's workspace that the agent keeps, edits and updat
 
 > Make the folder skills in your workspace a skill folder.
 
-The agent calls `add_skill_folder` with a folder inside its workspace. You are asked in every
+The agent calls `add_skill` with `folder`, a folder inside its workspace, and nothing else. You are asked in every
 mode, and see the folder and the names and descriptions of the skills in it, not what they say.
 After your yes the folder is listed under `skills` in the agent's `agent.json`, and every folder in
 it that holds a `SKILL.md` is a skill of that agent, in all its conversations.
@@ -491,9 +492,12 @@ workspace/skills/
 | add a skill | makes a folder with a `SKILL.md` in the skill folder |
 | change a skill | edits its files. What a skill says counts when it is read again; a new skill, name or description is listed once the conversation's session starts again |
 | remove one skill | deletes or moves that skill's folder |
-| stop using the folder | `remove_skill_folder`: you confirm, the entry goes, the files stay as ordinary files |
+| stop using the folder | `remove_skill` with `folder`: you confirm, the entry goes, the files stay as ordinary files |
 
-`add_skill` and `remove_skill` leave these skills alone. A skill folder is the agent's own: there
+The folder is named as it lies in the workspace (`skills`), by its full path, or as it stands in
+`agent.json` (`workspace/skills`). `add_skill` with a `name` leaves these skills alone, and
+`remove_skill` with a `name` removes only a skill pine keeps: one skill of a skill folder is a
+folder of files. `folder` goes alone: together with instructions or `files` it is refused. A skill folder is the agent's own: there
 is none for a single conversation or for all agents, a folder outside the workspace is refused,
 and a skill named like one the agent has already must be renamed first.
 
@@ -508,7 +512,7 @@ A folder with a `SKILL.md` in `~/.pine/skills/<name>/` is for all agents, in
 `~/.pine/agents/<id>/skills/<name>/` for that agent. Agents can replace and remove these with
 their tools, and cannot edit them. A folder of skills elsewhere is listed under `skills` in
 `pine.json` or `agent.json`. One that lies in an agent's workspace is a skill folder of that agent,
-as if `add_skill_folder` had made it. Any other the agents read and cannot change.
+as if `add_skill` had made it. Any other the agents read and cannot change.
 
 Names: lowercase letters, digits and single hyphens, at most 64 characters; `pine` is taken.
 Description up to 1024 characters, instructions 40 000, files at most 200 and 4 MB, no links.
