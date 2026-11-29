@@ -293,6 +293,7 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 		["device with its own protocol new kind of source", /^sources#(a-source-type-of-your-own|ask-the-main-agent)/],
 		["what counts as outside content", /^security#|^sources#trust|^configuration#pine-json\/security-taint/],
 		["approval dialog always allow in this conversation", /^(security#4|tui#approvals)/],
+		["clicking allow for every single skill, can I confirm them all at once", /^(tui#several-at-once|tui#approvals|desktop#|security#4)/],
 		["write down how to do something as a skill", /^agents#(skills|ask-the-agent)/],
 		["install a plugin from npm that gives agents more tools", /^extensions#/],
 		["which plugins are installed", /^extensions#/],

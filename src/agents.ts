@@ -3563,6 +3563,7 @@ export class AgentManager {
 								root: run.task.meta.root ?? run.task.id,
 								tool: "request_access",
 								holds: "this conversation",
+								tainted: Boolean(live.tainted),
 								summary: `${need.map(wantText).join("\n")}\nfor: ${truncate(about.replace(/\s+/g, " "), 300)}`,
 								why: `${when === "before" ? `${agent.id} is about to do this, and it lies outside the agent's sandbox` : `a command of ${agent.id} tried this, and the sandbox stopped it`}. A yes holds for this conversation, until it is reset${when === "after" ? "; the agent is told to run the command again" : ""}${live.tainted ? ". Careful: this conversation has read outside content, which may be where this comes from" : ""}`,
 							},
@@ -4062,6 +4063,7 @@ export class AgentManager {
 										summary: `${tool === "bash" ? `bash: ${truncate(String(input.command ?? ""), 300)}` : tool} -> ${name}, ${agent.id}'s own ${name === "MEMORY.md" ? "memory" : "instructions"}${tool === "bash" ? "" : `\n${truncate(typeof input.content === "string" ? input.content : JSON.stringify(input.edits ?? input), 900)}`}`,
 										why: `this conversation has read content from outside (${live.tainted}), which may try to steer the agent. ${name} is read in every later conversation, so what is written there stays after this one is reset. Yes: the agent may change its own memory and instructions in this conversation until it is reset. No: it may not, in this conversation`,
 										holds: "this conversation",
+										tainted: true,
 									},
 									ctx?.signal,
 								),
@@ -4137,6 +4139,7 @@ export class AgentManager {
 									tool,
 									summary: `open ${truncate(String(input.url), 300)} in the browser\n${local.key} is on this computer or your local network`,
 										holds: "this address in this conversation",
+									tainted: Boolean(live.tainted),
 									why: `the browser normally cannot reach local addresses; a yes lets it open ${local.key} for this conversation${live.tainted ? ". Careful: this conversation has read outside content, which may be where the request comes from" : ""}`,
 								},
 								ctx?.signal,
@@ -4176,6 +4179,7 @@ export class AgentManager {
 											why: `${screen ? "a picture of the screen shows every app that is open on it; a yes lets the agent take such pictures in this conversation" : `the agent acts in it as you: it can read what ${truncate(app.name, 80)} shows, and click and type in it. A yes holds for this app in this conversation`}${live.tainted ? ". Careful: this conversation has read outside content, which may be where the request comes from" : ""}`,
 											remember: "every app",
 											holds: screen ? "this conversation" : "this app in this conversation",
+											tainted: Boolean(live.tainted),
 										},
 										ctx?.signal,
 									),
@@ -4232,7 +4236,7 @@ export class AgentManager {
 				if (why && !answered) {
 					if (lone) return { block: true, reason: `${tool}${subject ? ` (${truncate(subject, 120)})` : ""} was not done. ${SUBAGENT_CANNOT_ASK}` };
 					const summary = `${tool}${subject ? `: ${subject}` : ""}\n${truncate(JSON.stringify(input), 1200)}`;
-					const decision = await run.slot.suspend(() => this.approvals.request({ agent: agent.id, task: run.task.id, root: run.task.meta.root ?? run.task.id, tool, summary, why: why!, remember }, ctx?.signal));
+					const decision = await run.slot.suspend(() => this.approvals.request({ agent: agent.id, task: run.task.id, root: run.task.meta.root ?? run.task.id, tool, summary, why: why!, remember, critical, tainted: Boolean(live.tainted) }, ctx?.signal));
 					if (!decision.allow) return { block: true, reason: `not approved (${decision.by}). Do not retry; tell the user what you wanted to do and why.` };
 					if (decision.always) {
 						if (!this.allowed.has(sessionId)) this.allowed.set(sessionId, new Map());

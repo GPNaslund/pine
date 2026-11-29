@@ -260,6 +260,26 @@ agent, the tool, its arguments and the reason.
 | `d` or `n` | Deny |
 | `esc` | Later. An approval stays open until `security.approvalTimeout` (5 minutes), then counts as denied. `enter` on an empty line reopens it |
 
+### Several at once
+
+When several requests of a conversation wait at the same time (an agent that adds 21 skills in one
+step), they are one dialog: a list with a row for each, closed until you open it. A row shows the
+tool and the start of what it asks, marked `critical`, `after outside content` or `for this
+conversation` where that applies. Requests of different kinds share the list. One with a value for
+you to type, and a sign-in, have a dialog of their own.
+
+| Key in the list | Does |
+|---|---|
+| `enter`, `space`, a click | Opens or closes the marked row: the whole request and why you are asked |
+| `↑` `↓` | Moves the mark |
+| `a` | Allow all: every row, once. Not heard for half a second after a row has joined |
+| `d` | Deny all |
+| `y`, `n`, `s` | Allow, deny or "Always here" for the marked row alone |
+| `esc` | Later, for all of them |
+
+Calls an agent makes one after another are asked one after another. So are those that the agent's
+`bash`, `read`, `write` and `edit` wait for: pine holds the next call until you have answered.
+
 A request in a tab behind yours marks it `!`, and the status line names the tab. When the action
 needs a value only you have (a bot's token, a device's password), the dialog has a field for it. A
 secret goes into pine's `.env` and never reaches the agent or its model (a Telegram pairing code

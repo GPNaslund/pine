@@ -347,37 +347,39 @@ test("tui: esc stops a running task; an approval is asked in a dialog and answer
 	await t.close();
 });
 
-test("tui: requests that are open side by side each get their dialog, one after the other", async () => {
+test("tui: requests that are open side by side are one list, its rows closed, answered together or one at a time", async () => {
 	const hourly = { type: "command", run: "true", every: "1h" };
-	const t = await open({ pine: { sources: { one: hourly, two: hourly, three: hourly } }, agents: { main: {} } });
+	const t = await open({ pine: { sources: { one: hourly, two: hourly, three: hourly } }, agents: { main: {} } }, [100, 40]);
 	await t.ready();
-	const asks = (name: string) => t.sees(new RegExp(`│\\s+remove the event source "${name}"`));
+	const row = (name: string) => t.app.screen().findIndex((l) => l.includes(`remove the event source "${name}"`) && l.includes("│"));
 
-	// remove_source asks from inside the tool, and the calls of one step run side by side: all
-	// three requests are open at once, and only one dialog fits on the screen.
+	// remove_source asks from inside the tool, and the calls of one step run side by side.
 	await t.send(mockMsg([{ tools: ["one", "two", "three"].map((name) => ({ name: "remove_source", args: { name } })) }]));
 	await until(() => t.h.pine.approvals.pending().length === 3, 4000, "three open requests");
-	await asks("one");
+	await t.sees("3 approvals needed");
+	assert.ok(!t.text().includes("Why you are asked"), "the rows are closed");
 
-	// Answered, it makes room for the next: that one is not left to its line in the conversation.
-	t.term.type("a");
-	await asks("two");
-	// Put off, it makes room too, and a click answers the last.
+	// Enter opens the marked row, the first; "n" answers that one alone, and the list stays.
+	t.term.type([KEY.enter]);
+	await t.sees("Why you are asked");
+	t.term.type("n");
+	await t.sees("2 approvals needed");
+	// Put off, it waits for enter, as ever.
 	t.term.type([KEY.esc]);
-	await asks("three");
-	const row = t.app.screen().findIndex((l) => /Allow( once)? \(a\)/.test(l));
-	t.term.click(t.app.screen()[row].search(/Allow( once)? \(a\)/) + 2, row);
-	await until(() => t.h.pine.approvals.pending().length === 1, 4000, "one open request");
-
-	// The one that was put off is not asked again by itself: it waits for enter, as ever.
 	await t.dialog(undefined);
 	await sleep(60);
 	assert.equal(t.app.state().dialog, undefined, t.text());
 	t.term.type([KEY.enter]);
-	await asks("two");
-	t.term.type("a");
-	await until(() => count(t.text(), "✓ allowed remove_source") === 3, 4000, "three answers in the conversation");
-	await until(() => Object.keys(t.h.pine.cfg.sources).length === 0, 4000, "the three sources to be gone");
+	await t.sees("2 approvals needed");
+	// A click on a row opens it, and one on the button allows all.
+	t.term.click(t.app.screen()[row("three")].indexOf("remove the event source"), row("three"));
+	await t.sees("Why you are asked");
+	await sleep(550);
+	const all = t.app.screen().findIndex((l) => l.includes("Allow all (a)"));
+	t.term.click(t.app.screen()[all].indexOf("Allow all") + 2, all);
+	await until(() => count(t.text(), "✓ allowed remove_source") === 2, 4000, "two allowed in the conversation");
+	await t.dialog(undefined);
+	await until(() => Object.keys(t.h.pine.cfg.sources).join() === "one", 4000, "the two allowed sources to be gone, and the refused one to stay");
 	await t.close();
 });
 

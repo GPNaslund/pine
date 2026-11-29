@@ -12,7 +12,7 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 | Request | Purpose |
 |---|---|
 | `GET /health` | Liveness (no token) |
-| `GET /status`, `/agents`, `/approvals` | As the CLI commands; `modelProblem` says why an agent's model cannot answer. `/status` has `approvals` (open approvals) and `questions` (open questions of agents: those of a conversation's latest turn, until you write again) |
+| `GET /status`, `/agents`, `/approvals` | As the CLI commands; an approval has `critical` and `tainted` where its `why` warns of either; `modelProblem` says why an agent's model cannot answer. `/status` has `approvals` (open approvals) and `questions` (open questions of agents: those of a conversation's latest turn, until you write again) |
 | `GET /models` | Models with credentials, as `provider/id` |
 | `POST /models/refresh` | Reads `models.json` and `.env` again |
 | `GET /manual` | The manual's chapters in index order, with their part (`group`) and sections, for the Manual tab |

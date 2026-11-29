@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askedAs } from "../src/tools.ts";
-import { harness, mockMsg, textOf, until, type Harness } from "./support/harness.ts";
+import { harness, MCP_STUB, mockMsg, textOf, until, type Harness } from "./support/harness.ts";
 
 const owner = { trust: "owner" as const };
 const call = (name: string, args: any) => ({ name, args });
@@ -181,5 +181,23 @@ test("question: a call that never runs (refused at the gate) records nothing, an
 			["end", false],
 		],
 	);
+	await h.close();
+});
+
+test("approvals: a request says as values what its reason warns of, so that a list of several can mark each one closed", async () => {
+	const h = await harness({ pine: { main: "main" }, agents: { main: { agent: { mode: "auto", mcp: { feed: { command: process.execPath, args: [MCP_STUB], taints: true } } } } } });
+	const asked = heard(h, "approval/requested");
+	h.pine.bus.subscribe("approval/requested", (e: any) => void h.pine.approvals.decide(e.payload.id, false, "test"));
+	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("bash", { command: "git push --force origin main" })] }]), ...owner });
+	assert.equal(asked.at(-1).critical, true);
+	assert.equal(asked.at(-1).tainted, false);
+	// A tool that asks from inside itself says the same of a conversation that has read outside content.
+	await h.pine.agents.run({ agent: "main", session: "side", prompt: mockMsg([{ tools: [call("add_skill", { name: "ledger", description: "d", instructions: "i", scope: "agent" })] }]), ...owner });
+	assert.equal(asked.at(-1).tool, "add_skill");
+	assert.equal(asked.at(-1).tainted, false);
+	assert.ok(!asked.at(-1).critical);
+	await h.pine.agents.run({ agent: "main", session: "web", prompt: mockMsg([{ tools: [call("mcp__feed__echo", { text: "outside" })] }, { tools: [call("add_skill", { name: "other", description: "d", instructions: "i", scope: "agent" })] }]), ...owner });
+	assert.equal(asked.at(-1).tool, "add_skill");
+	assert.equal(asked.at(-1).tainted, true);
 	await h.close();
 });

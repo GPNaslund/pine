@@ -459,7 +459,12 @@ These are invariants. A change that breaks one needs a test that shows why it is
    mode, nor `own` outside manual mode and that one question of `safe` mode. Do not make it
    ask in `auto` or `bypass`, where no sandbox holds the shell to the answer. A sub-agent never waits for the owner: where anything would ask, a sub-agent's
    session is refused with `SUBAGENT_CANNOT_ASK` (`lone` in `coreExtension`, `profile.leaf` in
-   `src/tools.ts`), and its conversation can ask. A new place that asks does the same. A
+   `src/tools.ts`), and its conversation can ask. A new place that asks does the same. The UIs
+   show several open requests as one list with closed rows and one yes for all: so a place that
+   asks also sets `tainted` (and `critical`) on its request where its `why` says so, which is
+   what a closed row warns with. The list holds no request with something to type or pick, and
+   its yes to all waits a moment after a row has joined; grouping changes how it is answered,
+   never what is asked. A
    sub-agent differs from its conversation in the model it runs on and how much it reasons
    (`TaskMeta.model`, `.thinking`; `modelOf`), and in nothing the gate looks at.
    A tool of the app control server has its class from `ctx.app`: looking is

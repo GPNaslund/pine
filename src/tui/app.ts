@@ -1156,6 +1156,168 @@ class ApprovalDialog implements Component {
 	}
 }
 
+/** A request that a yes or a no answers, with nothing to type, pick or open first: several of these that wait are asked as one list. */
+const isPlain = (req: any): boolean => !req.inputs?.length && !req.choices?.length && req.tool !== "sign_in";
+
+/** How long after something new has joined a list its yes to all is not heard: a key meant for what was there must not allow what has just come. */
+const SETTLE_MS = 500;
+
+type ListAnswer = { later: true } | { ids: string[]; answer: "allow" | "always" | "deny" };
+
+/**
+ * Several requests that wait at once, asked as one: a row for each, closed until it is opened, with
+ * what it warns of on the row. All are answered together, or the marked one by itself.
+ */
+class ApprovalsDialog implements Component {
+	private items: () => any[];
+	private done: (answer: ListAnswer) => void;
+	/** The rows of the terminal: the list shows as much as fits, around the marked row. */
+	private height: () => number;
+	private marked = "";
+	private opened = new Set<string>();
+	private newest = "";
+	private grewAt = 0;
+	private buttons: Array<{ row: number; from: number; to: number; press: () => void }> = [];
+	private headers: Array<{ row: number; id: string }> = [];
+
+	constructor(items: () => any[], done: (answer: ListAnswer) => void, height: () => number) {
+		this.items = items;
+		this.done = done;
+		this.height = height;
+		this.look();
+	}
+
+	/** The requests as they are now, with the mark on one of them and the time of the latest arrival noted. */
+	private look(): any[] {
+		const reqs = this.items();
+		const last = reqs.at(-1)?.id ?? "";
+		if (last !== this.newest) [this.newest, this.grewAt] = [last, Date.now()];
+		if (!reqs.some((r) => r.id === this.marked)) this.marked = reqs[0]?.id ?? "";
+		return reqs;
+	}
+
+	private all(allow: boolean): void {
+		const reqs = this.look();
+		if (allow && Date.now() - this.grewAt < SETTLE_MS) return;
+		this.done({ ids: reqs.map((r) => r.id), answer: allow ? "allow" : "deny" });
+	}
+
+	private one(answer: "allow" | "always" | "deny"): void {
+		const req = this.look().find((r) => r.id === this.marked);
+		if (req && (answer !== "always" || req.remember)) this.done({ ids: [req.id], answer });
+	}
+
+	private move(by: number): void {
+		const reqs = this.look();
+		const at = reqs.findIndex((r) => r.id === this.marked);
+		this.marked = reqs[Math.max(0, Math.min(reqs.length - 1, at + by))]?.id ?? "";
+	}
+
+	private toggle(id: string, open = !this.opened.has(id)): void {
+		if (open) this.opened.add(id);
+		else this.opened.delete(id);
+	}
+
+	invalidate(): void {}
+
+	handleMouse(e: any) {
+		if (e.type === "wheel") this.move(e.direction === "up" || e.deltaY < 0 ? -1 : 1);
+		if (e.type === "click" && e.button === "left") {
+			this.buttons.find((x) => e.y === x.row && e.x >= x.from && e.x < x.to)?.press();
+			const header = this.headers.find((x) => x.row === e.y);
+			if (header) {
+				this.marked = header.id;
+				this.toggle(header.id);
+			}
+		}
+		return { handled: true, render: true };
+	}
+
+	handleInput(data: string): void {
+		if (matchesKey(data, "escape")) return this.done({ later: true });
+		if (matchesKey(data, "up") || matchesKey(data, "shift+tab")) return this.move(-1);
+		if (matchesKey(data, "down") || matchesKey(data, "tab")) return this.move(1);
+		if (matchesKey(data, "enter") || data === " ") return this.toggle(this.marked);
+		if (matchesKey(data, "right")) return this.toggle(this.marked, true);
+		if (matchesKey(data, "left")) return this.toggle(this.marked, false);
+		// A key held down answers once.
+		if (isKeyRepeat(data)) return;
+		if (data === "a") return this.all(true);
+		if (data === "d") return this.all(false);
+		if (data === "y") return this.one("allow");
+		if (data === "n") return this.one("deny");
+		if (data === "s") return this.one("always");
+	}
+
+	render(width: number): readonly string[] {
+		const inner = Math.max(20, width - 4);
+		const reqs = this.look();
+		const agents = new Set(reqs.map((r) => r.agent)).size > 1;
+		// What does not belong to the list: border, title, footer, and air around the dialog.
+		const room = Math.max(6, this.height() - 11);
+		// Each line of the list, and which request's header it is.
+		const list: Array<{ text: string; header?: string }> = [];
+		let from = 0;
+		let to = 0;
+		for (const req of reqs) {
+			const marked = req.id === this.marked;
+			const open = this.opened.has(req.id);
+			if (marked) from = list.length;
+			const marks = [req.critical ? c.red("[critical]") : "", req.tainted ? c.red("[after outside content]") : "", req.holds ? c.yellow(`[for ${asText(req.holds)}]`) : ""].filter(Boolean).join(" ");
+			list.push({ text: `${marked ? c.accent("›") : " "} ${open ? "▾" : "▸"} ${c.bold(asText(req.tool))}${agents ? ` ${c.gray(asText(req.agent))}` : ""} ${marks}`, header: req.id });
+			// The summary on one paragraph, so that a command's second line is not what a closed row leaves out unsaid.
+			const about = wrapTextWithAnsi(oneLine(asText(req.summary)), inner - 4);
+			if (!open) list.push(...about.slice(0, 2).map((l, i) => ({ text: `    ${c.gray(i === 1 && about.length > 2 ? `${truncateToWidth(l, inner - 6)} …` : l)}`, header: req.id })));
+			else {
+				const why = [
+					...wrapTextWithAnsi(c.gray(`Why you are asked: ${asText(req.why)}`), inner - 4),
+					...(req.holds ? wrapTextWithAnsi(c.gray(`"Allow" holds for ${asText(req.holds)}: you are not asked about it again there.`), inner - 4) : []),
+					...(req.remember ? wrapTextWithAnsi(c.gray(`"Always here" stops asking about ${asText(req.remember)} in this conversation.`), inner - 4) : []),
+				];
+				const full = asText(req.summary).split("\n").flatMap((l) => wrapTextWithAnsi(l, inner - 4));
+				const shown = Math.max(3, Math.min(12, room - why.length - 3));
+				list.push(...[...full.slice(0, shown), ...(full.length > shown ? [c.gray(`… ${full.length - shown} more lines`)] : []), "", ...why, c.accent(`y allow · ${req.remember ? "s always here · " : ""}n deny`), ""].map((l) => ({ text: `    ${l}` })));
+			}
+			if (marked) to = list.length;
+		}
+		// The part that is shown holds the marked request, from its header on.
+		// Scrolled no further than the marked request's last line needs, and never past its header.
+		const start = Math.max(0, Math.min(from, to - room));
+		const part = list.slice(start, start + room);
+		const body = [c.bold(c.yellow(reqs.length === 1 ? "Approval needed" : `${reqs.length} approvals needed`)), c.gray("enter opens the marked one · ↑↓ move · y / n answer it alone"), ""];
+		if (start > 0) body.push(c.gray("  ↑ more"));
+		this.headers = [];
+		for (const line of part) {
+			// One line of border above the body.
+			if (line.header) this.headers.push({ row: 1 + body.length, id: line.header });
+			body.push(line.text);
+		}
+		if (start + room < list.length) body.push(c.gray("  ↓ more"));
+		body.push("");
+		this.buttons = [];
+		const options = [
+			{ label: "Allow all (a)", press: () => this.all(true) },
+			{ label: "Deny all (d)", press: () => this.all(false) },
+			{ label: "Later (esc)", press: () => this.done({ later: true }) },
+		];
+		let row = "";
+		let col = 0;
+		for (const o of options) {
+			const w = o.label.length + 2;
+			if (col > 0 && col + w > inner) {
+				body.push(row);
+				[row, col] = ["", 0];
+			}
+			row += ` ${o.label}   `;
+			this.buttons.push({ row: 1 + body.length, from: 2 + col, to: 2 + col + w, press: o.press });
+			col += w + 2;
+		}
+		body.push(row);
+		const pad = (l: string) => `${c.yellow("│")} ${l}${" ".repeat(Math.max(0, inner - visibleWidth(l)))} ${c.yellow("│")}`;
+		return [c.yellow(`╭${"─".repeat(inner + 2)}╮`), ...body.map((l) => pad(truncateToWidth(l, inner))), c.yellow(`╰${"─".repeat(inner + 2)}╯`)];
+	}
+}
+
 /**
  * An agent's question (its `question` tool) as the conversation shows it: the header, the text, and
  * the answers it offers one to a line with their numbers, what each means under it. The owner
@@ -1277,7 +1439,8 @@ export class PineTui {
 	private frame = 0;
 	private unsubscribe?: () => void;
 	/** `waits`: a question to the owner that is still open on the daemon's side. A click beside it does not close it. */
-	private dialog?: { id: string; handle: OverlayHandle; dismiss(): void; waits?: boolean };
+	/** `of`: the tab whose plain requests the dialog asks about, which others of that tab join; `list`: it is a list of them. */
+	private dialog?: { id: string; handle: OverlayHandle; dismiss(): void; waits?: boolean; of?: Tab; list?: boolean };
 	/** When a menu or question last closed. A key that closed it is not also a key for what lies under it. */
 	private dialogClosedAt = 0;
 	/** The requests whose dialog was opened once. One that arrived while another dialog was open is not among them, and is asked when that one is gone. */
@@ -3141,8 +3304,20 @@ export class PineTui {
 
 	// ---- approvals -------------------------------------------------------------------------------
 
+	private plain(tab: Tab): any[] {
+		return [...tab.approvals.values()].map((a) => a.req).filter(isPlain);
+	}
+
 	private ask(tab: Tab, req: any): void {
-		if (this.dialog || tab !== this.active) return;
+		if (tab !== this.active) return;
+		if (this.dialog) {
+			// One more plain request joins the dialog that asks about its tab's: one alone becomes a list.
+			if (!isPlain(req) || this.dialog.of !== tab || this.dialog.id === req.id) return;
+			this.asked.add(req.id);
+			if (this.dialog.list) return void this.tui.requestRender();
+			this.closeDialog();
+		}
+		if (isPlain(req) && this.plain(tab).length > 1) return this.askList(tab);
 		const dialog = new ApprovalDialog(req, (answer, values) => {
 			this.closeDialog();
 			if (answer === "later") return; // the status line keeps saying that an approval is open
@@ -3150,9 +3325,35 @@ export class PineTui {
 		});
 		const handle = this.tui.showOverlay(dialog, { anchor: "center", width: "76%", minWidth: 40 });
 		handle.focus();
-		this.dialog = { id: req.id, handle, dismiss: () => this.closeDialog(), waits: true };
+		this.dialog = { id: req.id, handle, dismiss: () => this.closeDialog(), waits: true, ...(isPlain(req) ? { of: tab } : {}) };
 		this.asked.add(req.id);
 		this.tui.requestRender();
+	}
+
+	/** Every plain request a tab holds, asked as one list. */
+	private askList(tab: Tab): void {
+		const listed = () => this.plain(tab);
+		const dialog = new ApprovalsDialog(
+			listed,
+			(a) => {
+				if ("later" in a) return this.closeDialog();
+				// One answered by itself leaves the list open with the rest: the event that says so redraws it.
+				for (const id of a.ids) void this.client.decide(id, a.answer !== "deny", a.answer === "always").catch((e) => this.flash(errText(e)));
+			},
+			() => this.tui.terminal.rows,
+		);
+		const handle = this.tui.showOverlay(dialog, { anchor: "center", width: "76%", minWidth: 40 });
+		handle.focus();
+		this.dialog = { id: `list:${listed()[0].id}`, handle, dismiss: () => this.closeDialog(), waits: true, of: tab, list: true };
+		for (const r of listed()) this.asked.add(r.id);
+		this.tui.requestRender();
+	}
+
+	/** A request is gone: the dialog for it closes, and a list closes with its last row. */
+	private gone(id: string): void {
+		if (this.dialog?.list) {
+			if (!this.plain(this.dialog.of!).length) this.closeDialog();
+		} else if (this.dialog?.id === id) this.closeDialog();
 	}
 
 	/**
@@ -3178,7 +3379,7 @@ export class PineTui {
 				a.card.setText(`${c.gray("– no longer open:")} ${c.bold(asText(a.req.tool))} ${c.gray("(pine was restarted, or the request ran out of time)")}`);
 				tab.approvals.delete(id);
 				this.asked.delete(id);
-				if (this.dialog?.id === id) this.closeDialog();
+				this.gone(id);
 			}
 		}
 		this.tui.requestRender();
@@ -3238,7 +3439,7 @@ export class PineTui {
 					tab.approvals.delete(p.id);
 				}
 				this.asked.delete(p.id);
-				if (this.dialog?.id === p.id) this.closeDialog();
+				this.gone(p.id);
 				this.tui.requestRender();
 			}
 			return;

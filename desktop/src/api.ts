@@ -199,6 +199,9 @@ export interface AskedQuestion {
 }
 
 export interface Approval {
+	/** What `why` warns of, as values: the list of several requests marks each with them. */
+	critical?: boolean;
+	tainted?: boolean;
 	id: string;
 	agent: string;
 	task: number;

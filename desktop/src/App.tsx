@@ -26,13 +26,13 @@ import { TabMenu, type TabMenuAction } from "@/components/tab-menu";
 import { contextMenu } from "@/components/page-menu";
 import { Conversation } from "./Conversation.tsx";
 import { Events } from "./Events.tsx";
-import { type Beside, isPick, PANE, paneOf, ROOM, store, type Tab, type UpdatePhase, useModel, useSignal } from "./model.ts";
+import { type Beside, isPlain, PANE, paneOf, ROOM, store, type Tab, type UpdatePhase, useModel, useSignal } from "./model.ts";
 import * as dock from "./dock.ts";
 import { ViewAside } from "./View.tsx";
 import { Breakable, MachineList, NewAgent, Settings, ThingDialog } from "./Settings.tsx";
 import { Manual } from "./Manual.tsx";
 import { computerWord, firstScreen, isPaired, noMachineSaid } from "./machines.ts";
-import { ApprovalDialog } from "./ApprovalDialog.tsx";
+import { ApprovalDialog, ApprovalsDialog } from "./ApprovalDialog.tsx";
 import { Palette } from "./Palette.tsx";
 import { PairConfirm } from "./Pairing.tsx";
 import { PickDialog } from "./PickDialog.tsx";
@@ -1536,11 +1536,14 @@ function NoTab() {
 
 function Asking() {
 	const s = useModel(store);
-	if (!s.asking) return null;
-	const req = s.tabs.map((t) => t.approvals.get(s.asking!)).find(Boolean)?.req;
-	if (!req) return null;
-	// A sign-in's choice has no dialog: its card is above the composer of its conversation.
-	return isPick(req) ? null : <ApprovalDialog key={req.id} req={req} />;
+	// A sign-in's choice is in none of these: its card is above the composer of its conversation.
+	const reqs = s.together();
+	// A list stays a list while it is open, down to its last row.
+	const list = useRef(false);
+	if (reqs.length > 1) list.current = true;
+	else if (!reqs.length || !isPlain(reqs[0])) list.current = false;
+	if (!reqs.length) return null;
+	return list.current ? <ApprovalsDialog reqs={reqs} /> : <ApprovalDialog key={reqs[0].id} req={reqs[0]} />;
 }
 
 function Help({ close }: { close: () => void }) {

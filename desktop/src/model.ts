@@ -175,6 +175,12 @@ export const mediaKind = MEDIA_KIND;
  */
 export const isPick = (req: Approval): boolean => Boolean(req.choices?.length);
 
+/**
+ * A request that a yes or a no answers, with nothing to type, pick or open first. Several of these
+ * that wait in one tab are asked in one dialog, as a list; any other has a dialog of its own.
+ */
+export const isPlain = (req: Approval): boolean => !isPick(req) && !req.inputs?.length && req.tool !== "sign_in";
+
 /** One tab: a conversation, the work of one task, or the event log. */
 export class Tab extends Model {
 	id = uid();
@@ -3305,7 +3311,33 @@ export class Store extends Model {
 		await this.decide(req.id, true, false, { answer: text });
 	}
 
+	/** What the open dialog asks about: the request it is for and, where that one is plain, every plain one its tab holds. */
+	together(): Approval[] {
+		const id = this.asking;
+		const tab = id ? this.tabs.find((t) => t.approvals.has(id)) : undefined;
+		const req = id ? tab?.approvals.get(id)?.req : undefined;
+		if (!tab || !req || isPick(req)) return [];
+		return isPlain(req) ? [...tab.approvals.values()].map((a) => a.req).filter(isPlain) : [req];
+	}
+
+	/** Answer every request of a list the same way. Only those given: one that came while this was on its way is not among them. */
+	async decideAll(reqs: Approval[], allow: boolean): Promise<void> {
+		await Promise.all(reqs.map((r) => this.decide(r.id, allow, false, undefined, true)));
+	}
+
+	/** The request the dialog is for is gone: the dialog goes on with the others it listed (`listed`, from before), or closes. */
+	private askingGone(id: string, listed: Approval[]): void {
+		if (this.asking !== id) return;
+		const left = listed.find((r) => r.id !== id && this.tabs.some((t) => t.approvals.has(r.id)));
+		if (!left) return this.closeAsking();
+		this.asking = left.id;
+		this.asked.add(left.id);
+		this.touch();
+	}
+
 	closeAsking(): void {
+		// Everything the dialog listed was put to the owner: none of it opens a dialog again by itself.
+		for (const req of this.together()) this.asked.add(req.id);
 		this.asking = undefined;
 		this.touch();
 		// After what closed this one has run to its end.
@@ -3345,6 +3377,8 @@ export class Store extends Model {
 		const pending = await api.approvals().catch(() => undefined);
 		if (!pending) return;
 		const open = new Set(pending.map((p) => p.id));
+		const listed = this.together();
+		const was = this.asking;
 		for (const tab of this.tabs) {
 			for (const [id, item] of tab.approvals) {
 				if (open.has(id)) continue;
@@ -3352,10 +3386,10 @@ export class Store extends Model {
 				item.v++;
 				tab.approvals.delete(id);
 				this.asked.delete(id);
-				if (this.asking === id) this.asking = undefined;
 				tab.touch();
 			}
 		}
+		if (was && !open.has(was)) this.askingGone(was, listed);
 		this.touch();
 		this.badge();
 	}
@@ -3641,6 +3675,7 @@ export class Store extends Model {
 				if (!tab) return void this.holderFor(p).then((to) => to && this.takeAsk(to, p, true));
 				this.takeAsk(tab, p, true);
 			} else if (e.topic === "approval/decided") {
+				const listed = this.together();
 				for (const tab of this.tabs) {
 					const item = tab.approvals.get(p.id);
 					if (!item) continue;
@@ -3653,7 +3688,7 @@ export class Store extends Model {
 				}
 				this.asked.delete(p.id);
 				this.later.delete(p.id);
-				if (this.asking === p.id) this.closeAsking();
+				this.askingGone(p.id, listed);
 				this.dirty.add(this);
 				this.badge();
 			}

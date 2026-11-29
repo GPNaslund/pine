@@ -354,7 +354,9 @@ declares read-only (`readOnlyHint`), unless the `approve` list names them. That 
 word: `"approve": "always"` on a server asks for every call.
 
 An approval shows the tool, its arguments and the reason: as a dialog in the terminal UI and the
-Pine app, with buttons in Telegram (an agent's own bot shows only its approvals), or through
+Pine app, which list several waiting at once together, to allow or deny with one answer
+([tui.md](tui.md#several-at-once)), with buttons in Telegram, one message for each (an agent's own
+bot shows only its approvals), or through
 `pine approvals`, `pine approve <id>` and `pine deny <id>`. No answer within
 `security.approvalTimeout` means no. An agent's question (`question`) is no approval and holds
 nothing: the agent asks and its turn goes on or ends. You answer it with your next message in that

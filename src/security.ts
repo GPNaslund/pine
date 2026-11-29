@@ -718,6 +718,12 @@ export interface ApprovalRequest {
 	/** What a plain yes already covers, when that is more than this one call ("this conversation"): the dialog then says so, and not "once". */
 	holds?: string;
 	/**
+	 * What `why` warns of, said once more as values: a UI that shows several requests folded up marks
+	 * each with these, so that a warning is not something the owner has to unfold a request to see.
+	 */
+	critical?: boolean;
+	tainted?: boolean;
+	/**
 	 * Values only the owner has and that must not pass through a model: a password, a token. The
 	 * owner types them where the question is shown. A yes without them is not a yes.
 	 */

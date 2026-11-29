@@ -1063,6 +1063,38 @@ test("an approval put off is answered from the conversation by its buttons", asy
 	});
 });
 
+test("several approvals waiting at once are one list, its rows closed, answered together or one at a time", async () => {
+	const LIST = "[data-dialog=approvals]";
+	const ROW = `${LIST} [data-approval]`;
+	// The owner listed bash under "approve". Skills for the whole agent, said in a side conversation, are asked about too.
+	await page.keyboard.press("Escape");
+	await menu("new");
+	await page.waitForSelector("[data-slot=empty] >> visible=true");
+	const skill = (name: string) => ({ name: "add_skill", args: { name, description: `How ${name} works.`, instructions: "1. Read.", scope: "agent" } });
+	await page.fill("[data-slot=composer] textarea", mockMsg([{ tools: [skill("first-skill"), skill("second-skill"), skill("third-skill")] }, { text: "all three answered" }], "add the skills "));
+	await page.keyboard.press("Enter");
+	await page.waitForFunction((s: string) => document.querySelectorAll(s).length === 3, ROW);
+	assert.equal(await page.locator(`${ROW}[data-tool=add_skill]`).count(), 3);
+	// Closed: nothing of a row's answers is there until it is opened.
+	assert.equal(await page.locator(`${ROW} [data-action]`).count(), 0);
+	await shot("03-approvals");
+	// One opened and refused by itself: the list stays, with the others.
+	const second = page.locator(ROW, { hasText: "second-skill" });
+	await second.locator("[data-slot=collapsible-trigger]").click();
+	await second.locator("[data-action=deny]").click();
+	await page.waitForFunction((s: string) => document.querySelectorAll(s).length === 2, ROW);
+	// The rest with one press.
+	await page.click(`${LIST} [data-action=allow-all]`);
+	await page.waitForSelector(DIALOG, { state: "detached" });
+	await sees("[data-slot=markdown] >> text=all three answered");
+	const added = (name: string) => fs.existsSync(path.join(home, "agents", "main", "skills", name, "SKILL.md"));
+	await until("the two allowed skills are there", () => added("first-skill") && added("third-skill"));
+	assert.equal(added("second-skill"), false);
+	// Back in the conversation the tests after this one go on in.
+	await menu("close");
+	await sees(`${TAB("main")}[data-active]`);
+});
+
 /** The open questions' card above the composer of the conversation in front. */
 const QUESTIONS = "[data-slot=composer-question] [data-slot=questionnaire]";
 /** A `question` call of the agent's, with a few options. */

@@ -355,7 +355,12 @@ The card takes the keyboard only while the input is empty.
 
 In the conversation a question whose card is shown is one line ("Q1 · Which database?");
 folded away or without a card, it shows in full. An approval (a
-permission) opens a dialog. A sign-in that asks you to choose (the main agent's `sign_in`, such as
+permission) opens a dialog. Several that wait in one conversation at the same time share one: **N
+approvals needed**, a row for each, closed until you open it, marked `critical`, `after outside
+content` or `for this conversation` where that applies. **Allow all** (`a`) allows every row once
+and waits half a second after a row has joined; **Deny all** (`d`) refuses every one; an open row
+has its own Allow, Always here and Deny ([tui.md](tui.md#several-at-once) says which calls are
+asked together). A sign-in that asks you to choose (the main agent's `sign_in`, such as
 Amazon Bedrock's "Bearer token" or "AWS profile") uses the same card, without `recommended`; **No
 answer** stops it, and a key it needs is entered in the approval dialog.
 

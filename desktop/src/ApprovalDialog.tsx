@@ -1,10 +1,12 @@
-import { TriangleAlertIcon } from "lucide-react";
+import { ChevronRightIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Item, ItemContent, ItemDescription, ItemFooter, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { Kbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Printed } from "@/components/printed";
@@ -16,6 +18,18 @@ const labelParts = (label: string): [string, string] => {
 	const m = label.match(/^([\w.-]+): ([\s\S]+)$/) ?? label.match(/^([\w.-]+) \(([\s\S]+)\)$/);
 	return m ? [m[1], m[2]] : [label, ""];
 };
+
+/** Why pine asks, and what each yes would cover. */
+function Why({ req }: { req: Approval }) {
+	return (
+		<>
+			Why pine is asking: {req.why}
+			{req.holds ? <div>“Allow” covers {req.holds}, so pine will not ask about it again there.</div> : null}
+			{req.remember ? <div>“Always here” stops asking about {req.remember} in this conversation.</div> : null}
+			{!req.remember && !req.holds && !req.inputs?.length ? <div>pine asks about this each time. It has no “always” option.</div> : null}
+		</>
+	);
+}
 
 /** A request for the owner's approval. Values only the owner has are typed here and go straight to the daemon. */
 export function ApprovalDialog({ req }: { req: Approval }) {
@@ -67,10 +81,7 @@ export function ApprovalDialog({ req }: { req: Approval }) {
 					<Printed sm text={req.summary} />
 					{/* Lines of their own inside it: a div, since the stock description is a paragraph. */}
 					<DialogDescription render={<div />}>
-						Why pine is asking: {req.why}
-						{req.holds ? <div>“Allow” covers {req.holds}, so pine will not ask about it again there.</div> : null}
-						{req.remember ? <div>“Always here” stops asking about {req.remember} in this conversation.</div> : null}
-						{!req.remember && !req.holds && !fields.length ? <div>pine asks about this each time. It has no “always” option.</div> : null}
+						<Why req={req} />
 					</DialogDescription>
 					{fields.length ? (
 						<FieldGroup>
@@ -99,5 +110,102 @@ export function ApprovalDialog({ req }: { req: Approval }) {
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+/** How long after something new has joined a list its yes to all waits: a press meant for what was there must not allow what has just come. */
+const SETTLE_MS = 500;
+
+/**
+ * Several requests that a yes or a no answers, asked at once: a list with a row for each, closed until
+ * the owner opens it. What a row warns of shows while it is closed. Allowed or denied all together, or
+ * one at a time from an open row.
+ */
+export function ApprovalsDialog({ reqs }: { reqs: Approval[] }) {
+	const s = store;
+	const newest = reqs[reqs.length - 1]?.id;
+	const [settledAt, setSettledAt] = useState<string>();
+	const settled = settledAt === newest;
+	const [sending, setSending] = useState(false);
+	const agents = new Set(reqs.map((r) => r.agent)).size > 1;
+	const all = (allow: boolean) => {
+		if (sending || (allow && !settled)) return;
+		setSending(true);
+		void s.decideAll(reqs, allow).finally(() => setSending(false));
+	};
+	useEffect(() => {
+		const timer = window.setTimeout(() => setSettledAt(newest), SETTLE_MS);
+		return () => window.clearTimeout(timer);
+	}, [newest]);
+	useEffect(() => {
+		const key = (e: KeyboardEvent) => {
+			if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+			if (e.key === "a" || e.key === "y") all(true);
+			else if (e.key === "d" || e.key === "n") all(false);
+			else return;
+			e.preventDefault();
+		};
+		window.addEventListener("keydown", key);
+		return () => window.removeEventListener("keydown", key);
+	});
+	return (
+		<Dialog open onOpenChange={(open) => open || s.closeAsking()}>
+			<DialogContent showCloseButton={false} className="sm:max-w-xl" data-dialog="approvals">
+				<DialogHeader>
+					<DialogTitle className="flex items-center gap-2"><TriangleAlertIcon className="text-warn" /> {reqs.length === 1 ? "Approval needed" : `${reqs.length} approvals needed`}</DialogTitle>
+					<DialogDescription>Open a row to read it in full, or to answer it by itself. “Allow all” allows every row once.</DialogDescription>
+				</DialogHeader>
+				<ScrollArea className="-mx-4 max-h-[50vh] min-w-0 wrap-break-word flex min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
+					<ItemGroup className="px-4">
+						{reqs.map((req) => <Row key={req.id} req={req} showAgent={agents} />)}
+					</ItemGroup>
+				</ScrollArea>
+				<DialogFooter>
+					<Button variant="ghost" data-action="later" onClick={() => s.closeAsking()}>Later <Kbd>esc</Kbd></Button>
+					<span className="min-w-0 flex-1" />
+					<Button variant="destructive" data-action="deny-all" disabled={sending} onClick={() => all(false)}>Deny all<Kbd>d</Kbd></Button>
+					<Button data-action="allow-all" disabled={sending || !settled} onClick={() => all(true)}>Allow all<Kbd>a</Kbd></Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+/** One request of the list: what it is and what it warns of, and under that, once opened, all that the dialog of one shows. */
+function Row({ req, showAgent }: { req: Approval; showAgent: boolean }) {
+	const s = store;
+	return (
+		<Collapsible role="listitem" data-approval={req.id} data-tool={req.tool}>
+			<Item variant="outline" size="sm">
+				<CollapsibleTrigger render={<Item size="xs" className="group/row cursor-pointer p-0 text-start hover:bg-muted" render={<button type="button" />} />}>
+					<ItemMedia variant="icon">
+						<ChevronRightIcon className="transition-transform group-data-panel-open/row:rotate-90" />
+					</ItemMedia>
+					<ItemContent className="min-w-0">
+						<ItemTitle>
+							<Badge variant="secondary">{req.tool}</Badge>
+							{showAgent ? <span className="text-muted-foreground">{req.agent}</span> : null}
+							{req.critical ? <Badge variant="destructive" data-mark="critical">critical</Badge> : null}
+							{req.tainted ? <Badge variant="destructive" data-mark="tainted">after outside content</Badge> : null}
+							{req.holds ? <Badge variant="outline" data-mark="holds">for {req.holds}</Badge> : null}
+						</ItemTitle>
+						{/* On one paragraph: a command's second line must not be the part that a closed row leaves out unsaid. */}
+						<ItemDescription>{req.summary.replace(/\s+/g, " ")}</ItemDescription>
+					</ItemContent>
+				</CollapsibleTrigger>
+				<CollapsibleContent className="w-full">
+					<div className="flex flex-col gap-3 select-text">
+						{req.task ? <div className="text-faint">{req.agent}, task #{req.task}</div> : null}
+						<Printed sm text={req.summary} />
+						<div className="text-muted-foreground"><Why req={req} /></div>
+						<ItemFooter className="justify-end">
+							<Button size="sm" variant="destructive" data-action="deny" onClick={() => void s.decide(req.id, false)}>Deny</Button>
+							{req.remember ? <Button size="sm" variant="outline" data-action="always" onClick={() => void s.decide(req.id, true, true)}>Always here</Button> : null}
+							<Button size="sm" data-action="allow" onClick={() => void s.decide(req.id, true)}>{req.holds ? "Allow" : "Allow once"}</Button>
+						</ItemFooter>
+					</div>
+				</CollapsibleContent>
+			</Item>
+		</Collapsible>
 	);
 }
