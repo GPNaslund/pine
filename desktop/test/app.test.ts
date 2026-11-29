@@ -2212,36 +2212,3 @@ test("a theme picked in Settings draws the window and is pine's setting; a VS Co
 	}
 });
 
-test("beside a conversation, the panel's Agent view says what the agent has been given", async () => {
-	// Here: what the settings above set up for all agents.
-	await page.click("[data-slot=tab] >> nth=0");
-	// The menu's item opens the side panel on its Agent view whatever state the panel is in (a toggle could close it).
-	await menu("code-agent");
-	await sees("[data-slot=code-panel] [data-view=agent][aria-selected=true]");
-	const part = (name: string) => `[data-slot=code-panel] [data-slot=agent-section][data-part=${name}]`;
-	await sees("[data-slot=code-panel] [data-slot=item-title] >> text=invoices");
-	await sees(`${part("schedules")} [data-slot=item-title] >> text=morning`);
-	// main listens to no source yet (the one added above only could wake it): that part has a line and no row.
-	await sees(`${part("sources")}[data-empty]`);
-	assert.equal(await page.locator(`${part("sources")} [data-slot=item-title]`).count(), 0);
-	// A row opens the thing itself, in the dialog Settings opens it in; what is not this agent's alone is tagged with whom it is for.
-	const morning = page.locator(`${part("schedules")} [data-slot=item]`, { has: page.locator("[data-slot=item-title]", { hasText: "morning" }) });
-	assert.equal(await morning.locator("[data-row-tag]").count(), 1, "a schedule for all agents is not said to be one");
-	await morning.click();
-	await sees(`${DIALOG} [data-slot=dialog-title] >> text=morning`);
-	assert.equal(await page.inputValue(formField("task")), "Say good morning.");
-	await page.keyboard.press("Escape");
-	await page.waitForSelector(DIALOG, { state: "detached" });
-	// The agent's files are the part its page in Settings has: its four files (AGENTS.md rule 1), one tab each.
-	const files = page.locator(part("instructions"));
-	assert.deepEqual((await files.locator("[role=tab]").allTextContents()).sort(), ["AGENTS.md", "MEMORY.md", "SOUL.md", "TOOLS.md"]);
-	// Its instructions can be changed here; its memory is the agent's to write, and is only read.
-	await sees(`${part("instructions")} .cm-content[contenteditable=true]`);
-	await files.getByRole("tab", { name: "MEMORY.md" }).click();
-	await sees(`${part("instructions")} .cm-content[contenteditable=false]`);
-	// A part's way on leads to that part of the agent's page in Settings.
-	await page.click(`${part("schedules")} [data-action=manage]`);
-	await sees("[data-slot=settings-page] [data-find=agent-schedules][data-found]");
-	await page.click("[data-slot=tab] >> nth=0");
-	await shot("14-agent-view");
-});

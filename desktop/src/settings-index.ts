@@ -84,6 +84,7 @@ export const PLACES: Static[] = [
 	{ id: "decision-models", section: "models", title: "Decision models", about: "Fast models that answer a route's questions with a probability, an option or a level.", words: "decision decide typesafe jev pinecone classify classifier probability judge triage urgent route ask", find: at("decision-models") },
 
 	{ id: "add-mcp", section: "mcp", title: "Add an MCP server", words: "tools connect integration plugin" },
+	{ id: "web-search", section: "mcp", title: "Web search", about: "The engine agents search with, and keys for Brave and Keenable.", words: "brave keenable duckduckgo search engine api key token", find: at("web-search") },
 	{ id: "new-skill", section: "skills", title: "New skill", words: "add write recipe how-to" },
 	{ id: "install-extension", section: "extensions", title: "Install an extension", about: "A pi extension or package, from npm, git or a file.", words: "add plugin plugins package pi npm git addon add-on install" },
 
@@ -144,6 +145,11 @@ export function entries(shown: Shown, lists: Lists): Entry[] {
 	const add = (e: Entry) => out.push(e);
 	for (const p of PLACES) if (!p.when || p.when(shown)) add({ id: `place:${p.id}`, title: p.title, path: [LABELS[p.section], ...(p.path ?? [])], about: p.about, words: p.words, place: { section: p.section, find: p.find } });
 	for (const x of lists.settings ?? []) {
+		// The engine of web search is set where the search engines' keys are.
+		if (x.key === "defaults.search") {
+			add({ id: `setting:${x.key}`, title: x.title ?? x.key, path: [LABELS.mcp, "Web search"], about: x.about.split("\n")[0], words: `${x.key} brave keenable duckduckgo search engine api key`, place: { section: "mcp", find: `[data-setting-key="${x.key}"]` } });
+			continue;
+		}
 		const group = GROUPS.find((g) => x.key.startsWith(g.prefix));
 		// A setting the General page does not list (no group) is not found either: it is not there.
 		if (group) add({ id: `setting:${x.key}`, title: x.title ?? x.key, path: [LABELS.general, group.title], about: x.about.split("\n")[0], words: x.key, place: { section: "general", find: `[data-setting-key="${x.key}"]` } });

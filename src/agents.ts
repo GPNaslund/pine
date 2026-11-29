@@ -37,6 +37,7 @@ import { editJson, removeServer } from "./mcp-config.ts";
 import { fetchToFile, localTarget } from "./net.ts";
 import { APP_LOOK, appTarget, computerSession } from "./computer.ts";
 import { sandboxedFileTools, sandboxExec, sniffImage } from "./sandbox-fs.ts";
+import { webOptions as searchOptions } from "./search.ts";
 import type { SourceHost } from "./sources.ts";
 import { describeOptions } from "./sources.ts";
 import type { Scheduler } from "./timers.ts";
@@ -3816,7 +3817,7 @@ export class AgentManager {
 				// The browser of an owner's conversation learns which local addresses the owner allowed there,
 				// and may be put on the owner's screen. A run started from outside gets neither, whatever the options say.
 				// App control: the profile holds this server only where the session may have it; here it learns where its helper is kept.
-				const extra = server.pine === "commands" ? { cwd: roots.cwd, sandbox: jail?.("restricted"), env: shellEnv(agent, roots, {}) } : server.pine === "browser" ? browserSession(live.trust === "owner", this.localFile(live.perm), profile.leaf ? undefined : this.views.file(live.perm), this.views.hostFile, live.perm, chromeFile(this.cfg.dataDir), this.inChrome(live.perm)) : server.pine === "computer" ? (this.computerFor(agent, live.trust, server, live.cap) ?? {}) : {};
+				const extra = server.pine === "commands" ? { cwd: roots.cwd, sandbox: jail?.("restricted"), env: shellEnv(agent, roots, {}) } : server.pine === "browser" ? browserSession(live.trust === "owner", this.localFile(live.perm), profile.leaf ? undefined : this.views.file(live.perm), this.views.hostFile, live.perm, chromeFile(this.cfg.dataDir), this.inChrome(live.perm)) : server.pine === "computer" ? (this.computerFor(agent, live.trust, server, live.cap) ?? {}) : server.pine === "web" ? searchOptions(this.cfg, server) : {};
 				pi.registerMcpServer(name, toPiMcp(name, server, extra));
 			}
 

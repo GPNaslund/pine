@@ -64,6 +64,7 @@ pine writes these entries itself, and removes each with the thing it belongs to:
 | `PINE_MODEL_<NAME>_API_KEY` | The key of a model server of yours ("A server that wants a key") |
 | `PINE_DECISION_<NAME>_KEY` | The key of a decision model at another server ("Decision models") |
 | `TYPESAFE_API_KEY` | pine's sign-in at TypeSafe |
+| `BRAVE_API_KEY`, `KEENABLE_API_KEY` | The keys of web search, given with `sign_in brave` or `keenable`, Settings > MCP servers > Web search, or `pine login brave` ([mcp.md](mcp.md), "A key for Brave or Keenable") |
 
 ## pine.json
 
@@ -94,6 +95,7 @@ settings").
 | `defaults.checker` | not set | Model that checks a swarm's answer; not set: the agent's own. `/swarm` is refused while it names a missing model ([boards.md](boards.md), "A swarm"). |
 | `defaults.introduce` | `true` | Each agent introduces itself in its answer to your first message ([agents.md](agents.md), "Meeting an agent"). |
 | `defaults.browser` | `pine` | `chrome`: the agents' browser in your own conversations is your own (Chrome, Brave, Edge) whenever it runs with pine's extension ([mcp.md](mcp.md), "Your own browser"). |
+| `defaults.search` | not set | The engine of web search when a search names none: `brave`, `keenable` or `duckduckgo`. Not set: Brave where pine has a Brave key, else Keenable where it has a Keenable key, else DuckDuckGo ([mcp.md](mcp.md), "Search engines"). |
 | `defaults.thinking` | `medium` | Reasoning level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Ignored by a model that cannot reason. |
 | `defaults.mode` | not set | Mode of agents that name none: `auto`, `safe`, `manual`, `bypass`, `plan`. Not set: `auto` for the main agent, `safe` (in the sandbox) for others ([security.md](security.md), "Modes: how much an agent does without asking"). |
 | `defaults.bashTimeoutSec` | `900` | Longest a shell command may run (15 minutes); the model cannot raise it. Longer work goes in the background ([coding.md](coding.md), "Commands in the background"). |

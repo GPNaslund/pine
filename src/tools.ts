@@ -16,6 +16,7 @@ import { addDecision, checkDecision, decisionsText, removeDecision, signInTypesa
 import { login, logout, type Prompter } from "./login.ts";
 import { setEnv } from "./env-file.ts";
 import { type ApprovalRequest, isInside, levelOf, type QuestionOption, realish, skillFolders } from "./security.ts";
+import { isKeyed, SEARCH, searchLine, signInSearch, signOutSearch } from "./search.ts";
 import { type Part, pineManual, showRead, showSearch } from "./manual.ts";
 import { addModelServer, checkServerName, listModelServers, lookAt, modelServerUsers, removeModelServer, type ServerModel, servedBy, serverUrl } from "./models.ts";
 import { allSkills, checkSkill, checkSkillFolder, deleteSkill, findSkillFolder, listSkills, SKILL_KINDS, SKILL_REMOVAL, skillDir, skillFolderChange, skillFolderNamed, skillsBeside, unreadSkills, unreadText, writeSkill } from "./skills.ts";
@@ -1236,7 +1237,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 						const count = names.filter((n) => n.startsWith(prefix)).length;
 						const whom = name in agent.mcp ? (sv.session ? "only this conversation has it" : "yours as an agent, in all your conversations") : "for all agents";
 						const state = !names.length ? `the server's tools are the actions of your tool "${tool}"` : count ? `connected: your tool "${tool}" has the server's ${count} ${count === 1 ? "tool" : "tools"} as actions` : `NOT connected: there is no tool "${tool}" in your tool list. It did not start, or it needs a sign-in`;
-						return `- ${name} (${targetOf(sv)})${sv.description ? `: ${sv.description}` : ""}\n    ${whom}; ${state}`;
+						return `- ${name} (${targetOf(sv)})${sv.description ? `: ${sv.description}` : ""}\n    ${whom}; ${state}${sv.pine === "web" ? `\n    ${searchLine(cfg, sv, isMain)}` : ""}`;
 					});
 					const elsewhere = Object.entries(agent.mcp).filter(([, sv]) => sv.session && sv.session !== session && sv.enabled !== false);
 					const other = elsewhere.map(([name, sv]) => `- ${name} (${targetOf(sv)}): only your conversation "${sv.session}" has it. To have it here too, call add_mcp_server with the same name and scope "agent"; your owner is asked, and then all your conversations have it.`);
@@ -1246,7 +1247,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 			defineTool({
 				name: "add_mcp_server",
 				label: "Add MCP server",
-				description: `Propose an MCP server to be added to pine: a remote one (the https URL) or a local one (the command that starts it, for example "npx -y some-package"). It is added for this conversation, for yourself as an agent${isMain ? ", or for all agents" : ""}. Your owner sees the proposal and decides; you cannot add it without them. Use it when your owner asks you to install or connect an MCP server: do not tell them to type a command instead.${isMain ? "" : ` A server for all agents is the main agent's to add (${mainId}).`}`,
+				description: `Propose an MCP server to be added to pine: a remote one (the https URL) or a local one (the command that starts it, for example "npx -y some-package"). It is added for this conversation, for yourself as an agent${isMain ? ", or for all agents" : ""}. Your owner sees the proposal and decides; you cannot add it without them. Use it when your owner asks you to install or connect an MCP server: do not tell them to type a command instead. Not for a Brave or Keenable key for web search: the web tool every agent has searches with them once pine has the key, which the main agent takes with sign_in.${isMain ? "" : ` A server for all agents is the main agent's to add (${mainId}).`}`,
 				parameters: Type.Object({
 					name: Type.String({ description: "Short name: lowercase letters, digits and _ (for example home_link). The server's tools will be the actions of a tool with this name" }),
 					url: Type.Optional(Type.String({ description: "For a remote server: the https URL" })),
@@ -1976,14 +1977,30 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 				defineTool({
 					name: "sign_in",
 					label: "Sign in to a model provider",
-					description: `Sign pine in to a model provider when your owner asks: with an account or subscription in the browser (Claude, ChatGPT, GitHub Copilot), or with an API key (OpenAI, Gemini, Mistral, OpenRouter and the other providers pine knows). pine runs the sign-in itself. Your owner confirms it, then pine's own dialog shows them the page to open, or a field to type the key into. What they type goes to pine and never to you: never ask for a key in the conversation, and never take one from it. Afterwards the provider's models can be used, and if the agents had no model that answers, pine chooses one of the new ones. Not possible in a conversation that has read outside content.`,
+					description: `Sign pine in to a model provider when your owner asks: with an account or subscription in the browser (Claude, ChatGPT, GitHub Copilot), or with an API key (OpenAI, Gemini, Mistral, OpenRouter and the other providers pine knows). Also a key for web search: provider brave or keenable, when your owner has one for Brave Search or Keenable (it goes to the web tool all agents search with; never add an MCP server for it). pine runs the sign-in itself. Your owner confirms it, then pine's own dialog shows them the page to open, or a field to type the key into. What they type goes to pine and never to you: never ask for a key in the conversation, and never take one from it. Afterwards the provider's models can be used, and if the agents had no model that answers, pine chooses one of the new ones. Not possible in a conversation that has read outside content.`,
 					parameters: Type.Object({
-						provider: Type.String({ description: "The provider's id: anthropic (Claude), openai-codex (ChatGPT), github-copilot, openai, google, mistral, openrouter, and so on. A wrong one is answered with the list. typesafe: TypeSafe, for its decision model Jev (a key)" }),
+						provider: Type.String({ description: "The provider's id: anthropic (Claude), openai-codex (ChatGPT), github-copilot, openai, google, mistral, openrouter, and so on. A wrong one is answered with the list. typesafe: TypeSafe, for its decision model Jev (a key). brave, keenable: a key for web search" }),
 						way: Type.Optional(Type.Union([Type.Literal("browser"), Type.Literal("key")], { description: "browser: sign in with an account or subscription; key: with an API key. Left out: the provider's usual way" })),
 					}),
 					execute: async (_id, p, signal) => {
 						run();
 						if (live.tainted) throw new Error(`This conversation has read outside content (${live.tainted}), and no sign-in is started from such a conversation. Tell your owner: in a new conversation you can do it, or they sign in under Settings > Models, or with: pine login ${p.provider}`);
+						if (isKeyed(p.provider)) {
+							// A search engine's key: for the bundled web search of all agents. Typed into pine's
+							// dialog and never into the conversation, tried with one search, kept in .env.
+							const s = SEARCH[p.provider];
+							const asked = await confirm("sign_in", `give web search a ${s.name} key, for all agents\nA key from ${s.console}. What you type goes to pine, not to the agent; pine tries it with one search and keeps it in pine's .env file, which no agent can read. From then on agents' web search can use ${s.name}, and pays for what they search with your key.`, `searches with ${s.name} are made with your key, and count against your plan there`, signal, [{ name: "key", label: `${s.name} API key (${s.console})`, secret: true }]);
+							if (!asked.allow) throw new Error(`no key given (${asked.by}). Do not retry; tell your owner they can give it under Settings > MCP servers > Web search, or with: pine login ${p.provider}`);
+							const key = String(asked.values?.key ?? "").trim();
+							manager.sources?.keepOut([key]);
+							try {
+								await signInSearch(cfg, p.provider, key);
+							} catch (e) {
+								throw new Error(`${errText(e)}. Tell your owner; they can try again with you or under Settings > MCP servers > Web search`);
+							}
+							await manager.refreshSessions();
+							return ok(`${s.name} is set up for web search, for all agents. Their conversations get it with their next turn (yours too): search then uses ${cfg.defaults.search && cfg.defaults.search !== p.provider ? `${cfg.defaults.search}, as your owner chose, unless a call names engine "${p.provider}"` : `${s.name} unless a call names another engine`}. To make another engine the default: set_setting defaults.search.`);
+						}
 						if (p.provider === "typesafe") {
 							const asked = await confirm("sign_in", `sign pine in to TypeSafe, for its decision model Jev\nA key from ${TYPESAFE.console}. What you type goes to pine, not to the agent; pine checks it with TypeSafe and keeps it in pine's .env file, which no agent can read. Routes that ask a decision model at TypeSafe send it the event's data.`, "this lets routes send events to TypeSafe in your name", signal, [{ name: "key", label: `TypeSafe API key (${TYPESAFE.console})`, secret: true }]);
 							if (!asked.allow) throw new Error(`not signed in (${asked.by}). Do not retry; tell your owner they can sign in under Settings > Models, or with: pine login typesafe`);
@@ -2016,11 +2033,20 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 				defineTool({
 					name: "sign_out",
 					label: "Sign out of a model provider",
-					description: "Remove pine's sign-in to a model provider (the stored key or account) when your owner asks. Agents that run on that provider's models stop answering until it is signed in again or they get another model. Your owner confirms it.",
+					description: "Remove pine's sign-in to a model provider (the stored key or account), or web search's key (brave, keenable), when your owner asks. Agents that run on that provider's models stop answering until it is signed in again or they get another model. Your owner confirms it.",
 					parameters: Type.Object({ provider: Type.String({ description: "The provider's id, as sign_in takes it" }) }),
 					execute: async (_id, p, signal) => {
 						run();
 						if (live.tainted) throw new Error(`This conversation has read outside content (${live.tainted}), and no sign-in is removed from such a conversation. Tell your owner: they sign out under Settings > Models, or with: pine logout ${p.provider}`);
+						if (isKeyed(p.provider)) {
+							const s = SEARCH[p.provider];
+							if (!cfg.search[p.provider]) return ok(`pine has no ${s.name} key: there is nothing to take away.`);
+							const gone = await confirm("sign_out", `take pine's ${s.name} key away\nIt is taken out of pine's .env file. Web search goes on with the engines that need no key.`, `this takes ${s.name} away from the agents' web search${careful()}`, signal);
+							if (!gone.allow) throw new Error(`the key stays (${gone.by}). Do not retry; tell your owner they can take it away under Settings > MCP servers > Web search, or with: pine logout ${p.provider}`);
+							signOutSearch(cfg, p.provider);
+							await manager.refreshSessions();
+							return ok(`pine's ${s.name} key is gone. Agents' web search goes on without ${s.name}, from their next turn.`);
+						}
 						if (p.provider === "typesafe") {
 							const at = Object.entries(cfg.decisions).filter(([, d]) => d.server === "typesafe").map(([n]) => n);
 							const gone = await confirm("sign_out", `sign pine out of TypeSafe\nThe key is taken out of pine's .env file.${at.length ? ` The decision models ${at.join(", ")} fail until pine is signed in again.` : ""}`, `this takes TypeSafe away from pine${careful()}`, signal);

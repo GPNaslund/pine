@@ -11,7 +11,7 @@ Every `pine` command, and which ones need a running daemon. Installing and start
 | `pine --ssh <host> [folder]` | The terminal UI on another machine's pine, over SSH. See [tui.md](tui.md#the-pine-of-another-machine) |
 | `pine <folder> --worktree [name]` | A new conversation in a worktree of the folder's repository, on branch `pine/<name>`. See [coding.md](coding.md#a-worktree-for-a-conversation) |
 | `pine init [dir] [--yes]` | Sets up a home, the browser and, on Linux, the sandbox. Safe to run again |
-| `pine login <provider>`, `pine logout <provider>` | Signs in to a model provider (`--api-key` or `--oauth`), or out. `pine login typesafe` is for decision models. See [configuration.md](configuration.md), "Decision models" |
+| `pine login <provider>`, `pine logout <provider>` | Signs in to a model provider (`--api-key` or `--oauth`), or out. `pine login typesafe` is for decision models. `pine login brave` and `pine login keenable` give the agents' web search a key ([mcp.md](mcp.md), "A key for Brave or Keenable"). See [configuration.md](configuration.md), "Decision models" |
 | `pine model add <name> <address>`, `pine model list`, `pine model remove <name>` | Your own model servers. `--context <tokens>`, `--reasoning`, `--no-reasoning`. See [operations.md](operations.md), "With a model server of your own" |
 | `pine update [--check] [--next \| --release]` | Updates pine. `--check` only looks; `--next` and `--release` pick what it follows. See [operations.md](operations.md), "Updating" |
 | `pine version`, `pine --version` | The version and how pine is installed |

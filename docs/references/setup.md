@@ -158,6 +158,7 @@ The keys `set_setting` takes (`settings` lists them with current values):
 | `defaults.introduce` | Agents introduce themselves once, in their first answer to you |
 | `defaults.judge` | Model of goal mode's judge; not set: the agent's own |
 | `defaults.checker` | Model of the sub-agent that checks a swarm's answer; not set: the agent's own |
+| `defaults.search` | The engine of web search when a search names none: `brave`, `keenable`, `duckduckgo`; not set: Brave with a key, else Keenable with a key, else DuckDuckGo ([mcp.md](mcp.md), "Search engines") |
 | `defaults.bashTimeoutSec` | Longest shell command, in seconds (from the next start) |
 | `defaults.taskTimeoutSec` | Longest task, in seconds (from the next start) |
 | `limits.maxConcurrentRuns` | Agents and sub-agents at work at once, all conversations together; 8 (from the next start) |
@@ -322,7 +323,7 @@ and conversations are in the sections above.
 | `remove_model` `model` | Main agent only. Removes a model from pine; refused while used, or for a server's last model |
 | `models` | Lists models (`provider/model`), what each can do, and the agent's own. For the main agent, also what your servers serve that pine lacks or no longer finds |
 | **Signing in** | |
-| `sign_in` `provider` [`way`] | Main agent only. Logs pine in to a provider, such as a Claude or ChatGPT subscription (`way`: `browser`) or an API key (`key`); `typesafe` for Jev. After you confirm, pine's own dialog takes the page, key or code, which never reaches the agent; it is kept in `auth.json`. Same as `pine login` |
+| `sign_in` `provider` [`way`] | Main agent only. Logs pine in to a provider, such as a Claude or ChatGPT subscription (`way`: `browser`) or an API key (`key`); `typesafe` for Jev. `brave` or `keenable`: a key for the agents' web search, kept in `.env` ([mcp.md](mcp.md), "A key for Brave or Keenable"). After you confirm, pine's own dialog takes the page, key or code, which never reaches the agent; it is kept in `auth.json`. Same as `pine login` |
 | `sign_out` `provider` | Main agent only. Removes a sign-in and names the agents that use it |
 | `sign_in_mcp_server` `name` [`agent`] | Main agent only. After you confirm, signs in to a remote MCP server in the browser of pine's computer; pine keeps the token. Same as `pine mcp login <name>` |
 | **Asking, and keeping track** | |
