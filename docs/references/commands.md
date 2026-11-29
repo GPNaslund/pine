@@ -49,7 +49,7 @@ Every `pine` command, and which ones need a running daemon. Installing and start
 | `pine mcp add <name> <url>`, `pine mcp add <name> -- <command...>` | Adds a remote or local server. `--agent <id>`, `--taints`, `--approve always\|tainted`, `--timeout <seconds>`, `--description <text>`, `--exposure <how>`. See [mcp.md](mcp.md) |
 | `pine mcp remove <name> [--agent <id>]` | Removes a server |
 | `pine mcp login <name>`, `pine mcp logout <name>` | Signs in to a remote server in the browser, or forgets its tokens |
-| `pine skills` | Every skill, whom it is for, where it lies |
+| `pine skills` | Every skill, whom it is for, where it lies; then the `SKILL.md` files that are not loaded, and why |
 | `pine extensions` | Every installed extension, whom it is for, where it came from |
 | `pine schedules` | Everything scheduled: for whom, when, the task |
 | `pine manual <words>`, `pine manual --read <id>` | Searches this manual as agents do, or reads parts by id (commas). Alone, lists the parts |

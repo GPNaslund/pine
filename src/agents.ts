@@ -17,7 +17,7 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { mcpNamespace } from "@earendil-works/pi-mcp";
-import { dropConversationSkills, renameConversationSkills, skillDirs } from "./skills.ts";
+import { dropConversationSkills, renameConversationSkills, allUnreadSkills, skillDirs, unreadSkills, unreadText } from "./skills.ts";
 import { loadedFor } from "./extensions.ts";
 import { type AgentConfig, loadConfig, agentSkillsDir, conversationsDir, delegateTargets, effectiveMcp, type Level, mainAgentId, type McpServerConfig, mcpTaints, type Mode, MODES, ownText, PINE_ROOT, type PineConfig, purposeOf, sharedFiles, stricter, toPiMcp, unsandboxed, WORKSPACE_FILES } from "./config.ts";
 import { Limiter, type Slot } from "./limiter.ts";
@@ -447,6 +447,8 @@ export class AgentManager {
 	 * reset and rename find it; here only that of a conversation that is not kept (a task handed on, `_t`).
 	 */
 	private ownAnswer = new Map<string, boolean>();
+	/** The skill files pine could not read when it last looked: a change is said, once. */
+	private unreadSeen = "";
 	private readonly views: BrowserViews;
 	/** Until when a UI of the owner's counts as showing the browser itself (browserEmbedded). */
 	private embedUntil = 0;
@@ -704,6 +706,7 @@ export class AgentManager {
 		// What the owner allowed a conversation holds until the daemon restarts: nothing is left over from the last run.
 		fs.rmSync(path.join(this.cfg.dataDir, "browser-local"), { recursive: true, force: true });
 		this.views.clear();
+		this.lookAtSkills();
 		// Whatever was running when the daemon stopped is not resumed: its tool calls may have had effects.
 		for (const t of this.tasks.byStatus("running")) this.finish(t, "failed", "", INTERRUPTED, undefined);
 		for (const t of this.tasks.byStatus("pending")) this.enqueue(t);
@@ -2571,6 +2574,7 @@ export class AgentManager {
 				} else {
 					// Nobody but the daemon writes a note; an incoming text that carries the tag loses it.
 					let prompt = task.prompt.replace(/<(\/?)pine-note>/gi, "<$1pine_note>");
+					this.lookAtSkills();
 					const note = this.contextNote(agent, live, task.meta.via);
 					// The note that was last said is remembered beyond a restart: the conversation still has it,
 					// and saying it again would only make the conversation longer.
@@ -2645,8 +2649,27 @@ export class AgentManager {
 			// stopped (a restart, the owner's stop) or set aside, and a list nobody keeps would stand "in work" for good.
 			if (status === "done" && live && stepsBefore !== undefined && JSON.stringify(this.todos(live.perm)) === stepsBefore) this.dropSteps(live, task);
 			this.finish(task, status, text, error, stats);
+			// The run may have written a skill file, or put one right.
+			this.lookAtSkills();
 		} finally {
 			this.running.delete(task.id);
+		}
+	}
+
+	/**
+	 * Whether the skill files pine cannot read are others than last time. Said in the log and on
+	 * pine/skills, which holds a count and no word of a file: a UI asks the control API which they are.
+	 */
+	private lookAtSkills(): void {
+		try {
+			const list = allUnreadSkills(this.cfg);
+			const now = list.map((s) => `${s.agent ?? ""} ${s.file} ${s.why}`).join("\n");
+			if (now === this.unreadSeen) return;
+			this.unreadSeen = now;
+			if (list.length) this.log.warn(`cannot load ${list.length} skill file${list.length > 1 ? "s" : ""} ("pine skills" says why)`, list.map((s) => s.file).join(", "));
+			this.bus.publish("pine/skills", { unread: list.length }, { persist: false, source: "pine" });
+		} catch (e) {
+			this.log.warn("could not look at the skill files", errText(e));
 		}
 	}
 
@@ -4318,6 +4341,9 @@ export class AgentManager {
 			const ownTypes = live.trust === "owner" && !live.leaf ? (this.sources?.typeList() ?? []).filter((t) => theirOwn.has(t.name)) : [];
 			if (ownTypes.length) lines.push(`Kinds of event source this pine has besides the built-in ones: ${ownTypes.map((t) => `${t.name} (${t.summary}. Options: ${describeOptions(t.options)})`).join("; ")}`);
 		}
+		// A skill file pine cannot read is a skill the agent does not know it should have.
+		const unread = live.trust === "owner" && !live.leaf ? unreadSkills(this.cfg, agent, conversationOf(agent.id, live.perm)) : [];
+		if (unread.length) lines.push(unreadText(unread, agent.workspace));
 		// What its commands left running, so that it knows without looking and can stop it.
 		const running = live.trust === "owner" ? this.programs.list(live.perm) : [];
 		if (running.length) lines.push(`Programs your commands left running in this conversation (your owner sees them too and can stop them):\n${running.map((p) => `- ${programName(p.command)}${p.ports.length ? `, port ${p.ports.join(", ")}` : ""}, for ${since(p.seconds)} (id ${p.id})${p.background ? `, in the background: you are told when it ends, its output is in ${p.output}` : ""}`).join("\n")}\nStop one with stop_program when it is no longer needed.`);

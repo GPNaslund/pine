@@ -14,7 +14,7 @@ import { before, test } from "node:test";
 import { mockMsg } from "../../baseline/tests/mock.mjs";
 import { patient } from "./support/app.ts";
 import { daemonGone, ours } from "./support/daemon.ts";
-import { activeOption, announced, api, app, closed, CODE_EDGE, CODE_TOGGLE, confirm, far, folder, home, json, menu, mock, named, page, sees, shot, SIDE_EDGE, started, stillInside, visit } from "./support/window.ts";
+import { activeOption, announced, api, app, closed, CODE_EDGE, CODE_TOGGLE, confirm, far, folder, home, json, menu, mock, named, page, sees, shot, SIDE_EDGE, started, stillInside, visit, write } from "./support/window.ts";
 
 // The question about the browser for the web tools is app.test.ts's: here it is answered and gone.
 before(() => started());
@@ -1455,6 +1455,28 @@ test("another machine's pine is used from the foot of the side bar, and this Mac
 	assert.match(fs.readFileSync(path.join(home, "desktop-data", "prefs.log"), "utf8"), /you@elsewhere[^\n]*forgotten/);
 	assert.equal(await daemonGone(farPort, far), true);
 	await menu("settings");
+});
+
+test("skill files pine cannot read are said in one warning however many there are, which goes once they are put right", async () => {
+	const names = ["otter-kit", "heron-kit"];
+	const file = (name: string) => path.join(home, "skills", name, "SKILL.md");
+	const skill = (name: string, description: string) => `---\nname: ${name}\ndescription: ${description}\n---\n\nhub\n`;
+	// pine looks again when a run starts or ends: any conversation's will do.
+	const run = async () => assert.ok((await api("POST", "/agents/scout/prompt", { prompt: "hello", session: "unread" })).ok);
+	const toasts = (text: string) => page.locator("[data-slot=toast]").filter({ hasText: text });
+	// A colon and a space in an unquoted value is not YAML.
+	for (const name of names) write(file(name), skill(name, "Kit: for tests"));
+	await run();
+	await sees(`[data-slot=toast] >> text=${names[0]}`);
+	assert.equal(await toasts(names[0]).filter({ hasText: names[1] }).count(), 1);
+	assert.equal(await toasts("-kit").count(), 1, "one for all of them");
+	await shot("unread-skills");
+
+	for (const name of names) write(file(name), skill(name, '"Kit: for tests"'));
+	await run();
+	await page.waitForSelector(`[data-slot=toast] >> text=${names[0]}`, { state: "detached", timeout: patient(20_000) });
+	for (const name of names) fs.rmSync(path.dirname(file(name)), { recursive: true });
+	assert.ok((await api("POST", "/agents/scout/remove", { session: "unread" })).ok);
 });
 
 test("quitting stops the daemon it started", async () => {

@@ -464,6 +464,20 @@ Names: lowercase letters, digits and single hyphens, at most 64 characters; `pin
 Description up to 1024 characters, instructions 40 000, files at most 200 and 4 MB, no links.
 `pine skills` lists every skill; an agent lists its own with `skills`.
 
+### A skill that cannot be loaded
+
+pine leaves out a `SKILL.md` whose header it cannot read: not valid YAML (most often a value with
+a colon in it that is not in double quotes) or no `description`. It does not do so silently:
+
+| Who | Is told |
+|---|---|
+| The agent | Which files, why and whose they are to fix, in a note with your next message, and by `skills` |
+| You, in the Pine app | One warning for all of them, which stays until you close it or the files are right |
+| You, in a shell | `pine skills` and `pine check` list them under what is not loaded |
+
+pine looks when it starts and around each run. A file put right is in the agent's list once the
+conversation's session starts again.
+
 ## pi extensions
 
 Any pi extension works in pine, and pi packages are installed in Settings > Extensions or by the
@@ -512,4 +526,5 @@ in full, and `pine events --topic "agent/#" -f` follows what agents do ([command
 | A named conversation is gone | Unused for `limits.conversationDays`. Pin or group what you keep |
 | `delegate` will not reach an agent | Not in `delegates`, the main agent (left out by `*`), or already waiting up the chain |
 | `add_skill` is refused | The name exists in another scope or under `skills`. Pick another |
+| A skill is not in the list, or "skills could not be loaded" | The header of its `SKILL.md` cannot be read: `pine skills` says why ("A skill that cannot be loaded") |
 | Every new conversation starts slowly | See "What the model server keeps" |

@@ -532,6 +532,14 @@ export interface Overview {
 	log: string;
 }
 
+export interface UnreadSkill {
+	file: string;
+	why: string;
+	scope: "local" | "agent" | "global";
+	agent?: string;
+	session?: string;
+}
+
 export interface Status {
 	limiter: Record<string, unknown>;
 	running: Array<{ task: number; agent: string; session: string; kind: string }>;
@@ -704,6 +712,8 @@ export const api = {
 
 	// what the settings pages change
 	overview: () => get<Overview>("/overview"),
+	/** The skill files pine cannot read, so that no agent has those skills. An older pine has no such call. */
+	unreadSkills: () => get<UnreadSkill[]>("/skills/unread"),
 	ownBrowser: () => get<OwnBrowser>("/chrome"),
 	connectOwnBrowser: (connect: boolean) => post<OwnBrowser>("/chrome", { connect }),
 	settings: () => get<Setting[]>("/settings"),

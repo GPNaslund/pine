@@ -21,7 +21,7 @@ import { addModelServer, checkServerName, listModelServers, lookAround, lookAt, 
 import type { Router } from "./router.ts";
 import { audit, isInside, realish, sandboxAvailable } from "./security.ts";
 import { inPi, install as installExtension, listExtensions, newer as newerExtension, propose as proposeExtension, uninstall as uninstallExtension } from "./extensions.ts";
-import { allSkills, checkSkill, deleteSkill, skillDir, skillsBeside, writeSkill } from "./skills.ts";
+import { allSkills, allUnreadSkills, checkSkill, deleteSkill, skillDir, skillsBeside, writeSkill } from "./skills.ts";
 import type { SourceHost } from "./sources.ts";
 import { localTime, type Scheduler } from "./timers.ts";
 import { errText, type Logger, parseDuration } from "./util.ts";
@@ -352,6 +352,7 @@ export class OwnerApi {
 		if (parts[0] === "views" && parts.length === 2) return viewCode(cfg.home, parts[1]);
 		if (at === "shared") return SHARED_FILES.map((name) => ({ name, about: SHARED_ABOUT[name] ?? "", text: ownText(textOf(path.join(cfg.home, name)) ?? "") }));
 		if (at === "skills") return allSkills(cfg).map((s) => ({ ...s, instructions: skillBody(s.dir) }));
+		if (at === "skills/unread") return allUnreadSkills(cfg).map((s) => ({ ...s, file: s.file.split(path.sep).join("/") }));
 		// Extensions installed into pine's home, and what pi itself has for the owner to bring over (never loaded from there).
 		if (at === "extensions") return (await listExtensions(cfg)).map(({ load: _load, ...x }) => x);
 		if (at === "extensions/pi") {

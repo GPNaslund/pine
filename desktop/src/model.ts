@@ -554,6 +554,8 @@ export class Store extends Model {
 			const back = up && !this.connected;
 			this.connected = up;
 			if (back && this.agents.length) void this.dropAnswered();
+			// A pine that was started again may read other files than before.
+			if (back) void this.checkSkills();
 			this.touch();
 		});
 		bridge.onMenu((command: string) => void this.command(command));
@@ -1183,6 +1185,7 @@ export class Store extends Model {
 			return this.touch();
 		}
 		for (const a of this.agents) learnHome(a.workspace);
+		void this.checkSkills();
 		// The browser build is fetched onto this computer: another machine's pine is not asked about it here.
 		if (!this.remote) void this.checkBrowser(true);
 		if (!this.remote && this.local) void this.checkOwnBrowser();
@@ -1706,6 +1709,34 @@ export class Store extends Model {
 		this.pins.add(key);
 		this.touch();
 		await api.pinSession(main.id, SETUP, true).catch(() => {});
+	}
+
+	/** The toast about skill files pine cannot read: its id while shown, and which files it was said for. */
+	private unread: { id?: string; said?: string } = {};
+
+	/**
+	 * Say in one warning that stays, however many there are, that skill files cannot be read. Said
+	 * again only when they are other files than before (also after the owner closed it), and taken
+	 * away when there are none left.
+	 */
+	async checkSkills(): Promise<void> {
+		const host = this.service?.host ?? "";
+		// An older pine has no such call: nothing to say.
+		const list = await api.unreadSkills().catch(() => []);
+		const said = list.length ? [host, ...list.map((s) => `${s.agent ?? ""} ${s.file}`)].join("\n") : undefined;
+		if (said === this.unread.said) return;
+		if (this.unread.id) toast.close(this.unread.id);
+		this.unread = { said };
+		if (!said) return;
+		const names = [...new Set(list.map((s) => s.file.split("/").at(-2) ?? s.file))];
+		const agents = [...new Set(list.map((s) => s.agent ?? "all agents"))];
+		const more = names.length > 3 ? ` and ${names.length - 3} more` : "";
+		this.unread.id = toast.add({
+			title: list.length === 1 ? "A skill could not be loaded" : `${list.length} skills could not be loaded`,
+			description: `${names.slice(0, 3).join(", ")}${more} (${agents.join(", ")}). pine can't read the SKILL.md ${list.length === 1 ? "file" : "files"}. ${agents.length === 1 && list[0].agent ? "The agent is" : "Agents are"} told with your next message.`,
+			type: "warning",
+			timeout: 0,
+		});
 	}
 
 	/** The toast that says the main agent has no model that answers: its id while shown, `closed` once the owner closed it. */
@@ -3713,6 +3744,7 @@ export class Store extends Model {
 		}
 		// A theme chosen in another UI, or by the main agent: the window follows.
 		// The model agents run on: whether it can answer is in what is said about each agent (modelProblem).
+		if (e.topic === "pine/skills") return void this.checkSkills();
 		if (e.topic === "pine/settings") return void (p.key === "ui.theme" ? this.refreshThemes() : p.key === "ui.view" ? this.refreshViews() : p.key === "defaults.model" && this.refreshAgents());
 		if (ns !== "agent") return;
 		if (kind === "goal") return this.goalEvent(p);

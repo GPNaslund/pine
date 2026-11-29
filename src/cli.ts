@@ -6,7 +6,7 @@ import { ConfigError, defaultHome, delegatesText, effectiveMcp, loadConfig, main
 import { audit, levelOf } from "./security.ts";
 import { pineManual, showRead, showSearch } from "./manual.ts";
 import { modelKeys } from "./models.ts";
-import { allSkills, listSkills } from "./skills.ts";
+import { allSkills, allUnreadSkills, listSkills } from "./skills.ts";
 import { whenText } from "./timers.ts";
 import { expandHome, since } from "./util.ts";
 
@@ -746,12 +746,20 @@ async function main(): Promise<void> {
 
 	if (cmd === "skills") {
 		const list = allSkills(cfg);
+		const unread = allUnreadSkills(cfg);
+		const cannot = () => {
+			if (!unread.length) return;
+			out(`\nNot loaded (${unread.length}):`);
+			for (const s of unread) out(`  ! ${s.file}${s.agent ? `  (agent ${s.agent})` : ""}\n    ${s.why}`);
+		};
+		if (!list.length && unread.length) return cannot();
 		if (!list.length) return out("no skills yet. An agent writes one when you ask it to (\"make a skill for this\"), or put a folder with a SKILL.md into the skills folder of pine's home or of an agent; see docs/references/agents.md");
 		for (const s of list) {
 			out(`${s.name}  ${s.scope === "global" ? "all agents" : s.scope === "agent" ? `agent ${s.agent}` : `conversation ${s.session} of ${s.agent}`}${s.managed ? "" : "  [yours, from the configuration]"}`);
 			out(`    ${s.description}`);
 			out(`    ${s.dir}`);
 		}
+		cannot();
 		return;
 	}
 
@@ -813,6 +821,8 @@ async function main(): Promise<void> {
 		}
 		const keys = modelKeys(cfg.home).problems;
 		if (keys.length) out(`\nModel notes:\n${keys.map((k) => `  ! ${k}`).join("\n")}`);
+		const unread = allUnreadSkills(cfg);
+		if (unread.length) out(`\nSkill files that are not loaded:\n${unread.map((s) => `  ! ${s.file}: ${s.why}`).join("\n")}`);
 		const warnings = audit(cfg);
 		out(warnings.length ? `\nSecurity notes:\n${warnings.map((w) => `  ! ${w}`).join("\n")}` : "\nNo security notes.");
 		// Which conversations hold a worktree is the daemon's to say; without one running, check says nothing about them.

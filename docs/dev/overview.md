@@ -70,4 +70,5 @@ Live only (not stored), for a client of `GET /events/stream`, besides those in
 | `agent/<id>/undone`, `agent/<id>/redone` | Undo or redo of the owner's last message (`session`, `message`, `tasks`, `files`) |
 | `pine/board` | A board changed (`board`, `scope`, `agent`, `session`, `name`, `change`); the UI asks the control API for the rest |
 | `pine/settings` | A setting changed (`key` only) |
+| `pine/skills` | The skill files pine cannot read are others than before (`unread`, a count); the UI asks `GET /skills/unread` |
 | `pine/conversation` | A conversation was changed by another hand than this UI: by the main agent (`open`, `close`, `rename`, `remove`, `pin`), in another UI (`folder`), or either (`group`; without `session`, a group of the agent changed). It names the conversation only |

@@ -18,7 +18,7 @@ import { setEnv } from "./env-file.ts";
 import { type ApprovalRequest, isInside, levelOf, type QuestionOption, realish } from "./security.ts";
 import { type Part, pineManual, showRead, showSearch } from "./manual.ts";
 import { addModelServer, checkServerName, listModelServers, lookAt, modelServerUsers, removeModelServer, type ServerModel, servedBy, serverUrl } from "./models.ts";
-import { allSkills, checkSkill, deleteSkill, listSkills, skillDir, skillsBeside, writeSkill } from "./skills.ts";
+import { allSkills, checkSkill, deleteSkill, listSkills, skillDir, skillsBeside, unreadSkills, unreadText, writeSkill } from "./skills.ts";
 import { describeOptions, FRESH } from "./sources.ts";
 import { type ExtensionInfo, install as installExtension, listExtensions, newer as newerExtension, proposalText, propose as proposeExtension, uninstall as uninstallExtension } from "./extensions.ts";
 import { localTime } from "./timers.ts";
@@ -1460,7 +1460,8 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					const other = allSkills(cfg)
 						.filter((sk) => sk.agent === agent.id && sk.session !== undefined && sk.session !== safeName(session) && !mine.some((m) => m.name === sk.name))
 						.map((sk) => `- ${sk.name}: only your conversation "${sk.session}" has it. To have it in all your conversations, write it again with add_skill and scope "agent".`);
-					return ok(`${lines.length ? `Your skills in this conversation (read one's instructions when a task calls for it):\n${lines.join("\n")}` : "This conversation has no skills."}${other.length ? `\n\nNOT in this conversation:\n${other.join("\n")}` : ""}\n\nadd_skill writes down how something is done, remove_skill takes a skill away.`);
+					const unread = unreadSkills(cfg, agent, session);
+					return ok(`${lines.length ? `Your skills in this conversation (read one's instructions when a task calls for it):\n${lines.join("\n")}` : "This conversation has no skills."}${other.length ? `\n\nNOT in this conversation:\n${other.join("\n")}` : ""}${unread.length ? `\n\n${unreadText(unread, agent.workspace)}` : ""}\n\nadd_skill writes down how something is done, remove_skill takes a skill away.`);
 				},
 			}),
 			defineTool({
