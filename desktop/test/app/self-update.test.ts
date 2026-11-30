@@ -80,8 +80,8 @@ async function setUp(prefs: Record<string, unknown>, outcome: "ready" | "failed"
 	return { home, port, updater, calls, launch, closed, prefs: () => JSON.parse(fs.readFileSync(path.join(home, "desktop-data", "prefs.json"), "utf8")) };
 }
 
-// What the side bar's foot says of an update, by its phase (`data-update`): downloaded and ready to install.
-const RESTART = "[data-slot=sidebar-footer] [data-update=ready]";
+// What the status bar says of an update, by its phase (`data-update`): downloaded and ready to install.
+const RESTART = "[data-slot=status-bar] [data-update=ready]";
 
 test("a newer release is downloaded without a word, and Restart to update stops the pine the app started, kept or not, then installs", { skip: OFF_MAC }, async () => {
 	const t = await setUp({ keepRunning: true });

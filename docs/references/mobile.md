@@ -144,7 +144,7 @@ forms are refused.
 | A model | Else **Onboarding** opens ([desktop.md](desktop.md#onboarding-getting-started)), looking on that machine |
 
 The app runs `pine service` there, which attaches to the running pine or starts one. Switch
-machines at the foot of the side bar. Forget removes one with its host key. When a machine is not
+machines in the status bar. Forget removes one with its host key. When a machine is not
 reached, the first screen says why.
 
 ## The machine's host key

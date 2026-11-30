@@ -100,7 +100,7 @@ export function Diff({ text }: { text: string }) {
 }
 
 /** A path in the folder, a crumb per folder and the file last. */
-function PathCrumbs({ path, children }: { path: string; children?: React.ReactNode }) {
+export function PathCrumbs({ path, children }: { path: string; children?: React.ReactNode }) {
 	const parts = path.split("/");
 	const last = parts.length - 1;
 	return (
@@ -131,7 +131,7 @@ function ChangeRowSkeleton() {
 }
 
 /** A few line bars where a diff, a file or a list is read. */
-function LinesSkeleton({ rows = 6 }: { rows?: number }) {
+export function LinesSkeleton({ rows = 6 }: { rows?: number }) {
 	return (
 		<div data-slot="lines-skeleton" className="flex flex-col gap-2 p-3" aria-hidden>
 			{Array.from({ length: rows }, (_, i) => <Skeleton key={i} className="h-4" style={{ width: `${[85, 60, 75, 40, 90, 55][i % 6]}%` }} />)}

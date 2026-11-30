@@ -571,6 +571,8 @@ export interface UnreadSkill {
 
 export interface Status {
 	limiter: Record<string, unknown>;
+	/** The models with a queue of their own, each with how many run and wait there. */
+	models?: Record<string, { active: number; waiting: number; max: number }>;
 	running: Array<{ task: number; agent: string; session: string; kind: string }>;
 	sessions: Array<{ agent: string; session: string; busy: boolean; tainted?: string; trust: string; mode: string; context?: { percent?: number } }>;
 	modes: Record<string, Mode>;
@@ -707,6 +709,9 @@ export const api = {
 	// the folder a conversation works in
 	changes: (agent: string, session: string) => get<{ root: string; repo: boolean; branch?: string; /** The repository's top folder: `files` are paths from there. */ top?: string; worktree?: { branch: string; base: string; ahead: number; behind: number; dirty: number; merged: boolean }; files: Change[]; more: boolean }>(`${a(agent)}/view/changes${s(session)}`),
 	diff: (agent: string, session: string, file: string) => get<{ diff: string; truncated: boolean }>(`${a(agent)}/view/diff${s(session)}&path=${e(file)}`),
+	/** pine's home, read-only, for the file browser: a file that holds a secret is marked `secret` and comes without its text. */
+	homeTree: (dir: string) => get<{ entries: Array<{ name: string; dir: boolean; size: number; secret?: true }>; more: boolean }>(`/home/tree?path=${e(dir)}`),
+	homeFile: (file: string) => get<{ text?: string; size: number; binary: boolean; truncated: boolean; secret?: true }>(`/home/file?path=${e(file)}&max=2000000`),
 	tree: (agent: string, session: string, dir: string) => get<{ entries: Array<{ name: string; dir: boolean; size: number }>; more: boolean }>(`${a(agent)}/view/tree${s(session)}&path=${e(dir)}`),
 	file: (agent: string, session: string, file: string) => get<{ text?: string; size: number; binary: boolean; truncated: boolean }>(`${a(agent)}/view/file${s(session)}&path=${e(file)}&max=2000000`),
 	writeFile: (agent: string, session: string, file: string, text: string) => post<{ size: number }>(`${a(agent)}/view/write`, { session, path: file, text }),

@@ -8,7 +8,7 @@ import { mainAgentId, type PineConfig, purposeOf, RESERVED_TOPICS } from "./conf
 import { type Approvals, timingSafeEqual } from "./security.ts";
 import type { Bus, State, TaskStore } from "./store.ts";
 import { addServer, listServers, removeServer } from "./mcp-config.ts";
-import { changes, diffOf, listDir, MAX_EDIT, readText, findFiles, grepFiles } from "./workspace-view.ts";
+import { changes, diffOf, listDir, MAX_EDIT, readText, findFiles, grepFiles, homeFile, homeTree } from "./workspace-view.ts";
 import { type LoginRunner, OwnerApi, Refusal, settleModel } from "./owner.ts";
 import type { Router } from "./router.ts";
 import type { SourceHost } from "./sources.ts";
@@ -271,6 +271,13 @@ export class HttpServer {
 					if (!root) throw new HttpError(404, "no such agent");
 					const rel = q.get("path") ?? "";
 					const found = parts[3] === "find" ? { files: await findFiles(root, (q.get("q") ?? "").slice(0, 200)) } : parts[3] === "grep" ? { files: await grepFiles(root, (q.get("q") ?? "").slice(0, 200)) } : parts[3] === "changes" ? { root, ...(await changes(root)), worktree: await this.worktreeLine(parts[1], q.get("session") ?? "main") } : parts[3] === "diff" ? await diffOf(root, rel) : parts[3] === "tree" ? listDir(root, rel) : parts[3] === "file" ? readText(root, rel, q.has("max") ? Math.max(1, Math.min(MAX_EDIT, Math.floor(num("max") || 0))) : undefined) : undefined;
+					if (!found) throw new HttpError(404, "nothing there");
+					return send(200, found);
+				}
+				// pine's home, read-only, for the owner's file browser: a folder, a file. What holds a secret is listed, never shown.
+				if (parts[0] === "home" && parts.length === 2 && (parts[1] === "tree" || parts[1] === "file")) {
+					const rel = q.get("path") ?? "";
+					const found = parts[1] === "tree" ? homeTree(this.cfg.home, rel) : homeFile(this.cfg.home, rel, q.has("max") ? Math.max(1, Math.min(MAX_EDIT, Math.floor(num("max") || 0))) : undefined);
 					if (!found) throw new HttpError(404, "nothing there");
 					return send(200, found);
 				}

@@ -7,7 +7,7 @@
 // list for each would be the slowest thing the app does.
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
-import { type AgentInfo, api, type Approval, type AskedQuestion, type Conversation, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
+import { type AgentInfo, api, type Approval, type AskedQuestion, type Conversation, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Stats, type Status, type Task, type Todo, type TranscriptEntry } from "./api.ts";
 import { bridge, type ChromeLayout, type Prefs, type ServiceState, type Update, type WindowDraft, type WindowLayout, type WindowTabRef, type WindowWidths } from "./bridge.ts";
 import { addPrinted, baseName, childKind, errText, eventBody, isGoalRound, learnHome, localAddress, MODES, oneLine, plural, short, shortcut, type Speed, speedOf, speedText, taskSummary, tilde, took, undoLines } from "./text.ts";
 import { runnable } from "./runnable.ts";
@@ -181,10 +181,16 @@ export const isPick = (req: Approval): boolean => Boolean(req.choices?.length);
  */
 export const isPlain = (req: Approval): boolean => !isPick(req) && !req.inputs?.length && req.tool !== "sign_in";
 
+/** How many runs wait for a model's slot: pine's own queue and those of the models with a queue of their own. */
+export function queuedIn(s: Status): number {
+	const waiting = (x: unknown) => (x && typeof x === "object" && typeof (x as { waiting?: unknown }).waiting === "number" ? (x as { waiting: number }).waiting : 0);
+	return waiting(s.limiter) + Object.values(s.models ?? {}).reduce((n, m) => n + waiting(m), 0);
+}
+
 /** One tab: a conversation, the work of one task, or the event log. */
 export class Tab extends Model {
 	id = uid();
-	kind: "chat" | "task" | "events" | "settings" | "manual";
+	kind: "chat" | "task" | "events" | "settings" | "manual" | "files";
 	agent: string;
 	session: string;
 	/** For a tab on one task. */
@@ -409,6 +415,11 @@ export class Store extends Model {
 	taints = new Map<string, string>();
 	sessionModes = new Map<string, string>();
 	bypassWhenTainted = false;
+	/**
+	 * What the status bar says of pine as a whole, read every few seconds (`refreshFoot`): runs waiting for a model's
+	 * slot, the sources and which of them fail, and the schedule that comes next. Not read yet: undefined.
+	 */
+	foot?: { queued: number; sources: number; failing: string[]; next?: { name: string; at: number } };
 	pins = new Set<string>();
 
 	/** The page the settings tab shows, and the agent whose page is open there. */
@@ -1198,7 +1209,8 @@ export class Store extends Model {
 		// The app shows an agent's browser itself, in its aside: the daemon is told so while the app runs, and the browser opens no window.
 		const embedded = () => void api.browserEmbedded().catch(() => {});
 		embedded();
-		this.timers = [window.setInterval(() => void this.pollPrograms(), 3000), window.setInterval(() => void this.refreshTaints(), 20_000), window.setInterval(() => void this.refreshAgents(), 8000), window.setInterval(embedded, 30_000)];
+		this.timers = [window.setInterval(() => void this.pollPrograms(), 3000), window.setInterval(() => void this.refreshTaints(), 20_000), window.setInterval(() => void this.refreshAgents(), 8000), window.setInterval(embedded, 30_000), window.setInterval(() => void this.refreshFoot(), 10_000)];
+		void this.refreshFoot();
 		const first = this.agents.find((a) => a.main) ?? this.agents[0];
 		if (!first) {
 			// The timers run on: refreshAgents loads the page once an agent is made there.
@@ -1533,6 +1545,18 @@ export class Store extends Model {
 		if (session !== undefined) return (this.busy.get(`${agent}:${session}`)?.size ?? 0) > 0;
 		for (const [key, tasks] of this.busy) if (tasks.size && key.startsWith(`${agent}:`)) return true;
 		return false;
+	}
+
+	/** The Files tab: pine's home, read-only, a folder tree beside the file chosen in it (`HomeFiles.tsx`). */
+	openFiles(): void {
+		let tab = this.tabs.find((t) => t.kind === "files");
+		if (!tab) {
+			tab = new Tab("files", "files", "");
+			tab.loaded = true;
+			this.tabs.push(tab);
+		}
+		this.activate(tab);
+		this.touch();
 	}
 
 	/** The Manual tab, at a chapter or a section of it when one is named (a part's id: "sources#a-first-example"). */
@@ -2798,6 +2822,7 @@ export class Store extends Model {
 			this.taints.clear();
 			this.sessionModes.clear();
 			this.bypassWhenTainted = s.bypassWhenTainted === true;
+			this.footQueued = queuedIn(s);
 			// What is at work right now, as the daemon has it: events only tell what happened since this window opened.
 			for (const [key, tasks] of this.busy) if (!s.running.some((r) => `${r.agent}:${r.session}` === key && tasks.has(r.task))) this.busy.delete(key);
 			for (const r of s.running) {
@@ -2828,6 +2853,26 @@ export class Store extends Model {
 		} catch {
 			// the bar keeps what it showed
 		}
+	}
+
+	/** Runs that wait for a model's slot, as `/status` said last (`refreshTaints`, `refreshFoot`). */
+	private footQueued = 0;
+
+	/** Read what the status bar says of pine as a whole: the queue, the sources, the next schedule. A failed read keeps what it showed. */
+	async refreshFoot(): Promise<void> {
+		if (this.service.status !== "ready") return;
+		const [status, sources, schedules] = await Promise.all([api.status().catch(() => undefined), api.sources().catch(() => undefined), api.schedules().catch(() => undefined)]);
+		if (status) this.footQueued = queuedIn(status);
+		const was = this.foot;
+		const now = Date.now();
+		const next = schedules ? schedules.filter((x) => x.next && x.next > now).sort((a, b) => a.next! - b.next!)[0] : undefined;
+		this.foot = {
+			queued: this.footQueued,
+			sources: sources ? sources.length : (was?.sources ?? 0),
+			failing: sources ? sources.filter((x) => x.error && x.error !== "disabled").map((x) => x.name) : (was?.failing ?? []),
+			next: schedules ? (next ? { name: next.name, at: next.next! } : undefined) : was?.next,
+		};
+		this.touch();
 	}
 
 	/** Ask which boards a conversation can use and how they stand: when its tab comes to the front, and when pine says a board changed. */
@@ -3637,6 +3682,8 @@ export class Store extends Model {
 				return this.openEvents();
 			case "manual":
 				return this.openManual();
+			case "files":
+				return this.openFiles();
 			case "updates":
 				return this.lookForUpdate(true);
 			case "add-device":

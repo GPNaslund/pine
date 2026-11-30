@@ -1,12 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, waitFor, within } from "storybook/test";
 import { useEffect } from "react";
-import { SidebarFooter, SidebarMenu, SidebarProvider, useSidebar } from "@/components/ui/sidebar";
+import { SidebarMenu, SidebarProvider, useSidebar } from "@/components/ui/sidebar";
 import type { AgentInfo, Conversation } from "./api.ts";
 import { AgentConversations, ConversationRow, Machines, Sidebar, TitleBar } from "./App.tsx";
 import { store, Tab } from "./model.ts";
 
-// The foot of the side bar, open on its list of machines, without a daemon: the store is set as
+// The status bar's switcher of the pine in use, open on its list of machines, without a daemon: the store is set as
 // the bridge's state would set it. `local` stands for what the bridge's `state()` says: false
 // under a bridge with no "this computer" (the phone), where the list holds only the machines added.
 
@@ -16,13 +16,9 @@ function Foot({ local }: { local: boolean }) {
 	store.service = { status: "ready", mode: "on build-box", started: false, home: "build-box:~/.pine", version: "0.23.0", from: "ssh me@build-box", host: "me@build-box", label: "build-box" };
 	store.connected = true;
 	return (
-		<SidebarProvider className="min-h-0 w-64">
-			<SidebarFooter className="w-full">
-				<SidebarMenu>
-					<Machines />
-				</SidebarMenu>
-			</SidebarFooter>
-		</SidebarProvider>
+		<footer className="flex h-8 w-96 items-center px-1.5 text-sm">
+			<Machines />
+		</footer>
 	);
 }
 

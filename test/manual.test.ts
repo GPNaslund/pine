@@ -40,6 +40,7 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 	const cases: Array<[string, RegExp]> = [
 		["telegram pairing code", /^source-types#telegram$/],
 		["the mcp server wants me to log in but the login page never opened in my browser", /^mcp#a-page-a-sandboxed-program-opens/],
+		["browse the files in pine's home folder from the app", /^desktop#the-file-browser/],
 		["have an agent do something every time pine starts up after a reboot", /^events#(when-pine-starts|schedules)/],
 		["can an agent that is not the main one add a route on a board or on its own finished tasks", /^events#an-agent-s-own-routes/],
 		["let the helper agent react to my own event house/door that I publish with pine emit", /^(events#the-listen-list|events#an-agent-s-own-routes|configuration#.*listen)/],

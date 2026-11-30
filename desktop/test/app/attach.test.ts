@@ -117,7 +117,7 @@ test("a pine that runs is said to be older than the app's own when it is", async
 	await origin(page, "attached");
 	const version = JSON.parse(fs.readFileSync(path.join(root, "..", "package.json"), "utf8")).version;
 	// The side bar points it out.
-	await page.waitForSelector("[data-slot=sidebar-footer] [data-notice=older-pine]", { timeout: patient(10_000) });
+	await page.waitForSelector("[data-slot=status-bar] [data-notice=older-pine]", { timeout: patient(10_000) });
 	// Settings > General says which versions: the one that runs and the app's own.
 	await menu(app, "settings:general");
 	const said = (await (await page.waitForSelector("[data-slot=settings-page] [data-notice=older-pine]", { timeout: patient(10_000) })).textContent()) ?? "";

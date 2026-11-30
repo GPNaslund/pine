@@ -43,7 +43,7 @@ computer ([Browser access](#browser-access-a-browser-with-no-ssh-to-set-up)).
 ### A newer version
 
 On a Mac the app updates itself. At the start it asks GitHub once for pine's latest release and
-downloads a newer one without a dialog. The side bar's foot says **Downloading Pine <version>…**,
+downloads a newer one without a dialog. The status bar says **Downloading Pine <version>…**,
 then **Restart to update**. The update installs when you click that or at the next quit; the app
 never restarts by itself.
 
@@ -53,8 +53,8 @@ update an AppImage in place. Your pine home (`~/.pine`) is not in the app and st
 
 | | |
 |---|---|
-| `Restart to update` | In the side bar's foot, Settings > General and **Check for Updates…**. The new app restarts every pine the old one started. A pine it only attached to (started in a terminal or at login) you restart yourself. While agents work, it warns how many conversations would be cut off: **Restart now**, **Restart when they are done** or **Cancel** |
-| `Restart when they are done` | **Restarts when the work is done** waits in the side bar's foot. Click it, or **Cancel the wait** in Settings > General, to cancel |
+| `Restart to update` | In the status bar, Settings > General and **Check for Updates…**. The new app restarts every pine the old one started. A pine it only attached to (started in a terminal or at login) you restart yourself. While agents work, it warns how many conversations would be cut off: **Restart now**, **Restart when they are done** or **Cancel** |
+| `Restart when they are done` | **Restarts when the work is done** waits in the status bar. Click it, or **Cancel the wait** in Settings > General, to cancel |
 | `Check for Updates…` | Asks again now. In the **Pine** menu (Help elsewhere), or `updates` in the palette |
 | Settings > General | The version, **Check now**, **Check for updates at start**, and **Update automatically** (on by default) |
 | `Pine <version> is available` | Shown when the app does not update itself (**Update automatically** off, or the download or install failed). A click opens the release's page |
@@ -126,7 +126,7 @@ of its own") for the daemon of your home.
 | What it finds | What happens |
 |---|---|
 | A pine runs for this home (started in a terminal, at login, by the terminal UI) | The app attaches (`attached` in the side bar). Quitting the app leaves it running |
-| `An older pine is running` | The attached pine is older than the app's; the side bar's foot and Settings > General show both versions. Restart it on the newer version, or stop it and let the app start its own |
+| `An older pine is running` | The attached pine is older than the app's; the status bar and Settings > General show both versions. Restart it on the newer version, or stop it and let the app start its own |
 | Nothing runs | The app starts one (`started here`), logging to `data/pine.log`, restarts it if it stops answering, and stops it when you quit |
 | No pine home yet; no Node or pine | A screen offers `pine init`; a screen says what to install |
 
@@ -145,9 +145,30 @@ needs something new says so: update pine and restart it.
 
 ## The window
 
-The side bar at the left shows one agent and its conversations, with the event log, Settings, the Manual
-and whether pine answers at its foot. Tabs hold conversations, Settings, the event log, the side
-panel (a conversation's files, terminal and browser) and the view.
+The icon rail at the window's left edge opens pine's own places; beside it the side bar shows one
+agent and its conversations; the status bar along the foot says which pine the window uses and what
+the agents do. Tabs hold conversations, Settings, the event log, the files of pine's home, the
+manual, the side panel (a conversation's files, terminal and browser) and the view.
+
+| On the icon rail | What it opens |
+|---|---|
+| The side bar's button (`⌘B`) | Hides or shows the side bar |
+| Files | The file browser of pine's home, in a tab (below) |
+| Events (`⇧⌘L`) | The event log |
+| Overview (`⇧⌘O`) | The view: all of pine at a glance (below). It opens in the Pine app on your computer when a view is set; elsewhere a click says why it cannot |
+| Manual, Settings (`⌘,`) | At the rail's foot |
+
+The rail stays when the side bar is hidden. In a phone-wide window it is the first column of the side
+bar's sheet, which the button at the start of the tab bar opens.
+
+| In the status bar | What it shows |
+|---|---|
+| `needs you`, `working` | Which agents wait for your answer, and which are at work; a click opens the conversation of the first. With nothing going on, how many agents there are |
+| Sources | How many sources there are, or which of them could not start (a red cross); a click opens Settings › Events |
+| The next schedule | Its name and when it fires (`morning-digest in 12 min`) |
+| `runs wait for a model` | Runs that wait because every slot of their model is busy; they start as soon as one is free (Settings › Models) |
+| A newer app, an older pine | Restart to update, the download, or an older pine that is still running |
+| The pine in use | At the right end: its version and where it runs (`started here`, `attached`, a machine's name), its dot green while it answers. A click lists your machines to switch this window to another, or open one in a new window (`⌘`-click), and Environments… |
 
 On Linux and Windows the menu button (☰) at the right of the tab bar replaces the menu bar, and
 `Ctrl` replaces `⌘` in every key (`⇧⌘T` is `Ctrl+Shift+T`). Drop a folder on the app's icon, or
@@ -231,7 +252,7 @@ then your message stays at the bottom, as in a terminal.
 | `⇧↩`, `↑`, `esc` | A new line; earlier inputs; stops the agent |
 | `/`, `@` | Commands; the folder's files |
 | The bar under the input | `+` attaches files (or drop up to 10, 20 MB each; a dropped folder is opened for the conversation), the microphone, model, reasoning, mode and folder. `outside content` shows once the conversation has read something from outside |
-| The top right of the window | The side panel (`⌥⌘B`) and the view (`⇧⌘O`): open, close, or bring to front |
+| The top right of the window | The side panel (`⌥⌘B`): open, close, or bring to front. The view (`⇧⌘O`) is Overview on the icon rail |
 
 `⌘T` (or `+` after the tabs) starts a conversation with the agent of the tab in front, `⌘O` one in
 a folder. `⇧⌘T` always asks which agent, as does `⌘T` from a tab without one.
@@ -242,6 +263,16 @@ from the right, one at a time. Below 768 pixels the side bar becomes a sheet fro
 button or `⌘B`). Below 640 pixels a sheet takes the whole width. `esc`, a click beside a sheet, `×`
 or picking a conversation puts it away. Below about 720 pixels Settings shows its pages as a row
 along the top. Zoom with `⌘+`, `⌘-`, `⌘0`.
+
+### The file browser: pine's home folder
+
+Files on the icon rail (or `Files` in the palette) opens pine's home folder in a
+tab: its folders as a tree on the left, the file you pick on the right, with its lines numbered and
+colored. It shows what is there and changes nothing: settings, agents and their workspaces, themes,
+views, skills, pine's data and log. **Read the folders again** at the top of the tree reads them anew,
+and the button beside a file's name shows it in Finder. A file that holds secrets (`.env`,
+`auth.json`, `models.json`, key and token files, the sign-ins pine keeps under `data/`) shows a lock and
+never its text: change keys and sign-ins in Settings. In a narrow tab the tree and the file take turns.
 
 ### Groups of tabs
 
@@ -512,7 +543,7 @@ those, have the agent show the browser in the terminal UI, or set `"headed": tru
 
 ## The view
 
-The view (`⇧⌘O`, View > Toggle View, the radar at the top right, "View" in the palette) shows all of
+The view (`⇧⌘O`, View > Toggle View, Overview on the icon rail, "View" in the palette) shows all of
 pine at a glance in its own tab: every agent and its current work, who handed what to whom, the
 sub-agents, and what waits for you. A view is a script in the `views` folder of pine's home, picked
 at the top of the panel (`ui.view`). pine has three: `overview` (the default, in words), `office`
@@ -589,7 +620,7 @@ boards ([views.md](views.md) describes the layout).
 
 ## The manual
 
-**Manual** at the foot of the side bar (also **Help › Pine Manual**, `Manual` in the palette) opens
+**Manual** at the foot of the icon rail (also **Help › Pine Manual**, `Manual` in the palette) opens
 pine's manual, its documentation, for you to read yourself in a tab. It is the text the agents
 search with their `manual` tool, from the pine the app uses, so it fits that version.
 
@@ -681,14 +712,14 @@ agent) colors only its avatar, in every theme.
 ## Environments: the pine of another machine
 
 The app can use the pine of a machine you reach over SSH, beside or instead of this computer's.
-Each window picks its own pine; the side bar's foot names it
+Each window picks its own pine; the status bar names it
 (`pine 0.23.0 · started here`, `pine 0.23.0 · server`). `pine --ssh <host>` does the same for the terminal UI ([tui.md](tui.md#the-pine-of-another-machine));
 on Windows, pine in WSL is reached this way ([operations.md](operations.md), "On Windows").
 
 | What | How |
 |---|---|
 | Add a machine | In Settings > Environments, the host as typed after `ssh` (`server`, `user@server`, a name from `~/.ssh/config`), then Add. Options, spaces and `;` are refused |
-| Use another pine | Pick it in the side bar's foot, Use in Settings > Environments, or "Use the pine on …" in the palette. Only that window switches; **Open in new window** (or `⌘`-click) opens it in its own |
+| Use another pine | Pick it in the status bar, Use in Settings > Environments, or "Use the pine on …" in the palette. Only that window switches; **Open in new window** (or `⌘`-click) opens it in its own |
 | Switch back | The pine you left keeps working; its approvals and notices wait until a window uses it |
 | Connecting, or not reached | "Connecting to <host>", then "Loading the agents…". If unreachable, ssh's reason with Try again and Use this Mac (and Disconnect where offered) |
 | Agents that do not load | "Could not load the agents on <host>", the reason, Try again and the machine list |

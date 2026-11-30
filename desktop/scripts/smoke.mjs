@@ -186,7 +186,7 @@ try {
 		if (mac) for (const f of found) execFileSync("/usr/bin/codesign", ["--verify", "--strict", f]);
 		console.log(`ok: the daemon runs on the app's Node; ${said} through ${windows ? "pine.cmd" : "a link"}${mac ? "; the three helpers are the app's" : ""}`);
 		// Settings > General says what `pine` in a terminal is. (Only looked at: nothing is set up from here.)
-		await page.locator("[data-slot=sidebar-footer]").getByRole("button", { name: "Settings" }).click();
+		await page.locator("[data-slot=icon-rail] [data-rail=settings]").click();
 		await page.click("[role=navigation] [data-sidebar=menu-button] >> text=General");
 		const row = (await page.textContent("[data-slot=field]:has-text('pine command in a terminal')", { timeout: 15_000 })) ?? "";
 		if (!/pine command in a terminal/.test(row) || !/(Not set up|is the pine of this app|another pine|Move Pine|Start Pine from the AppImage)/.test(row)) throw new Error(`Settings > General says about the command: ${row.slice(0, 300)}`);
