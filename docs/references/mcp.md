@@ -273,7 +273,7 @@ own browser instead: Chrome, Brave, Edge, Chromium, Vivaldi or Arc, with pine's 
 
 | What | How |
 |---|---|
-| Connect, once | Settings > General > **Your own browser** > Connect in the Pine app, or `pine chrome install`. Then add the extension to the browser: open `chrome://extensions`, turn on Developer mode, and drag the folder pine names onto that page (or "Load unpacked"). Restart the browser if it ran before |
+| Connect, once | Settings > General > **Your own browser** > Connect in the Pine app, or `pine chrome install`. Then add the extension to the browser: **Pine** in the Chrome Web Store (`https://chromewebstore.google.com/detail/pgfllnbofabjfobfgpejjlombgfpolba`; the app's **Get the extension** and `pine chrome` name it), which Brave, Edge, Vivaldi and Arc install from too. Restart the browser if it ran before. The Pine app asks once at its start whether to get it |
 | `pine chrome` | Says whether pine is connected to the browsers on this computer and whether the extension answers. `pine chrome install` connects, `pine chrome remove` takes it back |
 | `mcp__browser__browser_to_chrome` | The agent moves its browser into yours, for this conversation. Say "use my browser" or "do this in Chrome" |
 | `mcp__browser__browser_to_pine` | Back to pine's own browser. The tabs the agent opened in yours are closed, yours stay |

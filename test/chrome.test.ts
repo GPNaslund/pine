@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { WebSocket } from "ws";
 import { appBrowser } from "../mcp/browser.ts";
 import { ChromeHost, EXTENSION_IDS, extensionVersion, framed, frames, groupTitle, HOST_NAME, PROTOCOL } from "../mcp/chrome.ts";
-import { chromeFile, chromeState, connectChrome, disconnectChrome, refreshChrome } from "../src/chrome.ts";
+import { chromeFile, chromeState, connectChrome, disconnectChrome, refreshChrome, STORE } from "../src/chrome.ts";
 import { checkSetting } from "../src/admin.ts";
 import { harness, until } from "./support/harness.ts";
 
@@ -244,7 +244,7 @@ test("chrome: pine is registered with the browsers of an account when the owner 
 
 		// A start of pine writes nothing where the owner never connected it.
 		refreshChrome(w);
-		assert.deepEqual(chromeState(w), { set: false, browsers: [{ name: "Chrome", registered: false }, { name: "Brave", registered: false }], folder: chromeState(w).folder });
+		assert.deepEqual(chromeState(w), { set: false, browsers: [{ name: "Chrome", registered: false }, { name: "Brave", registered: false }], folder: chromeState(w).folder, store: STORE });
 		assert.ok(!fs.existsSync(entry(chrome)) && !fs.existsSync(path.join(w.home, "chrome")));
 
 		assert.deepEqual(connectChrome(w), ["Chrome", "Brave"]);
@@ -293,8 +293,9 @@ test("chrome: a launcher path with a quote in it stays one word of the shell", {
 test("chrome: the owner connects their browser through the control API, and chooses it for all conversations with a setting", async (t) => {
 	const account = tmp(t, "chrome-api");
 	fs.mkdirSync(path.join(account, process.platform === "darwin" ? "Library/Application Support/Google/Chrome" : ".config/google-chrome"), { recursive: true });
+	const before = process.env.PINE_CHROME_ACCOUNT;
 	process.env.PINE_CHROME_ACCOUNT = account;
-	t.after(() => delete process.env.PINE_CHROME_ACCOUNT);
+	t.after(() => void (process.env.PINE_CHROME_ACCOUNT = before));
 	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: {} } });
 	t.after(() => h.close());
 	const token = fs.readFileSync(path.join(h.home, "data", "http-token"), "utf8").trim();

@@ -10,6 +10,10 @@ import { type Pine, startPine } from "../../src/pine.ts";
 import { sandboxAvailable } from "../../src/security.ts";
 import { createLogger } from "../../src/util.ts";
 
+// A pine in a test looks for the owner's browsers in an account that has none (src/chrome.ts), so that what a
+// test sees does not depend on the browsers of whoever runs it. A test about them names an account of its own.
+process.env.PINE_CHROME_ACCOUNT ??= path.join(os.tmpdir(), "pine-test-no-browsers");
+
 /** The notes pine puts in front of a message when the mode, the state or the day has changed. */
 const NOTE = /<pine-note>[\s\S]*?<\/pine-note>\s*/g;
 
