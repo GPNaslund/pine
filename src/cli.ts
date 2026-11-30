@@ -527,10 +527,11 @@ async function main(): Promise<void> {
 	}
 
 	if (cmd === "version" || flags.version === true) {
-		const { channelOf, installed, notedChannel } = await import("./update.ts");
+		const { channelOf, checkoutLine, checkoutOf, installed, notedChannel } = await import("./update.ts");
 		const me = installed();
+		const at = me.kind === "checkout" ? checkoutOf(me.root) : undefined;
 		const previews = (me.kind === "global" || me.kind === "local") && channelOf(me.version, notedChannel(home)) === "next" ? ", follows previews" : "";
-		return out(`pine ${me.version} (${me.kind === "checkout" ? `checkout in ${me.root}` : me.kind === "global" ? "installed with npm" : me.kind === "app" ? "came with the Pine app" : `a dependency in ${me.root}`}${previews})`);
+		return out(`pine ${me.version} (${me.kind === "checkout" ? `checkout in ${me.root}${at ? `, ${checkoutLine(at)}` : ""}` : me.kind === "global" ? "installed with npm" : me.kind === "app" ? "came with the Pine app" : `a dependency in ${me.root}`}${previews})`);
 	}
 
 	if (cmd === "update") {

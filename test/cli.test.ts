@@ -310,6 +310,63 @@ test("pine update knows how pine was installed and which version is newer; pine 
 	assert.match(version.stdout, /^pine \d+\.\d+\.\d+ \(checkout in /);
 });
 
+test("a checkout says its branch and commit, read from its git files: a branch, a packed one, a detached head, a worktree; pine version says it too", async (t) => {
+	const { checkoutLine, checkoutOf } = await import("../src/update.ts");
+	const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-checkout-")));
+	t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+	const a = "a".repeat(40);
+	const b = "b".repeat(40);
+	const clone = (name: string) => {
+		const root = path.join(tmp, name);
+		fs.mkdirSync(path.join(root, "src"), { recursive: true });
+		fs.writeFileSync(path.join(root, "src", "cli.ts"), "");
+		fs.writeFileSync(path.join(root, "package.json"), "{}");
+		return root;
+	};
+	const put = (file: string, text: string) => (fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, text));
+	// A branch with its commit in a loose ref.
+	const plain = clone("plain");
+	put(path.join(plain, ".git", "HEAD"), "ref: refs/heads/next\n");
+	put(path.join(plain, ".git", "refs", "heads", "next"), `${a}\n`);
+	assert.deepEqual(checkoutOf(plain), { branch: "next", commit: a });
+	assert.equal(checkoutLine({ branch: "next", commit: a }), "next @ aaaaaaa");
+	// A branch with a slash, packed.
+	const packed = clone("packed");
+	put(path.join(packed, ".git", "HEAD"), "ref: refs/heads/fix/side-bar\n");
+	put(path.join(packed, ".git", "packed-refs"), `# pack-refs with: peeled fully-peeled sorted\n${b} refs/heads/fix/side-bar\n${a} refs/heads/next\n`);
+	assert.deepEqual(checkoutOf(packed), { branch: "fix/side-bar", commit: b });
+	// A detached head: the commit alone.
+	const detached = clone("detached");
+	put(path.join(detached, ".git", "HEAD"), `${b}\n`);
+	assert.deepEqual(checkoutOf(detached), { commit: b });
+	assert.equal(checkoutLine({ commit: b }), "bbbbbbb");
+	// A worktree: .git is a file naming its git folder, whose branch lies in the shared one.
+	const tree = clone("tree");
+	put(path.join(plain, ".git", "worktrees", "tree", "HEAD"), "ref: refs/heads/pine/tree\n");
+	put(path.join(plain, ".git", "worktrees", "tree", "commondir"), "../..\n");
+	put(path.join(plain, ".git", "refs", "heads", "pine", "tree"), `${b}\n`);
+	put(path.join(tree, ".git"), `gitdir: ${path.join(plain, ".git", "worktrees", "tree")}\n`);
+	assert.deepEqual(checkoutOf(tree), { branch: "pine/tree", commit: b });
+	// Nothing for what is no checkout, a ref that leaves the git folder, or a ref that is no commit.
+	const installed = clone("installed");
+	assert.equal(checkoutOf(installed), undefined);
+	const outside = clone("outside");
+	put(path.join(outside, ".git", "HEAD"), "ref: refs/../../../etc/passwd\n");
+	assert.equal(checkoutOf(outside), undefined);
+	const junk = clone("junk");
+	put(path.join(junk, ".git", "HEAD"), "ref: refs/heads/next\n");
+	put(path.join(junk, ".git", "refs", "heads", "next"), "not a commit\n");
+	assert.equal(checkoutOf(junk), undefined);
+
+	// This clone, as git itself says it, and in pine version.
+	const root = path.resolve(import.meta.dirname, "..");
+	if (!fs.existsSync(path.join(root, ".git"))) return;
+	const head = (await run("git", ["rev-parse", "HEAD"], { cwd: root })).stdout.trim();
+	assert.equal(checkoutOf(root)?.commit, head);
+	const { stdout } = await run(process.execPath, [CLI, "version"], { cwd: root });
+	assert.match(stdout, new RegExp(`checkout in .*${head.slice(0, 7)}`));
+});
+
 // npm is faked as a shell script on the PATH here, which Windows does not run: npm.cmd is another thing to fake.
 const posix = { skip: process.platform === "win32" && "npm is faked with a shell script on the PATH" };
 

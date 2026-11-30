@@ -7,7 +7,7 @@
 // list for each would be the slowest thing the app does.
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
-import { type AgentInfo, api, type Approval, type AskedQuestion, type Conversation, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
+import { type AgentInfo, api, type Approval, type AskedQuestion, type Conversation, type GoalInfo, type SwarmInfo, type GroupList, media, type Overview, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
 import { bridge, type ChromeLayout, type Prefs, type ServiceState, type Update, type WindowDraft, type WindowLayout, type WindowTabRef, type WindowWidths } from "./bridge.ts";
 import { addPrinted, baseName, childKind, errText, eventBody, isGoalRound, learnHome, localAddress, MODES, oneLine, plural, short, shortcut, type Speed, speedOf, speedText, taskSummary, tilde, took, undoLines } from "./text.ts";
 import { runnable } from "./runnable.ts";
@@ -492,6 +492,8 @@ export class Store extends Model {
 	private initFailed = false;
 	/** Whether the browser build this pine drives is on this computer; nothing while it is not known. */
 	browser?: boolean;
+	/** The branch and commit the pine in use runs from, when it runs from a git checkout (its own word, on any machine). */
+	checkout?: Overview["checkout"];
 	/** Whether `checkBrowser` has answered once, read or not (at once for another machine's pine, which has nothing to check here). */
 	browserChecked = false;
 	/** The question at the start, when it is not: fetch it now, or later. */
@@ -1086,6 +1088,7 @@ export class Store extends Model {
 		this.pendingFind = undefined;
 		this.settingsAgent = undefined;
 		this.browser = undefined;
+		this.checkout = undefined;
 		this.browserAsk = false;
 		this.ownBrowserAsk = undefined;
 		for (const t of this.timers) clearInterval(t);
@@ -1186,6 +1189,7 @@ export class Store extends Model {
 		}
 		for (const a of this.agents) learnHome(a.workspace);
 		void this.checkSkills();
+		void this.checkCheckout();
 		// The browser build is fetched onto this computer: another machine's pine is not asked about it here.
 		if (!this.remote) void this.checkBrowser(true);
 		if (!this.remote && this.local) void this.checkOwnBrowser();
@@ -1612,6 +1616,15 @@ export class Store extends Model {
 			this.flash(errText(e), "bad");
 			return undefined;
 		}
+	}
+
+	/** Ask the pine in use where it runs from: a git checkout says its branch and commit, shown at the foot of the side bar. */
+	async checkCheckout(): Promise<void> {
+		const over = await api.overview().catch(() => undefined);
+		const c = over?.checkout;
+		// Only what it claims to be: a commit of hex digits, a branch of one short line.
+		this.checkout = c && typeof c.commit === "string" && /^[0-9a-f]{7,64}$/.test(c.commit) ? { commit: c.commit, ...(typeof c.branch === "string" && c.branch && c.branch.length <= 200 && !/[\s\0-\x1f]/.test(c.branch) ? { branch: c.branch } : {}) } : undefined;
+		this.touch();
 	}
 
 	/**

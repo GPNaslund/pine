@@ -1,7 +1,8 @@
 // The side bar without a window: the agents it lists and the one it shows, what an agent calls for,
-// and conversations opened, found, renamed and removed. What is asked is what the store holds for
-// the side bar to draw, and what the daemon kept (test/support/page.ts).
+// conversations opened, found, renamed and removed, and what its foot says of the pine in use. What
+// is asked is what the store holds for the side bar to draw, and what the daemon kept (test/support/page.ts).
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -345,4 +346,22 @@ test("the side bar hidden is still hidden when the page is loaded again, and sho
 	p.store.showSidebar(true);
 	p = await p.reload();
 	assert.equal(p.store.sidebar, true);
+});
+
+test("a pine that runs from a git checkout says its branch and commit, as git says them, for the foot of the side bar", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	// The pine of a page is this copy of pine's code, in this process. One that is no checkout names none.
+	const repo = path.resolve(import.meta.dirname, "..", "..", "..");
+	if (!fs.existsSync(path.join(repo, ".git"))) {
+		await p.store.checkCheckout();
+		assert.equal(p.store.checkout, undefined, "a pine that is no checkout names none");
+		return;
+	}
+	const git = (...args: string[]) => spawnSync("git", args, { cwd: repo, encoding: "utf8" }).stdout.trim();
+	// The page asks by itself, once it has its agents.
+	await p.until(() => p.store.checkout !== undefined, "the page to know where its pine runs from");
+	assert.equal(p.store.checkout?.commit, git("rev-parse", "HEAD"));
+	// HEAD is detached on a runner and during a rebase: git names no branch then, and neither does pine.
+	assert.equal(p.store.checkout?.branch, git("symbolic-ref", "--quiet", "--short", "HEAD") || undefined);
 });

@@ -103,6 +103,74 @@ export function upToDate(name: string, version: string, channel: Channel, newest
 	return `pine ${version} is the latest version.`;
 }
 
+/** Where a git checkout stands: its branch (none when HEAD is detached) and the commit, in full. */
+export interface Checkout {
+	branch?: string;
+	commit: string;
+}
+
+const SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+
+/**
+ * The branch and commit of a git checkout of pine, read from its git files (no git is run: the
+ * daemon asks at every start, and a repository's configuration could make git start programs).
+ * A worktree's `.git` is a file that names its git folder; a branch's commit may be in
+ * `packed-refs` of the shared one. Undefined when the folder is no checkout or cannot be read.
+ */
+export function checkoutOf(root: string): Checkout | undefined {
+	if (installKind(root) !== "checkout") return undefined;
+	try {
+		const dotGit = path.join(root, ".git");
+		let gitDir = dotGit;
+		if (fs.statSync(dotGit).isFile()) {
+			const named = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, "utf8"))?.[1]?.trim();
+			if (!named) return undefined;
+			gitDir = path.resolve(root, named);
+		}
+		const common = (() => {
+			try {
+				return path.resolve(gitDir, fs.readFileSync(path.join(gitDir, "commondir"), "utf8").trim());
+			} catch {
+				return gitDir;
+			}
+		})();
+		const head = fs.readFileSync(path.join(gitDir, "HEAD"), "utf8").trim();
+		if (SHA.test(head)) return { commit: head };
+		const ref = /^ref:\s*(refs\/\S+)$/.exec(head)?.[1];
+		if (!ref || ref.split("/").includes("..")) return undefined;
+		const branch = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : undefined;
+		for (const dir of [gitDir, common]) {
+			try {
+				const commit = fs.readFileSync(path.join(dir, ref), "utf8").trim();
+				if (SHA.test(commit)) return { branch, commit };
+			} catch {
+				// Not a loose ref here: packed, or in the shared folder.
+			}
+		}
+		const packed = fs.readFileSync(path.join(common, "packed-refs"), "utf8");
+		for (const line of packed.split("\n")) {
+			const [commit, name] = line.trim().split(" ");
+			if (name === ref && SHA.test(commit)) return { branch, commit };
+		}
+		return undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+let running: Checkout | undefined | null = null;
+/**
+ * The checkout this process runs from, as it stood when first asked (the daemon asks at its start):
+ * the code that runs is what was loaded then, whatever the folder has moved to since.
+ */
+export function runningCheckout(): Checkout | undefined {
+	if (running === null) running = checkoutOf(PINE_ROOT);
+	return running;
+}
+
+/** A checkout in one line: "next @ 30794a4", or the commit alone when HEAD is detached. */
+export const checkoutLine = (c: Checkout): string => `${c.branch ? `${c.branch} @ ` : ""}${c.commit.slice(0, 7)}`;
+
 export function installed(root = PINE_ROOT): { name: string; version: string; kind: InstallKind; root: string } {
 	const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 	// Asked without npm first: a Mac that has pine from the app may have no npm at all.

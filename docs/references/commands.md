@@ -14,7 +14,7 @@ Every `pine` command, and which ones need a running daemon. Installing and start
 | `pine login <provider>`, `pine logout <provider>` | Signs in to a model provider (`--api-key` or `--oauth`), or out. `pine login typesafe` is for decision models. `pine login brave` and `pine login keenable` give the agents' web search a key ([mcp.md](mcp.md), "A key for Brave or Keenable"). See [configuration.md](configuration.md), "Decision models" |
 | `pine model add <name> <address>`, `pine model list`, `pine model remove <name>` | Your own model servers. `--context <tokens>`, `--reasoning`, `--no-reasoning`. See [operations.md](operations.md), "With a model server of your own" |
 | `pine update [--check] [--next \| --release]` | Updates pine. `--check` only looks; `--next` and `--release` pick what it follows. See [operations.md](operations.md), "Updating" |
-| `pine version`, `pine --version` | The version and how pine is installed |
+| `pine version`, `pine --version` | The version and how pine is installed; a checkout adds its folder, branch and commit (`checkout in ~/pine-dev, next @ 30794a4`) |
 | `pine help`, `pine --help` | The list of commands |
 | `pine browser-install` | Fetches the browser again |
 | `pine chrome [install \| remove]` | Your own browser (Chrome, Brave, Edge) as the agents' browser: whether pine's extension is connected; `install` connects pine to the browsers here, `remove` takes it back. See [mcp.md](mcp.md), "Your own browser" |

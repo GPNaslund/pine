@@ -542,6 +542,8 @@ export interface OwnBrowser {
 
 export interface Overview {
 	version: string;
+	/** Where a pine that runs from a git checkout stands, as it was when it started: its branch (none when detached) and commit. An installed pine, or an older one, says nothing. */
+	checkout?: { branch?: string; commit: string };
 	home: string;
 	main: string;
 	platform: string;

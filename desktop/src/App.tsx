@@ -803,7 +803,8 @@ function MachineMenuContent({ side, align, close }: { side: "top" | "bottom"; al
 
 /**
  * The pine the app uses, at the foot of the side bar, as large as the rows above it: its state and
- * version, and on which machine it runs. A click lists the machines (this one, and those added in
+ * version, and on which machine it runs. A pine that runs from a git checkout says on a second line
+ * which branch and commit it runs from (`Store.checkout`), as the stock side bar's footer shows a user. A click lists the machines (this one, and those added in
  * Settings > Environments) to use another or open one in a new window, and leads to those settings.
  * Under a bridge with no local machine (`store.local`), only the machines added.
  */
@@ -824,14 +825,28 @@ export function Machines() {
 			: !s.connected
 				? "pine is not responding"
 				: `pine${state.version ? ` ${state.version}` : ""} · ${on ?? (state.started ? "started here" : "attached")}`;
-	const about = state.status === "ready" ? `${state.home} · ${state.host ? (isPaired(state.host) ? `paired with this ${s.device}` : `over SSH (${state.host})`) : state.started ? "started by this app" : "already running when the app started"}` : "";
+	const checkout = state.status === "ready" && s.connected ? s.checkout : undefined;
+	const short = checkout?.commit.slice(0, 7);
+	const from = checkout ? `a checkout: ${checkout.branch ? `branch ${checkout.branch}, ` : "detached, "}commit ${short}` : "";
+	const about = state.status === "ready" ? `${state.home} · ${checkout ? `${from} · ` : ""}${state.host ? (isPaired(state.host) ? `paired with this ${s.device}` : `over SSH (${state.host})`) : state.started ? "started by this app" : "already running when the app started"}` : "";
 	return (
 		<SidebarMenuItem className="[-webkit-app-region:no-drag]">
 			<DropdownMenu open={open} onOpenChange={setOpen}>
-				<DropdownMenuTrigger render={<SidebarMenuButton data-slot="service-status" data-origin={state.status !== "ready" ? undefined : state.host ? "remote" : state.started ? "started" : "attached"} title={about} aria-label={`The pine this app uses: ${text}. Switch to another`} />}>
+				<DropdownMenuTrigger render={<SidebarMenuButton data-slot="service-status" data-origin={state.status !== "ready" ? undefined : state.host ? "remote" : state.started ? "started" : "attached"} title={about} size={checkout ? "lg" : "default"} aria-label={`The pine this app uses: ${text}${checkout ? `, from ${from}` : ""}. Switch to another`} />}>
 					{/* The dot stands in the place of the icons in the rows above it: its middle under theirs, and what is written beside it under their names. */}
 					<span className="grid size-4 flex-none place-items-center"><span className={cn(DOT, state.status === "error" ? "bg-destructive" : state.status !== "ready" ? "bg-warn" : s.connected ? "bg-primary" : "bg-destructive")} /></span>
-					<span className="min-w-0 flex-1 truncate">{text}</span>
+					{checkout ? (
+						<span className="grid min-w-0 flex-1 leading-tight">
+							<span className="truncate">{text}</span>
+							<span className="truncate text-xs text-muted-foreground" data-slot="service-checkout" data-branch={checkout.branch} data-commit={checkout.commit}>
+								{/* The commit first: it is short and always fits; a long branch name is what the line cuts. */}
+								<code>{short}</code>
+								{checkout.branch ? <> · <code>{checkout.branch}</code></> : " · detached"}
+							</span>
+						</span>
+					) : (
+						<span className="min-w-0 flex-1 truncate">{text}</span>
+					)}
 					<ChevronsUpDownIcon className="text-faint" />
 				</DropdownMenuTrigger>
 				<MachineMenuContent side="top" close={() => setOpen(false)} />

@@ -44,6 +44,7 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 		["how do I contribute to pine", /^changing-pine/],
 		["hack on pine and modify its source code", /^changing-pine/],
 		["is pine self-coding", /^changing-pine/],
+		["which git branch and commit is my pine running from", /^(operations#updating|commands|desktop#the-daemon-started-or-reused)/],
 		["which commands do I run to test my change to pine", /^changing-pine#the-commands$/],
 		["the agent says it cannot run npm, the Pine app has no npm", /^changing-pine#(the-commands|what-the-computer-needs|problems)/],
 		["where can I read the documentation myself in the app", /^desktop#the-manual$/],

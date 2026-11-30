@@ -128,6 +128,7 @@ of its own") for the daemon of your home.
 | A pine runs for this home (started in a terminal, at login, by the terminal UI) | The app attaches (`attached` in the side bar). Quitting the app leaves it running |
 | `An older pine is running` | The attached pine is older than the app's; the side bar's foot and Settings > General show both versions. Restart it on the newer version, or stop it and let the app start its own |
 | Nothing runs | The app starts one (`started here`), logging to `data/pine.log`, restarts it if it stops answering, and stops it when you quit |
+| The pine runs from a git checkout | The side bar's foot has a second line: the commit and branch it was started from (`30794a4 · next`, `30794a4 · detached`), on this computer or another machine. A long branch name is cut; hover it for the full line |
 | No pine home yet; no Node or pine | A screen offers `pine init`; a screen says what to install |
 
 In Settings > General:

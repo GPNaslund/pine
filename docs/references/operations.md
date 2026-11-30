@@ -174,6 +174,9 @@ Previews are on npm under the tag `next` (`0.40.0-next.3`).
 A pine installed from `@next` follows previews by itself (`pine version` says "follows previews"). A checkout follows its branch; the Pine
 app has releases only.
 
+A pine that runs from a checkout says the branch and commit it was started from: `pine version`, the
+line `pine is up` in `data/pine.log`, and the foot of the Pine app's side bar.
+
 ## Day to day
 
 - `pine events -f` (or `--topic "agent/#"`) shows what happens; tool calls are on `agent/<id>/tool`.

@@ -149,7 +149,7 @@ you: whoever has the token is you. Each POST matches the tool or command named.
 
 | Request | Purpose |
 |---|---|
-| `GET /overview` | `{ version, home, main, platform, sandbox, browser, warnings, modelNotes, log }`: browser present, `pine check`'s security notes, model key problems, log file |
+| `GET /overview` | `{ version, checkout?, home, main, platform, sandbox, browser, warnings, modelNotes, log }`: `checkout` (`{ branch?, commit }`) only for a pine that runs from a git checkout, as it stood when the daemon started; browser present, `pine check`'s security notes, model key problems, log file |
 | `GET /settings` | Live settings as `{ key, title, about, kind, now, live, saved? }`; `kind` is `"model"`, `"theme"`, `"view"`, `"boolean"`, `"duration"`, `{ one: [...] }` or `{ from, to }`; `live` holds at once, `saved` from the next start (`settings`) |
 | `POST /settings` `{ key, value }` | Changes one (`set_setting`); `"default"` removes it. Answers `{ key, now, live }` |
 | `GET /themes` | Themes of the `themes` folder with colors, the one in force (`theme`), `chosen` |

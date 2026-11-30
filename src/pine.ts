@@ -17,6 +17,7 @@ import { Scheduler } from "./timers.ts";
 import { refreshChrome } from "./chrome.ts";
 import { seedThemes, themesDir } from "./themes.ts";
 import { seedViews, viewsDir } from "./views.ts";
+import { checkoutLine, runningCheckout } from "./update.ts";
 import { createLogger, errText, type Logger } from "./util.ts";
 
 export interface Pine {
@@ -182,7 +183,9 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 	for (const w of warnings) log.warn(`security: ${w}`);
 	bus.publish("pine/started", { agents: Object.keys(cfg.agents) }, { source: "pine" });
 	const src = sources.list();
-	log.info(`pine is up: ${Object.keys(cfg.agents).length} agents, ${cfg.routes.length} routes, ${src.length} event sources (${src.filter((s) => s.running).length} running)`);
+	// A checkout says where it stands, fixed now: the code that runs is what was loaded at the start.
+	const checkout = runningCheckout();
+	log.info(`pine is up: ${checkout ? `checkout ${checkoutLine(checkout)}, ` : ""}${Object.keys(cfg.agents).length} agents, ${cfg.routes.length} routes, ${src.length} event sources (${src.filter((s) => s.running).length} running)`);
 
 	let stopped = false;
 	return {

@@ -28,6 +28,7 @@ import { localTime, type Scheduler } from "./timers.ts";
 import { errText, type Logger, parseDuration } from "./util.ts";
 import { chapter, chapters, lookUp, pineManual } from "./manual.ts";
 import { listThemes, themeInForce } from "./themes.ts";
+import { runningCheckout } from "./update.ts";
 import { listViews, viewCode, viewInForce } from "./views.ts";
 import { changeFiles, type FileChange, MAX_EDIT, writeText } from "./workspace-view.ts";
 
@@ -301,7 +302,8 @@ export class OwnerApi {
 		const at = parts.join("/");
 		if (at === "overview") {
 			const pkg = JSON.parse(fs.readFileSync(path.join(PINE_ROOT, "package.json"), "utf8"));
-			return { version: String(pkg.version), home: cfg.home, main: mainAgentId(cfg), platform: process.platform, sandbox: sandboxAvailable(), browser: await browserReady(), warnings: audit(cfg), modelNotes: modelKeys(cfg.home).problems, log: path.join(cfg.dataDir, "pine.log") };
+			const checkout = runningCheckout();
+			return { version: String(pkg.version), ...(checkout ? { checkout } : {}), home: cfg.home, main: mainAgentId(cfg), platform: process.platform, sandbox: sandboxAvailable(), browser: await browserReady(), warnings: audit(cfg), modelNotes: modelKeys(cfg.home).problems, log: path.join(cfg.dataDir, "pine.log") };
 		}
 		if (at === "settings") {
 			// What is saved and holds only from the next start is said beside what is in force.
