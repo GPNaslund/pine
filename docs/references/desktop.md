@@ -604,6 +604,18 @@ boards ([views.md](views.md) describes the layout).
 | The eye, at the top right | Follow activity (on at first), as does a double click on the empty board; the button beside it shows the whole board |
 | Zooming out; zooming in | Far out, a name and state per box (`working`, `waiting`, `asks you`, `idle`); close in, every piece of work with time and tools, every task with its worker |
 
+### Stashing a message
+
+A message you are writing can be put aside to do something else first: the stash button in the bar
+under the input, **Stash Message** (`⇧⌘S`, `Ctrl+Shift+S` elsewhere) or `/stash` in the palette
+takes the whole message (its text, its quotes with their replies, its files and pictures) out of the
+input and keeps it, at once. A conversation keeps any number of stashes, newest first, as badges
+above the input, each with its beginning, its age and how many quotes and files it holds:
+a click brings one back into the input, and when the input holds a message of its own that message is
+stashed in its place, so nothing is lost. The × beside a stash deletes it. Stashes stay with the
+conversation while the app runs, also when its tab is closed and opened again, as an unsent message
+does; quitting the app ends them.
+
 ## The manual
 
 **Manual** at the foot of the side bar (also **Help › Pine Manual**, `Manual` in the palette) opens

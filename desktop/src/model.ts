@@ -122,6 +122,16 @@ let quoteIds = 0;
 /** A number for a quote in a composer, which its badge is keyed by. */
 export const quoteId = () => ++quoteIds;
 
+export interface Stash {
+	id: number;
+	at: number;
+	draft: string;
+	attachments: Attachment[];
+	quotes: Quote[];
+}
+
+let stashIds = 0;
+
 /**
  * What the owner wrote, as it is shown: quotes apart from what was typed after them, and where pine put a
  * frame of its own around the owner's words (the first message of a goal or a swarm), those words alone.
@@ -247,6 +257,7 @@ export class Tab extends Model {
 	quotes: Quote[] = [];
 	replying?: number;
 	bookmarks: Bookmark[] = [];
+	stashes: Stash[] = [];
 	inputs: string[] = [];
 	files = new Set<string>();
 
@@ -280,6 +291,37 @@ export class Tab extends Model {
 
 	get busy(): boolean {
 		return this.running.size > 0;
+	}
+
+	get drafted(): boolean {
+		return !!(this.draft.trim() || this.attachments.length || this.quotes.length);
+	}
+
+	stash(): boolean {
+		if (!this.drafted) return false;
+		this.stashes.unshift({ id: ++stashIds, at: Date.now(), draft: this.draft, attachments: this.attachments, quotes: this.quotes });
+		this.draft = "";
+		this.attachments = [];
+		this.quotes = [];
+		this.replying = undefined;
+		this.touch();
+		return true;
+	}
+
+	unstash(id: number): void {
+		const i = this.stashes.findIndex((s) => s.id === id);
+		if (i < 0) return;
+		const [taken] = this.stashes.splice(i, 1);
+		this.stash();
+		this.draft = taken.draft;
+		this.attachments = taken.attachments;
+		this.quotes = taken.quotes;
+		this.touch();
+	}
+
+	dropStash(id: number): void {
+		this.stashes = this.stashes.filter((s) => s.id !== id);
+		this.touch();
 	}
 
 	add<T extends Item["t"]>(item: Omit<Of<T>, "id" | "v"> & { t: T }): Of<T> {
@@ -513,7 +555,7 @@ export class Store extends Model {
 	/** The tabs of last time are open (there may be none): until then the window shows that pine is starting. */
 	opened = false;
 	/** What was typed into a conversation's input and not sent when its tab closed, given back when it opens again. */
-	private drafts = new Map<string, { draft: string; attachments: Attachment[]; quotes: Quote[] }>();
+	private drafts = new Map<string, { draft: string; attachments: Attachment[]; quotes: Quote[]; stashes?: Stash[] }>();
 	asked = new Set<string>();
 	initLines: string[] = [];
 	initRunning = false;
@@ -1258,7 +1300,7 @@ export class Store extends Model {
 
 		// A daemon that was started again: what the tabs showed is asked for anew. What was typed in them is not
 		// the daemon's to give back, so it is kept as a closed tab keeps it (`shut`), and `openTab` takes it up again.
-		for (const tab of this.tabs) if (tab.kind === "chat" && (tab.draft.trim() || tab.attachments.length || tab.quotes.length)) this.drafts.set(tab.key, { draft: tab.draft, attachments: tab.attachments, quotes: tab.quotes });
+		for (const tab of this.tabs) if (tab.kind === "chat" && (tab.drafted || tab.stashes.length)) this.drafts.set(tab.key, { draft: tab.draft, attachments: tab.attachments, quotes: tab.quotes, stashes: tab.stashes });
 		this.tabs = [];
 		this.active = undefined;
 		this.dock = dock.group();
@@ -2267,7 +2309,7 @@ export class Store extends Model {
 		const tab = new Tab("chat", agent, session);
 		tab.held = [];
 		const kept = this.drafts.get(tab.key);
-		if (kept) ((tab.draft = kept.draft), (tab.attachments = kept.attachments), (tab.quotes = kept.quotes), this.drafts.delete(tab.key));
+		if (kept) ((tab.draft = kept.draft), (tab.attachments = kept.attachments), (tab.quotes = kept.quotes), (tab.stashes = kept.stashes ?? []), this.drafts.delete(tab.key));
 		this.tabs.push(tab);
 		if (front) this.activate(tab);
 		else {
@@ -2646,7 +2688,7 @@ export class Store extends Model {
 		for (const tab of tabs) {
 			if (tab.kind !== "chat") continue;
 			if (!detach) {
-				if (tab.draft.trim() || tab.attachments.length || tab.quotes.length) this.drafts.set(tab.key, { draft: tab.draft, attachments: tab.attachments, quotes: tab.quotes });
+				if (tab.drafted || tab.stashes.length) this.drafts.set(tab.key, { draft: tab.draft, attachments: tab.attachments, quotes: tab.quotes, stashes: tab.stashes });
 				// The conversation's terminal ends with its last tab.
 				if (!this.tabs.some((t) => t.kind === "chat" && t.key === tab.key)) void bridge.termClose(tab.key).catch(() => {});
 				// What a conversation was subscribed to on its own ends when its tab closes (not for an agent's main one).
@@ -3799,6 +3841,8 @@ export class Store extends Model {
 		}
 		if (!chat) return name === "stop" && tab?.kind === "task" ? this.stop(tab) : undefined;
 		switch (name) {
+			case "stash":
+				return void chat.stash();
 			case "stop":
 				return this.stop(chat);
 			case "undo":
