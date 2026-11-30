@@ -236,13 +236,16 @@ test("terminal: off a Mac the shell's Ctrl keys are the shell's while it has the
 });
 
 test("terminal: the owner's own shell, for each system: $SHELL as a login shell, else the system's own, PowerShell on Windows", () => {
-	assert.deepEqual(ownShell({ SHELL: "/bin/sh" }, "linux"), ["/bin/sh", "-l"]);
-	assert.deepEqual(ownShell({ SHELL: "/bin/sh" }, "darwin"), ["/bin/sh", "-l"]);
-	assert.deepEqual(ownShell({ SHELL: "/nowhere/fish" }, "darwin"), ["/bin/zsh", "-l"]);
-	// Off a Mac with no $SHELL: the account's shell, which is a shell this computer has.
-	const [linux, login] = ownShell({}, "linux");
-	assert.equal(login, "-l");
-	assert.ok(path.isAbsolute(linux));
+	// A shell is taken only when this computer has it, so what is said of /bin/sh can be asked where there is one.
+	if (process.platform !== "win32") {
+		assert.deepEqual(ownShell({ SHELL: "/bin/sh" }, "linux"), ["/bin/sh", "-l"]);
+		assert.deepEqual(ownShell({ SHELL: "/bin/sh" }, "darwin"), ["/bin/sh", "-l"]);
+		assert.deepEqual(ownShell({ SHELL: "/nowhere/fish" }, "darwin"), ["/bin/zsh", "-l"]);
+		// Off a Mac with no $SHELL: the account's shell, which is a shell this computer has.
+		const [linux, login] = ownShell({}, "linux");
+		assert.equal(login, "-l");
+		assert.ok(path.isAbsolute(linux));
+	}
 	// Windows: PowerShell 7 where it is on the PATH (named in any case), else the PowerShell every Windows has.
 	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-shell-")));
 	try {
