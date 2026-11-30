@@ -2655,7 +2655,8 @@ export class Store extends Model {
 		const agent = await this.whichAgent(`Which agent works in ${worktree ? "a worktree of " : ""}${baseName(dir)}?`, named);
 		if (!agent) return;
 		const used = await api.folders(agent).catch(() => [] as Array<{ session: string; folder: string }>);
-		const have = used.find((u) => u.folder === dir);
+		// Asked of pine, which knows a folder by more than how its path was written.
+		const have = (await api.folders(agent, dir).catch(() => [] as Array<{ session: string; folder: string }>))[0];
 		// In a worktree it is always a new conversation: one of its own, beside the others in that folder.
 		if (have && !worktree) return this.openTab(agent, have.session);
 		const taken = new Set(["main", ...used.map((u) => u.session), ...(await api.sessions(agent).catch(() => [] as Conversation[])).map((x) => x.session)]);

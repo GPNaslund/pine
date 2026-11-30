@@ -744,3 +744,28 @@ test("the owner gives an agent a color of its own: kept in its agent.json, read 
 	assert.throws(() => loadConfig(bad.home), /agents\/books\/agent\.json: color must be written #rrggbb, for example #e0805a \(got "coral"\)/);
 	await bad.close();
 });
+
+test("the owner asks which conversation works in a folder, and pine says so however the folder's path is written", async () => {
+	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: {} } });
+	const a = api(h);
+	// As a system hands a folder out: not resolved (macOS's temp folder is a link).
+	const project = fs.mkdtempSync(path.join(os.tmpdir(), "pine-folder-of-"));
+	const other = fs.mkdtempSync(path.join(os.tmpdir(), "pine-folder-other-"));
+	try {
+		fs.mkdirSync(path.join(project, "sub"));
+		assert.equal((await a.post("/agents/main/folder", { session: "proj", folder: project })).status, 200);
+		assert.equal((await a.post("/agents/main/folder", { session: "else", folder: other })).status, 200);
+		const of = async (dir: string) => ((await a.get(`/agents/main/folders?in=${encodeURIComponent(dir)}`)).body as Array<{ session: string }>).map((f) => f.session);
+		assert.deepEqual(((await a.get("/agents/main/folders")).body as Array<{ session: string }>).map((f) => f.session).sort(), ["else", "proj"]);
+		assert.deepEqual(await of(project), ["proj"]);
+		assert.deepEqual(await of(fs.realpathSync(project)), ["proj"], "resolved, as pine keeps it");
+		assert.deepEqual(await of(path.join(project, "sub", "..")), ["proj"], "by a detour");
+		if (process.platform === "win32") assert.deepEqual(await of(project.split(path.sep).join("/").toUpperCase()), ["proj"], "with the other separator and in another case");
+		// A folder inside it, or one nothing works in, is another folder.
+		assert.deepEqual(await of(path.join(project, "sub")), []);
+		assert.deepEqual(await of(path.join(os.tmpdir(), "pine-folder-nowhere")), []);
+	} finally {
+		await h.close();
+		for (const dir of [project, other]) fs.rmSync(dir, { recursive: true, force: true });
+	}
+});

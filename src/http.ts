@@ -235,7 +235,7 @@ export class HttpServer {
 				}
 				if (parts[0] === "agents" && parts[2] === "folders" && parts.length === 3) {
 					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, this.manager.folders(parts[1]));
+					return send(200, this.manager.folders(parts[1], q.get("in") || undefined));
 				}
 				// What the owner's last message in a conversation changed in its folder (src/undo.ts).
 				if (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "turn" || parts[3] === "turndiff") && parts.length === 4) {

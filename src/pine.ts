@@ -11,7 +11,7 @@ import { settleModel } from "./owner.ts";
 import type { CompleteOptions } from "./router.ts";
 import { Router } from "./router.ts";
 import { SourceHost } from "./sources.ts";
-import { Approvals, audit, Redactor } from "./security.ts";
+import { Approvals, audit, findTools, Redactor } from "./security.ts";
 import { Bus, Kv, openDb, State, TaskStore } from "./store.ts";
 import { Scheduler } from "./timers.ts";
 import { refreshChrome } from "./chrome.ts";
@@ -60,6 +60,8 @@ function controlToken(cfg: PineConfig): string {
 
 export async function startPine(opts: { home?: string; config?: PineConfig; log?: Logger; http?: boolean; logFile?: string } = {}): Promise<Pine> {
 	const cfg = opts.config ?? loadConfig(opts.home);
+	// On a Mac: where git and the like are is looked up once, outside the sandbox, so that no sandboxed call has to (`findTools`). Not waited for.
+	void findTools();
 	const redactor = new Redactor();
 	redactor.add(cfg.secrets);
 	// With a log file (the terminal UI owns the screen) nothing is written to stderr.

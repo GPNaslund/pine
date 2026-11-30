@@ -1,5 +1,5 @@
 import { installedSources } from "./extensions.ts";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -664,6 +664,43 @@ export function denialTools(): DenialTools {
 export function sandboxGuard(roots: Roots, variant: SandboxVariant | boolean): Guard | undefined {
 	const k = sandboxKind();
 	return k === "linux" && (variant === true || variant === "restricted") ? new Guard(protectedOf(roots)) : undefined;
+}
+
+let toolsFound: Promise<void> | undefined;
+
+/**
+ * macOS: `/usr/bin/git` (and make, cc, python3) is not the program but a shim that asks `xcrun`
+ * where the program is, and xcrun keeps the answer in a file in the account's temp folder. A
+ * process in a sandbox cannot write that file. So where it is missing (a new account, after a
+ * restart, a computer whose owner never opens a terminal) every sandboxed call looked the
+ * program up again: more than a second each, for every git call of pine's (one per message, for
+ * undo) and of an agent's. Looked up once here, outside any sandbox, which writes the file.
+ * Resolved when git has been looked up; the others follow by themselves. Never where no
+ * developer tools are installed: there the shim would ask the owner to install them.
+ */
+export function findTools(): Promise<void> {
+	if (process.platform !== "darwin") return Promise.resolve();
+	toolsFound ??= new Promise((resolve) => {
+		const find = (tool: string, then: () => void) => {
+			try {
+				execFile("/usr/bin/xcrun", ["--find", tool], { timeout: 20_000 }, () => then()).on("error", () => then());
+			} catch {
+				then();
+			}
+		};
+		try {
+			execFile("/usr/bin/xcode-select", ["-p"], { timeout: 5000 }, (none) => {
+				if (none) return resolve();
+				find("git", () => {
+					resolve();
+					find("python3", () => find("make", () => find("cc", () => {})));
+				});
+			}).on("error", () => resolve());
+		} catch {
+			resolve();
+		}
+	});
+	return toolsFound;
 }
 
 /**

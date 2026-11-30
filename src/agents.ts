@@ -1386,13 +1386,23 @@ export class AgentManager {
 		return typeof folder === "string" && folder && fs.existsSync(folder) ? folder : undefined;
 	}
 
-	/** Every conversation of an agent that has a folder, also one nothing was said in yet. */
-	folders(agentId: string): Array<{ session: string; folder: string }> {
+	/**
+	 * Every conversation of an agent that has a folder, also one nothing was said in yet. With `of`,
+	 * only those that work in that folder: said here, where a path can be resolved, and not by a UI
+	 * comparing two spellings of it (a link on the way, another case, the other separator).
+	 */
+	folders(agentId: string, of?: string): Array<{ session: string; folder: string }> {
 		const prefix = `folder:${agentId}:`;
+		const wanted = of ? realish(of) : undefined;
 		return this.kv.keys(prefix).flatMap((key) => {
 			const session = key.slice(prefix.length);
 			const folder = this.folderOf(agentId, session);
-			return folder ? [{ session, folder }] : [];
+			if (!folder) return [];
+			if (wanted !== undefined) {
+				const here = realish(folder);
+				if (!isInside(wanted, here) || !isInside(here, wanted)) return [];
+			}
+			return [{ session, folder }];
 		});
 	}
 

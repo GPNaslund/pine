@@ -89,7 +89,7 @@ password) needs `values: { <name>: "..." }`. An agent's `question` is no approva
 
 | Request | Purpose |
 |---|---|
-| `GET /agents/<id>/folder?session=`, `GET /agents/<id>/folders`, `POST /agents/<id>/folder` `{ session, folder }` | A conversation's folder, all of the agent's, and opening one (`null` closes). Refused for pine's home and code, other agents' workspaces, and while it works |
+| `GET /agents/<id>/folder?session=`, `GET /agents/<id>/folders`, `POST /agents/<id>/folder` `{ session, folder }` | A conversation's folder, all of the agent's (with `?in=<folder>` only the conversations that work in that folder, however its path is written), and opening one (`null` closes). Refused for pine's home and code, other agents' workspaces, and while it works |
 | `GET /agents/<id>/worktree?session=` | The worktree or `null`: `branch`, `base`, `path`, `repo`, `ahead`, `behind`, `dirty`, `merged`, `mergeable` ([coding.md](coding.md#a-worktree-for-a-conversation)) |
 | `POST /agents/<id>/worktree` `{ session, name? }` | Moves the conversation into a new worktree; needs a folder, not while it works |
 | `POST /agents/<id>/worktree/merge` `{ session, how?, message? }` | Merges into the base (`how`: `merge`, `squash`); a conflict answers 409 with `conflicts` and changes nothing |
