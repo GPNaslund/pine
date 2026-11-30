@@ -16,7 +16,7 @@ function Foot({ local }: { local: boolean }) {
 	store.service = { status: "ready", mode: "on build-box", started: false, home: "build-box:~/.pine", version: "0.23.0", from: "ssh me@build-box", host: "me@build-box", label: "build-box" };
 	store.connected = true;
 	return (
-		<footer className="flex h-8 w-96 items-center px-1.5 text-sm">
+		<footer className="flex h-8 w-96 items-center px-2.5 text-sm text-muted-foreground">
 			<Machines />
 		</footer>
 	);

@@ -147,12 +147,12 @@ needs something new says so: update pine and restart it.
 
 The icon rail at the window's left edge opens pine's own places; beside it the side bar shows one
 agent and its conversations; the status bar along the foot says which pine the window uses and what
-the agents do. Tabs hold conversations, Settings, the event log, the files of pine's home, the
+the agents do. The side bar's button (`⌘B`) hides or shows the side bar: it is at the window's top
+left, after the Mac's window buttons, or at the top of the icon rail where there are none. Tabs hold conversations, Settings, the event log, the files of pine's home, the
 manual, the side panel (a conversation's files, terminal and browser) and the view.
 
 | On the icon rail | What it opens |
 |---|---|
-| The side bar's button (`⌘B`) | Hides or shows the side bar |
 | Files | The file browser of pine's home, in a tab (below) |
 | Events (`⇧⌘L`) | The event log |
 | Overview (`⇧⌘O`) | The view: all of pine at a glance (below). It opens in the Pine app on your computer when a view is set; elsewhere a click says why it cannot |

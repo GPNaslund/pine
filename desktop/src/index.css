@@ -119,24 +119,20 @@
 	--spacing-window-buttons: max(env(titlebar-area-x, 0px), calc(var(--spacing) * 2));
 }
 
-/* The same room for a bar that starts right of the icon rail (`pl-window-buttons-rail`): the buttons lie over the rail
-   and over the start of the bar beside it, by what they are wider than the rail (`--sidebar-width-icon`, 3rem). */
+/* The same room for a bar that starts right of the icon rail (`pl-window-buttons-rail`), when the side bar is hidden:
+   the buttons lie over the rail and over the start of the bar beside it, by what they are wider than the rail
+   (`--sidebar-width-icon`, 3rem), and the side bar's button stands right after them (a size-8 button and a gap of 1).
+   Without window buttons the side bar's button is on the rail, and the bar keeps the scale's 2. */
 @theme inline {
-	--spacing-window-buttons-rail: max(calc(env(titlebar-area-x, 0px) - 3rem), calc(var(--spacing) * 2));
+	--spacing-window-buttons-rail: max(calc(env(titlebar-area-x, 0px) - 3rem + var(--spacing) * 9), calc(var(--spacing) * 2));
 }
 
-/* Room above the icon rail's first icon for the Mac's window buttons, which lie at the window's top left
-   (`h-window-buttons-top`): the height of the bar along the top (h-11) where the window says they are there
-   (titlebar-area-x past 0), and none where they are not: in full screen, in a browser, on another system. */
+/* Room above the side bar's first part for the Mac's window buttons and the side bar's button beside them
+   (`h-window-buttons-top`): with that part's own padding (2) it is the height of the bar along the top (h-11) where the
+   window says the buttons are there (titlebar-area-x past 0), and none where they are not: in full screen, in a
+   browser, on another system, where the side bar's button is at the top of the icon rail. */
 @theme inline {
-	--spacing-window-buttons-top: calc(min(env(titlebar-area-x, 0px), 1px) * 44);
-}
-
-/* The corners of what the icon rail and the status bar frame (`rounded-bl-frame`, `rounded-br-frame`), concentric with
-   the panes inside: an outer radius is the inner one plus the gap between them, so it is the panes' (`rounded-xl`) plus
-   the room the panes keep from it (`1.5`, the dock's GAP in App.tsx). */
-@theme inline {
-	--radius-frame: calc(var(--radius-xl) + var(--spacing) * 1.5);
+	--spacing-window-buttons-top: calc(min(env(titlebar-area-x, 0px), 1px) * 36);
 }
 
 /* Room for the system's window controls at the end of a bar along the top (`pr-window-controls`): on Windows and
@@ -316,14 +312,4 @@
    that it wins over the stock component's utilities, which stay as the registry wrote them. */
 [data-slot="message-scroller-viewport"][data-autoscrolling] {
 	scrollbar-color: auto;
-}
-[data-slot="icon-rail"][data-corners]::after {
-	bottom: 0;
-	left: 100%;
-	background: radial-gradient(circle at 100% 0, var(--inside));
-}
-[data-slot="status-bar"]::after {
-	right: 0;
-	bottom: 100%;
-	background: radial-gradient(circle at 0 0, var(--inside));
 }

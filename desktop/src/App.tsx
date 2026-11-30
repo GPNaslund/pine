@@ -1,7 +1,7 @@
 // The window: the list of agents and conversations at the side, the tabs along the top, one
 // conversation in the middle with its panel, and whatever lies over them for a moment (a list
 // to pick from, a question, the palette).
-import { AlarmClockIcon, ArrowUpIcon, AudioLinesIcon, BookOpenIcon, DownloadIcon, HourglassIcon, RotateCwIcon, CheckIcon, RadarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronsUpDownIcon, LaptopIcon, ServerIcon, ExternalLinkIcon, FolderClosedIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, FolderTreeIcon, GitBranchIcon, ListIcon, MenuIcon, MessageSquareIcon, PaletteIcon, PanelLeftIcon, PanelRightIcon, PencilLineIcon, PlusIcon, RadioIcon, SearchIcon, SettingsIcon, StarIcon, TerminalSquareIcon, Trash2Icon, TriangleAlertIcon, UnplugIcon, XIcon } from "lucide-react";
+import { AlarmClockIcon, ArrowUpIcon, AudioLinesIcon, BookOpenIcon, DownloadIcon, HourglassIcon, RotateCwIcon, CheckIcon, RadarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronsUpDownIcon, LaptopIcon, ServerIcon, ExternalLinkIcon, FolderClosedIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, FolderTreeIcon, GitBranchIcon, ListIcon, MenuIcon, MessageSquareIcon, PaletteIcon, PanelRightIcon, PencilLineIcon, PlusIcon, RadioIcon, SearchIcon, SettingsIcon, StarIcon, TerminalSquareIcon, Trash2Icon, TriangleAlertIcon, UnplugIcon, XIcon } from "lucide-react";
 import { useMediaQuery } from "usehooks-ts";
 import { Toggle } from "@/components/ui/toggle";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -679,22 +679,23 @@ interface RailItem {
 }
 
 /**
- * The icon rail at the window's left edge: the side bar's toggle (`⌘B`), then the files of pine's home, the event log, the view (Overview), the manual and
- * Settings, each a tab of its own (the view a pane). shadcn's icon sidebar, as its nested sidebars compose it: a stock
- * Sidebar as narrow as its icons, each a SidebarMenuButton with its name in a tooltip. It stays when the side bar is
- * hidden; in a phone-wide window it is the first column of the side bar's sheet. Its icons start at the top, below
- * the Mac's window buttons where those are, and between them it moves the window like the bar along the top. It has the side bar's background (the window's,
- * through it); the line that sets it off belongs to what it frames (`framed` in App).
+ * The icon rail at the window's left edge: pine's own places, each a tab of its own (the view a pane). The files of
+ * pine's home, the event log and the view (Overview) at the top, the manual and Settings at the foot. shadcn's icon
+ * sidebar, as its nested sidebars compose it: a stock Sidebar as narrow as its icons, each a SidebarMenuButton with its
+ * name in a tooltip. It stays when the side bar is hidden; in a phone-wide window it is the first column of the side
+ * bar's sheet. Its top cell is the window's top row (h-11): the Mac's window buttons lie there, or the side bar's
+ * button where there are none (`SidebarToggle`), so the icons start at the same place on every system. It has the side
+ * bar's background (the window's, through it) and no line: the rail, the side bar and the status bar are one surface,
+ * and the panes are the only frames on it.
  */
 function IconRail() {
 	const s = useModel(store);
 	const front = s.active;
-	const { isMobile, setOpenMobile, toggleSidebar } = useSidebar();
+	const { isMobile, setOpenMobile } = useSidebar();
 	const hover = useMediaQuery(CAN_HOVER);
-	// The side bar's toggle does its own; anything else puts the sheet of a phone-wide window away first.
-	const go = (run: () => void) => () => (run !== toggleSidebar && setOpenMobile(false), run());
+	// A place opens in the window: the sheet of a phone-wide one is put away first.
+	const go = (run: () => void) => () => (setOpenMobile(false), run());
 	const top: RailItem[] = [
-		{ id: "sidebar", label: isMobile || s.sidebar ? "Hide the sidebar" : "Show the sidebar", icon: <PanelLeftIcon />, keys: "⌘B", active: false, run: toggleSidebar },
 		{ id: "files", label: "Files", icon: <FolderTreeIcon />, active: front?.kind === "files", run: () => s.openFiles() },
 		{ id: "events", label: "Events", icon: <AudioLinesIcon />, keys: "⇧⌘L", active: front?.kind === "events", run: () => void s.openEvents() },
 		// Always on the rail: where no view can be shown (none is set, or this is not the app on a computer), the view's
@@ -723,7 +724,7 @@ function IconRail() {
 	return (
 		<TooltipProvider>
 			<SidebarRoot collapsible="none" data-slot="icon-rail" className="w-(--sidebar-width-icon) flex-none bg-transparent text-sm [-webkit-app-region:drag]">
-				<SidebarHeader className="h-window-buttons-top flex-none p-0" />
+				<SidebarHeader className="h-11 flex-none p-0" />
 				<SidebarContent>
 					<SidebarGroup>
 						<SidebarGroupContent>
@@ -739,16 +740,33 @@ function IconRail() {
 	);
 }
 
+/**
+ * The side bar's button (`⌘B`), in the window's top row right after the Mac's window buttons, and at the top of the icon
+ * rail where there are none (full screen, another system, a browser). It lies over the row instead of in a part of it,
+ * so it stays in one place whether the side bar is shown or hidden: the rail's top cell, the side bar's top
+ * (`h-window-buttons-top`) and the first tab bar (`pl-window-buttons-rail`) each keep its room free.
+ */
+function SidebarToggle() {
+	const s = useModel(store);
+	const { isMobile } = useSidebar();
+	const label = isMobile || s.sidebar ? "Hide the sidebar" : "Show the sidebar";
+	return (
+		<div className="absolute top-0 left-window-buttons z-10 flex h-11 items-center text-sidebar-foreground [-webkit-app-region:no-drag]">
+			<HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" aria-label={label} />} /><TooltipContent>{label}<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>
+		</div>
+	);
+}
+
 /** The side bar's own column: the agent shown and its conversations, and nothing else. */
 function AgentsColumn() {
 	const s = useModel(store);
 	const scoped = s.scopedAgent;
 	return (
 		<>
-			{/* Which agent the side bar shows, and the way to another: at its top, above what scrolls, as shadcn's sidebar
-			    switches teams. Its row is the window's top row too (it moves the window where nothing is to click), clear of the
-			    Mac's window buttons; the button that hides the side bar is on the icon rail. */}
-			<SidebarHeader className="pl-window-buttons-rail [-webkit-app-region:drag]">
+			{/* Room for the Mac's window buttons and the side bar's button beside them, where the buttons are: the window's top row. */}
+			<SidebarHeader className="h-window-buttons-top flex-none p-0 [-webkit-app-region:drag]" />
+			{/* Which agent the side bar shows, and the way to another: above what scrolls, as shadcn's sidebar switches teams. */}
+			<SidebarHeader className="[-webkit-app-region:drag]">
 				{scoped ? <SidebarAgent key={scoped.id} a={scoped} /> : <SidebarMenu><SidebarMenuItem><RowSkeleton width="50%" className="h-12" /></SidebarMenuItem></SidebarMenu>}
 			</SidebarHeader>
 			<SidebarContent>
@@ -776,7 +794,8 @@ export function Sidebar() {
 	if (isMobile)
 		return (
 			<SidebarRoot collapsible="offcanvas" className="text-sm">
-				<div className="flex min-h-0 flex-1">
+				<div className="relative flex min-h-0 flex-1">
+					<SidebarToggle />
 					<IconRail />
 					<div className="flex min-w-0 flex-1 flex-col">
 						<AgentsColumn />
@@ -905,6 +924,9 @@ export function Machines() {
 	);
 }
 
+/** In the status bar, what needs the owner: it keeps the text's own colour among the bar's muted facts, and lays out as if it were not there. */
+const CALLS = "contents text-foreground";
+
 /** What the agents do, for the status bar: those that need the owner (a click opens the first), and those at work. */
 function Activity() {
 	const s = useModel(store);
@@ -917,13 +939,15 @@ function Activity() {
 	return (
 		<>
 			{waiting.length ? (
-				<HoverTooltip>
-					<TooltipTrigger render={<Button variant="ghost" size="xs" data-slot="status-waiting" onClick={() => go(waiting[0].id)} />}>
-						<StatusMark standing="waits" data-icon="inline-start" />
-						{waiting.length === 1 ? `${waiting[0].id} needs you` : `${waiting.length} agents need you`}
-					</TooltipTrigger>
-					<TooltipContent>{`Waiting for your answer: ${waiting.map((a) => a.id).join(", ")}. Click to open ${waiting[0].id}'s conversation.`}</TooltipContent>
-				</HoverTooltip>
+				<span className={CALLS}>
+					<HoverTooltip>
+						<TooltipTrigger render={<Button variant="ghost" size="xs" data-slot="status-waiting" onClick={() => go(waiting[0].id)} />}>
+							<StatusMark standing="waits" data-icon="inline-start" />
+							{waiting.length === 1 ? `${waiting[0].id} needs you` : `${waiting.length} agents need you`}
+						</TooltipTrigger>
+						<TooltipContent>{`Waiting for your answer: ${waiting.map((a) => a.id).join(", ")}. Click to open ${waiting[0].id}'s conversation.`}</TooltipContent>
+					</HoverTooltip>
+				</span>
 			) : null}
 			{working.length ? (
 				<HoverTooltip>
@@ -934,7 +958,7 @@ function Activity() {
 					<TooltipContent>{`At work: ${working.map((a) => a.id).join(", ")}. Click to open ${working[0].id}'s conversation.`}</TooltipContent>
 				</HoverTooltip>
 			) : (
-				<span className="truncate px-2 text-xs text-muted-foreground" data-slot="status-idle">{s.agents.length === 1 ? "1 agent, idle" : `${s.agents.length} agents, all idle`}</span>
+				<span className="truncate px-2 text-xs" data-slot="status-idle">{s.agents.length === 1 ? "1 agent, idle" : `${s.agents.length} agents, all idle`}</span>
 			)}
 		</>
 	);
@@ -948,13 +972,15 @@ function PineFacts() {
 	return (
 		<>
 			{f.failing.length ? (
-				<HoverTooltip>
-					<TooltipTrigger render={<Button variant="ghost" size="xs" data-slot="status-sources" data-failing={f.failing.length} onClick={() => s.openSettings("events")} />}>
-						<StatusMark standing="failed" data-icon="inline-start" />
-						{f.failing.length === 1 ? `${f.failing[0]} fails` : `${f.failing.length} sources fail`}
-					</TooltipTrigger>
-					<TooltipContent>{`Not working: ${f.failing.join(", ")}. Settings › Events says why.`}</TooltipContent>
-				</HoverTooltip>
+				<span className={CALLS}>
+					<HoverTooltip>
+						<TooltipTrigger render={<Button variant="ghost" size="xs" data-slot="status-sources" data-failing={f.failing.length} onClick={() => s.openSettings("events")} />}>
+							<StatusMark standing="failed" data-icon="inline-start" />
+							{f.failing.length === 1 ? `${f.failing[0]} fails` : `${f.failing.length} sources fail`}
+						</TooltipTrigger>
+						<TooltipContent>{`Not working: ${f.failing.join(", ")}. Settings › Events says why.`}</TooltipContent>
+					</HoverTooltip>
+				</span>
 			) : f.sources ? (
 				<HoverTooltip>
 					<TooltipTrigger render={<Button variant="ghost" size="xs" className="max-md:hidden" data-slot="status-sources" onClick={() => s.openSettings("events")} />}>
@@ -987,27 +1013,31 @@ function PineFacts() {
 }
 
 /**
- * The status bar along the window's foot, on the side bar's background under the line of what it frames, under the rail, the side bar and the tabs: what the
- * agents do and what pine as a whole does at the start, what pine asks of the owner (a newer app, an older pine still
- * running) and the pine this window uses, with the way to another, at the end.
+ * The status bar along the window's foot, under the rail, the side bar and the tabs, on the window's own surface: what
+ * the agents do and what pine as a whole does at the start, what pine asks of the owner (a newer app, an older pine
+ * still running) and the pine this window uses, with the way to another, at the end. It is quiet (the muted text of a
+ * caption) but for what needs the owner, which reads as the text around it does (`CALLS`). Its first mark stands under
+ * the rail's icons.
  */
 function StatusBar() {
 	const s = useModel(store);
 	const update = s.updatePhase;
 	const older = s.service.status === "ready" && s.service.olderThan ? s.service : undefined;
 	return (
-		<footer data-slot="status-bar" className="flex h-8 flex-none items-center gap-1 overflow-hidden px-1.5 text-sm">
+		<footer data-slot="status-bar" className="flex h-8 flex-none items-center gap-1 overflow-hidden px-2.5 text-sm text-muted-foreground">
 			<Activity />
 			<PineFacts />
 			<span className="min-w-0 flex-1" />
 			{older ? (
-				<HoverTooltip>
-					<TooltipTrigger render={<Button variant="ghost" size="xs" data-notice="older-pine" onClick={() => s.openSettings("general")} />}><TriangleAlertIcon data-icon="inline-start" />An older pine is running</TooltipTrigger>
-					<TooltipContent>{`This app is attached to pine ${older.version}, which is older than the pine it ships with (${older.olderThan}). Restart pine on the newer version. Settings › General explains how.`}</TooltipContent>
-				</HoverTooltip>
+				<span className={CALLS}>
+					<HoverTooltip>
+						<TooltipTrigger render={<Button variant="ghost" size="xs" data-notice="older-pine" onClick={() => s.openSettings("general")} />}><TriangleAlertIcon data-icon="inline-start" />An older pine is running</TooltipTrigger>
+						<TooltipContent>{`This app is attached to pine ${older.version}, which is older than the pine it ships with (${older.olderThan}). Restart pine on the newer version. Settings › General explains how.`}</TooltipContent>
+					</HoverTooltip>
+				</span>
 			) : null}
-			{update ? <UpdateButton update={update} /> : null}
-			<Separator orientation="vertical" className="my-2" />
+			{update ? <span className={CALLS}><UpdateButton update={update} /></span> : null}
+			{older || update ? <Separator orientation="vertical" className="my-2" /> : null}
 			<Machines />
 		</footer>
 	);
@@ -1305,8 +1335,8 @@ function TabRow({ items, group, front }: { items: string[]; group?: string; fron
 
 /**
  * A group's bar: its tabs, and its button for a new conversation. A group along the top of the window is the
- * window's title bar there too: it moves the window, the one at the left carries the side bar's button (or makes room
- * for a Mac's window buttons), the one at the right the window's controls.
+ * window's title bar there too: it moves the window, the one at the left makes room for a Mac's window buttons and the
+ * side bar's button after them (`SidebarToggle`), the one at the right carries the window's controls.
  */
 function GroupBar({ g, sides, column }: { g: dock.Group; sides: dock.Sides; column: boolean }) {
 	const s = useModel(store);
@@ -1337,7 +1367,7 @@ function GroupBar({ g, sides, column }: { g: dock.Group; sides: dock.Sides; colu
 	);
 }
 
-/** A narrow window's one row: the side bar's button (phone-wide only: wider, it is on the rail), every tab of the window, and the window's controls. */
+/** A narrow window's one row: the side bar's button (phone-wide only: wider, it lies over the row, `SidebarToggle`), every tab of the window, and the window's controls. */
 export function TitleBar() {
 	const s = useModel(store);
 	// Drawn again when the window crosses the width where the panes become sheets: what the icons say depends on it.
@@ -1910,40 +1940,36 @@ export function App() {
 				// setting in a wide window, and its sheet in a narrow one. Its height is the window's (h-full), not the stock
 				// min-h-svh: on a phone the page ends above the home indicator and the keyboard, short of the screen.
 				// The icon rail at the left, then the side bar and the tabs; the status bar along the foot, under all of them.
+				// All three are the window's own surface, without a line between them: the panes are the only frames on it.
 				<SidebarProvider className="min-h-0 flex-col" open={s.sidebar} onOpenChange={(open) => s.showSidebar(open)}>
-					<div className="flex min-h-0 flex-1">
-						{narrow ? <Sidebar /> : <IconRail />}
-						{/* What the rail and the status bar frame: the side bar and the tabs, set off from both by a line in the panes'
-						    border color, its corners at the foot rounded concentric with the panes inside (`rounded-*-frame`). The line
-						    runs up the window's right edge too: without it, the corner there would fade out instead of turning. */}
-						<div data-slot="framed" className={cn("flex min-h-0 min-w-0 flex-1 rounded-br-frame border-r border-b", !narrow && "rounded-bl-frame border-l")}>
-							<ResizablePanelGroup orientation="horizontal" onLayoutChanged={(layout, meta) => meta.isUserInteraction && keepWidth(layout, "sidebar-panel", SIDE_KEY)}>
-								{column ? (
-									<>
-										<ResizablePanel id="sidebar-panel" className="flex" panelRef={side} defaultSize={store.widthOf("sidebar") ?? (Number(localStorage.getItem(SIDE_KEY)) || SIDE_WIDTH)} minSize={190} maxSize={460} groupResizeBehavior="preserve-pixel-size">
-											<Sidebar />
-										</ResizablePanel>
-										<ResizableHandle className="bg-transparent" disableDoubleClick onDoubleClick={() => (side.current?.resize(SIDE_WIDTH), store.setPanelWidth("sidebar", SIDE_WIDTH), typeof bridge.windowLayout !== "function" && localStorage.setItem(SIDE_KEY, String(SIDE_WIDTH)))} title="Drag to resize the sidebar" />
-									</>
-								) : null}
-								<ResizablePanel id="main" className="flex">
-									<SidebarSignals />
-									{s.sheets ? (
-										// A narrow window: one row of all the tabs, the one in front under it, and a pane as a sheet over it.
-										<div className="flex min-w-0 flex-1 flex-col">
-											<TitleBar />
-											<div data-slot="room" className={cn("flex min-h-0 flex-1 pr-1.5 pb-1.5", !column && "pl-1.5")}>
-												{tab ? <Body item={tab.item} /> : <NoTab />}
-												{s.shown("code") ? <Body item={PANE.code} /> : null}
-												{s.shown("view") ? <ViewAside /> : null}
-											</div>
+					<div className="relative flex min-h-0 flex-1">
+						{narrow ? <Sidebar /> : <><SidebarToggle /><IconRail /></>}
+						<ResizablePanelGroup orientation="horizontal" onLayoutChanged={(layout, meta) => meta.isUserInteraction && keepWidth(layout, "sidebar-panel", SIDE_KEY)}>
+							{column ? (
+								<>
+									<ResizablePanel id="sidebar-panel" className="flex" panelRef={side} defaultSize={store.widthOf("sidebar") ?? (Number(localStorage.getItem(SIDE_KEY)) || SIDE_WIDTH)} minSize={190} maxSize={460} groupResizeBehavior="preserve-pixel-size">
+										<Sidebar />
+									</ResizablePanel>
+									<ResizableHandle className="bg-transparent" disableDoubleClick onDoubleClick={() => (side.current?.resize(SIDE_WIDTH), store.setPanelWidth("sidebar", SIDE_WIDTH), typeof bridge.windowLayout !== "function" && localStorage.setItem(SIDE_KEY, String(SIDE_WIDTH)))} title="Drag to resize the sidebar" />
+								</>
+							) : null}
+							<ResizablePanel id="main" className="flex">
+								<SidebarSignals />
+								{s.sheets ? (
+									// A narrow window: one row of all the tabs, the one in front under it, and a pane as a sheet over it.
+									<div className="flex min-w-0 flex-1 flex-col">
+										<TitleBar />
+										<div data-slot="room" className={cn("flex min-h-0 flex-1 pr-1.5 pb-1.5", !column && "pl-1.5")}>
+											{tab ? <Body item={tab.item} /> : <NoTab />}
+											{s.shown("code") ? <Body item={PANE.code} /> : null}
+											{s.shown("view") ? <ViewAside /> : null}
 										</div>
-									) : (
-										<DockArea column={column} />
-									)}
-								</ResizablePanel>
-							</ResizablePanelGroup>
-						</div>
+									</div>
+								) : (
+									<DockArea column={column} />
+								)}
+							</ResizablePanel>
+						</ResizablePanelGroup>
 					</div>
 					<StatusBar />
 				</SidebarProvider>
