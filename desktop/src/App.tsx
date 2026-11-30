@@ -1,7 +1,7 @@
 // The window: the list of agents and conversations at the side, the tabs along the top, one
 // conversation in the middle with its panel, and whatever lies over them for a moment (a list
 // to pick from, a question, the palette).
-import { ArrowUpIcon, AudioLinesIcon, BookOpenIcon, DownloadIcon, HourglassIcon, RotateCwIcon, CheckIcon, RadarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronsUpDownIcon, LaptopIcon, ServerIcon, ExternalLinkIcon, FolderClosedIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, GitBranchIcon, ListIcon, MenuIcon, MessageSquareIcon, PaletteIcon, PanelRightIcon, PencilLineIcon, PlusIcon, SearchIcon, SettingsIcon, StarIcon, TerminalSquareIcon, Trash2Icon, TriangleAlertIcon, UnplugIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, AudioLinesIcon, BookOpenIcon, DownloadIcon, HourglassIcon, RotateCwIcon, CheckIcon, RadarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronsUpDownIcon, LaptopIcon, ServerIcon, ExternalLinkIcon, FolderClosedIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, GitBranchIcon, ListIcon, MenuIcon, MessageSquareIcon, PaletteIcon, PanelRightIcon, PencilLineIcon, PlusIcon, SearchIcon, SettingsIcon, StarIcon, TerminalSquareIcon, Trash2Icon, TriangleAlertIcon, Undo2Icon, UnplugIcon, XIcon } from "lucide-react";
 import { useMediaQuery } from "usehooks-ts";
 import { Toggle } from "@/components/ui/toggle";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -671,6 +671,7 @@ export function Sidebar() {
 	const front = s.active;
 	const update = s.updatePhase;
 	const older = s.service.status === "ready" && s.service.olderThan ? s.service : undefined;
+	const fellBack = s.service.status === "ready" ? s.service.fellBack : undefined;
 	const scoped = s.scopedAgent;
 	const { isMobile } = useSidebar();
 	// shadcn's stock Sidebar. In a wide window it is fixed in its place (the panel around it sets its width),
@@ -704,6 +705,12 @@ export function Sidebar() {
 					{older ? (
 						<SidebarMenuItem className="[-webkit-app-region:no-drag]" data-notice="older-pine">
 							<HoverTooltip><TooltipTrigger render={<SidebarMenuButton onClick={() => s.openSettings("general")} />}><TriangleAlertIcon /><span className="min-w-0 flex-1 truncate">An older pine is running</span></TooltipTrigger><TooltipContent>{`This app is attached to pine ${older.version}, which is older than the pine it ships with (${older.olderThan}). Restart pine on the newer version. Settings › General explains how.`}</TooltipContent></HoverTooltip>
+						</SidebarMenuItem>
+					) : null}
+					{/* The pine of a folder that did not start: it stays said here after the notice has gone, until the owner chooses anew, which a click does. */}
+					{fellBack ? (
+						<SidebarMenuItem className="[-webkit-app-region:no-drag]" data-notice="pine-failed" data-folder={fellBack.folder}>
+							<HoverTooltip><TooltipTrigger render={<SidebarMenuButton onClick={() => void s.usePine()} />}><TriangleAlertIcon /><span className="min-w-0 flex-1 truncate">The folder's pine did not start</span></TooltipTrigger><TooltipContent className="wrap-anywhere">{`The pine of ${fellBack.folder} did not start, so the app's own pine runs again. Click to choose a folder again. It said: ${fellBack.message}`}</TooltipContent></HoverTooltip>
 						</SidebarMenuItem>
 					) : null}
 					<SidebarMenuItem className="[-webkit-app-region:no-drag]">
@@ -791,6 +798,16 @@ function MachineMenuContent({ side, align, close }: { side: "top" | "bottom"; al
 					{s.prefs.hosts.map((host) => renderRow(host, s.nameOf(host)))}
 				</DropdownMenuRadioGroup>
 			</DropdownMenuGroup>
+			{/* Which pine runs as this computer's daemon: the app's own, or the pine of a folder the owner picks (the desktop app, this computer's pine). */}
+			{s.canUsePine ? (
+				<>
+					<DropdownMenuSeparator />
+					<DropdownMenuGroup>
+						<DropdownMenuItem data-slot="use-pine-folder" onClick={() => void s.usePine()}><FolderOpenIcon />Use the pine of a folder…</DropdownMenuItem>
+						{(state.status === "ready" && state.folder) || s.prefs.pine ? <DropdownMenuItem data-slot="use-own-pine" onClick={() => void s.usePine(true)}><Undo2Icon />Back to the app's pine</DropdownMenuItem> : null}
+					</DropdownMenuGroup>
+				</>
+			) : null}
 			<DropdownMenuSeparator />
 			{/* Back to the list of machines, the one in use kept: only a bridge with no local machine offers it (the web client's). */}
 			<DropdownMenuGroup>
@@ -804,7 +821,9 @@ function MachineMenuContent({ side, align, close }: { side: "top" | "bottom"; al
 /**
  * The pine the app uses, at the foot of the side bar, as large as the rows above it: its state and
  * version, and on which machine it runs. A pine that runs from a git checkout says on a second line
- * which branch and commit it runs from (`Store.checkout`), as the stock side bar's footer shows a user. A click lists the machines (this one, and those added in
+ * which branch and commit it runs from (`Store.checkout`), as the stock side bar's footer shows a user. `data-pine` says
+ * whether this computer's pine is the app's own ("own") or the pine of a folder the owner chose ("folder"), and
+ * `data-pine-failed` that a chosen one did not start (the side bar says so in a line above, `data-notice="pine-failed"`). A click lists the machines (this one, and those added in
  * Settings > Environments) to use another or open one in a new window, and leads to those settings.
  * Under a bridge with no local machine (`store.local`), only the machines added.
  */
@@ -828,11 +847,14 @@ export function Machines() {
 	const checkout = state.status === "ready" && s.connected ? s.checkout : undefined;
 	const short = checkout?.commit.slice(0, 7);
 	const from = checkout ? `a checkout: ${checkout.branch ? `branch ${checkout.branch}, ` : "detached, "}commit ${short}` : "";
-	const about = state.status === "ready" ? `${state.home} · ${checkout ? `${from} · ` : ""}${state.host ? (isPaired(state.host) ? `paired with this ${s.device}` : `over SSH (${state.host})`) : state.started ? "started by this app" : "already running when the app started"}` : "";
+	// The pine of a folder the owner chose in place of the app's own, and one that was chosen and did not start.
+	const folder = state.status === "ready" ? state.folder : undefined;
+	const fellBack = state.status === "ready" ? state.fellBack : undefined;
+	const about = state.status === "ready" ? `${state.home} · ${folder ? `the pine of ${folder} · ` : ""}${fellBack ? `the pine of ${fellBack.folder} did not start · ` : ""}${checkout ? `${from} · ` : ""}${state.host ? (isPaired(state.host) ? `paired with this ${s.device}` : `over SSH (${state.host})`) : state.started ? "started by this app" : "already running when the app started"}` : "";
 	return (
 		<SidebarMenuItem className="[-webkit-app-region:no-drag]">
 			<DropdownMenu open={open} onOpenChange={setOpen}>
-				<DropdownMenuTrigger render={<SidebarMenuButton data-slot="service-status" data-origin={state.status !== "ready" ? undefined : state.host ? "remote" : state.started ? "started" : "attached"} title={about} size={checkout ? "lg" : "default"} aria-label={`The pine this app uses: ${text}${checkout ? `, from ${from}` : ""}. Switch to another`} />}>
+				<DropdownMenuTrigger render={<SidebarMenuButton data-slot="service-status" data-origin={state.status !== "ready" ? undefined : state.host ? "remote" : state.started ? "started" : "attached"} data-pine={state.status !== "ready" || state.host ? undefined : folder ? "folder" : "own"} data-pine-failed={fellBack ? "" : undefined} title={about} size={checkout ? "lg" : "default"} aria-label={`The pine this app uses: ${text}${checkout ? `, from ${from}` : ""}. Switch to another`} />}>
 					{/* The dot stands in the place of the icons in the rows above it: its middle under theirs, and what is written beside it under their names. */}
 					<span className="grid size-4 flex-none place-items-center"><span className={cn(DOT, state.status === "error" ? "bg-destructive" : state.status !== "ready" ? "bg-warn" : s.connected ? "bg-primary" : "bg-destructive")} /></span>
 					{checkout ? (

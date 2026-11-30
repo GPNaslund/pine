@@ -14,6 +14,7 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 | `GET /health` | Liveness (no token) |
 | `GET /status`, `/agents`, `/approvals` | As the CLI commands; an approval has `critical` and `tainted` where its `why` warns of either; `modelProblem` says why an agent's model cannot answer. `/status` has `approvals` (open approvals) and `questions` (open questions of agents: those of a conversation's latest turn, until you write again) |
 | `GET /models` | Models with credentials, as `provider/id` |
+| `POST /backup` | Copies the database (whole, while the daemon runs), `pine.json`, `models.json` and each agent's `agent.json` into `data/copies/<time>`; answers `{ dir, files }`. The newest three are kept. The Pine app asks for it before it runs the pine of a folder ([desktop.md](desktop.md)) |
 | `POST /models/refresh` | Reads `models.json` and `.env` again |
 | `GET /manual` | The manual's chapters in index order, with their part (`group`) and sections, for the Manual tab |
 | `GET /manual/chapter?id=<id>` | One chapter: each section's id, title, heading level and Markdown |
@@ -149,7 +150,7 @@ you: whoever has the token is you. Each POST matches the tool or command named.
 
 | Request | Purpose |
 |---|---|
-| `GET /overview` | `{ version, checkout?, home, main, platform, sandbox, browser, warnings, modelNotes, log }`: `checkout` (`{ branch?, commit }`) only for a pine that runs from a git checkout, as it stood when the daemon started; browser present, `pine check`'s security notes, model key problems, log file |
+| `GET /overview` | `{ version, checkout?, root, home, main, platform, sandbox, browser, warnings, modelNotes, log }`: `checkout` (`{ branch?, commit }`) only for a pine that runs from a git checkout, as it stood when the daemon started; `root`, the folder pine's code runs from; browser present, `pine check`'s security notes, model key problems, log file |
 | `GET /settings` | Live settings as `{ key, title, about, kind, now, live, saved? }`; `kind` is `"model"`, `"theme"`, `"view"`, `"boolean"`, `"duration"`, `{ one: [...] }` or `{ from, to }`; `live` holds at once, `saved` from the next start (`settings`) |
 | `POST /settings` `{ key, value }` | Changes one (`set_setting`); `"default"` removes it. Answers `{ key, now, live }` |
 | `GET /themes` | Themes of the `themes` folder with colors, the one in force (`theme`), `chosen` |

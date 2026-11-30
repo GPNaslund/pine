@@ -136,6 +136,34 @@ test("linux sandbox: the same rules as on macOS, said with mounts", { skip: proc
 	assert.ok(helper.includes("--unshare-net"));
 });
 
+test("linux sandbox: pine's own program files are never written, where they lie in what the agent writes or hold it, and closing them opens nothing", { skip: process.platform === "win32" && "bubblewrap's arguments are paths of Linux" }, (t) => {
+	const m = machine(t);
+	// A clone in a folder the agent writes, which the owner then chose as the pine to run.
+	const clone = m.mk("home/me/dev/shop/pine");
+	const inFolder = bwrapArgs({ ...m.jail, pineCode: clone });
+	assert.equal(fate(inFolder, path.join(clone, "src", "cli.ts")), "ro-bind");
+	assert.equal(fate(inFolder, path.join(m.project, "src", "a.ts")), "bind", "the folder around it is written as before");
+	// A run that read outside content gets no writable mount inside it either (a repository's folder is one otherwise).
+	const git = m.mk("home/me/dev/shop/pine/.git");
+	const frozen = bwrapArgs({ ...m.jail, pineCode: clone, variant: "restricted", frozen: { paths: [], repositories: [git] } });
+	assert.equal(fate(frozen, path.join(git, "config")), "ro-bind");
+	// The same in the agent's own workspace, which is put back after pine's home was closed.
+	const own = m.mk("home/me/.pine/agents/main/workspace/pine");
+	const inWorkspace = bwrapArgs({ ...m.jail, pineCode: own });
+	assert.equal(fate(inWorkspace, path.join(own, "bin", "pine.js")), "ro-bind");
+	assert.equal(fate(inWorkspace, path.join(m.workspace, "notes.md")), "bind");
+	// A folder the agent writes that lies in pine's program files is read there, not written.
+	const around = bwrapArgs({ ...m.jail, pineCode: path.dirname(m.project) });
+	assert.equal(fate(around, path.join(m.project, "src", "a.ts")), "ro-bind");
+	// Program files that hold pine's home, in a folder the owner gave for writing: read-only, and the home in them stays closed.
+	const holds = bwrapArgs({ ...m.jail, pineCode: m.userHome, write: [...m.jail.write, path.dirname(m.userHome)] });
+	assert.equal(fate(holds, path.join(m.userHome, "dev", "other", "a.ts")), "ro-bind");
+	assert.equal(fate(holds, path.join(m.pineHome, ".env")), "tmpfs", "mounting the program files read-only did not open pine's home again");
+	assert.equal(fate(holds, path.join(m.workspace, "notes.md")), "ro-bind");
+	// Where the program files lie in nothing the agent writes, nothing is mounted for them: they stay as closed or open as they were.
+	assert.ok(!bwrapArgs(m.jail).includes(m.jail.pineCode));
+});
+
 test("linux sandbox: a run in a worktree writes its own part of the shared git folder and nothing else of it; the main checkout's run cannot write the worktrees", { skip: process.platform === "win32" && "bubblewrap's arguments are paths of Linux" }, (t) => {
 	const m = machine(t);
 	const common = m.mk("home/me/dev/shop/.git");

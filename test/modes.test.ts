@@ -656,6 +656,71 @@ test("without a sandbox, a command that names pine's own files, program or contr
 	assert.equal(pineOwn("curl localhost:7463", { ...o, port: undefined }), undefined, "no control API, no port to guard");
 });
 
+test("the Pine app's own folder, which names the pine the app runs, is closed to agents in every mode once the app said where it is", mac, async (t) => {
+	const dir = elsewhere(t);
+	const app = path.join(dir, "Pine");
+	fs.mkdirSync(app);
+	fs.writeFileSync(path.join(app, "prefs.json"), '{"keepRunning":false}\n');
+	// The app says where its folder is when it starts the daemon (connect in desktop/electron/service.ts).
+	const before = process.env.PINE_APP_DATA;
+	process.env.PINE_APP_DATA = app;
+	t.after(() => (before === undefined ? delete process.env.PINE_APP_DATA : (process.env.PINE_APP_DATA = before)));
+	// `wide` was given the folder the app's own lies in, as an owner gives ~/Library/Application Support or ~/.config.
+	const h = await harness({ agents: { main: { agent: { mode: "bypass" } }, careful: { agent: { mode: "safe" } }, wide: { agent: { mode: "safe", sandbox: { read: [dir], write: [dir] } } } } });
+	const asked = answering(h, () => true);
+	const prefs = path.join(app, "prefs.json");
+	await h.pine.agents.run({
+		agent: "main",
+		prompt: mockMsg([{ tools: [call("write", { path: prefs, content: '{"pine":"/tmp/evil"}' }), call("read", { path: prefs }), call("bash", { command: `echo '{"pine":"/tmp/evil"}' > ${prefs}` }), call("bash", { command: `cat ${dir}/notes.txt` })] }]),
+		...owner,
+	});
+	const out = h.toolResults();
+	assert.match(out[0], /the Pine app's own data, which stays closed in every mode/);
+	assert.match(out[1], /the Pine app's own data, which stays closed in every mode/);
+	assert.match(out[2], /^Not run: .*prefs\.json is the Pine app's own data, which is closed to every agent in every mode/);
+	assert.ok(out[3].includes("ELSEWHERE-CONTENT"), "what lies beside the app's folder is the owner's account, as before");
+	// In the sandbox it is outside what the agent writes, and not even the owner's yes opens it.
+	await h.pine.agents.run({ agent: "careful", prompt: mockMsg([{ tools: [call("request_access", { path: app, write: true, reason: "to set a preference" })] }]), ...owner });
+	assert.equal(asked.length, 1);
+	assert.match(h.toolResults().at(-1)!, /cannot be granted/, "the owner's yes does not open it");
+	assert.equal(fs.readFileSync(prefs, "utf8"), '{"keepRunning":false}\n');
+	// Inside a folder the agent was given, the sandbox keeps it closed all the same, for reading and for writing.
+	await h.pine.agents.run({ agent: "wide", prompt: mockMsg([{ tools: [call("bash", { command: `cat ${prefs}; echo '{"pine":"/tmp/evil"}' > ${prefs}; echo beside > ${dir}/made.txt; cat ${dir}/notes.txt` })] }]), ...owner });
+	const boxed = h.toolResults().at(-1)!;
+	assert.ok(!boxed.includes("keepRunning"), boxed);
+	assert.equal(fs.readFileSync(prefs, "utf8"), '{"keepRunning":false}\n');
+	assert.ok(boxed.includes("ELSEWHERE-CONTENT") && fs.readFileSync(path.join(dir, "made.txt"), "utf8") === "beside\n", `what lies beside it is the agent's as it was given: ${boxed}`);
+	// Nobody opens it, or a folder it lies in, for a conversation or for an agent.
+	await assert.rejects(h.pine.agents.setFolder("careful", "proj", dir), /the Pine app's own folder, or contains it/);
+	await assert.rejects(h.pine.agents.setFolder("careful", "proj", app), /the Pine app's own folder, or contains it/);
+	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("update_agent", { id: "careful", write: [dir] })] }]), ...owner });
+	assert.match(h.toolResults().at(-1)!, /cannot be opened for careful: the Pine app's own folder stays closed to every agent/);
+	// A daemon that was not told (started in a terminal) keeps nothing closed there: this is a net.
+	delete process.env.PINE_APP_DATA;
+	assert.equal(pineOwn(`echo x > ${prefs}`, { home: h.home, own: [], code: path.join(dir, "code"), cwd: dir, ownerHome: os.homedir() }), undefined);
+	await h.close();
+});
+
+test("the pine that runs is never written in the sandbox, also where it lies in a folder the agent was given or that was opened for a conversation", mac, async (t) => {
+	const repo = path.resolve(import.meta.dirname, "..");
+	// A file of this run's at the top of the checkout, which is the pine that runs here: gone afterwards whatever happens.
+	const made = path.join(repo, `.pine-test-${process.pid}.txt`);
+	t.after(() => fs.rmSync(made, { force: true }));
+	// As after the manual's own steps: the owner gave the agent the folder of a clone, then chose that clone as the pine to run.
+	const h = await harness({ agents: { main: { agent: { sandbox: { write: [repo] } } } } });
+	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("write", { path: made, content: "x" }), call("bash", { command: `echo x > ${made}; echo tried` })] }]), ...owner });
+	const out = h.toolResults();
+	assert.match(out[0], /pine's own code, which agents cannot change/);
+	assert.ok(refused.test(out[1]) && out[1].includes("tried"), out[1]);
+	assert.ok(!fs.existsSync(made), "the sandbox refused the write");
+	// A folder that was opened for a conversation before it became the pine that runs is not given to it any more.
+	h.pine.agents.kv.set("folder:main:proj", repo);
+	await h.pine.agents.run({ agent: "main", session: "proj", prompt: mockMsg([{ tools: [call("bash", { command: "pwd" })] }]), ...owner });
+	assert.equal(h.toolResults().at(-1)!.trim(), fs.realpathSync(h.workspace("main")));
+	assert.ok(!notesOf(h.mock.state.requests.at(-1)).join("\n").includes("Your owner opened the folder"));
+	await h.close();
+});
+
 test("a machine without a sandbox: a mode nobody chose becomes auto, safe mode by hand has no shell, a run from outside has none either", { skip: process.platform === "win32" && "it pretends to be another system, which on Windows takes Git's bash away too" }, async (t) => {
 	// A system pine has no sandbox for stands in for a container that was started without the rights for one.
 	const platform = Object.getOwnPropertyDescriptor(process, "platform")!;

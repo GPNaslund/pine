@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { browserPlaces } from "../src/browser-build.ts";
 import { loadConfig } from "../src/config.ts";
@@ -29,6 +30,38 @@ const tmp = (t: { after(fn: () => void): void }, name: string) => {
 	return dir;
 };
 
+test("a copy of the database and the configuration is made on the owner's request, whole while the daemon runs, and only the newest are kept", async () => {
+	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: {}, books: { agent: { description: "Keeps the books" } } } });
+	const a = api(h);
+	await h.pine.agents.run({ agent: "main", prompt: "a task that is in the database", trust: "owner" });
+	const made = (await a.post("/backup")).body;
+	const copies = path.join(h.home, "data", "copies");
+	assert.equal(path.dirname(made.dir), copies, "in pine's home, where no agent writes");
+	assert.deepEqual([...made.files].sort(), ["agents/books/agent.json", "agents/main/agent.json", "models.json", "pine.db", "pine.json"], 'named with "/" on every system');
+	for (const file of made.files) assert.ok(fs.statSync(path.join(made.dir, ...file.split("/"))).size > 0, file);
+	assert.deepEqual(json(path.join(made.dir, "pine.json")), json(path.join(h.home, "pine.json")));
+	assert.deepEqual(json(path.join(made.dir, "models.json")), json(path.join(h.home, "models.json")));
+	assert.ok(!fs.existsSync(path.join(made.dir, ".env")), "no secret is copied");
+	// The database is one whole file that opens by itself, with what was in it.
+	assert.deepEqual(fs.readdirSync(made.dir).filter((f) => f.startsWith("pine.db")), ["pine.db"]);
+	const db = new DatabaseSync(path.join(made.dir, "pine.db"), { readOnly: true });
+	assert.equal((db.prepare("SELECT count(*) AS n FROM tasks").get() as any).n, 1);
+	db.close();
+	assert.equal((await fetch(`${a.base}/backup`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 401, "behind the token");
+	// A fourth copy takes the oldest away.
+	for (let i = 0; i < 3; i++) await a.post("/backup");
+	const kept = fs.readdirSync(copies);
+	assert.equal(kept.length, 3);
+	assert.ok(!kept.includes(path.basename(made.dir)));
+	// A copy that cannot be made whole leaves nothing behind: half a one would push a whole one out of the three.
+	const config = path.join(h.home, "agents", "books", "agent.json");
+	fs.rmSync(config);
+	fs.mkdirSync(config);
+	assert.notEqual((await a.post("/backup")).status, 200);
+	assert.deepEqual(fs.readdirSync(copies), kept);
+	await h.close();
+});
+
 test("the owner reads how pine is set up: overview, settings, an agent in full, the files for all agents", { skip: process.platform === "win32" && "describes an agent in safe mode, which needs a sandbox Windows does not have (docs/adr/0004-three-systems.md)" }, async () => {
 	const h = await harness({
 		pine: { http: { port: 0 } },
@@ -45,6 +78,7 @@ test("the owner reads how pine is set up: overview, settings, an agent in full, 
 	assert.match(over.version, /^\d+\.\d+\.\d+/);
 	assert.ok(Array.isArray(over.warnings) && Array.isArray(over.modelNotes));
 	assert.equal(over.log, path.join(h.home, "data", "pine.log"));
+	assert.equal(over.root, path.resolve(import.meta.dirname, ".."), "the folder the pine that answers runs from");
 	assert.equal((await fetch(`${a.base}/overview`)).status, 401, "like everything else, behind the token");
 
 	const settings = (await a.get("/settings")).body as any[];

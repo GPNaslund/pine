@@ -44,6 +44,8 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 		["how do I contribute to pine", /^changing-pine/],
 		["hack on pine and modify its source code", /^changing-pine/],
 		["is pine self-coding", /^changing-pine/],
+		["my owner wants to run the pine I changed in the clone instead of the one the app came with", /^(changing-pine#running-the-clone-s-pine|desktop#the-pine-of-a-folder-in-place-of-the-app-s-own)/],
+		["how do I go back to the app's pine after trying the pine of a folder", /^(changing-pine#running-the-clone-s-pine|desktop#the-pine-of-a-folder-in-place-of-the-app-s-own)/],
 		["which git branch and commit is my pine running from", /^(operations#updating|commands|desktop#the-daemon-started-or-reused)/],
 		["which commands do I run to test my change to pine", /^changing-pine#the-commands$/],
 		["the agent says it cannot run npm, the Pine app has no npm", /^changing-pine#(the-commands|what-the-computer-needs|problems)/],

@@ -9,6 +9,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { backup, DatabaseSync } from "node:sqlite";
 import { addRoute, applyAgentChange, replaceRoute, applyModelLimit, applySetting, checkModelLimit, checkRoute, checkSetting, dropRoute, type ModelPlan, planModelAdd, planModelChange, planModelRemove, type RouteInput, SETTINGS, settleModel } from "./admin.ts";
 import { AGENT_TOOLS } from "./agent-admin.ts";
 import type { AgentManager } from "./agents.ts";
@@ -246,6 +247,46 @@ export interface OwnerDeps {
 	loginRunner?: LoginRunner;
 }
 
+/** How many of these copies are kept: the newest. */
+const COPIES = 3;
+
+/**
+ * A copy of what another pine could leave so that this one no longer starts on the home: the
+ * database (copied by SQLite itself, so it is whole although the daemon runs) and the configuration
+ * (pine.json, models.json, each agent's agent.json). Not .env and no conversation's files; but
+ * models.json can hold a key written out, and the database holds the sign-ins of event sources.
+ * It lies in <data>/copies/<time>, in pine's data folder, which is closed to agents. The Pine app
+ * asks for one before it starts the pine of a folder on this home; nothing puts one back by itself.
+ * `files` names what was copied, with "/" on every system.
+ */
+export async function keepCopy(cfg: PineConfig): Promise<{ dir: string; files: string[] }> {
+	const all = path.join(cfg.dataDir, "copies");
+	const dir = path.join(all, new Date().toISOString().replace(/[:.]/g, "-"));
+	fs.mkdirSync(dir, { recursive: true });
+	const files = ["pine.db"];
+	try {
+		const db = new DatabaseSync(path.join(cfg.dataDir, "pine.db"), { readOnly: true });
+		try {
+			await backup(db, path.join(dir, "pine.db"));
+		} finally {
+			db.close();
+		}
+		const plain = [["pine.json", path.join(cfg.home, "pine.json")], ["models.json", path.join(cfg.home, "models.json")], ...Object.values(cfg.agents).map((a) => [`agents/${a.id}/agent.json`, path.join(a.dir, "agent.json")])];
+		for (const [name, from] of plain) {
+			if (!fs.existsSync(from)) continue;
+			fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+			fs.copyFileSync(from, path.join(dir, name));
+			files.push(name);
+		}
+	} catch (e) {
+		// Half a copy is none: left there, it would count among the newest and push a whole one out.
+		fs.rmSync(dir, { recursive: true, force: true });
+		throw e;
+	}
+	for (const old of fs.readdirSync(all).sort().slice(0, -COPIES)) fs.rmSync(path.join(all, old), { recursive: true, force: true });
+	return { dir, files };
+}
+
 export class OwnerApi {
 	private cfg: PineConfig;
 	private manager: AgentManager;
@@ -303,7 +344,7 @@ export class OwnerApi {
 		if (at === "overview") {
 			const pkg = JSON.parse(fs.readFileSync(path.join(PINE_ROOT, "package.json"), "utf8"));
 			const checkout = runningCheckout();
-			return { version: String(pkg.version), ...(checkout ? { checkout } : {}), home: cfg.home, main: mainAgentId(cfg), platform: process.platform, sandbox: sandboxAvailable(), browser: await browserReady(), warnings: audit(cfg), modelNotes: modelKeys(cfg.home).problems, log: path.join(cfg.dataDir, "pine.log") };
+			return { version: String(pkg.version), ...(checkout ? { checkout } : {}), root: PINE_ROOT, home: cfg.home, main: mainAgentId(cfg), platform: process.platform, sandbox: sandboxAvailable(), browser: await browserReady(), warnings: audit(cfg), modelNotes: modelKeys(cfg.home).problems, log: path.join(cfg.dataDir, "pine.log") };
 		}
 		if (at === "settings") {
 			// What is saved and holds only from the next start is said beside what is in force.
@@ -404,7 +445,7 @@ export class OwnerApi {
 	/** A POST request. Undefined: not one of these. `long` is called by a request that takes as long as a person does. */
 	async post(parts: string[], body: any, long: () => void = () => {}): Promise<unknown | undefined> {
 		const at = parts.join("/");
-		const mine = ["settings", "shared", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login", "search/key", "search/key/remove"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
+		const mine = ["settings", "shared", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login", "search/key", "search/key/remove", "backup"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
 		if (!mine) return undefined;
 		try {
 			return await this.change(at, parts, body ?? {}, long);
@@ -427,6 +468,12 @@ export class OwnerApi {
 			manager.settingChanged(checked.key);
 			this.log.info(`setting ${checked.key} set to ${checked.text} through the control API`);
 			return { key: checked.key, now: checked.setting.live ? checked.setting.now(cfg) : checked.text, live: checked.setting.live };
+		}
+
+		if (at === "backup") {
+			const made = await keepCopy(cfg);
+			this.log.info(`a copy of the database and the configuration was made in ${made.dir}, through the control API`);
+			return made;
 		}
 
 		if (at === "shared") {

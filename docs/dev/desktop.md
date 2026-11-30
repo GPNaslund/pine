@@ -31,8 +31,9 @@ lacks: `⌘R` and `⌥⌘I` on a Mac, `F5` and `Ctrl+Alt+I` elsewhere (`Ctrl+R` 
 and `Ctrl+Shift+I` the side panel's Agent view). It asks nobody about updates and installs nothing.
 It is the handler of `pine:` addresses only with `PINE_DESKTOP_PROTOCOL=1` (a packed app always is).
 
-Which pine the app runs, in this order: what `PINE_CLI` names; the checkout the app lies in; the
-pine packed into the app; the `pine` of the owner's shell. pine runs on Node 24 or newer, never on
+Which pine the app runs, in this order (`findPine`): the pine of the folder the owner chose
+(`pine` in `prefs.json`, checked by `pineIn`: `bin/pine.js` and `src/cli.ts`); what `PINE_CLI`
+names; the checkout the app lies in; the pine packed into the app; the `pine` of the owner's shell. pine runs on Node 24 or newer, never on
 Electron. A packed app's pine runs on the Node it carries. Otherwise the app finds `node` the way
 the login shell does (it asks the login shell for its environment, since an app started from the
 Finder has none), and a packed app falls back to its own Node.
@@ -137,7 +138,20 @@ still install that update at the next quit. Stand-ins for tests: `PINE_DESKTOP_R
   reported at once and another tried. A service line that names anything but the remote loopback is
   refused. On Windows, WSL is reached the same way (`connectWsl`; paths translated in
   `electron/wsl.ts`).
-- `prefs.json` (`electron/prefs-file.ts`): `hosts`, `use`, `windows` (each window's environment,
+- The pine of a folder (`pine:use-pine` in `electron/main.ts`, `usePine` on the bridge): the main
+  process shows the folder dialog itself, refuses a daemon it did not start or that is kept, a
+  clone without its dependencies (`pineIn`: the launcher would run `npm install`) and a folder in
+  or around pine's home, asks the running daemon for the copy (`POST /backup`, `keepCopy` in
+  `src/owner.ts`; no copy, no switch), stores `pine`, stops the daemon and starts the service again
+  (`startAgain`). `startLocal` checks what answers by `root` of `/overview` (`rootOf`: no root from
+  an older pine, nothing from one that did not answer) and, when the chosen pine fails, stops what
+  it started, clears the choice, starts the app's own and says so in the state (`fellBack`;
+  `folder` while it runs). The foot of the side bar says it in `data-pine` (`own`, `folder`) and
+  `data-pine-failed`, and a line above it in `data-notice="pine-failed"`. `olderThan` says nothing
+  of the folder's pine. Another home in Settings clears `pine`. A daemon the app starts is told the
+  app's own folder (`PINE_APP_DATA`), which it closes to agents (`appData` in `src/security.ts`).
+  `test/app/use-pine.test.ts` drives it on a stand-in checkout.
+- `prefs.json` (`electron/prefs-file.ts`): `pine`, `hosts`, `use`, `windows` (each window's environment,
   bounds, tabs and layout), `layout`, `look` (the last theme, made safe by `cleanLook`), `access`.
   Written whole or not at all; an unreadable one is moved to `prefs.json.unreadable`; `prefs.log`
   says why a machine was dropped.

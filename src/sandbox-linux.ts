@@ -24,7 +24,7 @@ export interface Jail {
 	userHome: string;
 	/** pine's home folder: closed wherever it lies, except for the agent's own folders. */
 	pineHome: string;
-	/** pine's program files: never writable. */
+	/** pine's program files: never writable, also where they lie in a folder the agent writes, or such a folder in them. */
 	pineCode: string;
 	read: string[];
 	write: string[];
@@ -172,11 +172,20 @@ export function bwrapArgs(jail: Jail): string[] {
 		if (isDir(p)) empty(p);
 		else if (exists(p)) args.push("--ro-bind", "/dev/null", p);
 	};
+	// pine's program files are never written. A folder the agent writes that lies in them is mounted
+	// for reading only (`code`), and where they lie in such a folder (a clone the owner then chose as
+	// the pine to run) they are mounted read-only over it (`codeIn`), each time such folders were opened.
+	const code = (p: string) => isInside(jail.pineCode, p);
+	const codeIn = (opened: string[]) => {
+		if (isDir(jail.pineCode) && opened.some((r) => r !== jail.pineCode && isInside(r, jail.pineCode))) ro(jail.pineCode);
+	};
 	const owned = () => {
 		// pine's home is closed wherever it lies; only the agent's own folders in it are put back.
 		if (isDir(jail.pineHome)) empty(jail.pineHome);
+		const mine = jail.ownedWrite.filter((r) => isInside(jail.pineHome, r));
 		for (const p of shallowFirst(jail.ownedRead.filter((r) => isInside(jail.pineHome, r)))) ro(p);
-		for (const p of shallowFirst(jail.ownedWrite.filter((r) => isInside(jail.pineHome, r)))) rw(p);
+		for (const p of shallowFirst(mine)) (code(p) ? ro : rw)(p);
+		codeIn(mine);
 	};
 
 	// Everything can be read and nothing written; devices and /proc are the sandbox's own.
@@ -184,15 +193,20 @@ export function bwrapArgs(jail: Jail): string[] {
 	// The owner's home is closed. What the agent was given is put back, folder by folder.
 	if (isDir(jail.userHome) && jail.userHome !== path.parse(jail.userHome).root) empty(jail.userHome);
 	for (const p of shallowFirst(jail.read)) ro(p);
-	for (const p of shallowFirst(jail.write)) rw(p);
+	for (const p of shallowFirst(jail.write)) (code(p) ? ro : rw)(p);
+	// Before pine's home is closed, which may lie in pine's program files.
+	codeIn(jail.write);
 	owned();
+	// Whether the agent writes there. In pine's home only its own folders count: the home is closed
+	// even where it lies inside a folder the agent writes (a home in the shared temp folder). Never
+	// in pine's program files.
+	const writable = (p: string) => !code(p) && (isInside(jail.pineHome, p) ? jail.ownedWrite : [...jail.write, ...jail.ownedWrite]).some((r) => isInside(r, p));
 	// The folders above a closed skill folder become mounts of their own, so that none can be moved
 	// aside and another put in its place. Here, right after what the agent writes was opened and
 	// before anything in it is closed: a mount made later would open that again. Only inside what
 	// the agent writes, and never a folder that pine's home lies in.
 	if (jail.variant === "restricted") {
-		const mine = (p: string) => (isInside(jail.pineHome, p) ? jail.ownedWrite : [...jail.write, ...jail.ownedWrite]).some((r) => isInside(r, p));
-		for (const p of shallowFirst(jail.frozen?.pins ?? [])) if (mine(p) && !isInside(p, jail.pineHome)) rw(p);
+		for (const p of shallowFirst(jail.frozen?.pins ?? [])) if (writable(p) && !isInside(p, jail.pineHome)) rw(p);
 	}
 	// What must stay closed although it lies inside something that was just opened. Whatever lies
 	// in a closed folder (pine's home, the owner's home) and was not put back is closed already.
@@ -201,9 +215,6 @@ export function bwrapArgs(jail: Jail): string[] {
 	const opened = [...jail.read, ...jail.write, ...own];
 	const hidden = (p: string) => (isInside(jail.pineHome, p) ? !own.some((r) => isInside(r, p)) : isInside(jail.userHome, p) && !opened.some((r) => isInside(r, p)));
 	for (const p of shallowFirst(jail.closed)) if (!hidden(p)) close(p);
-	// Whether the agent writes there. In pine's home only its own folders count: the home is closed
-	// even where it lies inside a folder the agent writes (a home in the shared temp folder).
-	const writable = (p: string) => (isInside(jail.pineHome, p) ? jail.ownedWrite : [...jail.write, ...jail.ownedWrite]).some((r) => isInside(r, p));
 	// What its event sources received is put back for reading, after everything was closed. A
 	// folder the agent writes anyway (a watched one in its workspace) is left as it is.
 	for (const p of shallowFirst(jail.sources ?? [])) if (!writable(p)) ro(p);

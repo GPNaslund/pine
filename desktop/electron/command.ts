@@ -33,7 +33,8 @@ const OURS = /(\.app\/Contents\/Resources\/bin\/pine|\/resources\/bin\/pine|\/Pi
 /** Where the link goes when no folder of the PATH can be written: on every Mac's and nearly every Linux's PATH, and the system's to write. */
 const SHARED = "/usr/local/bin";
 
-const real = (p: string) => {
+/** Where a path leads, links followed; undefined for what is not there. */
+export const real = (p: string) => {
 	try {
 		return fs.realpathSync(p);
 	} catch {

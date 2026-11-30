@@ -492,6 +492,8 @@ export class Store extends Model {
 	private initFailed = false;
 	/** Whether the browser build this pine drives is on this computer; nothing while it is not known. */
 	browser?: boolean;
+	/** The failure of a chosen pine (`fellBack` of the service state) that was said already. */
+	private fellBackSaid?: string;
 	/** The branch and commit the pine in use runs from, when it runs from a git checkout (its own word, on any machine). */
 	checkout?: Overview["checkout"];
 	/** Whether `checkBrowser` has answered once, read or not (at once for another machine's pine, which has nothing to check here). */
@@ -881,6 +883,12 @@ export class Store extends Model {
 		// Another pine than before (another machine was picked): nothing of the last one is kept, not even what an agent of the same name was doing.
 		const moved = s.host !== this.service.host || s.status !== was;
 		if (s.host !== this.service.host) this.forgetPine();
+		// The pine of a folder did not start and the app's own runs again: said once for each failure.
+		const fell = s.status === "ready" ? s.fellBack : undefined;
+		const failure = fell && `${fell.folder}\n${fell.message}`;
+		if (fell && failure !== this.fellBackSaid) this.flash(`The pine of ${fell.folder} did not start, so the app's own pine runs again. ${fell.message}`, "bad", 15000);
+		// (Kept while pine starts again, which says nothing of it: the same failure is not said anew after every restart.)
+		if (s.status === "ready") this.fellBackSaid = failure;
 		let ended = pairingEnded(this.service, s);
 		// Ended by the owner's Cancel: neither a failure to say nor a pairing to welcome.
 		if (ended && this.pairCancelled) {
@@ -1135,6 +1143,19 @@ export class Store extends Model {
 	get canDisconnect(): boolean {
 		const s = this.service;
 		return !this.local && typeof bridge.disconnect === "function" && !!s.host;
+	}
+
+	/**
+	 * Whether the owner can have the pine of a folder run here in place of the app's own, and go back:
+	 * only the desktop app's bridge can (`usePine`), and only for this computer's pine.
+	 */
+	get canUsePine(): boolean {
+		return this.local && typeof bridge.usePine === "function" && !this.service.host;
+	}
+
+	/** Run the pine of a folder the owner picks in the system's dialog, or with `own` the app's own pine again. What is refused is said. */
+	async usePine(own?: boolean): Promise<void> {
+		await this.attempt(() => bridge.usePine!(own));
 	}
 
 	/** Let go of the machine in use, which stays on the list with its host key: the bridge says the new state, and the page shows the machines. */

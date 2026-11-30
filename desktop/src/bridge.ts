@@ -35,6 +35,10 @@ export type ServiceState = {
 			 * that it attached to (not started) says an older one. The desktop bridge alone sets it.
 			 */
 			olderThan?: string;
+			/** The folder whose pine this is, when the owner chose the pine of a folder in place of the app's own (`usePine`). The desktop bridge alone sets it. */
+			folder?: string;
+			/** The pine of a folder that was chosen and did not start, after which the app's own pine runs again: the folder, and what went wrong. */
+			fellBack?: { folder: string; message: string };
 	  } | {
 			status: "error";
 			kind: "no-home" | "no-node" | "no-pine" | "ssh" | "failed";
@@ -48,6 +52,8 @@ export type ServiceState = {
 
 export interface Prefs {
 	home?: string;
+	/** The folder of a pine checkout the owner chose to run in place of the app's own pine (the desktop app's own; the others leave it out). */
+	pine?: string;
 	keepRunning: boolean;
 	/** Other machines whose pine the app can use, each a host for ssh. */
 	hosts: string[];
@@ -162,6 +168,12 @@ export type UpdateCalls = "installUpdate" | "onUpdate";
  */
 export type BrowserCalls = "browserShow" | "browserFocus" | "browserPicture" | "onBrowserPreempted";
 
+/**
+ * Which pine runs as this computer's daemon, the app's own or the pine of a folder: only the desktop
+ * app's bridge has this call, and the page offers it only for this computer's pine.
+ */
+export type PineCalls = "usePine";
+
 /** Multi-window lifecycle and coordination calls: only the desktop app's bridge provides these. */
 export type WindowCalls = "newWindow" | "closeWindow" | "windowLayout" | "onOpenHosts" | "onPrefs" | "tabDrag" | "tabDragEnd" | "tabDrop" | "onTabDrag" | "onTabGone";
 
@@ -169,7 +181,7 @@ export type WindowCalls = "newWindow" | "closeWindow" | "windowLayout" | "onOpen
  * The bridge as the page sees it: the preload script's, or a stand-in of the same shape (the
  * preview's, the mobile app's, the web client's).
  */
-export type PageBridge = Omit<Bridge, "state" | "mediaBase" | "termFocus" | "wslDistros" | "wslInstall" | "appMenu" | "contextMenu" | AccessCalls | UpdateCalls | BrowserCalls | WindowCalls> & Partial<Pick<Bridge, AccessCalls | UpdateCalls | BrowserCalls | WindowCalls>> & {
+export type PageBridge = Omit<Bridge, "state" | "mediaBase" | "termFocus" | "wslDistros" | "wslInstall" | "appMenu" | "contextMenu" | AccessCalls | UpdateCalls | BrowserCalls | WindowCalls | PineCalls> & Partial<Pick<Bridge, AccessCalls | UpdateCalls | BrowserCalls | WindowCalls | PineCalls>> & {
 	state: () => Promise<AppState>;
 	onPrefs?: (fn: (prefs: Prefs) => void) => () => void;
 	/** WSL on Windows: its distributions, and the pine the app carries brought into one. The desktop app's only. */

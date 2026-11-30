@@ -24,7 +24,7 @@ import { Limiter, type Slot } from "./limiter.ts";
 import { modelRuntime } from "./models.ts";
 import { families, NOT_A_SUBAGENTS, SUBAGENT_CANNOT_ASK, serverTool } from "./catalogue.ts";
 import { type Occupant, type Page, SlotBook } from "./slots.ts";
-import { type Approvals, BETWEEN_AGENTS, checkPath, denialTools, gitForWindows, globMatch, grantable, grantPath, isInside, isOpen, isOwn, levelOf, matchesToolPattern, outsidePath, ownFileOf, ownKind, realish, received, type Roots, bin, rootsFor, sandboxArgv, sandboxAvailable, sandboxGuard, type SandboxVariant, shellEnv, shellRefuses, shq, skillFolders, tilde, toolSubject } from "./security.ts";
+import { appData, type Approvals, BETWEEN_AGENTS, checkPath, denialTools, gitForWindows, globMatch, grantable, grantPath, isInside, isOpen, isOwn, levelOf, matchesToolPattern, outsidePath, ownFileOf, ownKind, realish, received, type Roots, bin, rootsFor, sandboxArgv, sandboxAvailable, sandboxGuard, type SandboxVariant, shellEnv, shellRefuses, shq, skillFolders, tilde, toolSubject } from "./security.ts";
 import { type AgentChange, applyAgentChange, checkAgentChange, checkAgentId, countFiles, eraseAgent, renameAgent } from "./admin.ts";
 import { createAgent, type NewAgent } from "./agent-admin.ts";
 import type { Router } from "./router.ts";
@@ -1412,6 +1412,8 @@ export class AgentManager {
 		const overlaps = (other: string) => isInside(realish(other), folder) || isInside(folder, realish(other));
 		if (overlaps(this.cfg.home)) return "that is pine's own folder, or contains it; pine's configuration stays closed to agents";
 		if (overlaps(PINE_ROOT)) return "that is pine's own code, or contains it; an agent cannot be given the program that runs it";
+		const app = appData();
+		if (app && overlaps(app)) return "that is the Pine app's own folder, or contains it; its preferences say which pine the app runs, and stay closed to agents";
 		const other = Object.values(this.cfg.agents).find((a) => a.id !== agent.id && overlaps(a.workspace));
 		if (other) return `that is the workspace of the agent ${other.id}, or contains it`;
 		return undefined;
@@ -3158,7 +3160,10 @@ export class AgentManager {
 		const handed = ephemeral && task.meta.folder && fs.existsSync(task.meta.folder) ? task.meta.folder : undefined;
 		// A task with a worktree of its own (a sub-agent, a delegated run) works there instead.
 		const apart = ephemeral && trust === "owner" && task.meta.worktree && fs.existsSync(task.meta.worktree.path) ? task.meta.worktree : undefined;
-		const folder = apart ? worktreeFolder(apart) : trust === "owner" ? (this.folderOf(agent.id, this.permSession(task)) ?? handed) : undefined;
+		const wanted = apart ? worktreeFolder(apart) : trust === "owner" ? (this.folderOf(agent.id, this.permSession(task)) ?? handed) : undefined;
+		// What was opened when it could be and cannot be now is not given: a clone the owner has since
+		// chosen as the pine to run is pine's own code, whatever was stored for the conversation before.
+		const folder = wanted && !this.folderProblem(agent, wanted) ? wanted : undefined;
 		const cwd = folder ?? agent.workspace;
 		const sessionDir = ephemeral ? path.join(agent.dir, "sessions", "_tasks", String(task.id)) : path.join(agent.dir, "sessions", task.session);
 		fs.mkdirSync(sessionDir, { recursive: true });
@@ -3572,6 +3577,8 @@ export class AgentManager {
 			}
 			else {
 				const p = realish(path.isAbsolute(target ?? "") ? target! : path.join(roots.workspace, target ?? ""));
+				const app = appData();
+				if (app && (isInside(app, p) || isInside(p, app))) return "the Pine app's own data stays closed to agents";
 				if (roots.secrets.some((s) => isInside(s, p) || isInside(p, s)) || isInside(roots.home, p) || isInside(p, roots.home)) return "pine's own configuration stays closed to agents";
 				if (kind === "write" && (isInside(realish(PINE_ROOT), p) || isInside(p, realish(PINE_ROOT)))) return "pine's own code cannot be made writable";
 				if (roots.others.some((o) => isInside(o, p) || isInside(p, o))) return `that belongs to another agent, and no answer of your owner's opens it. ${BETWEEN_AGENTS}`;
@@ -4072,7 +4079,7 @@ export class AgentManager {
 					if (!jail && this.effectiveLevel(agent, live) === "safe") return { block: true, reason: "Not run: you are in safe mode, which runs your shell in a sandbox, and this machine has none. Your file tools work. Tell your owner what you wanted to run: they can switch you to auto mode, where your shell runs with their rights." };
 					// Without a sandbox nothing of the operating system keeps a command out of pine's own
 					// files. What the command names is read instead (pineOwn): a net, said to be one.
-					const own = boxed() ? undefined : pineOwn(command, { home: roots.home, own: [...roots.ownedRead, ...roots.ownedWrite], received: roots.sources, code: realish(PINE_ROOT), cwd: roots.cwd, ownerHome: realish(os.homedir()), port: cfg.http ? cfg.http.port : undefined });
+					const own = boxed() ? undefined : pineOwn(command, { home: roots.home, own: [...roots.ownedRead, ...roots.ownedWrite], received: roots.sources, code: realish(PINE_ROOT), app: appData(), cwd: roots.cwd, ownerHome: realish(os.homedir()), port: cfg.http ? cfg.http.port : undefined });
 					if (own) return { block: true, reason: pineOwnRefusal(own) };
 				}
 				const fileKind = FILE_TOOLS[tool];

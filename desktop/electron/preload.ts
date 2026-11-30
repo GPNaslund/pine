@@ -28,6 +28,8 @@ const bridge = {
 	/** What is said of a newer app, each time the app's own download of it moves on. */
 	onUpdate: on("pine:update-state"),
 	restart: () => ipcRenderer.invoke("pine:restart"),
+	/** Run the pine of a folder as this computer's daemon (the main process asks for the folder with the system's dialog), or with `own` the app's own pine again. */
+	usePine: (own?: boolean) => ipcRenderer.invoke("pine:use-pine", own === true) as Promise<void>,
 	/** `pine init`: its exit code, or "administrator" when it set up everything but what an administrator has to run (Linux), which it printed. */
 	init: (): Promise<number | "administrator"> => ipcRenderer.invoke("pine:init"),
 	/** Fetch the browser build this pine drives (`pine browser-install`); what it prints comes as init lines. */

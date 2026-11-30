@@ -13,10 +13,10 @@ import { type AccessChange, type AccessControl, type AccessPrefs, type AccessSta
 import type { Cipher } from "./access/host.ts";
 import { createAnnouncer, pairAddress } from "./access/nearby.ts";
 import { startStandIn } from "./access/stand-in.ts";
-import { type Command, install, look, remove, said } from "./command.ts";
+import { type Command, install, look, real, remove, said } from "./command.ts";
 import { callDaemon, followEvents, mediaFromDaemon, pageCsp, VIEW_CSP } from "./daemon.ts";
 import { droppedHosts, notePrefs, readPrefsFile, setAside, writePrefsFile } from "./prefs-file.ts";
-import { connect, connectSsh, findPine, hostOf, type Launch, loginEnv, onPath, pineRoot, pineVersion, readHosts, runPine, type Service, ServiceError } from "./service.ts";
+import { connect, connectSsh, findPine, hostOf, type Launch, loginEnv, onPath, pineIn, pineRoot, pineVersion, readHosts, runPine, type Service, ServiceError } from "./service.ts";
 import { fromWsl, install as installIntoWsl, toWsl } from "./wsl.ts";
 import { wslDistros } from "../../src/remote.ts";
 import { shellKeeps, Terminals } from "./terminal.ts";
@@ -86,6 +86,11 @@ protocol.registerSchemesAsPrivileged([
 interface Prefs {
 	/** Another pine home than ~/.pine. */
 	home?: string;
+	/**
+	 * The folder of a pine checkout whose pine runs as this computer's daemon in place of the app's own.
+	 * Only the owner sets it, at the foot of the side bar (`pine:use-pine`); none: the app's own pine.
+	 */
+	pine?: string;
 	/** A daemon this app started goes on when the app quits. */
 	keepRunning: boolean;
 	/** Other machines whose pine the app can use, each a host for ssh (Settings > Environments). */
@@ -140,6 +145,7 @@ function loadPrefs(): void {
 		const hosts = readHosts(raw.hosts);
 		prefs = {
 			home: typeof raw.home === "string" && raw.home ? raw.home : undefined,
+			pine: typeof raw.pine === "string" && path.isAbsolute(raw.pine) ? raw.pine : undefined,
 			keepRunning: raw.keepRunning === true,
 			hosts,
 			use: undefined,
@@ -215,15 +221,17 @@ function savePrefs(): void {
 
 // One pine at a time: this computer's, or another machine's over SSH (Settings > Environments). The
 // page knows only that there is one; which it is, it is told in the state (`host`, `label`).
-type ServiceState = { status: "starting"; host?: string } | { status: "ready"; mode: string; started: boolean; home: string; version?: string; from: string; host?: string; label?: string; olderThan?: string } | { status: "error"; kind: ServiceError["kind"]; message: string; host?: string };
+type ServiceState = { status: "starting"; host?: string } | { status: "ready"; mode: string; started: boolean; home: string; version?: string; from: string; host?: string; label?: string; olderThan?: string; folder?: string; fellBack?: { folder: string; message: string } } | { status: "error"; kind: ServiceError["kind"]; message: string; host?: string };
 
 /**
  * The version of the pine this app runs (the one it carries, in a packed app) when the daemon of
  * this computer it attached to says an older one, by the rule of the update check. A daemon the
- * app started, another machine's, or one on the same or a newer version: undefined.
+ * app started, another machine's, or one on the same or a newer version: undefined. So is the
+ * pine of the folder the owner chose: a checkout's version is its package.json's, which says
+ * nothing about how old its code is.
  */
 function olderThan(s: Service, host: string | undefined): string | undefined {
-	if (host || s.started || !s.version || !launch) return undefined;
+	if (host || s.started || !s.version || !launch || fromFolder.has(s)) return undefined;
 	const mine = pineVersion(launch);
 	return mine && ahead(mine, s.version) ? mine : undefined;
 }
@@ -339,6 +347,8 @@ const browsers = new BrowserHost({
 	},
 });
 let launch: Launch | undefined;
+/** How this computer's pine is run: the pine of the folder the owner chose, else the app's own (findPine). */
+const pineLaunch = async () => (launch = await findPine(APP_ROOT, app.isPackaged ? process.resourcesPath : undefined, prefs.pine));
 let quitting = false;
 let listening: Listening | undefined;
 let listeningWindow: ManagedWindow | undefined;
@@ -383,7 +393,7 @@ async function startService(w: ManagedWindow): Promise<void> {
 		// Another machine was picked while this one connected, or the window closed: it stays held.
 		if (mine !== w.round || w.win.isDestroyed()) return;
 		w.service = s;
-		setWindowState(w, { status: "ready", mode: s.mode, started: s.started, home: s.home, version: s.version, from: host ? (host.startsWith("wsl:") ? `wsl ${host.slice(4)}` : `ssh ${host}`) : (launch?.from ?? ""), host: s.host, label: s.label, olderThan: olderThan(s, host) });
+		setWindowState(w, { status: "ready", mode: s.mode, started: s.started, home: s.home, version: s.version, from: host ? (host.startsWith("wsl:") ? `wsl ${host.slice(4)}` : `ssh ${host}`) : (launch?.from ?? ""), host: s.host, label: s.label, olderThan: olderThan(s, host), folder: fromFolder.get(s), fellBack: host ? undefined : fellBack });
 		const entry = ensureStream(envKey, s);
 		sendTo(w, "pine:connection", entry.connected);
 	} catch (e) {
@@ -428,7 +438,7 @@ async function hold(host: string | undefined): Promise<Service> {
 			s = undefined;
 		}
 		if (s) return s;
-		const made = host ? await connectSsh(host, await loginEnv()) : await connect((launch = await findPine(APP_ROOT, app.isPackaged ? process.resourcesPath : undefined)), { home: prefs.home ?? process.env.PINE_HOME, keep: prefs.keepRunning });
+		const made = host ? await connectSsh(host, await loginEnv()) : await startLocal();
 		// Asked for twice (Try again while it connected, or browser access at the same time): the one that came first is kept.
 		const first = held.get(key);
 		if (first) void letGo(made);
@@ -441,6 +451,79 @@ async function hold(host: string | undefined): Promise<Service> {
 	} finally {
 		if (connecting.get(key) === work) connecting.delete(key);
 	}
+}
+
+/** The services that run the pine of the folder the owner chose: this app started them from it, or they say so themselves. */
+const fromFolder = new WeakMap<Service, string>();
+/** The chosen pine that did not start, after which the app's own runs again: said in the state until the owner chooses anew. */
+let fellBack: { folder: string; message: string } | undefined;
+
+/**
+ * What the pine behind a service says of where it runs from (`root` of /overview): no root from a
+ * pine too old to say, and undefined from one that did not answer, which is not the same.
+ */
+async function rootOf(s: Service): Promise<{ root?: string } | undefined> {
+	try {
+		const r = await fetch(`${s.base}/overview`, { headers: { authorization: `Bearer ${s.token}` }, signal: AbortSignal.timeout(10_000) });
+		if (!r.ok) return undefined;
+		const over = (await r.json()) as { root?: unknown } | null;
+		return { root: typeof over?.root === "string" ? (real(over.root) ?? over.root) : undefined };
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * This computer's pine: the pine of the folder the owner chose, checked by what answers, else the
+ * app's own. A chosen pine that does not start, or that turns out to run from somewhere else, is
+ * given up: the choice is cleared, the app's own pine runs again, and the state says so (`fellBack`).
+ */
+async function startLocal(): Promise<Service> {
+	// The daemon is told where the app keeps its own files, so that it keeps them closed to agents.
+	const opts = { home: prefs.home ?? process.env.PINE_HOME, keep: prefs.keepRunning, appData: app.getPath("userData") };
+	const folder = prefs.pine;
+	if (!folder) return connect(await pineLaunch(), opts);
+	const at = real(folder) ?? folder;
+	let s: Service | undefined;
+	try {
+		s = await connect(await pineLaunch(), opts);
+		const said = await rootOf(s);
+		// One this app started from the folder's launcher is that pine, also when it is too old to say
+		// where it runs from: it answered, without a root. One that ran already is, only when it says so itself.
+		if (said?.root === at || (s.started && said && !said.root)) fromFolder.set(s, folder);
+		else if (s.started) throw new ServiceError("failed", said ? `the pine that started says it runs from ${said.root}` : "the pine that started did not answer when it was asked where it runs from");
+		return s;
+	} catch (e) {
+		// Without a home the app's own pine would not start either: that is said as it is.
+		if (e instanceof ServiceError && e.kind === "no-home") throw e;
+		// What was started is stopped first: left running, it is what the app's own pine would attach to.
+		if (s?.started) await s.stop(true);
+		fellBack = { folder, message: (e instanceof Error ? e.message : String(e)).slice(0, 600) };
+		prefs.pine = undefined;
+		savePrefs();
+		broadcastPrefs();
+		const own = await connect(await pineLaunch(), opts);
+		// A pine of the folder that runs all the same (one this app did not start and cannot end) is
+		// said to be that, not passed off as the app's own.
+		if (!own.started && (await rootOf(own))?.root === at) {
+			fromFolder.set(own, folder);
+			fellBack = undefined;
+		}
+		return own;
+	}
+}
+
+/** Stops a pine this app started on this computer, and starts the service again for each window that showed it. `kept`: also one that was to go on past the app. */
+async function startAgain(s: Service, kept?: boolean): Promise<void> {
+	const envKey = s.host ?? "";
+	const entry = streams.get(envKey);
+	if (entry?.service === s) {
+		entry.abort.abort();
+		streams.delete(envKey);
+	}
+	held.delete(envKey);
+	await s.stop(kept);
+	for (const viewer of windowsForHost(s.host)) void startService(viewer);
 }
 
 /** Whether a pine still answers: one on another machine may have lost its connection meanwhile. */
@@ -1451,18 +1534,50 @@ function wire(): void {
 		// Only a daemon of this app's own is its to restart; another one is somebody's terminal.
 		const s = w.service;
 		if (!s?.started) throw new Error("this pine was started somewhere else (a terminal, a service). Restart it there.");
-		const envKey = s.host ?? "";
-		const entry = streams.get(envKey);
-		if (entry?.service === s) {
-			entry.abort.abort();
-			streams.delete(envKey);
+		await startAgain(s);
+	});
+	// Which pine runs as this computer's daemon: the app's own, or the pine of a folder. The owner's
+	// act at the foot of the side bar and nobody else's: the folder comes from the system's dialog,
+	// never from the page, and no agent has a tool for it. `own`: back to the app's own pine.
+	handle("pine:use-pine", async (w, own?: boolean) => {
+		const s = w.service;
+		if (w.host || s?.host) throw new Error("Only this computer's pine can be exchanged for the pine of a folder.");
+		if (!s) throw new Error("pine is still starting. Wait until the foot of the side bar says that it runs, then choose again.");
+		// The app can stop only what it started in this run; what answers after anything else would be the same daemon.
+		if (!s.started) throw new Error("This pine was started somewhere else (a terminal, a service), and the app can only stop a pine it started. Stop it there, then choose again.");
+		if (prefs.keepRunning) throw new Error('pine is set to go on when the app quits, and the app does not exchange such a pine. Turn off "Keep pine running" in Settings > General, restart pine, then choose again.');
+		let folder: string | undefined;
+		if (own !== true) {
+			const picked = await dialog.showOpenDialog(w.win, { title: "The folder of a pine checkout", properties: ["openDirectory"] });
+			folder = picked.canceled ? undefined : picked.filePaths[0];
+			if (!folder) return;
+			pineIn(folder);
+			// A pine whose program lies in the home it runs on (in an agent's workspace, say), or around
+			// it, is not run: an agent writes in that home, and the home is closed where the program is read.
+			const within = (root: string, p: string) => {
+				const rel = path.relative(root, p);
+				return rel.split(path.sep)[0] !== ".." && !path.isAbsolute(rel);
+			};
+			const [code, home] = [real(folder) ?? folder, real(s.home) ?? s.home];
+			if (within(home, code) || within(code, home)) throw new Error(`${folder} lies in pine's home (${s.home}), or holds it, and the app runs no pine from there. Choose a clone that lies outside pine's home.`);
 		}
-		held.delete(envKey);
-		await s.stop();
-		for (const viewer of windowsForHost(s.host)) void startService(viewer);
+		if (folder === prefs.pine && !fellBack) return;
+		// A way back, before the first start on a pine that is not the app's: the daemon that runs
+		// makes the copy itself (keepCopy in src/owner.ts). Without the copy nothing is changed.
+		if (folder && !prefs.pine) {
+			const made = await fetch(`${s.base}/backup`, { method: "POST", headers: { authorization: `Bearer ${s.token}`, "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(120_000) }).then((r) => r.ok, () => false);
+			if (!made) throw new Error("The pine that runs could not make a copy of its database and configuration, so nothing was changed. Restart pine (Settings > General) and choose again.");
+		}
+		// Choosing and copying took a while: what was checked has to be the pine in use still.
+		if (w.service !== s) throw new Error("pine was started again while you chose, so nothing was changed. Choose again.");
+		prefs.pine = folder;
+		fellBack = undefined;
+		savePrefs();
+		broadcastPrefs();
+		await startAgain(s, true);
 	});
 	handle("pine:init", async (w) => {
-		launch ??= await findPine(APP_ROOT, app.isPackaged ? process.resourcesPath : undefined);
+		launch ??= await pineLaunch();
 		const linux = process.platform === "linux";
 		const args = ["init", ...(prefs.home ? [prefs.home] : []), ...(linux ? [] : ["--yes"])];
 		let leftToOwner = false;
@@ -1478,7 +1593,7 @@ function wire(): void {
 		return code === 0 && leftToOwner ? "administrator" : code;
 	});
 	handle("pine:browser", async (w) => {
-		launch ??= await findPine(APP_ROOT, app.isPackaged ? process.resourcesPath : undefined);
+		launch ??= await pineLaunch();
 		return runPine(launch, ["browser-install"], (line) => sendTo(w, "pine:init-line", line), process.env.PINE_SKIP_DOWNLOADS ? { PINE_SKIP_DOWNLOADS: "1" } : {});
 	});
 	handle("pine:command", async (_w, action?: string) => {
@@ -1568,6 +1683,8 @@ function wire(): void {
 			const home = typeof change.home === "string" && change.home.trim() ? change.home.trim() : undefined;
 			if (home !== prefs.home) {
 				prefs.home = home;
+				// The pine of a folder was chosen for the home that was copied first: another home gets the app's own.
+				prefs.pine = undefined;
 				globalChanged = true;
 				// Another home is another pine: let go of the old local service and reconnect every open local window.
 				const old = held.get("");
@@ -1704,12 +1821,12 @@ function wire(): void {
 					if (!csc()) throw new Error(NO_CSC);
 					command = [buildVoiceWindows(path.join(app.getPath("userData"), "voice"), { source })];
 				} else if (isMac) {
-					launch ??= await findPine(APP_ROOT, app.isPackaged ? process.resourcesPath : undefined);
+					launch ??= await pineLaunch();
 					const source = path.join(pineRoot(launch) ?? "", "src", "tui", "voice.swift");
 					if (!fs.existsSync(source)) throw new Error("this pine has no voice input because the voice helper's source was not found. Update pine.");
 					command = [await buildVoice(path.join(app.getPath("userData"), "voice"), source)];
 				} else {
-					launch ??= await findPine(APP_ROOT, app.isPackaged ? process.resourcesPath : undefined);
+					launch ??= await pineLaunch();
 					const root = pineRoot(launch) ?? "";
 					const helper = [".js", ".ts"].map((ext) => path.join(root, "src", "tui", `voice-whisper${ext}`)).find((f) => fs.existsSync(f));
 					if (!helper) throw new Error("this pine has no voice input on Linux because the voice helper was not found. Update pine.");

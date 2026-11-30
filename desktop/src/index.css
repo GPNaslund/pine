@@ -289,6 +289,12 @@
 	100% { opacity: 1; }
 }
 
+/* A passing notice can name a path, which has no place to break and would run out of the toast: it breaks
+   anywhere. The stock toaster draws the notice, where no class of the page's reaches. */
+[data-slot="toast-description"] {
+	overflow-wrap: anywhere;
+}
+
 /* The Message Scroller hides its scrollbar while it follows a stream by colouring it transparent, and turns that
    on and off with every step of the stream (`data-autoscrolling`). On a Mac that left the overlay scrollbar of a
    conversation stuck now and then in its wide state, with a track, until the pointer went over it and away again.

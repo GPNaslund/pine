@@ -14,7 +14,7 @@ import { renameEnv, secretName, unsetEnv } from "./env-file.ts";
 import { DEFAULT_THEME, listThemes } from "./themes.ts";
 import { listViews, viewInForce } from "./views.ts";
 import { editJson } from "./mcp-config.ts";
-import { isInside, realish } from "./security.ts";
+import { appData, isInside, realish } from "./security.ts";
 import { placeOf } from "./snapshots.ts";
 import type { Kv, TaskStore } from "./store.ts";
 import type { Boards } from "./boards.ts";
@@ -147,6 +147,8 @@ export function checkAgentChange(cfg: PineConfig, agent: AgentConfig, change: Ag
 		if (other) return `that is the workspace of the agent ${other.id}; agents exchange work with delegate, not through each other's files`;
 		if (about(realish(cfg.home))) return "pine's own folder stays closed to every agent";
 		if (about(realish(PINE_ROOT))) return "pine's own code is not given to an agent";
+		const app = appData();
+		if (app && about(app)) return "the Pine app's own folder stays closed to every agent";
 		return Object.values(cfg.agents).some((a) => a.id !== agent.id && about(realish(a.workspace))) ? "another agent's workspace lies in it" : undefined;
 	};
 	const adds = { read: (change.read ?? []).map(folder), write: (change.write ?? []).map(folder) };

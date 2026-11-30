@@ -43,6 +43,8 @@ export interface Launch {
 	env: NodeJS.ProcessEnv;
 	/** Where it was found, in words for the settings page. */
 	from: string;
+	/** The folder the owner chose in place of the app's own pine (`pineIn`), when this is its pine. */
+	folder?: string;
 }
 
 /** A variable of an environment by its name, which Windows does not tell apart by case (Path, PATH). */
@@ -135,16 +137,35 @@ async function nodeVersion(file: string, env: NodeJS.ProcessEnv): Promise<number
 }
 
 /**
- * How to run pine's command line from here, in this order: what PINE_CLI names; the checkout this
+ * The launcher of the pine checkout in a folder the owner chose (the foot of the side bar): the
+ * folder has to hold pine's sources, `bin/pine.js` and `src/cli.ts`, and what pine is built on,
+ * installed. Nothing of it is read or run here.
+ */
+export function pineIn(folder: string): string {
+	const file = path.join(folder, "bin", "pine.js");
+	if (!path.isAbsolute(folder) || !fs.existsSync(file) || !fs.existsSync(path.join(folder, "src", "cli.ts")))
+		throw new ServiceError("no-pine", `${folder} holds no pine: there is no bin/pine.js and src/cli.ts in it. Choose the folder a clone of pine's repository lies in (the one with its package.json).`);
+	// What its launcher looks for before it runs `npm install` by itself (bin/pine.js). The app starts no
+	// pine that would install first: that runs the clone's install scripts at a click, and takes longer
+	// than a start may (`connect`).
+	if (!fs.existsSync(path.join(folder, "node_modules", "@earendil-works", "pi-coding-agent")))
+		throw new ServiceError("no-pine", `${folder} is a clone of pine without what pine is built on. Run "npm install" in that folder (in a terminal, or ask the agent that works there), then choose it again.`);
+	return file;
+}
+
+/**
+ * How to run pine's command line from here, in this order: the pine of the folder the owner chose
+ * in the app (`folder`, a stored preference); what PINE_CLI names; the checkout this
  * app lies in (development); the copy that was packed into the app; the `pine` command of the
  * owner's shell. pine runs on Node, never on the app's own Electron: its children are started
  * with `process.execPath`, which has to be a plain Node. The pine the app carries runs on the
  * Node the app carries, so that it is the pair that was made and tried together; another pine
  * runs on the owner's Node, and on the app's only where there is no other.
  */
-export async function findPine(appRoot: string, resources?: string): Promise<Launch> {
+export async function findPine(appRoot: string, resources?: string, folder?: string): Promise<Launch> {
 	const env = await loginEnv();
 	const places = [
+		...(folder ? [{ file: pineIn(folder), from: "a folder you chose" }] : []),
 		...(process.env.PINE_CLI ? [{ file: process.env.PINE_CLI, from: "PINE_CLI" }] : []),
 		{ file: path.join(appRoot, "..", "bin", "pine.js"), from: "this checkout" },
 		...(resources ? [{ file: path.join(resources, "pine", "bin", "pine.js"), from: "the app" }] : []),
@@ -160,7 +181,7 @@ export async function findPine(appRoot: string, resources?: string): Promise<Lau
 		if (script.from === "the app" && !process.env.PINE_NODE && own && fs.existsSync(own)) return { argv: [own, script.file], env, from: script.from };
 		const theirs = [onPath("node", env), ...(process.platform === "win32" ? [] : ["/opt/homebrew/bin/node", "/usr/local/bin/node", path.join(os.homedir(), ".volta", "bin", "node")])];
 		const candidates = [process.env.PINE_NODE, ...(script.from === "the app" ? [own, ...theirs] : [...theirs, own])].filter((x): x is string => Boolean(x && fs.existsSync(x)));
-		for (const node of candidates) if ((await nodeVersion(node, env)) >= 24) return { argv: [node, script.file], env, from: script.from };
+		for (const node of candidates) if ((await nodeVersion(node, env)) >= 24) return { argv: [node, script.file], env, from: script.from, ...(folder ? { folder } : {}) };
 		throw new ServiceError("no-node", candidates.length ? `pine needs Node 24 or newer, and the node found on this computer (${candidates[0]}) is older. Install a current one from https://nodejs.org, then try again.` : "pine runs on Node, and no node was found on this computer. Install Node 24 or newer from https://nodejs.org, then try again.");
 	}
 	const pine = onPath("pine", env);
@@ -220,27 +241,32 @@ export function runPine(launch: Launch, args: string[], onLine: (line: string) =
 
 /**
  * Ask `pine service` for a daemon. It attaches to the one of this home if one runs; otherwise it
- * becomes one. `keep`: a daemon started here goes on when the app quits.
+ * becomes one. `keep`: a daemon started here goes on when the app quits. `appData`: the app's own
+ * folder, which a daemon started here is told so that it keeps it closed to agents (PINE_APP_DATA).
  */
-export function connect(launch: Launch, opts: { home?: string; keep?: boolean } = {}): Promise<Service> {
+export function connect(launch: Launch, opts: { home?: string; keep?: boolean; appData?: string } = {}): Promise<Service> {
 	return new Promise((resolve, reject) => {
 		const [file, ...args] = withoutFds([...launch.argv, "service", ...(opts.home ? ["--home", opts.home] : []), ...(opts.keep ? ["--keep"] : [])]);
 		// Its stdin is the leash: when this app dies without a word, the pipe closes and the daemon stops.
 		// (One that is kept gets no pipe it could still be writing into when this app is gone, but for its one line.)
 		const how = started(file, args);
-		const child: ChildProcess = spawn(how.file, how.args, { env: launch.env, stdio: opts.keep ? ["ignore", "pipe", "ignore"] : ["pipe", "pipe", "pipe"], detached: Boolean(opts.keep), shell: how.shell, windowsHide: true });
+		const child: ChildProcess = spawn(how.file, how.args, { env: opts.appData ? { ...launch.env, PINE_APP_DATA: opts.appData } : launch.env, stdio: opts.keep ? ["ignore", "pipe", "ignore"] : ["pipe", "pipe", "pipe"], detached: Boolean(opts.keep), shell: how.shell, windowsHide: true });
 		let out = "";
 		let err = "";
 		let settled = false;
 		const fail = (e: ServiceError) => {
 			if (settled) return;
 			settled = true;
-			reject(e);
-		};
-		const timer = setTimeout(() => {
+			if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return reject(e);
+			// What was started is ended, and gone before the failure is said: a child that goes on (one
+			// that printed a line of its own before its service line) would become the daemon of this
+			// home after all, and the next pine asked for would only attach to it.
+			child.once("exit", () => reject(e));
+			child.stdin?.end();
 			child.kill("SIGTERM");
-			fail(new ServiceError("failed", `pine did not start within a minute.${err.trim() ? ` It said: ${err.trim().slice(-400)}` : ""}`));
-		}, 60_000);
+			setTimeout(() => child.kill("SIGKILL"), 5000).unref();
+		};
+		const timer = setTimeout(() => fail(new ServiceError("failed", `pine did not start within a minute.${err.trim() ? ` It said: ${err.trim().slice(-400)}` : ""}`)), 60_000);
 		child.stderr?.on("data", (d: Buffer) => (err = (err + d.toString("utf8")).slice(-4000)));
 		child.stdout!.on("data", (d: Buffer) => {
 			if (settled) return;

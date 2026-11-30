@@ -95,7 +95,8 @@ src/
   theme-colors.ts   a VS Code color theme resolved into pine's color roles, as hex colors and nothing else (no
                     fs: Storybook uses it too); a theme's `pine` object overrides a role by name
   update.ts         `pine update`: brings pine up to date the way it was installed (git or npm) and fetches what the new version needs;
-                    a pine inside the Pine app says where the new app is
+                    a pine inside the Pine app says where the new app is; where a pine that runs from a git checkout stands, its
+                    branch and commit read from the git files without running git (`checkoutOf`, `runningCheckout`, `checkoutLine`)
   prebuilt.ts       where a helper that was built with pine lies (beside its source, in prebuilt/), for the Pine app
   browser-build.ts  whether the browser build pine's Playwright drives is on this computer: Playwright's installer is asked where
                     it would put it, and told to fetch nothing. For `pine check`, the control API's overview and the Pine app
@@ -130,7 +131,8 @@ src/
   owner.ts          what the owner does through the control API that the main agent does by tool: pine's settings,
                     agents in full, the files for all agents, skills, schedules, routes, sources, model servers and
                     sign-ins, an MCP sign-in, and writing a file of a conversation's folder. The same check and apply
-                    functions as the tools, without the question (the token is the owner)
+                    functions as the tools, without the question (the token is the owner). And the copy of the database
+                    and the configuration that the Pine app asks for before it runs another pine on the home (`keepCopy`)
   service.ts        `ensureDaemon`: the daemon of a home, found or started in this process. The terminal UI uses it
                     directly, another program through `pine service`
   csharp.ts         pine's helpers on Windows: a C# program built with the compiler every Windows carries (csc.exe, C# 5),
@@ -270,14 +272,48 @@ describes a named thing. For a change this means:
 
 These are invariants. A change that breaks one needs a test that shows why it is still safe.
 
-1. **Nothing an agent can write is ever executed or trusted by the daemon.** Agents write only
+1. **Nothing an agent can write is executed or trusted by the daemon, unless the owner chose it as the pine to run.** Agents write only
    to their workspace, their sandbox home and temp. Extensions, `agent.json` and
    `pine.json` live elsewhere in pine's home, which the sandbox closes: in `safe` and `manual`
    mode, and in every run started from outside. In `auto` and `bypass` mode there is no
    sandbox (rule 2), and pine's home and code are kept from the agent by `checkPath` for the
    file tools and by `pineOwn` in `src/actions.ts` for the shell. `pineOwn` reads the command
    line: it is a net, said to be one in the manual, and not a wall. Do not widen what those
-   two let through. Agents change
+   two let through.
+   One way leads code an agent wrote into the daemon, and only the owner opens it: in the Pine
+   app the owner picks a folder, and that folder's pine runs as this computer's daemon in place
+   of the app's own (`pine:use-pine` in `desktop/electron/main.ts`, rule 10;
+   `docs/references/changing-pine.md` for the clone an agent works in). No agent has a tool for
+   it, the control API has no route for it, and the folder comes from the system's dialog.
+   Before the owner chose it, the folder is a folder like any other and nothing in it runs as
+   the daemon. Once it runs it is `PINE_ROOT`, closed to agents like any running pine, also
+   where it lies in a folder an agent was given before (a conversation's folder, `sandbox.write`,
+   a workspace, temp): both sandboxes refuse every write in it (`sandboxProfile`, `code` and
+   `codeIn` in `bwrapArgs`), which is a wall; `checkPath` and `pineOwn` refuse it too; a
+   conversation whose stored folder has become pine's own is not given it (`createLive` asks
+   `folderProblem` again); and the app runs no pine from a folder that lies in pine's home or
+   holds it. From then on that folder's code is what enforces every rule in this file: nothing
+   marks or reviews what it changed, and the owner's choice is the whole check. The manual says
+   so to the owner. The app chooses no clone whose dependencies are not installed (`pineIn`), so
+   the launcher's own `npm install`, with the clone's install scripts and the owner's rights,
+   never runs at the owner's click.
+   The choice is a line in the app's `prefs.json`. A daemon the app starts is told where the
+   app's own folder is (`PINE_APP_DATA`, `appData` in `src/security.ts`) and keeps it closed: in
+   the sandbox it is closed like a secret of pine's home, for reading and writing, also inside
+   a folder the agent was given (`rootsFor` puts it among `Roots.secrets`, which both sandboxes
+   close), no answer of the owner's opens it (`live.grant`, `grantable`), and nobody opens it
+   or a folder it lies in for a conversation or an agent (`folderProblem`, `checkAgentChange`),
+   which is a wall; without a sandbox `checkPath` and `pineOwn` refuse it, which is a net. What the net does not hold, said plainly: an agent in `auto` or
+   `bypass` mode has the owner's whole account, so a program it writes and runs can write
+   `prefs.json`, and the app's next start would run the folder it named; a daemon the app did
+   not start (a terminal's) is not told where that folder is; and `node src/cli.ts <command>` in
+   a clone runs the clone's code on the owner's real home, with the owner's rights, unless it is
+   given `--home`. The owner's choice is therefore no boundary against an agent the owner gave
+   their account to. It keeps an agent in the sandbox, a run started from outside and a file
+   tool's write out of what runs as the daemon. `test/modes.test.ts` fails without the closed
+   folder, without the sandbox's refusal to write the pine that runs and when a stored folder
+   that became pine's own is still given; `test/sandbox-linux.test.ts` has the mounts;
+   `desktop/test/find-pine.test.ts` fails when the daemon is not told. Agents change
    configuration only through the setup tools in `src/tools.ts`. There are four things an
    agent can be given, each with the same three scopes (a conversation, the agent, all agents):
    events (`add_source`, `remove_source`, `subscribe`, `unsubscribe`), MCP servers
@@ -696,7 +732,29 @@ These are invariants. A change that breaks one needs a test that shows why it is
    (`src/service.ts`) for a daemon and is told where it answers; from then on it uses the
    control API. Whatever a settings page changes, the daemon changes, in `src/owner.ts`, with
    the check and apply functions the main agent's tools use: do not give the app a way to
-   write a configuration file, and do not write a second check for the owner's hand. What the
+   write a configuration file, and do not write a second check for the owner's hand.
+   Which pine the app starts is the app's own to keep, since it says which program the app
+   runs and is no setting of pine's: `pine` in the app's `prefs.json`, the folder of a pine
+   checkout that runs in place of the app's own. Only `pine:use-pine` sets or clears it, on the
+   owner's click at the foot of the side bar. It takes the folder from the system's dialog and
+   never from the page; looks into the folder only for `bin/pine.js`, `src/cli.ts` and its
+   installed dependencies (`pineIn`); refuses a folder that lies in pine's home or holds it;
+   refuses a daemon the app did not start in this run or one that is kept running,
+   which it could not stop; asks the daemon that runs for a copy of its database and
+   configuration first (`POST /backup`, `keepCopy` in `src/owner.ts`: SQLite's own copy of the
+   database, `pine.json`, `models.json`, each `agent.json`, into `data/copies` in pine's home),
+   and changes nothing without it: the app still reads and copies none of pine's files itself.
+   Then it stops the daemon and starts the service again. `startLocal` checks by `root` of
+   `/overview` that what answers runs from the folder, and when the chosen pine does not start,
+   does not answer or runs from elsewhere it stops what it started (`connect` ends a child whose
+   start failed before it says so), clears the choice, starts the app's own pine and says so in
+   the state (`fellBack`). A change of the home in Settings clears the choice as well: no
+   folder's pine starts on a home that was not copied.
+   Only the desktop app's bridge has the call (`usePine`), and the page offers it for this
+   computer's pine alone. Do not let the page name the folder, do not give an agent or the
+   control API a way to set it, and do not exchange the pine without the copy.
+   `desktop/test/app/use-pine.test.ts` has a test for the refusals, the copy, what answers afterwards,
+   the pine that does not start, the one that does not answer and the change of home. What the
    app's page draws is content from outside (an answer can repeat a web page), so the page
    holds no token and has no Node: `desktop/electron/main.ts` makes every call for it, takes
    calls from the app's own page only, serves nothing but pictures, video and sound straight
@@ -1202,7 +1260,7 @@ Publishing needs no stored secret: on npmjs.com the package names this repositor
     where the behaviour sits in a component it is moved into the store first.
   - `desktop/test/app/*.test.ts` start the real app (Electron, driven by Playwright through its
     window), and are few on purpose: the app from end to end once (`start.test.ts`), what the main
-    process does with a pine (`attach.test.ts`, `restart.test.ts`, `prefs.test.ts`, `self-update.test.ts`)
+    process does with a pine (`attach.test.ts`, `restart.test.ts`, `prefs.test.ts`, `self-update.test.ts`, `use-pine.test.ts`)
     and the security boundaries only the real renderer has (`outside-content.test.ts`,
     `view-frame.test.ts`). Each test starts an app, a home and a pine of its own with `startApp()` in
     `desktop/test/support/app.ts` and closes them: no test follows another in one window. A new file
@@ -1236,6 +1294,12 @@ Publishing needs no stored secret: on npmjs.com the package names this repositor
   at rest, open while three agents work and open with the window behind, and the frames the view draws.
   The window has to be in front to measure the view as it draws in front. Run it after a change to how a
   view is drawn or fed (`desktop/src/View.tsx`, `view-state.ts`, `examples/home/views/office.ts`, `workshop.ts`, `overview.ts`).
+- The pine of a folder in place of the app's own is tested on a stand-in checkout
+  (`desktop/test/app/use-pine.test.ts`): this checkout's `src` and `mcp` copied into a temp folder, the
+  rest linked, a git history of its own, so that the daemon's `root`, branch and commit are that
+  folder's. An app and a home of its own, since it stops and starts the daemon, and one port for
+  every daemon of that home, so that a new one answering there shows the old one went first. The
+  folder dialog is answered by the test (`dialog.showOpenDialog` in the main process).
 - Whether there is a newer app (`desktop/electron/updates.ts`) is asked of a stand-in for GitHub
   on a loopback port, without a window, in `desktop/test/updates.test.ts` (the app is told where to
   ask by `PINE_DESKTOP_RELEASES`, for tests only: an app from a checkout asks nobody).

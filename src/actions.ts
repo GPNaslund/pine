@@ -103,12 +103,12 @@ export function criticalCommand(command: string): string | undefined {
 
 /**
  * What a shell without a sandbox ("auto" and "bypass" mode) is refused because it is pine's own:
- * pine's home (configuration, secrets, the other agents' folders), writing pine's program files,
+ * pine's home (configuration, secrets, the other agents' folders), the Pine app's own folder, writing pine's program files,
  * the pine program, and pine's control port. In a sandbox the operating system keeps these closed. Here it is this reading
  * of the command line, so it is a net and not a wall: what a script or a variable holds is not
  * seen, and a command that walks a whole folder is not followed into it.
  */
-export function pineOwn(command: string, o: { home: string; own: string[]; code: string; cwd: string; ownerHome: string; port?: number; received?: string[] }): string | undefined {
+export function pineOwn(command: string, o: { home: string; own: string[]; code: string; cwd: string; ownerHome: string; port?: number; received?: string[]; app?: string }): string | undefined {
 	const where = { cwd: o.cwd, shellHome: o.ownerHome, ownerHome: o.ownerHome };
 	const closed = (p: string) => isInside(o.home, p) && !o.own.some((r) => isInside(r, p));
 	// What the agent's event sources received lies in pine's home and is read all the same.
@@ -122,6 +122,9 @@ export function pineOwn(command: string, o: { home: string; own: string[]; code:
 	if (changed) return `${changed.text} is a file an event source received, which you can read and not change: copy it into your workspace and work on the copy`;
 	const hit = named.find((r) => closed(realish(r.path)) && !fromSource(realish(r.path)));
 	if (hit) return `${hit.text} is part of pine itself, which is closed to every agent in every mode`;
+	// The Pine app's own folder, where its preferences name the pine it runs (`appData` in src/security.ts).
+	const apps = named.find((r) => o.app && isInside(o.app, realish(r.path)));
+	if (apps) return `${apps.text} is the Pine app's own data, which is closed to every agent in every mode`;
 	// pine's program files can be read. What a command plainly writes there (a redirect, touch, rm, cp to it) is not run.
 	const written = named.find((r) => r.write && isInside(o.code, realish(r.path)));
 	if (written) return `${written.text} is part of pine's own code, which agents cannot change`;

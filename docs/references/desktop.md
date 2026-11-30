@@ -131,6 +131,48 @@ of its own") for the daemon of your home.
 | The pine runs from a git checkout | The side bar's foot has a second line: the commit and branch it was started from (`30794a4 · next`, `30794a4 · detached`), on this computer or another machine. A long branch name is cut; hover it for the full line |
 | No pine home yet; no Node or pine | A screen offers `pine init`; a screen says what to install |
 
+### The pine of a folder in place of the app's own
+
+The app runs the pine it carries. It can run the pine of a folder instead: a clone of pine's
+repository on this computer, for instance one in which an agent changed pine
+([changing-pine.md](changing-pine.md)). Click the side bar's foot:
+
+| Item | What it does |
+|---|---|
+| `Use the pine of a folder…` | Asks for the folder (the one with `bin/pine.js` and `src/`, in which `npm install` was run), has the running pine copy its database and configuration, stops it, and starts the folder's pine on the same home. Agents at work are stopped as at any restart. The choice is kept across restarts of the app and its updates |
+| `Back to the app's pine` | Stops that pine and starts the one the app carries again. Shown while the pine of a folder is chosen |
+
+- Only you choose it, here: no agent has a tool for it. The folder's code then runs as pine, with
+  your whole account and everything pine holds. Choose a folder whose changes you looked at.
+- The app installs nothing. A clone in which `npm install` was not run is refused: run it there
+  first (it runs the clone's install scripts).
+- A folder in pine's home (an agent's workspace) or around it is refused. Clone outside it.
+- It runs on the computer's Node (24 or newer; the app's own only where there is no other).
+- Both items are shown for this computer's pine. A click is refused, with the reason, for a pine
+  the app only attached to (stop it where it was started) and while **Keep pine running** is on.
+- Only the daemon changes. The window's page stays the app's own, so a change to the page does not
+  show; `npm run dev:preview` in the clone shows that.
+- The side bar's foot shows the commit and branch that run. The version beside it is the clone's
+  `package.json`'s, which says nothing: no `An older pine is running` is shown for it.
+- The running code is what was loaded at the start. After a new commit in the folder, restart pine
+  (Settings > General).
+- While it runs, the folder is pine's own code: agents cannot change it in any mode, and it cannot
+  be opened for a conversation. A conversation that had it as its folder works in the agent's
+  workspace meanwhile. Go back first, or have the agent work in a second clone.
+- A pine that does not start or does not answer, or a folder that is gone: the app's own pine runs
+  again, the choice is cleared, and the app says what went wrong, in a notice and in a line at the
+  foot of the side bar until you choose again.
+- Another pine home (Settings > General) clears the choice: the app's own pine runs there.
+
+| Where | What |
+|---|---|
+| `data/copies` | In pine's home: `<time>/pine.db`, `pine.json`, `models.json` and each `agents/<id>/agent.json`, copied each time the app's pine is exchanged for a folder's. The newest three are kept. It holds what those files hold: a key written into `models.json`, the sign-ins of event sources in the database. Closed to agents like the rest of pine's data |
+
+Nothing puts a copy back by itself. If the app's pine no longer starts after you went back (the
+other pine wrote a setting it does not know): quit the app, copy `pine.json`, `models.json` and the
+`agent.json` files from the newest copy over the home's, and `pine.db` over `data/pine.db` (delete
+`data/pine.db-wal` and `data/pine.db-shm` beside it), then start the app.
+
 In Settings > General:
 
 | Setting | What it does |

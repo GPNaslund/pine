@@ -107,6 +107,7 @@ export function rootsFor(cfg: PineConfig, agent: AgentConfig): Roots {
 	// The files of pine's home that an agent may touch: what holds for all agents, and only for the main agent.
 	const shared = sharedFiles(cfg).map((f) => path.join(home, path.basename(f)));
 	const keepsUser = agent.id === mainAgentId(cfg) ? shared : [];
+	const app = appData();
 	// Skills are read, never written, by the agent they are for: its own, its conversations', and those for all agents.
 	const skills = [agentSkillsDir(agent), conversationsDir(agent), globalSkillsDir(cfg), ...cfg.skills, ...agent.skills].map(realish);
 	const ownedRead = [...new Set([workspace, realish(sandboxHome), realish(path.join(PINE_ROOT, "docs")), ...skills, ...agent.sandbox.read.map(realish), ...keepsUser])];
@@ -122,7 +123,8 @@ export function rootsFor(cfg: PineConfig, agent: AgentConfig): Roots {
 		ownedRead,
 		ownedWrite,
 		shared,
-		secrets: [path.join(home, ".env"), path.join(home, "auth.json"), path.join(home, "models.json"), path.join(home, "pine.json"), realish(cfg.dataDir)],
+		// The Pine app's own folder too, where the daemon was told of it (`appData`): closed where it lies, also in a folder the agent was given.
+		secrets: [path.join(home, ".env"), path.join(home, "auth.json"), path.join(home, "models.json"), path.join(home, "pine.json"), realish(cfg.dataDir), ...(app ? [app] : [])],
 		others: Object.values(cfg.agents)
 			.filter((a) => a.id !== agent.id)
 			.map((a) => realish(a.workspace))
@@ -180,11 +182,20 @@ export function tilde(target: string): string {
 export const BETWEEN_AGENTS =
 	'Agents never open each other\'s files. To get files from that agent, hand it a task with delegate that says which files you need: it gives you copies with give_files, and the answer says where they are. To give it files of yours, name them in "files" of delegate.';
 
+/**
+ * The Pine app's own folder (its preferences, which name the pine it runs; its terminal's shell hooks):
+ * the app says where it is when it starts the daemon (PINE_APP_DATA). Closed to agents like pine's home.
+ * A daemon the app did not start is not told, and keeps nothing closed there.
+ */
+export const appData = (): string | undefined => (process.env.PINE_APP_DATA ? realish(process.env.PINE_APP_DATA) : undefined);
+
 export function checkPath(roots: Roots, kind: "read" | "write", given: string, cwd: string, variant: SandboxVariant | boolean): string | undefined {
 	const target = tilde(given);
 	const p = realish(path.isAbsolute(target) ? target : path.join(cwd, target));
 	// The file tools take a relative path from where they start (`roots.cwd`), whatever `cwd` says.
 	const used = path.isAbsolute(target) ? p : realish(path.join(roots.cwd, target));
+	const app = appData();
+	if (app && isInside(app, p)) return `${target} is the Pine app's own data, which stays closed in every mode`;
 	if (kind === "write" && fixedPath(roots, used)) return worktreeRefusal(roots, target, used);
 	const restricted = variant === true || variant === "restricted" || variant === "open-restricted";
 	// What a source received for this agent is read, wherever it lies. It is not written: pine keeps and deletes it.
@@ -200,6 +211,8 @@ export function checkPath(roots: Roots, kind: "read" | "write", given: string, c
 		return undefined;
 	}
 	if (roots.others.some((o) => isInside(o, p))) return `${target} belongs to another agent, whose workspace is closed to you. ${BETWEEN_AGENTS}`;
+	// Also where it lies in a folder the agent was given (a clone that became the pine that runs). The sandbox refuses it too.
+	if (kind === "write" && isInside(PINE_CODE, p)) return `${target} is part of pine's own code, which agents cannot change`;
 	// Inside pine's home only the agent's own folders count, even if a shared temp root would cover the path.
 	const inHome = isInside(roots.home, p);
 	const allowed = kind === "read" ? (inHome ? roots.ownedRead : roots.read) : inHome ? roots.ownedWrite : roots.write;
@@ -224,7 +237,8 @@ function worktreeRefusal(roots: Roots, target: string, p: string): string {
 /** Whether the owner can give a conversation this path at all: not pine's own files, not another agent's. What `request_access` refuses. */
 export function grantable(roots: Roots, kind: "read" | "write", p: string): boolean {
 	const about = (root: string) => isInside(root, p) || isInside(p, root);
-	if (roots.secrets.some(about) || about(roots.home)) return false;
+	const app = appData();
+	if (roots.secrets.some(about) || about(roots.home) || (app && about(app))) return false;
 	if (kind === "write" && (about(PINE_CODE) || fixedPath(roots, p))) return false;
 	return !roots.others.some(about);
 }
@@ -379,6 +393,7 @@ const above = (root: string, p: string) => {
  *
  * Allowed: running programs, reading outside the user's home, writing in the agent's own folders
  * and temp. Not allowed: the user's home, pine's home (secrets, configuration, other agents),
+ * writing pine's own program files, the Pine app's own folder,
  * other processes (signals, their arguments and environment), launching apps, AppleScript,
  * the keychain, the clipboard, and the network unless the agent's configuration turns it on.
  */
@@ -444,6 +459,10 @@ export function sandboxProfile(_cfg: PineConfig, agent: AgentConfig, roots: Root
 		...[...new Set(roots.sources.flatMap((s) => above(roots.home, s)))].map((d) => `(allow file-read-metadata (literal ${q(d)}))`),
 	];
 	if (restricted) lines.push(...frozen());
+	// The program that runs is never written, also where it lies in a folder the agent was given
+	// (a clone the owner then chose as the pine to run): what is written there runs as the daemon.
+	// The last of the file rules, so that none after it opens a file there.
+	lines.push(`(deny file-write* (subpath ${q(PINE_CODE)})${said})`);
 	if (agent.sandbox.network || network) {
 		// The network is addresses. A socket file is another program on this machine (a terminal
 		// multiplexer, an ssh agent, an editor's helper: some run commands for whoever connects),

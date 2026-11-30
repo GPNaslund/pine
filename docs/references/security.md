@@ -104,12 +104,14 @@ In `auto` and `bypass`, pine reads what is about to run:
 |---|---|
 | A file tool on a path in pine's home, or writing in pine's program | Refused by the daemon |
 | A shell command naming a path in pine's home (written out, with `~`, `$HOME`, or `..` from the start folder) | Not run, except reading the files its event sources received |
+| A file tool or a shell command on a path in the Pine app's own folder (its preferences, which say which pine the app runs), when the app started this pine | Refused, not run |
 | A shell command that plainly writes into pine's program (redirect, `touch`, `rm`, `cp`), starts `pine`, or names pine's control port | Not run |
 | Any other shell command that names pine's program files and does more than look | Critical: you are asked (not in `bypass`) |
 
 This is a net with holes: it does not see what a script or variable holds, and does not follow
 `grep -r secret ~` into pine's home. Whoever holds the token in `data/http-token` can answer
-approvals and change modes. For an agent that must not depend on it, use `safe`.
+approvals and change modes, and whoever writes the Pine app's preferences says which folder's pine
+the app runs next ([desktop.md](desktop.md), "The pine of a folder in place of the app's own"). For an agent that must not depend on it, use `safe`.
 
 ### What no mode opens
 
@@ -118,6 +120,8 @@ approvals and change modes. For an agent that must not depend on it, use `safe`.
   and ask you where [setup.md](setup.md), "What you are asked", says. After outside content most of
   the main agent's changes are refused.
 - Writing pine's program files.
+- The Pine app's own folder, when the app started this pine: its preferences say which pine the app
+  runs.
 - More for a run started from outside: it keeps its `untrusted` profile.
 
 ## What asks you
@@ -252,7 +256,8 @@ of pine's, so `safe` mode there is pine in WSL.
 |---|---|
 | Can read | Its workspace, private home, skills, pine's manual (`docs/`), temp, the files its event sources received, the system outside your home folder |
 | Can write | Its workspace, private home (`sandbox/<id>/`, its `$HOME`), temp. The main agent also `AGENTS.md`, `TOOLS.md`, `USER.md` in pine's home, nothing else there |
-| Cannot read or write | Your home folder, pine's home, other agents' workspaces |
+| Cannot read or write | Your home folder, pine's home, other agents' workspaces, and the Pine app's own folder when the app started this pine |
+| Cannot write | pine's program files, also where they lie in a folder it was given (a clone you then chose as the pine to run) |
 | Cannot | Use the network (unless `sandbox.network` or your grant), signal or inspect other processes, or reach your session's services: launching apps, AppleScript, keychain or keyring, clipboard, session bus, a container daemon, an ssh agent |
 | Can compute on | macOS: the graphics chip and neural engine (a Swift script using Vision works). They reach no file, address or program |
 | Environment | A few variables (`PATH`, `LANG`, ...), nothing from the daemon, no secrets. `HOME` is the private home |
