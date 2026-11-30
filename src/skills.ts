@@ -209,7 +209,7 @@ export function checkSkillFolder(cfg: PineConfig, agent: AgentConfig, given: str
 	const taken = skillsBeside(cfg, agent, "agent", "main").filter((x) => skills.some((s) => s.name === x.name));
 	if (taken.length) throw new Error(`${taken.map((x) => `"${x.name}"`).join(", ")} ${taken.length === 1 ? "is the name of a skill" : "are names of skills"} you have already (${[...new Set(taken.map((x) => x.dir))].join(", ")}). Give the ${taken.length === 1 ? "skill" : "skills"} in ${dir} another name (the "name:" line of its SKILL.md), or remove the other first`);
 	const base = realish(agent.dir);
-	return { dir, entry: isInside(base, dir) ? path.relative(base, dir) : dir, skills, unread: unreadIn(folder) };
+	return { dir, entry: isInside(base, dir) ? path.relative(base, dir).split(path.sep).join("/") : dir, skills, unread: unreadIn(folder) };
 }
 
 /**

@@ -3700,7 +3700,9 @@ export class AgentManager {
 				const said = fromOutput(output);
 				const paths = said.paths.map((p) => realish(p));
 				network = said.network;
-				read = paths.filter((p) => closedTo("read", p) !== undefined || (!wide && shellRefuses(roots, "read", p)));
+				// "Not there" counts for another agent's files and nothing else: a file of the agent's own that is missing is missing.
+				const hidden = wide ? [] : said.missing.map((p) => realish(p)).filter((p) => closedTo("read", p) === "other");
+				read = [...new Set([...paths.filter((p) => closedTo("read", p) !== undefined || (!wide && shellRefuses(roots, "read", p))), ...hidden])];
 				write = paths.filter((p) => !read.includes(p) && (closedTo("write", p) !== undefined || (!wide && shellRefuses(roots, "write", p))));
 			} else return "";
 			network &&= !live.network();
