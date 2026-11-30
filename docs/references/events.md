@@ -368,8 +368,9 @@ patterns:
 { "listen": ["house/#", "hook/door"] }
 ```
 
-You write it into the file, pass `--listen house/#,hook/door` to `pine agent update` (`none`
-clears it), or ask the main agent, which sets it with `update_agent` after your yes. It takes no topic of pine's own (`agent/`, `approval/`, `question/`, `pine/`, `state/`,
+You write it into the file, set it on the agent's page in the Pine app (Settings > Agents,
+**Events its routes can react to**), pass `--listen house/#,hook/door` to `pine agent update`
+(`none` clears it), or ask the main agent, which sets it with `update_agent` after your yes. It takes no topic of pine's own (`agent/`, `approval/`, `question/`, `pine/`, `state/`,
 `timer/`, `board/`, `source/`, `out/`): what an agent hears of those is the table above, and a
 list is no way around it.
 

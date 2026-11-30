@@ -66,6 +66,11 @@ export function learnHome(p: string | undefined): void {
 }
 export const tilde = (p: string) => (home && (p === home || p.startsWith(`${home}/`)) ? `~${p.slice(home.length)}` : p);
 /** The last part of a path. A path of Windows (a drive letter, or a share's two backslashes) is cut at either separator: the page shows folders of whatever system its pine runs on. */
+/** What was typed into a field that takes several things separated by commas: each once, in the order given, without the blanks. */
+export const commaList = (text: string): string[] => [...new Set(text.split(",").map((x) => x.trim()).filter(Boolean))];
+/** Whether two lists hold the same things in the same order. */
+export const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
 export const baseName = (p: string) => {
 	const cut = /^[A-Za-z]:[\\/]|^\\\\/.test(p) ? /[\\/]+/ : /\/+/;
 	return p.split(cut).filter(Boolean).pop() || p;

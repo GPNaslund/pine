@@ -29,7 +29,7 @@ import { SignInRun } from "./sign-in.ts";
 
 /** What a part follows while what it follows is not there yet. */
 const IDLE = new Model();
-import { ago, errText, MODES, newApp, plural, REASONING, SCROLLS, short, tilde } from "./text.ts";
+import { ago, commaList, errText, MODES, newApp, plural, REASONING, sameList, SCROLLS, short, tilde } from "./text.ts";
 import type { DialogRootActions } from "@base-ui/react/dialog";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
@@ -539,10 +539,12 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 	const models = useLoad(() => api.models());
 	const [change, setChange] = useState<Record<string, unknown>>({});
 	const [texts, setTexts] = useState<Record<string, string>>({});
+	// What is typed into the list of topics, as it is typed: a comma that was just typed is not a topic yet.
+	const [listening, setListening] = useState<string>();
 	const [busy, setBusy] = useState(false);
 	const field = useId();
 	const d = detail.data;
-	useEffect(() => (setChange({}), setTexts({})), [id, d]);
+	useEffect(() => (setChange({}), setTexts({}), setListening(undefined)), [id, d]);
 	if (!d)
 		return (
 			<Page title={id} back={{ label: "Agents", onClick: back }}>
@@ -584,6 +586,13 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 	const delegates = now("delegates");
 	const all = delegates.includes("*");
 	const toggle = (list: string[], value: string, on: boolean) => (on ? [...list.filter((x) => x !== value), value] : list.filter((x) => x !== value));
+	// The list as it was is no change: typed back to what it was, there is nothing to save.
+	const listen = (text: string) => {
+		setListening(text);
+		const topics = commaList(text);
+		const { listen: _was, ...rest } = change;
+		setChange(sameList(topics, d.listen) ? rest : { ...rest, listen: topics });
+	};
 	// The folders it has, and those added since the last save: one list, each saying which it is.
 	const folders = [
 		...d.read.map((p) => ({ p, write: false, added: false })),
@@ -680,6 +689,14 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 							<FieldDescription>There are no other agents yet.</FieldDescription>
 						)}
 					</FieldSet>
+					{/* The main agent's routes listen to anything: a list would say nothing. */}
+					{d.main ? null : (
+						<Field data-find="agent-listen">
+							<FieldLabel htmlFor={`${field}-listen`}>Events its routes can react to</FieldLabel>
+							<Input id={`${field}-listen`} placeholder="house/#, hook/door" value={listening ?? d.listen.join(", ")} onChange={(e) => listen(e.target.value)} />
+							<FieldDescription>Topics of your own events, separated by commas: ones you publish yourself, or a webhook's. A route the agent adds for itself can then react to them. Its own sources, schedules and tasks need no entry here.</FieldDescription>
+						</Field>
+					)}
 				</FieldGroup>
 			</Section>
 			<FieldSeparator />

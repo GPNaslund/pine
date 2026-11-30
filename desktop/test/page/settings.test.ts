@@ -33,6 +33,23 @@ test("the page lists pine's agents, the main one first, each with what it is for
 	assert.deepEqual([p.tab().agent, p.tab().session, p.store.scopedAgent?.id], ["main", "main", "main"]);
 });
 
+test("the topics an agent's own routes can react to are read with the agent and changed like its other settings, and a topic of pine's own is refused", async (t) => {
+	const p = await openPage({ agents: { main: {}, scout: { agent: { listen: ["house/#"] } } } });
+	t.after(() => p.close());
+	assert.deepEqual((await p.api.agentDetail("scout")).listen, ["house/#"]);
+	assert.deepEqual((await p.api.agentDetail("main")).listen, []);
+	// What the page saves: the whole new list.
+	await p.api.updateAgent("scout", { listen: ["house/#", "hook/door"] });
+	assert.deepEqual((await p.api.agentDetail("scout")).listen, ["house/#", "hook/door"]);
+	assert.deepEqual(read(p, "agents", "scout", "agent.json").listen, ["house/#", "hook/door"]);
+	// What an agent hears of pine's own topics is fixed, and no list opens more of it.
+	await assert.rejects(p.api.updateAgent("scout", { listen: ["agent/main/done"] }), /topic of pine's own/);
+	assert.deepEqual((await p.api.agentDetail("scout")).listen, ["house/#", "hook/door"]);
+	// An empty list takes them all away, and the file is as if there had never been one.
+	await p.api.updateAgent("scout", { listen: [] });
+	assert.equal("listen" in read(p, "agents", "scout", "agent.json"), false);
+});
+
 test("an agent that was made is in the page's list once it is asked again, and its conversation opens in a tab the side bar follows", async (t) => {
 	const p = await openPage({ agents: { main: {}, scout: {} } });
 	t.after(() => p.close());

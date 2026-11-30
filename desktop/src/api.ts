@@ -369,6 +369,8 @@ export interface AgentDetail {
 	tools: string[];
 	allTools: string[];
 	delegates: string[];
+	/** The topics of the owner's own events that routes of the agent's own may listen to. */
+	listen: string[];
 	network: boolean;
 	read: string[];
 	write: string[];

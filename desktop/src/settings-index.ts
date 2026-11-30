@@ -110,6 +110,7 @@ export const AGENT_PLACES: Array<{ id: string; path: string; title: string; word
 	{ id: "network", path: "Permissions", title: "Network for shell commands", words: "internet offline" },
 	{ id: "tools", path: "Permissions", title: "Built-in tools", words: "bash edit write read grep" },
 	{ id: "delegates", path: "Permissions", title: "Can delegate to", words: "hand tasks other agents" },
+	{ id: "listen", path: "Permissions", title: "Events its routes can react to", words: "listen topics routes hear webhook hook emit own events", main: false },
 	{ id: "folders", path: "Folders outside the workspace", title: "Folders outside the workspace", words: "read write access directory" },
 	{ id: "skills", path: "Skills", title: "Skills", words: "recipe how-to own" },
 	{ id: "extensions", path: "Extensions", title: "Extensions", words: "plugin plugins package pi addon own" },
