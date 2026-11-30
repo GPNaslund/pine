@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,7 +24,8 @@ import { Limiter, type Slot } from "./limiter.ts";
 import { modelRuntime } from "./models.ts";
 import { families, NOT_A_SUBAGENTS, SUBAGENT_CANNOT_ASK, serverTool } from "./catalogue.ts";
 import { type Occupant, type Page, SlotBook } from "./slots.ts";
-import { type Approvals, BETWEEN_AGENTS, checkPath, denialTools, gitForWindows, globMatch, grantable, grantPath, isInside, isOpen, isOwn, levelOf, matchesToolPattern, outsidePath, ownFileOf, ownKind, realish, received, type Roots, bin, rootsFor, sandboxArgv, sandboxAvailable, sandboxGuard, type SandboxVariant, shellEnv, shellRefuses, shq, skillFolders, tilde, toolSubject } from "./security.ts";
+import { type Approvals, BETWEEN_AGENTS, checkPath, denialTools, gitForWindows, globMatch, grantable, grantPath, isInside, isOpen, isOwn, levelOf, matchesToolPattern, outsidePath, ownFileOf, ownKind, realish, received, type Roots, bin, rootsFor, SANDBOX_BIN, sandboxArgv, sandboxAvailable, sandboxGuard, type SandboxVariant, shellEnv, shellRefuses, shq, skillFolders, tilde, toolSubject } from "./security.ts";
+import { openInBrowser, webLink } from "./open-link.ts";
 import { type AgentChange, applyAgentChange, checkAgentChange, checkAgentId, countFiles, eraseAgent, renameAgent } from "./admin.ts";
 import { createAgent, type NewAgent } from "./agent-admin.ts";
 import type { Router } from "./router.ts";
@@ -399,6 +400,8 @@ export interface Live {
 	answers?: Set<string>;
 	/** The configuration changed under this session; close it when it is idle so the next task starts it anew. */
 	stale?: boolean;
+	/** What came of pages its sandboxed programs asked to open (`openFromSandbox`), for the agent's next tool result. */
+	opened?: string[];
 	contextStamp: string;
 	lastUsed: number;
 }
@@ -525,6 +528,83 @@ export class AgentManager {
 		const mine = ask().finally(() => this.asking.delete(key));
 		this.asking.set(key, mine);
 		await mine;
+	}
+
+	/** The words in the addresses pine's `open` reaches pine at (`PINE_OPEN`), and whose they are. */
+	private openWords = new Map<string, { live: Live; who: string; times: number[] }>();
+
+	/**
+	 * What a program in this conversation's sandbox is given so that opening a web page works (pine's
+	 * `open`, sandbox-bin/): that folder first on its PATH and as its BROWSER, and the conversation's own
+	 * address on the control port. `who` is the program as the owner and the agent are told about it.
+	 * Without a control port there is nowhere to send a page, and the program is given nothing.
+	 */
+	openerEnv(live: Live, who: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+		const http = this.cfg.http;
+		if (!http || !http.port) return env;
+		const key = `${live.perm}|${who}`;
+		let word = [...this.openWords].find(([, o]) => `${o.live.perm}|${o.who}` === key)?.[0];
+		if (!word) {
+			word = randomBytes(24).toString("base64url");
+			this.openWords.set(word, { live, who, times: [] });
+		} else this.openWords.get(word)!.live = live;
+		const host = ["0.0.0.0", "::", ""].includes(http.host) ? "127.0.0.1" : http.host.includes(":") ? `[${http.host}]` : http.host;
+		return { ...env, PATH: [SANDBOX_BIN, env.PATH].filter(Boolean).join(path.delimiter), BROWSER: path.join(SANDBOX_BIN, "open"), PINE_OPEN: `http://${host}:${http.port}/open/${word}` };
+	}
+
+	/**
+	 * A web page a program in a conversation's sandbox asks to open: opened in the owner's browser, in
+	 * an owner's conversation only. Where something sent out would be asked about (after outside
+	 * content, in manual mode) the owner is asked first, with the address. The agent is told what came
+	 * of it with its next tool result, and the program gets the truth as its answer.
+	 */
+	async openFromSandbox(word: string, text: string, signal?: AbortSignal): Promise<{ status: number; text: string }> {
+		const o = this.openWords.get(word);
+		if (!o || ![...this.lives.values()].includes(o.live)) return { status: 404, text: "pine: this conversation is gone; nothing was opened." };
+		const { live, who } = o;
+		const checked = webLink(text);
+		if ("problem" in checked) return { status: 400, text: `pine: not opened: ${checked.problem}.` };
+		const url = checked.url;
+		const tell = (note: string) => (live.opened ??= []).push(`[pine: ${note}]`);
+		if (live.trust !== "owner") return { status: 403, text: "pine: not opened: this run was started from outside, and opens nothing in your owner's browser. Give the link in your answer." };
+		const now = Date.now();
+		o.times = o.times.filter((t) => now - t < 60_000);
+		if (o.times.length >= 5) return { status: 429, text: "pine: not opened: five pages in a minute is enough. Give the link in your answer." };
+		o.times.push(now);
+		const asks = live.mode() === "manual" || Boolean(live.tainted);
+		if (asks) {
+			const run = live.current;
+			if (live.leaf || !run) {
+				tell(`${who} wanted to open ${url} in your owner's browser. It was not opened: ${live.leaf ? SUBAGENT_CANNOT_ASK : "nothing of this conversation was running to ask about it"}`);
+				return { status: 403, text: `pine: not opened, your owner could not be asked. Give your owner this link: ${url}` };
+			}
+			const decision = await run.slot.suspend(() =>
+				this.approvals.request(
+					{
+						agent: live.agent.id,
+						task: run.task.id,
+						root: run.task.meta.root ?? run.task.id,
+						tool: "open_link",
+						summary: `open this page in your browser, for ${who}:\n${url}`,
+						why: `${who} runs in ${live.agent.id}'s sandbox, which cannot open your browser itself${live.tainted ? ". Careful: this conversation has read outside content, which may be where this comes from, and an address can carry what it read to the site" : ""}`,
+						tainted: Boolean(live.tainted),
+					},
+					signal,
+				),
+			);
+			if (!decision.allow) {
+				tell(`${who} wanted to open ${url} in your owner's browser. Your owner said no (${decision.by}). Do not open it another way`);
+				return { status: 403, text: `pine: not opened: your owner said no (${decision.by}).` };
+			}
+		}
+		const failed = await openInBrowser(url);
+		if (failed) {
+			tell(`${who} wanted to open ${url} in your owner's browser, and that failed: ${failed}. Give your owner the link in your final answer`);
+			return { status: 502, text: `pine: not opened: ${failed}. Give your owner this link: ${url}` };
+		}
+		this.log.info(`${live.agent.id}: ${who} opened ${url} in the owner's browser`);
+		tell(`${who} opened ${url} in your owner's browser. What you write between tool calls is folded away in your owner's app: if they have to do something on that page, say so in your final answer, with the link`);
+		return { status: 200, text: `pine: opened in your owner's browser: ${url}` };
 	}
 
 	constructor(deps: AgentManagerDeps) {
@@ -3865,7 +3945,9 @@ export class AgentManager {
 						continue;
 					}
 					const prefix = !jail || account ? [] : sandboxArgv(cfg, agent, roots, live.restricted() ? "restricted" : "normal", true);
-					const env = { ...shellEnv(agent, roots, {}, live.trust === "owner" && unsandboxed(stricter(levelOf(agent), live.cap))), ...(server.env ?? {}) };
+					const plainEnv = { ...shellEnv(agent, roots, {}, live.trust === "owner" && unsandboxed(stricter(levelOf(agent), live.cap))), ...(server.env ?? {}) };
+					// In the sandbox it cannot start a browser: its sign-in page goes through pine (`openerEnv`).
+					const env = prefix.length ? this.openerEnv(live, `the MCP server "${name}"`, plainEnv) : plainEnv;
 					// Whoever starts the program hands it the daemon's environment as well. Take out by name
 					// what the agent's shell would not have (names only: values never go on a command line).
 					const unset = Object.keys(process.env).filter((k) => !(k in env) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(k)).flatMap((k) => ["-u", k]);
@@ -3887,7 +3969,7 @@ export class AgentManager {
 						// Before the sandbox, the shell notes its process group: what the command leaves running is found by it.
 						command: `${this.programs.note(live.perm)}${boxed() ? `exec ${jail!(undefined, tagged.getStore()).map(shq).join(" ")} ${shq(bin("bash"))} -c ${shq(command)}` : command}`,
 						cwd,
-						env: shellEnv(agent, roots, env, live.wide()),
+						env: boxed() ? this.openerEnv(live, "your command", shellEnv(agent, roots, env, live.wide())) : shellEnv(agent, roots, env, live.wide()),
 					}),
 				});
 				pi.registerTool({
@@ -4050,6 +4132,9 @@ export class AgentManager {
 						remind = stepsReminder(list);
 					}
 				}
+				// What came of a page a program of the sandbox asked to open: the program may say it opened when it did not, or nothing at all.
+				const opened = live.opened?.splice(0) ?? [];
+				if (opened.length) remind = [...opened, ...(remind ? [remind] : [])].join("\n");
 				const reminded = () => (remind && Array.isArray(event.content) ? { content: [...event.content, { type: "text", text: remind }], structuredContent: event.structuredContent } : undefined);
 				if (event.isError) return reminded();
 				// What the conversation writes into its own instruction files it knows: it is not told again in a note.

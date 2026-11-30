@@ -138,6 +138,27 @@ export class HttpServer {
 
 			if (method === "GET" && url.pathname === "/health") return send(200, { ok: true });
 			if (parts[0] === "hook" && parts.length === 2 && method === "POST") return send(202, await this.hook(parts[1], req));
+			// pine's `open` in an agent's sandbox (sandbox-bin/): a web page for the owner's browser. The word in the
+			// address is the conversation's and is the key. A browser never sends one: a page that names an origin is refused.
+			if (parts[0] === "open" && parts.length === 2 && method === "POST") {
+				const plain = (status: number, text: string) => {
+					if (res.headersSent) return;
+					res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+					res.end(`${text}\n`);
+				};
+				if (req.headers.origin !== undefined) return plain(403, "pine: refused");
+				const chunks: Buffer[] = [];
+				let size = 0;
+				for await (const c of req) {
+					size += (c as Buffer).length;
+					if (size > 8192) return plain(413, "pine: not opened: that is too long for a web address.");
+					chunks.push(c as Buffer);
+				}
+				const gone = new AbortController();
+				res.once("close", () => res.writableEnded || gone.abort());
+				const r = await this.manager.openFromSandbox(parts[1], Buffer.concat(chunks).toString("utf8"), gone.signal);
+				return plain(r.status, r.text);
+			}
 
 			this.guardBrowser(req);
 			const auth = req.headers.authorization ?? "";

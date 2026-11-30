@@ -414,6 +414,10 @@ caps it. A run started from outside does not have it.
   file to the system's player only on your click.
 - Pictures a tool returned are kept in `data/media/tool` (mode 600) as long as the event log
   (`limits.eventRetentionDays`).
+- A program in the sandbox that opens a web page (a server's sign-in) hands it to pine, which opens
+  it in your browser: an `http(s)` address only, and after outside content or in manual mode only
+  after your yes, since an address can carry what the conversation read to the site
+  ([mcp.md](mcp.md#a-page-a-sandboxed-program-opens)).
 
 ### Event sources
 

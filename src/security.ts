@@ -97,6 +97,13 @@ export interface Roots {
 	sources: string[];
 }
 
+/**
+ * pine's `open` and `xdg-open` for programs in a sandbox (`sandbox-bin/`): first on their PATH and
+ * their BROWSER, so that a server's sign-in page or a command's link reaches the owner's browser
+ * through pine (`AgentManager.openFromSandbox`). Read, never written, by the agent.
+ */
+export const SANDBOX_BIN = realish(path.join(PINE_ROOT, "sandbox-bin"));
+
 export function rootsFor(cfg: PineConfig, agent: AgentConfig): Roots {
 	const sandboxHome = path.join(cfg.home, "sandbox", agent.id);
 	fs.mkdirSync(path.join(sandboxHome, "tmp"), { recursive: true });
@@ -109,7 +116,8 @@ export function rootsFor(cfg: PineConfig, agent: AgentConfig): Roots {
 	const keepsUser = agent.id === mainAgentId(cfg) ? shared : [];
 	// Skills are read, never written, by the agent they are for: its own, its conversations', and those for all agents.
 	const skills = [agentSkillsDir(agent), conversationsDir(agent), globalSkillsDir(cfg), ...cfg.skills, ...agent.skills].map(realish);
-	const ownedRead = [...new Set([workspace, realish(sandboxHome), realish(path.join(PINE_ROOT, "docs")), ...skills, ...agent.sandbox.read.map(realish), ...keepsUser])];
+	// And pine's `open` for the sandbox (SANDBOX_BIN), which hands a web address to the owner's browser through pine.
+	const ownedRead = [...new Set([workspace, realish(sandboxHome), realish(path.join(PINE_ROOT, "docs")), SANDBOX_BIN, ...skills, ...agent.sandbox.read.map(realish), ...keepsUser])];
 	const ownedWrite = [...new Set([workspace, realish(sandboxHome), ...agent.sandbox.write.map(realish), ...keepsUser])];
 	return {
 		ownDirs: skillFolders(cfg, agent),

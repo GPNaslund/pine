@@ -100,6 +100,7 @@ src/
   browser-build.ts  whether the browser build pine's Playwright drives is on this computer: Playwright's installer is asked where
                     it would put it, and told to fetch nothing. For `pine check`, the control API's overview and the Pine app
   net.ts            address guard (no private ranges) and fetchToFile, used by the download tool and mcp/web.ts
+  open-link.ts      a web page a program in a sandbox asks to open (sandbox-bin/open): the address checked, opened in the owner's browser
   router.ts         routes: filter, debounce, set / publish / call / agent
   timers.ts         the scheduler: cron, intervals and one-offs; a schedule with a task wakes an agent
   handover.ts       files from one agent to another, as copies pine makes: along with a task (`files` of delegate) and back with
@@ -174,6 +175,7 @@ extension/          pine's extension for Chrome, Brave and Edge (manifest v3, pl
                     protocol, its id and key, how it is tried and how it is published (`scripts/extension.mjs` packs
                     it for a store); PRIVACY.md is the privacy policy its store listing names
 examples/home/      what `pine init` copies
+sandbox-bin/        pine's `open` and `xdg-open` for programs in a sandbox (sh, curl): a web page goes to pine (src/open-link.ts)
 test/               node:test files; support/harness.ts builds a temp home and a daemon
 baseline/           pi SDK behaviour checks and their results; the mock model server lives here
 docs/               SKILL.md index and references/ (the manual: what owners and agents read); dev/ (what only a
@@ -428,6 +430,15 @@ These are invariants. A change that breaks one needs a test that shows why it is
    (`AgentManager.refused`). Nothing they find allows or refuses a call by itself, a run
    started from outside is never asked about, and what no answer can open (pine's home, pine's
    code, another agent's files: `grantable`) is never put to the owner.
+   A web page a program in the sandbox opens (a server's sign-in, a command's `open`) goes through
+   pine: `sandbox-bin/open` and `xdg-open` (`SANDBOX_BIN`, read and never written in the sandbox)
+   are first on the PATH and the BROWSER of sandboxed MCP servers and the sandboxed shell
+   (`openerEnv`), and hand the address to the control port with the conversation's word
+   (`POST /open/<word>`, no token, refused with an `Origin`). The daemon opens a checked `http(s)`
+   address and nothing else (`webLink`, `openInBrowser` in `src/open-link.ts`), for an owner's
+   conversation only, after the owner's yes where outside content or manual mode would ask about a
+   `send`, and tells the program and the agent what came of it (`openFromSandbox`). Do not let it
+   open a file, an app or another scheme. `test/open-link.test.ts` fails without each of these.
 3. **Trust comes from where an event entered, never from what it says.** Out of the box three
    things publish `trust: "owner"`: a Telegram account the owner paired in pine (or listed), the
    authenticated control API, and a schedule. Everything else is `untrusted`

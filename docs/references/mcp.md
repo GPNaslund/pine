@@ -20,7 +20,23 @@ It runs where the agent's commands run (`"sandboxed": true`): in the sandbox in 
 mode (not at all without a sandbox), with your rights in `auto` and `bypass`, and without the
 daemon's environment. A key it reads from its environment goes in `secrets` (`EXAMPLE_API_KEY`):
 you type the value into the dialog, and pine keeps it in `.env`. To sign in, the agent uses the
-server's `login` action or login command and gives you the link.
+server's `login` action or login command, and the sign-in page opens in your browser (below).
+
+### A page a sandboxed program opens
+
+A server's login page, or any page a program in the sandbox opens, would never open there: the
+sandbox cannot start your browser. So pine gives programs in it (a server, a command) its own `open`
+and `xdg-open`, first on their PATH and as `BROWSER`: a web address goes to pine, which opens it in
+your browser and tells the program and the agent whether it did. After outside content, and
+in `manual` mode, you are asked first, with the address. Only `http` and `https` addresses, without
+a name and password in them, are opened; at most five a minute for each program. A run started from
+outside opens nothing. A command needs the network (`sandbox.network`) to reach pine; without it
+`open` says to give you the link. In `auto` and `bypass` there is no sandbox, and the system's own
+`open` is used.
+
+| Name | What it is |
+|---|---|
+| `open_link` | The question pine asks before it opens a page for a program in the sandbox, after outside content or in manual mode. |
 
 An agent's server gets `"approve": "tainted"` and doesn't mark the conversation. Add
 `"taints": true` if it returns other people's text (mail, tickets, search).
