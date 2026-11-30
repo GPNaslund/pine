@@ -45,7 +45,7 @@ import { bridge } from "./bridge.ts";
 import { Composer } from "./Composer.tsx";
 import { WelcomeLetter } from "./WelcomeLetter.tsx";
 import { Markdown, MEDIA } from "./markdown.tsx";
-import { runs } from "./work-runs.ts";
+import { runs, workShown } from "./work-runs.ts";
 import { type Bookmark, isPick, type Item, type Part, type QuoteSource, quoteId, type SentQuote, type Steer, store, type Tab, type Tone, useModel, useSignal } from "./model.ts";
 import { SetupCard, SetupScript } from "./setup/engine.tsx";
 import { ago, childKind, clock, count, oneLine, plural, short, shortcut, speedText, tilde, took } from "./text.ts";
@@ -232,9 +232,10 @@ function workHead(parts: Part[], done: boolean): string {
 /** The work of a turn (Task): a summary line that opens into its steps as they are taken. */
 function Work({ item }: { item: Extract<Item, { t: "work" }> }) {
 	const mode = useSyncExternalStore(store.subscribe, () => store.toolCalls);
-	const [opened, setOpen] = useState(item.open);
+	// What is opened or folded by hand is kept on the item; the state only draws it again.
+	const [, setOpen] = useState(item.open);
 	const parts = item.parts;
-	const open = opened ?? (!item.done && mode === "extended");
+	const { open, shown } = workShown(item, mode);
 	// A turn with a single call or thought is that call or thought itself, with no line above it.
 	if (parts.length === 1 && item.done)
 		return (
@@ -242,7 +243,6 @@ function Work({ item }: { item: Extract<Item, { t: "work" }> }) {
 				<PartLine part={parts[0]} live={false} />
 			</Trace>
 		);
-	const shown = open ? parts : item.done || mode !== "standard" ? [] : parts.slice(-6);
 	const head = workHead(parts, item.done) || "working";
 	const description = item.done ? (item.ms !== undefined ? took(item.ms) : "") : !open && parts.length > shown.length ? "show all" : "";
 	// While the turn runs its last lines show under the head; a click shows all of them, another folds it.

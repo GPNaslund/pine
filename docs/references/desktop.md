@@ -247,7 +247,7 @@ then your message stays at the bottom, as in a terminal.
 | `⌥↩` | Sends a message that waits its turn |
 | `⇧↩`, `↑`, `esc` | A new line; earlier inputs; stops the agent |
 | `/`, `@` | Commands; the folder's files |
-| The bar under the input | `+` attaches files (or drop up to 10, 20 MB each; a dropped folder is opened for the conversation), the microphone, model, reasoning, mode and folder. `outside content` shows once the conversation has read something from outside |
+| The bar under the input | `+` attaches files (or drop up to 10, 20 MB each; a dropped folder is opened for the conversation), stash (puts the message aside: "Stashing a message", below), the microphone, model, reasoning, mode and folder. `outside content` shows once the conversation has read something from outside |
 | The top right of the window | The side panel (`⌥⌘B`) and the view (`⇧⌘O`): open, close, or bring to front |
 
 `⌘T` (or `+` after the tabs) starts a conversation with the agent of the tab in front, `⌘O` one in

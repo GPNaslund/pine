@@ -238,3 +238,16 @@ test("the page says that the browser of the web tools is missing, and that it is
 	assert.equal(p.store.browser, true);
 	assert.equal(p.store.browserAsk, false);
 });
+
+test("how a running turn's tool calls show is pine's setting: read at the start, followed when another hand changes it, and a value it does not know is refused", async (t) => {
+	const p = await openPage({ agents: { main: {} }, pine: { ui: { toolCalls: "compact" } } });
+	t.after(() => p.close());
+	await p.until(() => p.store.toolCalls === "compact", "the setting to be read");
+	// The main agent's set_setting, another UI: through pine, which says that the setting changed.
+	await p.call("POST", "/settings", { key: "ui.toolCalls", value: "extended" });
+	await p.until(() => p.store.toolCalls === "extended", "the change to be followed");
+	assert.equal(read(p, "pine.json").ui.toolCalls, "extended");
+	await assert.rejects(p.call("POST", "/settings", { key: "ui.toolCalls", value: "everything" }));
+	assert.equal(p.store.toolCalls, "extended");
+	assert.equal(read(p, "pine.json").ui.toolCalls, "extended");
+});

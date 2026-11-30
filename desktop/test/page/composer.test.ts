@@ -104,3 +104,44 @@ test("the reasoning chosen in the composer is the agent's from then on, and pine
 	await p.store.setReasoning(tab, wanted);
 	assert.equal(tab.items.filter((i) => i.t === "note").length, 1);
 });
+
+test("a message put aside keeps its quotes and files and comes back, and one in the input is put aside in its place", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const tab = p.tab();
+	await p.until(() => tab.loaded, "the conversation to be read");
+	// An empty input has nothing to put aside.
+	assert.equal(tab.stash(), false);
+	assert.equal(tab.stashes.length, 0);
+	const file = { name: "notes.txt", size: 5, data: "bm90ZXM=" };
+	const quote = { id: 41, tab: tab.key, source: { task: 1, part: "answer" as const }, text: "the part quoted" };
+	Object.assign(tab, { draft: "first thought", attachments: [file], quotes: [quote], replying: 41 });
+	assert.equal(tab.stash(), true);
+	assert.deepEqual([tab.draft, tab.attachments, tab.quotes, tab.replying], ["", [], [], undefined]);
+	assert.deepEqual(tab.stashes.map((x) => [x.draft, x.attachments, x.quotes]), [["first thought", [file], [quote]]]);
+	// Brought back while something else is written: nothing is lost, the other one is put aside.
+	tab.draft = "second thought";
+	tab.unstash(tab.stashes[0].id);
+	assert.deepEqual([tab.draft, tab.attachments, tab.quotes], ["first thought", [file], [quote]]);
+	assert.deepEqual(tab.stashes.map((x) => x.draft), ["second thought"]);
+	tab.dropStash(tab.stashes[0].id);
+	assert.equal(tab.stashes.length, 0);
+	// Nothing of it reached the agent.
+	assert.equal(tab.items.length, 0);
+	assert.deepEqual(heard(p), []);
+});
+
+test("Stash Message in the menu puts the message aside, and what is put aside stays with the conversation when its tab is closed and opened again", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const tab = p.tab();
+	await p.until(() => tab.loaded, "the conversation to be read");
+	tab.draft = "for later";
+	await p.store.command("stash");
+	assert.deepEqual([tab.draft, tab.stashes.map((x) => x.draft)], ["", ["for later"]]);
+	tab.draft = "still typing";
+	p.store.closeTab(tab);
+	await p.store.openTab("main", tab.session);
+	assert.notEqual(p.tab(), tab);
+	assert.deepEqual([p.tab().draft, p.tab().stashes.map((x) => x.draft)], ["still typing", ["for later"]]);
+});

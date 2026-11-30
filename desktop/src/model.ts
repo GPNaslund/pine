@@ -5,6 +5,7 @@
 // The models are plain objects that are changed in place and then say that they changed
 // (`touch`). A conversation gets a hundred events a second while a model writes; copying its
 // list for each would be the slowest thing the app does.
+import type { ToolCallsMode } from "./work-runs.ts";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
 import { type AgentInfo, api, type Approval, type AskedQuestion, type Conversation, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
@@ -409,7 +410,8 @@ export class Store extends Model {
 	/** Whether `refreshThemes` has answered once, read or not: Settings draws skeletons until then. */
 	themesRead = false;
 	theme = "pmndre";
-	toolCalls: "compact" | "standard" | "extended" = "standard";
+	/** How a running turn's tool calls show (`ui.toolCalls`, `workShown`). */
+	toolCalls: ToolCallsMode = "standard";
 	platform = "darwin";
 	/** Whether there is a "this computer" whose pine the app can use: not under a bridge that only reaches other machines (`AppState.local`). */
 	local = true;
