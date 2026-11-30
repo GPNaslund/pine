@@ -2819,6 +2819,15 @@ export function Routes({ agent }: { agent?: string }) {
 	);
 }
 
+function SourceDialog({ agent, close }: { agent?: string; close: () => void }) {
+	const types = useLoad(() => api.sourceTypes());
+	return (
+		<Dialog open onOpenChange={(o) => o || close()}>
+			<DialogContent showCloseButton={false} className="sm:max-w-2xl">{types.data ? <NewSource types={types.data} agent={agent} made={() => (close(), changed())} /> : <DialogHeader><DialogTitle>New source</DialogTitle></DialogHeader>}</DialogContent>
+		</Dialog>
+	);
+}
+
 /**
  * The one dialog a route, a schedule or a skill opens in (`openThing`), over whatever is in front: Settings'
  * lists and the side panel's Agent tab open the same one, so a thing is read and changed the same way from
@@ -2829,6 +2838,7 @@ export function ThingDialog() {
 	const close = () => openThing(undefined);
 	if (!thing) return null;
 	if (thing.kind === "extension") return thing.extension ? <ExtensionDialog key={thing.extension.source} x={thing.extension} close={close} /> : <InstallExtensionDialog agent={thing.agent} source={thing.source} close={close} />;
+	if (thing.kind === "source") return <SourceDialog agent={thing.agent} close={close} />;
 	if (thing.kind === "skill") {
 		const x = thing.skill;
 		return <SkillDialog key={x?.dir ?? "new"} draft={x ? { name: x.name, description: x.description, instructions: x.instructions ?? "", agent: x.agent ?? "", was: x } : { name: "", description: "", instructions: "", agent: thing.agent ?? "" }} lockAgent={!!thing.agent} close={close} />;
