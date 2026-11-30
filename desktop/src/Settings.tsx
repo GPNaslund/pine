@@ -41,7 +41,7 @@ import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { useLoad } from "./use-load.ts";
-import { APP_DOWNLOAD, computerWord, isPaired, meetingLine, type NearbyFound, reachedThrough, relayLine } from "./machines.ts";
+import { APP_DOWNLOAD, computerWord, isPaired, isTestServiceHost, meetingLine, type NearbyFound, reachedThrough, relayLine } from "./machines.ts";
 import { Textarea } from "@/components/ui/textarea";
 import { type Look, type ThemeEntry } from "./theme.ts";
 import { AgentAvatar } from "@/components/agent-avatar";
@@ -3263,6 +3263,12 @@ function PairHowTo() {
 				<Field data-slot="open-app">
 					<Button data-slot="open-pine-here" onClick={() => void store.attempt(() => bridge.openApp!())}><ExternalLinkIcon data-icon="inline-start" />Open Pine on this computer</Button>
 					<FieldDescription>If Pine is running on this computer with Browser access on, it starts a pairing and sends the link to this browser.</FieldDescription>
+					{/* A preview of the web client: the app pairs here only with Test services on, which the page cannot know. */}
+					{isTestServiceHost(s.serviceHost) ? (
+						<FieldDescription data-slot="open-app-preview">
+							Turn on Test services in Pine first.
+						</FieldDescription>
+					) : null}
 				</Field>
 			) : null}
 			{/* A stock Card, as the device's key in the SSH view: where the pairing is found under its title, the steps, the app in the footer. */}

@@ -50,6 +50,7 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 		["the agent asked me several questions, how do I say which one my answer is for", /^(tui|desktop)#when-the-agent-asks-you-something/],
 		["quote one of the agent's questions in my reply", /^desktop#quoting-part-of-a-conversation/],
 		["install the mac app with brew", /^desktop#getting-it/],
+		["pair my browser with a pull request preview of the web client instead of the usual service", /^desktop#(for-contributors|without-scanning-a-code)/],
 		["does a question time out", /^(agents#when-the-agent-asks-you-something|tui#when-the-agent-asks-you-something|configuration#|security#4-taint-and-approvals)/],
 		["only wake the agent for mail that is probably urgent, as a number I can filter on", /^events#typed-questions/],
 		["a decision model service that answers with a probability instead of text", /^(events#typed-questions|configuration#decision-models)/],

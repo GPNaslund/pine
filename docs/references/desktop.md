@@ -761,7 +761,15 @@ by a link. Either way you compare four digits and press Allow.
 |---|---|
 | `Visible on this network` | On by default. While browser access is on, the app announces this computer on the local network (Bonjour) so a phone app on the same Wi-Fi can ask without a code. The announcement carries the start of the key fingerprint, never the computer's name. Off: nothing announced, such requests refused; Add a device still works |
 | `Requests without a code` | Only from the same network, one at a time. A request that ends without your yes blocks others for 30 seconds; three in ten minutes pause visibility for an hour ("Visibility paused after 3 refusals", **Turn on now**). Refused requests are never shown |
-| `pine://pair` | What "Open Pine on this computer" in the web client opens. With browser access on, the app opens a pairing in your default browser and shows its code in the Add a device dialog; off, nothing happens. Nothing is kept without Allow |
+| `pine://pair` | What "Open Pine on this computer" in the web client opens. With browser access on, the app opens a pairing in your default browser and shows its code in the Add a device dialog; off, nothing happens. Nothing is kept without Allow. It names the web client's address; the app pairs through it only with `Test services` on, for a preview, and through `Service address` otherwise |
+
+### For contributors
+
+At the end of Settings > Browser access, apart and marked sensitive: what only testing pine itself needs.
+
+| What | How |
+|---|---|
+| `Test services` | Off by default, at the end of Settings > Browser access, marked sensitive. On: a preview of pine's web client (a pull request's `https://pine-pr-<number>.drcmda.workers.dev`, `https://pine-next.drcmda.workers.dev`, or `http://localhost:<port>` and `http://127.0.0.1:<port>`) can ask this computer to pair through its own service. Pine waits there for that one pairing, then goes back to `Service address`, which never changes. The Add a device dialog and the device's request name the test service as a warning, and instead of comparing digits you type the four the device shows before Allow. Anyone who can open a pull request on pine's repository can publish such a preview: turn it on only to test pine itself, and off after |
 
 ### What a paired browser can do
 
