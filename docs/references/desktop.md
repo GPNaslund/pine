@@ -682,14 +682,13 @@ agent) colors only its avatar, in every theme.
 
 The app can use the pine of a machine you reach over SSH, beside or instead of this computer's.
 Each window picks its own pine; the side bar's foot names it
-(`pine 0.23.0 · started here`, `pine 0.23.0 · server`), and a pill in the title bar marks another
-machine. `pine --ssh <host>` does the same for the terminal UI ([tui.md](tui.md#the-pine-of-another-machine));
+(`pine 0.23.0 · started here`, `pine 0.23.0 · server`). `pine --ssh <host>` does the same for the terminal UI ([tui.md](tui.md#the-pine-of-another-machine));
 on Windows, pine in WSL is reached this way ([operations.md](operations.md), "On Windows").
 
 | What | How |
 |---|---|
 | Add a machine | In Settings > Environments, the host as typed after `ssh` (`server`, `user@server`, a name from `~/.ssh/config`), then Add. Options, spaces and `;` are refused |
-| Use another pine | Pick it in the side bar's foot or the pill, Use in Settings > Environments, or "Use the pine on …" in the palette. Only that window switches; **Open in new window** (or `⌘`-click) opens it in its own |
+| Use another pine | Pick it in the side bar's foot, Use in Settings > Environments, or "Use the pine on …" in the palette. Only that window switches; **Open in new window** (or `⌘`-click) opens it in its own |
 | Switch back | The pine you left keeps working; its approvals and notices wait until a window uses it |
 | Connecting, or not reached | "Connecting to <host>", then "Loading the agents…". If unreachable, ssh's reason with Try again and Use this Mac (and Disconnect where offered) |
 | Agents that do not load | "Could not load the agents on <host>", the reason, Try again and the machine list |

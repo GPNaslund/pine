@@ -723,9 +723,8 @@ export function Sidebar() {
 }
 
 /**
- * Shared dropdown content for switching this window's environment or opening any environment in a
- * new window (via CmdOrCtrl-click or the per-row action button). Used by both the side bar footer
- * (`Machines`) and the title bar environment pill (`EnvironmentPill`).
+ * The side bar foot's list of machines (`Machines`): switch this window's environment, or open any
+ * environment in a new window (CmdOrCtrl-click or the row's own button).
  */
 function MachineMenuContent({ side, align, close }: { side: "top" | "bottom"; align?: "start" | "end"; close: () => void }) {
 	const s = useModel(store);
@@ -838,43 +837,6 @@ export function Machines() {
 				<MachineMenuContent side="top" close={() => setOpen(false)} />
 			</DropdownMenu>
 		</SidebarMenuItem>
-	);
-}
-
-/**
- * Clickable environment pill in the title bar: shown whenever viewing a remote environment or when
- * the side bar is collapsed, so every window always shows which machine it targets.
- */
-function EnvironmentPill() {
-	const s = useModel(store);
-	const [open, setOpen] = useState(false);
-	const state = s.service;
-	const here = `This ${computerWord(s.platform)}`;
-	const label = s.remote ?? here;
-	const host = state.host;
-	const icon = host?.startsWith("wsl:") ? <TerminalSquareIcon data-icon="inline-start" /> : host && !isPaired(host) ? <ServerIcon data-icon="inline-start" /> : <LaptopIcon data-icon="inline-start" />;
-	return (
-		<DropdownMenu open={open} onOpenChange={setOpen}>
-			<DropdownMenuTrigger
-				render={
-					<Button
-						variant="outline"
-						size="sm"
-						data-slot="window-environment"
-						data-host={host ?? "local"}
-						className="max-w-44 shrink-0 [-webkit-app-region:no-drag]"
-						aria-label={`Environment: ${label}. Switch or open in new window`}
-					/>
-				}
-			>
-				<span className={cn("size-1.5 flex-none rounded-full", state.status === "error" ? "bg-destructive" : state.status !== "ready" ? "bg-warn" : s.connected ? "bg-primary" : "bg-destructive")} />
-				{icon}
-				{/* A phone has no room for the name: the dot and the icon say where, the label names it. */}
-				<span className="min-w-0 truncate max-md:hidden">{label}</span>
-				<ChevronsUpDownIcon data-icon="inline-end" className="max-md:hidden" />
-			</DropdownMenuTrigger>
-			<MachineMenuContent side="bottom" align="end" close={() => setOpen(false)} />
-		</DropdownMenu>
 	);
 }
 
@@ -1063,12 +1025,11 @@ function BesideToggle({ which, label, keys, icon }: { which: Beside; label: stri
 	);
 }
 
-/** What lies at the right end of the window's top row: the environment, the panes' icons, and the menu off a Mac. */
-function WindowControls({ column }: { column: boolean }) {
+/** What lies at the right end of the window's top row: the panes' icons, and the menu off a Mac. */
+function WindowControls() {
 	const s = useModel(store);
 	return (
 		<>
-			{s.remote || !column ? <EnvironmentPill /> : null}
 			<BesideToggle which="code" label="Side panel: files, changes, output, terminal and browser for the current conversation" keys="⌥⌘B" icon={<PanelRightIcon />} />
 			{s.hasView ? <BesideToggle which="view" label={`View: all of pine at a glance, drawn by ${s.view}`} keys="⇧⌘O" icon={<RadarIcon />} /> : null}
 			{/* Off a Mac the window shows no menu bar (electron/main.ts): its menus open from here, beside the system's window controls. */}
@@ -1199,7 +1160,7 @@ function GroupBar({ g, sides, column }: { g: dock.Group; sides: dock.Sides; colu
 				</div>
 			) : null}
 			{/* Only before the window's controls: at the end of the bar an empty span would still take a gap. */}
-			{tail ? <><span className="min-w-0 flex-1" /><WindowControls column={column} /></> : null}
+			{tail ? <><span className="min-w-0 flex-1" /><WindowControls /></> : null}
 		</header>
 	);
 }
@@ -1222,7 +1183,7 @@ export function TitleBar() {
 				<NewConversationButton />
 			</div>
 			<span className="min-w-0 flex-1" />
-			<WindowControls column={column} />
+			<WindowControls />
 		</header>
 	);
 }
