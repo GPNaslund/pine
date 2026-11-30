@@ -7,7 +7,7 @@
 // list for each would be the slowest thing the app does.
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
-import { type AgentInfo, api, type Approval, type AskedQuestion, type Conversation, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
+import { type AgentInfo, api, type Approval, type AskedQuestion, type Conversation, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
 import { bridge, type ChromeLayout, type Prefs, type ServiceState, type Update, type WindowDraft, type WindowLayout, type WindowTabRef, type WindowWidths } from "./bridge.ts";
 import { addPrinted, baseName, childKind, errText, eventBody, isGoalRound, learnHome, localAddress, MODES, oneLine, plural, short, shortcut, type Speed, speedOf, speedText, taskSummary, tilde, took, undoLines } from "./text.ts";
 import { runnable } from "./runnable.ts";
@@ -18,6 +18,7 @@ import { computerWord, deviceWord, homeScreenKeeps, httpService, isPaired, machi
 import { applyLook, cleanLook, type ThemeEntry } from "./theme.ts";
 import * as dock from "./dock.ts";
 import { STANDING_WEIGHT, type Standing } from "./standing.ts";
+import { type AutomationKind, DEFAULT_LENS, type Entry, isLens, type Lens, projectKey } from "./lenses.ts";
 
 /** The reasoning levels, each with what it means for the answer. */
 export const REASONING_ABOUT: Record<string, string> = { off: "answers at once", minimal: "a moment of thought", low: "thinks briefly", medium: "thinks it through", high: "thinks long", xhigh: "thinks very long", max: "as long as the model can" };
@@ -184,6 +185,7 @@ export const isPlain = (req: Approval): boolean => !isPick(req) && !req.inputs?.
 /** One tab: a conversation, the work of one task, or the event log. */
 export class Tab extends Model {
 	id = uid();
+	readonly createdAt = Date.now();
 	kind: "chat" | "task" | "events" | "settings" | "manual";
 	agent: string;
 	session: string;
@@ -334,6 +336,20 @@ export type UpdatePhase = { phase: "waiting" | "ready" | "downloading" | "link";
 /** `loading`: the dialog is open while what it lists is still asked for, and draws skeleton lines. */
 export type Picker = { title: string; loading?: boolean; items: Array<{ value: string; label: string; about?: string; tone?: Tone; /** Not shown: more it is found by in the search (`narrow`). */ words?: string }>; current?: string; done: (value: string | undefined) => void; placeholder?: string; free?: boolean; /** With `free`: the text it starts with, and how much of it is selected (a file's name without its extension). */ initial?: string; selected?: number };
 
+export interface LensFilters {
+	all: { agent?: string; unread: boolean; working: boolean; pinned: boolean };
+	projects: { agent?: string; pinned: boolean };
+	automations: { kind: AutomationKind };
+}
+
+export const defaultLensFilters = (): LensFilters => ({
+	all: { unread: false, working: false, pinned: false },
+	projects: { pinned: false },
+	automations: { kind: "all" },
+});
+
+const storedLens = (value: string | null | undefined): Lens => (isLens(value) ? value : DEFAULT_LENS);
+
 /** The app as a whole. */
 export class Store extends Model {
 	service: ServiceState = { status: "starting" };
@@ -427,6 +443,14 @@ export class Store extends Model {
 	 * agent than the conversation in front.
 	 */
 	sidebarAgent?: string;
+	lens: Lens = storedLens(localStorage.getItem("pine.lens"));
+	lensFilters: LensFilters = defaultLensFilters();
+	/** Pinned projects and worktrees in the Projects lens ("project:<folder>", "worktree:<path>"). */
+	lensPins = new Set<string>(JSON.parse(localStorage.getItem("pine.lensPins") ?? "[]"));
+	/** Project folder waiting to be scrolled into view in the Projects lens. */
+	pendingProjectReveal?: string;
+	/** True while the native folder picker is open. */
+	choosingFolder = false;
 	/** Conversations in which an agent is at work right now, whether a tab shows them or not: "agent:session". */
 	busy = new Map<string, Set<number>>();
 	/**
@@ -611,6 +635,8 @@ export class Store extends Model {
 			this.sidebar = chrome.sidebar !== false;
 			this.widths = { ...chrome.widths };
 			this.folded = new Set(chrome.folded);
+			this.lensPins = new Set(chrome.pinned ?? []);
+			this.lens = storedLens(chrome.lens);
 		}
 		// Whether the event stream is up: a page loaded anew is not told it by an event.
 		this.connected = first.connected === true;
@@ -715,6 +741,8 @@ export class Store extends Model {
 		if (this.active?.agent === id) this.active = this.tabs[0];
 		// The side bar showed it: it shows the agent of the conversation now in front, else the main agent.
 		if (this.sidebarAgent === id) this.sidebarAgent = this.active?.kind === "chat" ? this.active.agent : this.agents.find((a) => a.main)?.id;
+		if (this.lensFilters.all.agent === id) this.lensFilters.all.agent = undefined;
+		if (this.lensFilters.projects.agent === id) this.lensFilters.projects.agent = undefined;
 		this.syncDock();
 		if (!this.tabs.length && this.agents[0]) await this.openTab((this.agents.find((a) => a.main) ?? this.agents[0]).id, "main", false);
 		this.conversations.delete(id);
@@ -747,6 +775,8 @@ export class Store extends Model {
 		// Renamed here first, so that the side bar finds the agent it shows under its new name before the daemon's list comes.
 		this.agents = this.agents.map((a) => (a.id === from ? { ...a, id: to } : a));
 		if (this.sidebarAgent === from) this.sidebarAgent = to;
+		if (this.lensFilters.all.agent === from) this.lensFilters.all.agent = to;
+		if (this.lensFilters.projects.agent === from) this.lensFilters.projects.agent = to;
 		this.saveTabs();
 		this.agents = await this.askAgents().catch(() => this.agents);
 		void this.refreshConversations(to);
@@ -1069,6 +1099,8 @@ export class Store extends Model {
 		this.focus = undefined;
 		this.chatLast = undefined;
 		this.sidebarAgent = undefined;
+		this.lensFilters = defaultLensFilters();
+		this.pendingProjectReveal = undefined;
 		this.conversations = new Map();
 		// What was typed in that pine's tabs was for its conversations: another pine's of the same name never gets it.
 		this.drafts.clear();
@@ -1161,7 +1193,16 @@ export class Store extends Model {
 	 */
 	async chooseFolder(title: string): Promise<string | undefined> {
 		const on = this.remote;
-		if (!on) return bridge.pickFolder(title);
+		if (!on) {
+			this.choosingFolder = true;
+			this.touch();
+			try {
+				return await bridge.pickFolder(title);
+			} finally {
+				this.choosingFolder = false;
+				this.touch();
+			}
+		}
 		const typed = await this.pick({ title: `${title} (on ${on})`, items: [], free: true, placeholder: `The folder's full path on ${on}, such as ~/projects/site` });
 		return typed?.trim() || undefined;
 	}
@@ -1463,12 +1504,86 @@ export class Store extends Model {
 		this.ask_("find");
 	}
 
-	private toggleFold(key: string): void {
+	toggleFold(key: string): void {
 		if (this.folded.has(key)) this.folded.delete(key);
 		else this.folded.add(key);
 		if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.folded", JSON.stringify([...this.folded]));
 		this.reportLayout();
 		this.touch();
+	}
+
+	/** All conversations across agents that have activity or are currently open in a tab. */
+	allEntries(): Entry[] {
+		return this.agents.flatMap((a) => {
+			const all = this.conversations.get(a.id) ?? [];
+			const bySession = new Map(all.map((c) => [c.session, c]));
+			const said = all.filter((c) => c.tasks > 0);
+			const seen = new Set(said.map((c) => c.session));
+			const unsaid: Conversation[] = [];
+			for (const t of this.tabs) {
+				if (t.kind !== "chat" || t.agent !== a.id || seen.has(t.session)) continue;
+				seen.add(t.session);
+				const known = bySession.get(t.session);
+				unsaid.push(known ? { ...known, last: known.last || t.createdAt, pinned: known.pinned || this.pins.has(t.key), open: true } : { session: t.session, tasks: 0, last: t.createdAt, pinned: this.pins.has(t.key), open: true, ...(t.folder ? { folder: t.folder } : {}) });
+			}
+			return [...said, ...unsaid].map((c) => ({ agent: a.id, c }));
+		});
+	}
+
+	setLens(lens: Lens): void {
+		if (lens === this.lens) return;
+		this.lens = lens;
+		if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.lens", lens);
+		this.reportLayout();
+		this.touch();
+	}
+
+	updateAllFilter(patch: Partial<LensFilters["all"]>): void {
+		this.lensFilters = { ...this.lensFilters, all: { ...this.lensFilters.all, ...patch } };
+		this.touch();
+	}
+
+	updateProjectsFilter(patch: Partial<LensFilters["projects"]>): void {
+		this.lensFilters = { ...this.lensFilters, projects: { ...this.lensFilters.projects, ...patch } };
+		this.touch();
+	}
+
+	setAutomationsKind(kind: AutomationKind): void {
+		if (this.lensFilters.automations.kind === kind) return;
+		this.lensFilters = { ...this.lensFilters, automations: { kind } };
+		this.touch();
+	}
+
+	toggleLensPin(key: string): void {
+		if (this.lensPins.has(key)) this.lensPins.delete(key);
+		else this.lensPins.add(key);
+		if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.lensPins", JSON.stringify([...this.lensPins]));
+		this.reportLayout();
+		this.touch();
+	}
+
+	showProject(folder: string): void {
+		this.sidebar = true;
+		this.lensFilters = { ...this.lensFilters, projects: { agent: undefined, pinned: false } };
+		if (this.folded.delete(projectKey(folder)) && typeof bridge.windowLayout !== "function") localStorage.setItem("pine.folded", JSON.stringify([...this.folded]));
+		this.pendingProjectReveal = folder;
+		if (this.lens === "projects") {
+			this.reportLayout();
+			this.touch();
+		} else {
+			this.setLens("projects");
+		}
+	}
+
+	consumeProjectReveal(): string | undefined {
+		const folder = this.pendingProjectReveal;
+		this.pendingProjectReveal = undefined;
+		return folder;
+	}
+
+	async openWorktree(agent: string, session: string): Promise<void> {
+		const [read] = await Promise.all([this.attempt(() => api.worktree(agent, session)), this.openTab(agent, session)]);
+		if (read && this.active?.kind === "chat" && this.active.agent === agent && this.active.session === session) await this.worktreeMenu(this.active, read);
 	}
 
 	/**
@@ -1977,6 +2092,8 @@ export class Store extends Model {
 				dock: arranged,
 				widths: { ...this.widths },
 				folded: [...this.folded],
+				lens: this.lens,
+				...(this.lensPins.size ? { pinned: [...this.lensPins] } : {}),
 			};
 			this.tabsSaved = bridge.windowLayout(snapshot).catch(() => {});
 		} else {
@@ -2691,7 +2808,7 @@ export class Store extends Model {
 	}
 
 	/** A conversation that works in a folder of the owner's: the one that already does, or a new one named after it. */
-	async openFolder(dir: string, named?: string, worktree = false): Promise<void> {
+	async openFolder(dir: string, named?: string, worktree: boolean | string = false): Promise<void> {
 		const agent = await this.whichAgent(`Which agent works in ${worktree ? "a worktree of " : ""}${baseName(dir)}?`, named);
 		if (!agent) return;
 		const used = await api.folders(agent).catch(() => [] as Array<{ session: string; folder: string }>);
@@ -2705,7 +2822,7 @@ export class Store extends Model {
 		for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
 		const done = await this.attempt(() => api.setFolder(agent, name, dir));
 		if (!done) return;
-		const made = worktree ? await this.attempt(() => api.makeWorktree(agent, name)) : undefined;
+		const made = worktree ? await this.attempt(() => api.makeWorktree(agent, name, typeof worktree === "string" ? worktree : undefined)) : undefined;
 		await this.openTab(agent, name);
 		if (made && this.active?.kind === "chat") this.active.note(worktreeNote(made));
 	}
@@ -2736,9 +2853,9 @@ export class Store extends Model {
 	}
 
 	/** What can be done with a conversation's worktree: merge it, bring its base in, discard it; or make one. */
-	async worktreeMenu(tab: Tab): Promise<void> {
+	async worktreeMenu(tab: Tab, read?: { worktree: WorktreeInfo | null }): Promise<void> {
 		if (tab.kind !== "chat") return;
-		const w = (await this.loadPick(`Worktree of ${tab.agent} · ${tab.session}`, () => api.worktree(tab.agent, tab.session)))?.worktree;
+		const w = (read ?? (await this.loadPick(`Worktree of ${tab.agent} · ${tab.session}`, () => api.worktree(tab.agent, tab.session))))?.worktree;
 		if (w === undefined) return;
 		if (!w) {
 			const make = await this.pick({ title: "Work in a worktree?", items: [{ value: "make", label: "Make a worktree of this folder", about: "A separate checkout of the repository on a branch pine/<name>. Files of other conversations are not touched, and you merge it back when the work is done." }, { value: "no", label: "Cancel" }] });
