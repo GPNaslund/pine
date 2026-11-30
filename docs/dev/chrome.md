@@ -63,8 +63,8 @@ is used by hand.
 | An update | Raise `version` in the manifest (and `PROTOCOL` in both files when a message changes meaning), pack, upload, submit |
 
 `STORE` is set since the extension went public (28 November 2026, version 0.1.2). With it, the app's Settings row and `pine chrome` offer the store instead of the
-folder, and the Pine app asks once at the start whether to get the extension (`checkOwnBrowser`
-in `desktop/src/model.ts`), while a browser is there and the extension does not answer.
+folder, and pine offers the extension once at a start, in every UI (the notice `own-browser` in
+`src/notices.ts`), while a browser is there and the extension does not answer.
 `PINE_CHROME_STORE` stands in for `STORE` in a test.
 
 ### The listing

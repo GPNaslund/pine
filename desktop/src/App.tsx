@@ -18,7 +18,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
-import { type AgentInfo, api, type Conversation as Conv } from "./api.ts";
+import { type AgentInfo, api, type Conversation as Conv, type Notice } from "./api.ts";
 import { bridge } from "./bridge.ts";
 import { CodePanel } from "./CodePanel.tsx";
 import { COMMANDS } from "./commands.ts";
@@ -1227,43 +1227,30 @@ function HomeScreenTip() {
 }
 
 /**
- * The browser the web tools drive is not on this computer in the build this pine needs: asked at the
- * start, once for a version of pine. Settings > General offers the same at any time. While it is
- * fetched, the dialog stays.
+ * What pine has to tell or ask at a start, one notice at a time (src/notices.ts): the browser the web tools
+ * drive is not here in the build this pine needs, its extension for the owner's own browser can be had, a new
+ * view came. The words are pine's; what a yes does is the store's. While the browser is fetched, the notice
+ * stays with what the download prints.
  */
-function BrowserAsk() {
+function StartNotice({ notice }: { notice: Notice }) {
 	const s = useModel(store);
-	const later = () => void s.browserLater();
+	const busy = notice.action?.do === "fetch-browser" && s.browserFetching;
+	const later = () => void s.noticeLater(notice.id);
 	return (
-		<Dialog open onOpenChange={(open) => open || s.browserFetching || later()}>
-			<DialogContent showCloseButton={false} className="sm:max-w-xl" data-dialog="browser-ask">
+		<Dialog open onOpenChange={(open) => open || busy || later()}>
+			<DialogContent showCloseButton={false} className="sm:max-w-xl" data-dialog="notice" data-notice={notice.id} data-kind={notice.kind}>
 				<DialogHeader>
-					<DialogTitle>The browser for the web tools is not on this {computerWord(s.platform)}</DialogTitle>
-					<DialogDescription className="select-text">For pages that need a real browser, your agents use one that pine downloads. Each version of pine needs a specific browser build, and the build for this version is not here yet. Either it was never downloaded, or the one here belongs to an older pine. The download is about 600 MB and happens once. Until then the browser tools do not work, but web search and reading a page do.</DialogDescription>
+					<DialogTitle>{notice.title}</DialogTitle>
+					<DialogDescription className="select-text">{notice.text}</DialogDescription>
 				</DialogHeader>
-				{s.initLines.length ? <Printed sm text={s.initLines.slice(-12).join("\n")} /> : null}
+				{busy && s.initLines.length ? <Printed sm text={s.initLines.slice(-12).join("\n")} /> : null}
 				<DialogFooter>
-					<Button variant="outline" data-action="later" disabled={s.browserFetching} onClick={later}>Not now</Button>
-					<Button data-action="download" disabled={s.browserFetching} onClick={() => void s.fetchBrowser()}>{s.browserFetching ? <><Pulse label="Loading" data-icon="inline-start" />Downloading…</> : "Download"}</Button>
-				</DialogFooter>
-			</DialogContent>
-		</Dialog>
-	);
-}
-
-/** Once, at the start, when pine's extension can be had from a store: let agents work in the owner's own browser. */
-function OwnBrowserAsk() {
-	const s = useModel(store);
-	return (
-		<Dialog open onOpenChange={(open) => open || void s.ownBrowserAnswer(false)}>
-			<DialogContent showCloseButton={false} className="sm:max-w-xl" data-dialog="own-browser-ask">
-				<DialogHeader>
-					<DialogTitle>Let your agents use your browser</DialogTitle>
-					<DialogDescription className="select-text">Agents browse in a browser of pine's own, which has none of your logins and which some sites refuse. With the Pine extension they can also work in your Chrome, Brave or Edge: in a tab group of their own, in the tabs they open and the tabs you drag in. You can set this up later under Settings &gt; General.</DialogDescription>
-				</DialogHeader>
-				<DialogFooter>
-					<Button variant="outline" data-action="later" onClick={() => void s.ownBrowserAnswer(false)}>Not now</Button>
-					<Button data-action="get" onClick={() => void s.ownBrowserAnswer(true)}><ExternalLinkIcon data-icon="inline-start" />Get the extension</Button>
+					<Button variant="outline" data-action="later" disabled={busy} onClick={later}>{notice.kind === "news" ? "Got it" : "Not now"}</Button>
+					{notice.action ? (
+						<Button data-action="act" disabled={busy} onClick={() => void s.noticeAct(notice.id)}>
+							{busy ? <><Pulse label="Loading" data-icon="inline-start" />Downloading…</> : <>{notice.action.url ? <ExternalLinkIcon data-icon="inline-start" /> : null}{notice.action.label}</>}
+						</Button>
+					) : null}
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>
@@ -1353,9 +1340,7 @@ export function App() {
 					</ResizablePanelGroup>
 				</SidebarProvider>
 			)}
-			{s.browserAsk ? <BrowserAsk /> : null}
-			{/* One question at a time: the browser the web tools need comes first. */}
-			{s.ownBrowserAsk && !s.browserAsk ? <OwnBrowserAsk /> : null}
+			{s.notice ? <StartNotice key={s.notice.id} notice={s.notice} /> : null}
 			{s.updateAsk ? <UpdateAsk /> : null}
 			{s.homeScreen ? <HomeScreenTip /> : null}
 			{s.pairAsk ? <PairConfirm key={s.pairAsk.link} link={s.pairAsk} device={s.device} onPair={() => void s.confirmPair()} onCancel={() => s.dropPair()} /> : null}

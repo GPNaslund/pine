@@ -125,7 +125,7 @@ const write = (file: string, content: string) => {
 	fs.writeFileSync(file, content);
 };
 
-export async function harness(spec: { pine?: Record<string, unknown>; agents: Record<string, AgentSpec>; files?: Record<string, string>; model?: Record<string, unknown>; /** More models of the scripted server, beside "m". */ models?: Array<Record<string, unknown>>; mock?: any; mockOptions?: Record<string, unknown>; start?: boolean; /** Read the system's own log for what a sandbox refused (macOS). Off unless a test is about exactly that: see `begin`. */ systemLog?: boolean }): Promise<Harness> {
+export async function harness(spec: { pine?: Record<string, unknown>; agents: Record<string, AgentSpec>; files?: Record<string, string>; model?: Record<string, unknown>; /** More models of the scripted server, beside "m". */ models?: Array<Record<string, unknown>>; mock?: any; mockOptions?: Record<string, unknown>; start?: boolean; /** Read the system's own log for what a sandbox refused (macOS). Off unless a test is about exactly that: see `begin`. */ systemLog?: boolean; /** Let pine ask at a start what this computer gives rise to (src/notices.ts). Off unless a test is about exactly that. */ notices?: boolean }): Promise<Harness> {
 	const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-test-")));
 	const mock =
 		spec.mock ??
@@ -180,6 +180,9 @@ export async function harness(spec: { pine?: Record<string, unknown>; agents: Re
 	const begin = async (): Promise<Pine> => {
 		const pine = await startPine({ home, log });
 		if (!spec.systemLog) pine.agents.denials.stop();
+		// What pine asks at a start goes by the computer it runs on (is the browser of the web tools here?). A test's pine
+		// has nothing to ask, wherever it runs, unless the test is about exactly that.
+		if (!spec.notices) pine.notices.facts = async () => ({ version: "test", browser: true, chrome: { browsers: [] } });
 		return pine;
 	};
 	const h: Harness = {

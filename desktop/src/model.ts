@@ -8,7 +8,7 @@
 import type { ToolCallsMode } from "./work-runs.ts";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
-import { type AgentInfo, api, type Approval, type AskedQuestion, type Conversation, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
+import { type AgentInfo, api, type Notice, type Approval, type AskedQuestion, type Conversation, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
 import { bridge, type ChromeLayout, type Prefs, type ServiceState, type Update, type WindowDraft, type WindowLayout, type WindowTabRef, type WindowWidths } from "./bridge.ts";
 import { addPrinted, baseName, childKind, errText, eventBody, isGoalRound, learnHome, localAddress, MODES, oneLine, plural, short, shortcut, type Speed, speedOf, speedText, taskSummary, tilde, took, undoLines } from "./text.ts";
 import { runnable } from "./runnable.ts";
@@ -567,14 +567,13 @@ export class Store extends Model {
 	browser?: boolean;
 	/** Whether `checkBrowser` has answered once, read or not (at once for another machine's pine, which has nothing to check here). */
 	browserChecked = false;
-	/** The question at the start, when it is not: fetch it now, or later. */
-	browserAsk = false;
 	browserFetching = false;
 	/**
-	 * The question at the start, once: let agents work in your own browser, by getting pine's extension from its
-	 * store. Only while the extension has a store page (`api.ownBrowser().store`) and does not answer yet.
+	 * What pine has to tell or ask at a start, as pine last said (src/notices.ts): something this version needs
+	 * (the browser build), something it offers (its extension for the owner's browser), news (a new view). pine
+	 * keeps the list and the answers, so every UI asks the same and an answer holds in all of them.
 	 */
-	ownBrowserAsk?: { store: string };
+	notices: Notice[] = [];
 	/** Something a menu asked for that only a part of the page can do (save the file in the editor, focus the input). */
 	signal = new Model();
 	/** The name of what was asked for last. Read with `useSignal`, which several parts can do for the same asking. */
@@ -1167,8 +1166,7 @@ export class Store extends Model {
 		this.pendingFind = undefined;
 		this.settingsAgent = undefined;
 		this.browser = undefined;
-		this.browserAsk = false;
-		this.ownBrowserAsk = undefined;
+		this.notices = [];
 		for (const t of this.timers) clearInterval(t);
 		this.timers = [];
 	}
@@ -1277,9 +1275,9 @@ export class Store extends Model {
 		for (const a of this.agents) learnHome(a.workspace);
 		void this.checkSkills();
 		// The browser build is fetched onto this computer: another machine's pine is not asked about it here.
-		if (!this.remote) void this.checkBrowser(true);
-		if (!this.remote && this.local) void this.checkOwnBrowser();
+		if (!this.remote) void this.checkBrowser();
 		else ((this.browserChecked = true), this.touch());
+		void this.checkNotices();
 		for (const t of this.timers) clearInterval(t);
 		// The app shows an agent's browser itself, in its aside: the daemon is told so while the app runs, and the browser opens no window.
 		const embedded = () => void api.browserEmbedded().catch(() => {});
@@ -1787,71 +1785,69 @@ export class Store extends Model {
 		}
 	}
 
-	/**
-	 * Ask whether the browser the web tools drive is there. A home that another pine set up, or a
-	 * new app in place of an old one, has a browser on disk and not the build this pine needs:
-	 * with `ask` that is put to the owner once for each version of pine, at the start.
-	 */
-	async checkBrowser(ask = false): Promise<void> {
+	/** Ask whether the browser the web tools drive is there, for Settings > General. What is asked at the start is pine's (`checkNotices`). */
+	async checkBrowser(): Promise<void> {
 		// The build is fetched onto this computer, for this computer's pine.
 		if (this.remote) return void ((this.browser = undefined), (this.browserChecked = true), this.touch());
 		const over = await api.overview().catch(() => undefined);
 		this.browserChecked = true;
-		if (!over) return this.touch();
-		this.browser = over.browser;
-		let later: string | null = null;
-		try {
-			later = localStorage.getItem("pine.browser.later");
-		} catch {
-			// No storage: it is asked again next time.
-		}
-		if (ask && over.browser === false && later !== over.version) this.browserAsk = true;
-		if (over.browser !== false) this.browserAsk = this.browserFetching;
+		if (over) this.browser = over.browser;
 		this.touch();
 	}
 
 	/**
-	 * Whether to ask, at the start, about the owner's own browser: once, on this computer's pine, while pine's
-	 * extension can be had from a store, a browser for it is here, and it does not answer already.
+	 * The notice in front, if any: the first one this page can do something about. One that is about pine's own
+	 * computer is another UI's to ask when this page is not on it, and a view is news only where views are drawn.
 	 */
-	async checkOwnBrowser(): Promise<void> {
-		try {
-			if (localStorage.getItem("pine.ownBrowser.asked")) return;
-		} catch {
-			// No storage to remember the answer in: it is not asked, rather than at every start.
-			return;
-		}
-		const b = await api.ownBrowser().catch(() => undefined);
-		if (!b?.store || b.connected || !b.browsers.length) return;
-		this.ownBrowserAsk = { store: b.store };
-		this.touch();
+	get notice(): Notice | undefined {
+		const here = !this.remote && this.local;
+		return this.notices.find((n) => (!n.here || here) && (n.action?.do !== "views" || this.viewsHere));
 	}
 
-	/** The owner answered the question about their own browser: it is not asked again. Settings > General still offers it. */
-	async ownBrowserAnswer(get: boolean): Promise<void> {
-		const asked = this.ownBrowserAsk;
-		this.ownBrowserAsk = undefined;
+	/** Asks pine what it has to tell or ask. An older pine has no such list, and then nothing is asked. */
+	async checkNotices(): Promise<void> {
+		const got = await api.notices().catch(() => undefined);
+		if (!got) return;
+		this.notices = got.notices;
 		this.touch();
-		try {
-			localStorage.setItem("pine.ownBrowser.asked", "1");
-		} catch {
-			// Then it was the last time for this window all the same.
+		// What this page kept of an answer before pine kept them: handed to pine once, so that it is not asked again.
+		for (const [key, id] of [["pine.browser.later", "browser"], ["pine.ownBrowser.asked", "own-browser"]] as const) {
+			let kept: string | null = null;
+			try {
+				kept = localStorage.getItem(key);
+				if (kept !== null) localStorage.removeItem(key);
+			} catch {
+				// No storage: nothing was kept there.
+			}
+			if (kept === null || !this.notices.some((n) => n.id === id)) continue;
+			if (id === "browser" && kept !== (await api.overview().catch(() => undefined))?.version) continue;
+			await this.noticeLater(id);
 		}
-		if (!get || !asked) return;
-		// pine is made known to the browsers here, and the extension's page opens in the owner's browser.
-		if (await this.attempt(() => api.connectOwnBrowser(true))) await bridge.open(asked.store);
 	}
 
-	/** Not now: it is not asked again until pine is another version. Settings > General still offers it. */
-	async browserLater(): Promise<void> {
-		this.browserAsk = false;
+	/** Not now (or, for news, seen): pine keeps the answer, and no UI asks again. Settings still offers what was offered. */
+	async noticeLater(id: string): Promise<void> {
+		const n = this.notices.find((x) => x.id === id);
+		if (!n) return;
+		this.notices = this.notices.filter((x) => x !== n);
 		this.touch();
-		const over = await api.overview().catch(() => undefined);
-		try {
-			if (over) localStorage.setItem("pine.browser.later", over.version);
-		} catch {
-			// Then it is asked again next time.
+		await api.answerNotice(id, n.kind === "news" ? "seen" : "later").catch(() => undefined);
+	}
+
+	/** The owner's yes to a notice: what its action names, done with the calls this page has anyway. */
+	async noticeAct(id: string): Promise<void> {
+		const n = this.notices.find((x) => x.id === id);
+		if (!n) return;
+		if (n.action?.do === "fetch-browser") {
+			// The notice stays in front while the build is fetched, and goes when pine says the browser is there.
+			await this.fetchBrowser();
+			return this.checkNotices();
 		}
+		await this.noticeLater(id);
+		if (n.action?.do === "own-browser") {
+			// pine is made known to the browsers here, and the extension's page opens in the owner's browser.
+			if ((await this.attempt(() => api.connectOwnBrowser(true))) && n.action.url) await bridge.open(n.action.url);
+		} else if (n.action?.do === "views" && this.hasView) this.open("view");
 	}
 
 	/** Fetch the browser build with the pine this app runs; what it prints is shown as it comes. */

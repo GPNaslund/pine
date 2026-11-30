@@ -100,6 +100,9 @@ src/
   browser-build.ts  whether the browser build pine's Playwright drives is on this computer: Playwright's installer is asked where
                     it would put it, and told to fetch nothing. For `pine check`, the control API's overview and the Pine app
   net.ts            address guard (no private ranges) and fetchToFile, used by the download tool and mcp/web.ts
+  notices.ts        what pine tells or asks its owner at a start, one list for every UI (`GET /notices`, `POST /notices/<id>`):
+                    something this pine needs (the browser build), something it offers (its extension for the owner's
+                    browser), news (new views). pine keeps the answers, so a not-now in one UI holds in all
   open-link.ts      a web page a program in a sandbox asks to open (sandbox-bin/open): the address checked, opened in the owner's browser
   router.ts         routes: filter, debounce, set / publish / call / agent
   timers.ts         the scheduler: cron, intervals and one-offs; a schedule with a task wakes an agent
@@ -1209,6 +1212,11 @@ Publishing needs no stored secret: on npmjs.com the package names this repositor
   the same script, is told apart by how its task begins: see `swarm()` in `test/swarm.test.ts`. The
   same way a check and the work it checks are told apart in `test/boards.test.ts` (the check's
   own words name a script of their own, which comes first in its task).
+- What pine tells or asks at a start (`src/notices.ts`) goes by the computer it runs on: is the browser build
+  here, is there a browser for the extension. So a pine in `harness()` has nothing to ask (`notices` of the
+  spec turns the real facts on, for a test about exactly that), and looks for the owner's browsers in an account
+  that has none. A test about a notice hands the list its own facts (`pine.notices.facts`), as
+  `test/notices.test.ts` and the notice test in `test/tui.test.ts` do.
 - pine's own question for what a call needs outside the sandbox (`security.askAccess`) is off in
   `harness()`, so that a test about the sandbox meets the sandbox and not a question. The tests
   about it (`test/access.test.ts`) turn it on, set `HOME` to a folder of their own for "the
@@ -1285,9 +1293,9 @@ Publishing needs no stored secret: on npmjs.com the package names this repositor
   extension's own worker. Run it (`npm run test:live`) when you change `extension/`, `mcp/chrome.ts` or
   upgrade Playwright MCP. A real Chrome or Brave with the extension from a store is tried by hand.
   The app's tests start it with an account that has no browsers (`launchApp`), so that none finds or asks about
-  the developer's. The app's question at the start, which is only asked once the extension has a store page, has
-  no test for now (`PINE_CHROME_STORE`, for tests only, names such a page for one: what the store does with the
-  answer belongs in `desktop/test/page/`).
+  the developer's. The question at the start about the extension is one of pine's notices (`src/notices.ts`): what
+  the page's store does with the answer is tested in `desktop/test/page/notices.test.ts`, on an account of the
+  test's own in which a Chrome lies (`PINE_CHROME_STORE`, for tests only, names another store page).
 - The browser in the app's panel is tested without a browser: the relay on its stand-in for
   Playwright's server (`FAKE_BROWSER` in `test/browser.test.ts`, which also plays the owner's
   hand), the control API and the app on a stand-in for the browser's door (a file in the test
@@ -1424,6 +1432,15 @@ Publishing needs no stored secret: on npmjs.com the package names this repositor
   is written into a file of the server and read back when it returns (`page()`, `limits.slotPages`):
   a few files with fixed names that pine chooses, never a name from a conversation, and never for a
   server whose loaded model is another one.
+- What pine has to tell or ask its owner at a start is one list, `src/notices.ts`: something this version needs
+  that is not here, something it offers, something that changed in pine's home (a new view, a file of the
+  owner's that was moved aside). A new matter of that kind is one more entry in `Notices.open()` with a test,
+  never a dialog or a remembered answer of one UI's own: the daemon keeps the answers (kv `notice:`), so every UI
+  asks the same and a not-now holds in all of them. A notice is fixed text of pine's with values pine itself
+  made, never a word from an agent, an event or a page; it starts nothing, and what a yes does is a call the UI
+  has anyway, named by `action.do`. What only pine's own computer can do carries `here`. Whatever seeds or
+  replaces something in pine's home at a start says so through it when the owner would want to know
+  (`seedViews` returns its news).
 - Permissions belong to a conversation, not to a session object: `Live.perm` is the key
   ("agent:session"), a sub-agent has its conversation's key, and `AgentManager.grants` and
   `.allowed` are looked up by it. Anything new that the owner can allow "for this conversation"

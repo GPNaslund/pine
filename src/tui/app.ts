@@ -1579,6 +1579,23 @@ export class PineTui {
 		void this.refreshTaints();
 		void this.refreshPins();
 		void this.refreshToolCalls();
+		// Waited for: it is said before the owner writes, so that it never lands in the middle of a turn's work.
+		await this.tellNotices();
+	}
+
+	/**
+	 * What pine has to tell or ask at a start (src/notices.ts), said in the conversation in front in a terminal's
+	 * words: pine's own text, and the command that does it. What pine needs is said at every start until it is
+	 * there. An offer is said once, and saying it is its answer. What only the Pine app shows (a view) is left to it.
+	 */
+	private async tellNotices(): Promise<void> {
+		const got = await this.client.notices().catch(() => undefined);
+		for (const n of got?.notices ?? []) {
+			if ((n.here && this.opts.remote) || n.action?.do === "views") continue;
+			this.say(this.active, `${c.yellow(c.bold(n.title))}\n${n.text}${n.terminal ? `\n${c.gray("In a terminal:")} ${c.cyan(n.terminal)}` : ""}`);
+			if (n.kind !== "needed") void this.client.answerNotice(n.id, n.kind === "news" ? "seen" : "later").catch(() => {});
+		}
+		this.tui.requestRender();
 	}
 
 	private async refreshToolCalls(): Promise<void> {

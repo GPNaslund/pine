@@ -15,8 +15,9 @@ import { Approvals, audit, findTools, Redactor } from "./security.ts";
 import { Bus, Kv, openDb, State, TaskStore } from "./store.ts";
 import { Scheduler } from "./timers.ts";
 import { refreshChrome } from "./chrome.ts";
+import { Notices } from "./notices.ts";
 import { seedThemes, themesDir } from "./themes.ts";
-import { seedViews, viewsDir } from "./views.ts";
+import { seedViews, type ViewNews, viewsDir } from "./views.ts";
 import { createLogger, errText, type Logger } from "./util.ts";
 
 export interface Pine {
@@ -28,6 +29,8 @@ export interface Pine {
 	approvals: Approvals;
 	sources: SourceHost;
 	schedules: Scheduler;
+	/** What pine has to tell or ask its owner at a start. */
+	notices: Notices;
 	http?: HttpServer;
 	/** Bearer token of the control API. */
 	token: string;
@@ -94,8 +97,9 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 		log.warn(`could not put pine's themes into ${themesDir(cfg.home)}: ${errText(e)}`);
 	}
 	// The views of the app's panel, likewise; and the module views import, brought up to date for the owner's editor.
+	let viewNews: ViewNews | undefined;
 	try {
-		seedViews(cfg.home);
+		viewNews = seedViews(cfg.home);
 	} catch (e) {
 		log.warn(`could not put pine's views into ${viewsDir(cfg.home)}: ${errText(e)}`);
 	}
@@ -114,6 +118,9 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 	bus.redact = (p) => redactor.deep(p);
 	const state = new State(db, bus);
 	const kv = new Kv(db);
+	// What this start has to tell the owner, beside what is told at every start until it is settled (src/notices.ts).
+	const notices = new Notices(cfg, kv);
+	if (viewNews) notices.views(viewNews);
 	const tasks = new TaskStore(db);
 	const boards = new Boards(db);
 	// A secret that was typed into a conversation is taken out of the boards too.
@@ -170,7 +177,7 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 
 	let http: HttpServer | undefined;
 	if (cfg.http && opts.http !== false) {
-		http = new HttpServer({ cfg, bus, state, tasks, manager: agents, approvals, sources, schedules: timers, router, log: log.child("http"), token });
+		http = new HttpServer({ cfg, bus, state, tasks, manager: agents, approvals, sources, schedules: timers, router, log: log.child("http"), token, notices });
 		await http.start();
 	}
 
@@ -188,7 +195,7 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 
 	let stopped = false;
 	return {
-		cfg, bus, state, tasks, agents, approvals, sources, schedules: timers, http, token, warnings, complete,
+		cfg, bus, state, tasks, agents, approvals, sources, schedules: timers, notices, http, token, warnings, complete,
 		async stop() {
 			if (stopped) return;
 			stopped = true;

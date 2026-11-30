@@ -171,6 +171,7 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 		["a site refuses the agent's browser, can it use my real chrome where I am logged in", /^mcp#your-own-browser/],
 		["hand the agent a tab I already have open in brave", /^mcp#your-own-browser/],
 		["pine chrome", /^(mcp#your-own-browser|commands#)/],
+		["when it starts pine asks me to download a browser or to get an extension, where does that come from and how do I say not now", /^desktop#the-first-start/],
 		["how do I search the settings in the Pine app for a setting whose name I know", /^desktop#settings/],
 		["where did the list of conversations go when I made the pine window narrow, to put it beside another app", /^desktop#the-window/],
 		["close the other tabs in the app; does a conversation go away with its tab", /^desktop#the-window/],

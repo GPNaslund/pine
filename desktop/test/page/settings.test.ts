@@ -217,7 +217,7 @@ test("the page says that the browser of the web tools is missing, and that it is
 	// Where Playwright keeps its browsers is a variable of its own: a folder of the test's, empty at the start.
 	const was = process.env.PLAYWRIGHT_BROWSERS_PATH;
 	t.after(() => (was === undefined ? delete process.env.PLAYWRIGHT_BROWSERS_PATH : (process.env.PLAYWRIGHT_BROWSERS_PATH = was)));
-	const p = await openPage({ agents: { main: {} }, boot: false });
+	const p = await openPage({ agents: { main: {} }, boot: false, notices: true });
 	t.after(() => p.close());
 	const browsers = path.join(p.h.home, "browsers");
 	fs.mkdirSync(browsers);
@@ -228,15 +228,17 @@ test("the page says that the browser of the web tools is missing, and that it is
 	await p.store.boot();
 	await p.until(() => p.store.browserChecked && p.store.browser !== undefined, "the page to know whether the browser is there");
 	assert.equal(p.store.browser, false);
-	assert.equal(p.store.browserAsk, true, "it is put to the owner at the start");
+	await p.until(() => p.store.notice?.id === "browser", "pine's notice about the browser");
+	assert.deepEqual([p.store.notice?.kind, p.store.notice?.action?.do], ["needed", "fetch-browser"], "it is put to the owner at the start");
 	// Fetched in a terminal meanwhile: asked again, the page says it is there, and asks nothing.
 	for (const place of places) {
 		fs.mkdirSync(place, { recursive: true });
 		fs.writeFileSync(path.join(place, "INSTALLATION_COMPLETE"), "");
 	}
 	await p.store.checkBrowser();
+	await p.store.checkNotices();
 	assert.equal(p.store.browser, true);
-	assert.equal(p.store.browserAsk, false);
+	assert.equal(p.store.notice, undefined);
 });
 
 test("how a running turn's tool calls show is pine's setting: read at the start, followed when another hand changes it, and a value it does not know is refused", async (t) => {

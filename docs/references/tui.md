@@ -22,6 +22,10 @@ window ([desktop.md](desktop.md)).
 
 ## Models to try it with
 
+What pine has to tell or ask at a start is said when the UI opens, with the command that does it: that the
+browser of the web tools is missing (`pine browser-install`, said at every start until it is there), and once
+that agents can work in your own browser (`pine chrome install`). See [desktop.md](desktop.md), "The first start".
+
 A new home has no model. The main conversation's welcome says how to connect one
 (`pine login <provider>` or `pine model add`). The first model you connect becomes the default, and
 `/model` switches ([operations.md](operations.md), "Choosing a model").

@@ -536,6 +536,17 @@ export interface LoginState {
 }
 
 /** The owner's own browser as the agents' browser (src/chrome.ts): whether pine is connected to the browsers there, and whether its extension answers. */
+/** Something pine tells or asks at a start (src/notices.ts): text of pine's own, and what a yes does, by name. */
+export interface Notice {
+	id: string;
+	kind: "needed" | "offer" | "news";
+	title: string;
+	text: string;
+	action?: { do: string; label: string; url?: string };
+	/** Only a page on the computer pine runs on can do it. */
+	here?: boolean;
+}
+
 export interface OwnBrowser {
 	/** pine was connected to the browsers of its computer. */
 	set: boolean;
@@ -744,6 +755,9 @@ export const api = {
 	overview: () => get<Overview>("/overview"),
 	/** The skill files pine cannot read, so that no agent has those skills. An older pine has no such call. */
 	unreadSkills: () => get<UnreadSkill[]>("/skills/unread"),
+	/** What pine has to tell or ask at a start. An older pine has no such call. */
+	notices: () => get<{ notices: Notice[] }>("/notices"),
+	answerNotice: (id: string, answer: "later" | "seen") => post<{ notices: Notice[] }>(`/notices/${encodeURIComponent(id)}`, { answer }),
 	ownBrowser: () => get<OwnBrowser>("/chrome"),
 	connectOwnBrowser: (connect: boolean) => post<OwnBrowser>("/chrome", { connect }),
 	settings: () => get<Setting[]>("/settings"),
