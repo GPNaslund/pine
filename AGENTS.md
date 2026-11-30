@@ -257,8 +257,11 @@ describes a named thing. For a change this means:
 - A thing with a name (a key, a tool, a command, an option) gets a row in a table whose first
   cell is that name in backticks. Such a row is found by the name alone.
 - Words people use for it that the manual does not use go into `SYNONYMS` in `src/manual.ts`.
-- `test/manual.test.ts` holds questions and the part that has to answer each. Add one for a new
-  feature, in the words of somebody who does not know what it is called.
+- `test/manual.test.ts` tests the manual's code (how a file is cut into parts, what a search and a
+  read answer with), not which part a question ranks first: a table of questions held every
+  question to the ranking of all the others, and failed for a sentence added anywhere in `docs/`.
+  After writing a new feature's part, ask for it once with `node src/cli.ts manual "<question>"`,
+  in the words of somebody who does not know what it is called.
 - A source type is described three times, on purpose, for three readers. The model that sets
   one up reads the type's own `summary` and option descriptions; only the everyday types
   (`EVERYDAY_TYPES` in `src/config.ts`) are spelled out with their options in `add_source`,
