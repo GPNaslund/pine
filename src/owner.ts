@@ -16,6 +16,7 @@ import { browserReady } from "./browser-build.ts";
 import { type AgentConfig, loadConfig, mainAgentId, ownText, PINE_ROOT, type PineConfig, purposeOf, SHARED_FILES, WORKSPACE_FILES } from "./config.ts";
 import { login, logout, type Prompter } from "./login.ts";
 import { findServer, piMcp, serverStates } from "./mcp-config.ts";
+import { isKeyed, KEYED, searchState, signInSearch, signOutSearch } from "./search.ts";
 import { addDecision, checkDecision, removeDecision, signInTypesafe, signOutTypesafe, TYPESAFE, typesafeSignedIn, usersOf, whereIs } from "./decisions.ts";
 import { addModelServer, checkServerName, listModelServers, lookAround, lookAt, modelKeys, modelRuntime, modelServerUsers, removeModelServer, serverUrl } from "./models.ts";
 import type { Router } from "./router.ts";
@@ -389,6 +390,7 @@ export class OwnerApi {
 			return rt.getProviders().map((p: any) => ({ id: p.id, name: p.name, signedIn: rt.hasConfiguredAuth(p.id), via: via(p.id), models: safe(() => p.getModels().length, 0), oauth: Boolean(p.auth?.oauth) })).sort((a: any, b: any) => Number(b.signedIn) - Number(a.signedIn) || a.id.localeCompare(b.id));
 		}
 		if (at === "mcp/states") return serverStates(cfg);
+		if (at === "search") return searchState(cfg);
 		if (parts[0] === "models" && parts[1] === "login" && parts.length === 3) {
 			const view = this.logins.view(parts[2]);
 			if (!view) throw new Refusal(404, "there is no such sign-in (it ended a while ago, or pine was restarted). Start it again");
@@ -400,7 +402,7 @@ export class OwnerApi {
 	/** A POST request. Undefined: not one of these. `long` is called by a request that takes as long as a person does. */
 	async post(parts: string[], body: any, long: () => void = () => {}): Promise<unknown | undefined> {
 		const at = parts.join("/");
-		const mine = ["settings", "shared", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
+		const mine = ["settings", "shared", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login", "search/key", "search/key/remove"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
 		if (!mine) return undefined;
 		try {
 			return await this.change(at, parts, body ?? {}, long);
@@ -644,6 +646,24 @@ export class OwnerApi {
 				throw new Refusal(409, errText(e));
 			}
 			return { signedIn: true };
+		}
+		// A web search engine's key (src/search.ts): the same functions as the main agent's sign_in and sign_out.
+		if (at === "search/key" || at === "search/key/remove") {
+			const engine = String(body.engine ?? "");
+			if (!isKeyed(engine)) throw new Refusal(400, `engine is one of: ${KEYED.join(", ")}`);
+			if (at === "search/key/remove") signOutSearch(cfg, engine);
+			else {
+				const key = String(body.key ?? "").trim();
+				if (!key) throw new Refusal(400, "the key is empty");
+				manager.sources?.keepOut([key]);
+				try {
+					await signInSearch(cfg, engine, key);
+				} catch (e) {
+					throw new Refusal(409, errText(e));
+				}
+			}
+			await manager.refreshSessions();
+			return searchState(cfg);
 		}
 		if (at === "decisions/typesafe/remove") {
 			signOutTypesafe(cfg);

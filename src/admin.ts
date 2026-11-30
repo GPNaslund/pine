@@ -847,6 +847,13 @@ export const SETTINGS: Record<string, Setting> = {
 		live: true,
 		wider: (v) => (v === "chrome" ? "agents then browse in your own browser, logged in as you wherever you are logged in, and without the guard that keeps pine's own browser off your local network" : undefined),
 	},
+	"defaults.search": {
+		title: "Web search",
+		about: "The engine web search uses when an agent names none; an agent can name another for one search.\nbrave: Brave's own big index, with a key (sign_in brave).\nkeenable: an index for agents, good with questions; 1000 searches an hour without a key.\nduckduckgo: no key, short snippets.\nNot set: Brave with a key, else Keenable with a key, else DuckDuckGo.",
+		kind: { one: ["brave", "keenable", "duckduckgo"] },
+		now: (c) => c.defaults.search ?? `not set (${c.search.brave ? "brave" : c.search.keenable ? "keenable" : "duckduckgo"})`,
+		live: true,
+	},
 	"defaults.bashTimeoutSec": { title: "Longest shell command", about: "Seconds a shell command may run before it is ended. 900 is 15 minutes. A command started in the background is not held to it.", kind: { from: 5, to: 86_400 }, now: (c) => String(c.defaults.bashTimeoutSec), live: false },
 	"defaults.taskTimeoutSec": { title: "Longest task", about: "Seconds an agent may work on one message or event before it is stopped. 7200 is two hours.", kind: { from: 30, to: 604_800 }, now: (c) => String(c.defaults.taskTimeoutSec), live: false },
 	"limits.maxConcurrentRuns": { title: "Agents at work at once", about: "How many agents and sub-agents work at the same time, all conversations together; the others wait their turn. An agent that only waits (for its sub-agents, another agent or an approval) does not count. With a local model, set it to how many requests the model server answers side by side: more only makes each slower.", kind: { from: 1, to: 64 }, now: (c) => String(c.limits.maxConcurrentRuns), live: false },

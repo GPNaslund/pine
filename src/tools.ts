@@ -6,6 +6,7 @@ import { type AgentConfig, delegatesText, effectiveMcp, EVERYDAY_TYPES, mainAgen
 import { AGENT_TOOLS, checkNewAgent, createAgent } from "./agent-admin.ts";
 import { addRoute, type AgentChange, applyAgentChange, applySetting, checkAgentChange, checkAgentId, checkRoute, checkSetting, dropRoute, namedBy, planModelAdd, planModelChange, planModelRemove, routesText, SETTINGS, settingsText, settleModel } from "./admin.ts";
 import { type AgentManager, type Live, type Profile, THINKING_LEVELS } from "./agents.ts";
+import { HAND_BYTES, HAND_FILES, HAND_TOTAL, handedText, handList, placeFiles } from "./handover.ts";
 import { finish as finishWorktree, type Worktree, worktreeName } from "./worktrees.ts";
 import { NOT_A_SUBAGENTS, SUBAGENT_CANNOT_ASK, serverTool } from "./catalogue.ts";
 import { type Board, type BoardItem, boardName, type BoardScope, MAX_FAILED_FINALS, MAX_REWORK, verdictOf, type Who, JOB_NOTE_CHARS, TASK_CHARS } from "./boards.ts";
@@ -16,6 +17,7 @@ import { addDecision, checkDecision, decisionsText, removeDecision, signInTypesa
 import { login, logout, type Prompter } from "./login.ts";
 import { setEnv } from "./env-file.ts";
 import { type ApprovalRequest, isInside, levelOf, type QuestionOption, realish, skillFolders } from "./security.ts";
+import { isKeyed, SEARCH, searchLine, signInSearch, signOutSearch } from "./search.ts";
 import { type Part, pineManual, showRead, showSearch } from "./manual.ts";
 import { addModelServer, checkServerName, listModelServers, lookAt, modelServerUsers, removeModelServer, type ServerModel, servedBy, serverUrl } from "./models.ts";
 import { allSkills, checkSkill, checkSkillFolder, deleteSkill, findSkillFolder, listSkills, SKILL_KINDS, SKILL_REMOVAL, skillDir, skillFolderChange, skillFolderNamed, skillsBeside, unreadSkills, unreadText, writeSkill } from "./skills.ts";
@@ -154,6 +156,20 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 				}
 			}),
 		);
+	/** Copy files of this agent's into another agent's workspace (src/handover.ts): read as this session reads, written inside the other's sandbox. */
+	const handFiles = async (to: AgentConfig | undefined, given: unknown, signal: AbortSignal | undefined) => {
+		if (!to) throw new Error("there is no such agent to give files to");
+		const paths = handList(given);
+		const files: Array<{ from: string; data: Buffer }> = [];
+		let total = 0;
+		for (const p of paths) {
+			const data = await live.readFile(p, HAND_BYTES, signal);
+			total += data.length;
+			if (total > HAND_TOTAL) throw new Error(`these files are more than ${HAND_TOTAL / 1024 / 1024} MB together. Hand them over in several calls, or make them smaller first`);
+			files.push({ from: p, data });
+		}
+		return placeFiles(cfg, to, agent.id, files, signal);
+	};
 	const absorb = (from: string, res: TaskResult) => {
 		if (res.tainted) live.taint(`a result from ${from} (${res.tainted})`);
 	};
@@ -479,13 +495,14 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 			defineTool({
 				name: "delegate",
 				label: "Delegate",
-				description: `Hand a task to another agent, one of those listed below, and get the answer. Not for sub-agents: a sub-agent is a copy of you, started with subagent, and "sub-agents" always means subagent, never delegate or a new agent. Each agent has a separate workspace, knowledge and tools, and sees only what you write in "task", so include everything it needs. To give tasks to several agents at once, call delegate for each of them in the same message: they work side by side, and you get every answer. Agents: ${roster}`,
+				description: `Hand a task to another agent, one of those listed below, and get the answer. Not for sub-agents: a sub-agent is a copy of you, started with subagent, and "sub-agents" always means subagent, never delegate or a new agent. Each agent has a separate workspace, knowledge and tools, and sees only what you write in "task", so include everything it needs. Its files are closed to you and yours to it: files it needs for the task go along with "files" (it gets copies), and files you need from it you ask for in the task: it gives them with give_files, and its answer says where your copies are. Never ask it to write into your workspace or to tell you a path of its own; neither can be done. To give tasks to several agents at once, call delegate for each of them in the same message: they work side by side, and you get every answer. Agents: ${roster}`,
 				parameters: Type.Object({
 					agent: Type.String({ description: "Id of the agent" }),
 					task: Type.String({ description: "Your owner's words as they gave them, never reworded, and all the agent needs. It sees nothing else: never other words for what your owner asked, and never a tool they did not name. Tasks of a board: the board's name and the tasks' numbers" }),
 					wait: Type.Optional(Type.Boolean({ description: "false: do not wait; the answer arrives later as a message. Default true." })),
 					thread: Type.Optional(Type.String({ description: "Name of an ongoing thread with that agent, so it remembers earlier tasks of the same thread. Omit for a fresh start." })),
 					...(live.trust === "owner" ? { worktree: Type.Optional(Type.Boolean({ description: WORKTREE_PARAM })) } : {}),
+					...(live.trust === "owner" ? { files: Type.Optional(Type.Array(Type.String(), { description: `Files of yours that the agent needs for the task, as paths (at most ${HAND_FILES}, each up to ${HAND_BYTES / 1024 / 1024} MB). The agent cannot open your files: it gets copies in its own workspace and is told where they are` })) } : {}),
 				}),
 				execute: async (_id, p: any, signal) => {
 					const r = run();
@@ -504,9 +521,13 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					if (onBoard) p.wait = true;
 					const board = onBoard ? boards.ensure("local", who.conversation.agent, who.conversation.session, "") : undefined;
 					const posted = board ? boards.post(board, { kind: "task", text: String(p.task), data: { agent: String(p.agent) }, ...postedAs() }) : undefined;
+					// Files that go along: copied into the other agent's workspace before its work begins, and named in the task.
+					// Only in the owner's conversations: a run that an event from outside started copies nothing into another agent's workspace.
+					if (p.files !== undefined && live.trust !== "owner") throw new Error("files do not go along with a task from this run: it was started by an event from outside, not by your owner. Hand the task on without \"files\", and say in it what the agent needs to know.");
+					const sent = p.files !== undefined ? await handFiles(cfg.agents[p.agent], p.files, signal) : undefined;
 					const child = manager.submit({
 						agent: p.agent,
-						prompt: `[task from agent ${agent.id}]\n${p.task}`,
+						prompt: `[task from agent ${agent.id}]\n${p.task}${sent ? `\n\n${handedText(agent.id, sent.files, "task")}` : ""}`,
 						session: p.thread ? `thread-${safeName(p.thread)}` : "new",
 						kind: "delegate",
 						parent: r.task,
@@ -522,7 +543,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 						label: truncate(p.task, 80),
 					});
 					if (board && posted) boards.claim(board, { id: posted.id, holder: String(p.agent), run: child.id, cause: causeOf() });
-					if (p.wait === false) return ok(`Task #${child.id} handed to ${p.agent}. The answer will arrive as a separate message later; do not wait for it now.`);
+					if (p.wait === false) return ok(`Task #${child.id} handed to ${p.agent}${sent ? `, with ${sent.files.length} file${sent.files.length === 1 ? "" : "s"}` : ""}. The answer will arrive as a separate message later; do not wait for it now.`);
 					const waited = await manager.awaitChildren(r, [child.id], signal).then((x) => ({ res: x }), (error) => ({ res: undefined, error }));
 					// Its worktree is tidied whatever became of the task: what it did stays on its branch.
 					const left = tree ? await gather([tree], [truncate(p.task, 200)]) : [];
@@ -530,7 +551,32 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					const res = waited.res;
 					absorb(p.agent, res[0]);
 					if (res[0].status !== "done") throw new Error(`${p.agent} did not finish the task (${res[0].status}): ${res[0].error ?? "no details"}${left.length ? `\n${left[0]}` : ""}`);
-					return ok(`[${p.agent}] ${res[0].text || "(empty answer)"}${left.length ? `\n\n${left[0]}` : ""}`);
+					// What the other agent gave back with its answer lies in this agent's workspace now: said with the answer.
+					const back = manager.tasks.get(child.id)?.meta.handed ?? [];
+					return ok(`[${p.agent}] ${res[0].text || "(empty answer)"}${back.length ? `\n\n${handedText(p.agent, back, "answer")}` : ""}${left.length ? `\n\n${left[0]}` : ""}`);
+				},
+			}),
+		);
+	}
+	// The other direction: the agent that does a task gives files to the agent that handed it on. Agents'
+	// workspaces are closed to each other, so this is how a picture or a document gets back; the copy lands
+	// in the asker's workspace at once, and the asker is told of it with the answer (`TaskMeta.handed`).
+	if (live.trust === "owner" && !profile.leaf) {
+		tools.push(
+			defineTool({
+				name: "give_files",
+				label: "Give files",
+				description: `Give files of yours to the agent whose task you are doing: pictures, documents, data, anything that agent asked for or needs with your answer. Use it whenever another agent's task wants a file from you, and whenever your answer would otherwise name a path: the other agent cannot open your files, and you cannot write into its folders, so a path is of no use to it. It gets copies in its own workspace and is told where they are when your answer arrives; your own files stay as they are. At most ${HAND_FILES} files in one call, each up to ${HAND_BYTES / 1024 / 1024} MB. Only while you work on a task that another agent handed to you with delegate: files for your owner are not given this way (your owner reads your workspace), and to send files along with a task you hand on, use "files" of delegate.`,
+				parameters: Type.Object({ files: Type.Array(Type.String(), { description: "The files, as paths, each one by itself (not a folder)" }) }),
+				execute: async (_id, p, signal) => {
+					const r = run();
+					const asker = r.task.kind === "delegate" ? (r.task.meta.chain ?? []).at(-1) : undefined;
+					const to = asker && asker !== agent.id ? cfg.agents[asker] : undefined;
+					if (!to) throw new Error(`there is nobody to give files to: this is not a task another agent handed to you. Your owner reads the files in your workspace as they are; to send files along with a task you hand to another agent, use "files" of delegate.`);
+					const given = await handFiles(to, p.files, signal);
+					r.task.meta.handed = [...(r.task.meta.handed ?? []), ...given.files];
+					manager.tasks.update(r.task.id, { meta: r.task.meta });
+					return ok(`Given to ${to.id}: ${given.files.length} file${given.files.length === 1 ? "" : "s"}, as copies in ${to.id}'s workspace (${given.files.map((f) => path.basename(f)).join(", ")}). ${to.id} is told where they are when your answer arrives: say in your answer what each file is, by its name.`);
 				},
 			}),
 		);
@@ -1236,7 +1282,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 						const count = names.filter((n) => n.startsWith(prefix)).length;
 						const whom = name in agent.mcp ? (sv.session ? "only this conversation has it" : "yours as an agent, in all your conversations") : "for all agents";
 						const state = !names.length ? `the server's tools are the actions of your tool "${tool}"` : count ? `connected: your tool "${tool}" has the server's ${count} ${count === 1 ? "tool" : "tools"} as actions` : `NOT connected: there is no tool "${tool}" in your tool list. It did not start, or it needs a sign-in`;
-						return `- ${name} (${targetOf(sv)})${sv.description ? `: ${sv.description}` : ""}\n    ${whom}; ${state}`;
+						return `- ${name} (${targetOf(sv)})${sv.description ? `: ${sv.description}` : ""}\n    ${whom}; ${state}${sv.pine === "web" ? `\n    ${searchLine(cfg, sv, isMain)}` : ""}`;
 					});
 					const elsewhere = Object.entries(agent.mcp).filter(([, sv]) => sv.session && sv.session !== session && sv.enabled !== false);
 					const other = elsewhere.map(([name, sv]) => `- ${name} (${targetOf(sv)}): only your conversation "${sv.session}" has it. To have it here too, call add_mcp_server with the same name and scope "agent"; your owner is asked, and then all your conversations have it.`);
@@ -1246,7 +1292,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 			defineTool({
 				name: "add_mcp_server",
 				label: "Add MCP server",
-				description: `Propose an MCP server to be added to pine: a remote one (the https URL) or a local one (the command that starts it, for example "npx -y some-package"). It is added for this conversation, for yourself as an agent${isMain ? ", or for all agents" : ""}. Your owner sees the proposal and decides; you cannot add it without them. Use it when your owner asks you to install or connect an MCP server: do not tell them to type a command instead.${isMain ? "" : ` A server for all agents is the main agent's to add (${mainId}).`}`,
+				description: `Propose an MCP server to be added to pine: a remote one (the https URL) or a local one (the command that starts it, for example "npx -y some-package"). It is added for this conversation, for yourself as an agent${isMain ? ", or for all agents" : ""}. Your owner sees the proposal and decides; you cannot add it without them. Use it when your owner asks you to install or connect an MCP server: do not tell them to type a command instead. Not for a Brave or Keenable key for web search: the web tool every agent has searches with them once pine has the key, which the main agent takes with sign_in.${isMain ? "" : ` A server for all agents is the main agent's to add (${mainId}).`}`,
 				parameters: Type.Object({
 					name: Type.String({ description: "Short name: lowercase letters, digits and _ (for example home_link). The server's tools will be the actions of a tool with this name" }),
 					url: Type.Optional(Type.String({ description: "For a remote server: the https URL" })),
@@ -1976,14 +2022,30 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 				defineTool({
 					name: "sign_in",
 					label: "Sign in to a model provider",
-					description: `Sign pine in to a model provider when your owner asks: with an account or subscription in the browser (Claude, ChatGPT, GitHub Copilot), or with an API key (OpenAI, Gemini, Mistral, OpenRouter and the other providers pine knows). pine runs the sign-in itself. Your owner confirms it, then pine's own dialog shows them the page to open, or a field to type the key into. What they type goes to pine and never to you: never ask for a key in the conversation, and never take one from it. Afterwards the provider's models can be used, and if the agents had no model that answers, pine chooses one of the new ones. Not possible in a conversation that has read outside content.`,
+					description: `Sign pine in to a model provider when your owner asks: with an account or subscription in the browser (Claude, ChatGPT, GitHub Copilot), or with an API key (OpenAI, Gemini, Mistral, OpenRouter and the other providers pine knows). Also a key for web search: provider brave or keenable, when your owner has one for Brave Search or Keenable (it goes to the web tool all agents search with; never add an MCP server for it). pine runs the sign-in itself. Your owner confirms it, then pine's own dialog shows them the page to open, or a field to type the key into. What they type goes to pine and never to you: never ask for a key in the conversation, and never take one from it. Afterwards the provider's models can be used, and if the agents had no model that answers, pine chooses one of the new ones. Not possible in a conversation that has read outside content.`,
 					parameters: Type.Object({
-						provider: Type.String({ description: "The provider's id: anthropic (Claude), openai-codex (ChatGPT), github-copilot, openai, google, mistral, openrouter, and so on. A wrong one is answered with the list. typesafe: TypeSafe, for its decision model Jev (a key)" }),
+						provider: Type.String({ description: "The provider's id: anthropic (Claude), openai-codex (ChatGPT), github-copilot, openai, google, mistral, openrouter, and so on. A wrong one is answered with the list. typesafe: TypeSafe, for its decision model Jev (a key). brave, keenable: a key for web search" }),
 						way: Type.Optional(Type.Union([Type.Literal("browser"), Type.Literal("key")], { description: "browser: sign in with an account or subscription; key: with an API key. Left out: the provider's usual way" })),
 					}),
 					execute: async (_id, p, signal) => {
 						run();
 						if (live.tainted) throw new Error(`This conversation has read outside content (${live.tainted}), and no sign-in is started from such a conversation. Tell your owner: in a new conversation you can do it, or they sign in under Settings > Models, or with: pine login ${p.provider}`);
+						if (isKeyed(p.provider)) {
+							// A search engine's key: for the bundled web search of all agents. Typed into pine's
+							// dialog and never into the conversation, tried with one search, kept in .env.
+							const s = SEARCH[p.provider];
+							const asked = await confirm("sign_in", `give web search a ${s.name} key, for all agents\nA key from ${s.console}. What you type goes to pine, not to the agent; pine tries it with one search and keeps it in pine's .env file, which no agent can read. From then on agents' web search can use ${s.name}, and pays for what they search with your key.`, `searches with ${s.name} are made with your key, and count against your plan there`, signal, [{ name: "key", label: `${s.name} API key (${s.console})`, secret: true }]);
+							if (!asked.allow) throw new Error(`no key given (${asked.by}). Do not retry; tell your owner they can give it under Settings > MCP servers > Web search, or with: pine login ${p.provider}`);
+							const key = String(asked.values?.key ?? "").trim();
+							manager.sources?.keepOut([key]);
+							try {
+								await signInSearch(cfg, p.provider, key);
+							} catch (e) {
+								throw new Error(`${errText(e)}. Tell your owner; they can try again with you or under Settings > MCP servers > Web search`);
+							}
+							await manager.refreshSessions();
+							return ok(`${s.name} is set up for web search, for all agents. Their conversations get it with their next turn (yours too): search then uses ${cfg.defaults.search && cfg.defaults.search !== p.provider ? `${cfg.defaults.search}, as your owner chose, unless a call names engine "${p.provider}"` : `${s.name} unless a call names another engine`}. To make another engine the default: set_setting defaults.search.`);
+						}
 						if (p.provider === "typesafe") {
 							const asked = await confirm("sign_in", `sign pine in to TypeSafe, for its decision model Jev\nA key from ${TYPESAFE.console}. What you type goes to pine, not to the agent; pine checks it with TypeSafe and keeps it in pine's .env file, which no agent can read. Routes that ask a decision model at TypeSafe send it the event's data.`, "this lets routes send events to TypeSafe in your name", signal, [{ name: "key", label: `TypeSafe API key (${TYPESAFE.console})`, secret: true }]);
 							if (!asked.allow) throw new Error(`not signed in (${asked.by}). Do not retry; tell your owner they can sign in under Settings > Models, or with: pine login typesafe`);
@@ -2016,11 +2078,20 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 				defineTool({
 					name: "sign_out",
 					label: "Sign out of a model provider",
-					description: "Remove pine's sign-in to a model provider (the stored key or account) when your owner asks. Agents that run on that provider's models stop answering until it is signed in again or they get another model. Your owner confirms it.",
+					description: "Remove pine's sign-in to a model provider (the stored key or account), or web search's key (brave, keenable), when your owner asks. Agents that run on that provider's models stop answering until it is signed in again or they get another model. Your owner confirms it.",
 					parameters: Type.Object({ provider: Type.String({ description: "The provider's id, as sign_in takes it" }) }),
 					execute: async (_id, p, signal) => {
 						run();
 						if (live.tainted) throw new Error(`This conversation has read outside content (${live.tainted}), and no sign-in is removed from such a conversation. Tell your owner: they sign out under Settings > Models, or with: pine logout ${p.provider}`);
+						if (isKeyed(p.provider)) {
+							const s = SEARCH[p.provider];
+							if (!cfg.search[p.provider]) return ok(`pine has no ${s.name} key: there is nothing to take away.`);
+							const gone = await confirm("sign_out", `take pine's ${s.name} key away\nIt is taken out of pine's .env file. Web search goes on with the engines that need no key.`, `this takes ${s.name} away from the agents' web search${careful()}`, signal);
+							if (!gone.allow) throw new Error(`the key stays (${gone.by}). Do not retry; tell your owner they can take it away under Settings > MCP servers > Web search, or with: pine logout ${p.provider}`);
+							signOutSearch(cfg, p.provider);
+							await manager.refreshSessions();
+							return ok(`pine's ${s.name} key is gone. Agents' web search goes on without ${s.name}, from their next turn.`);
+						}
 						if (p.provider === "typesafe") {
 							const at = Object.entries(cfg.decisions).filter(([, d]) => d.server === "typesafe").map(([n]) => n);
 							const gone = await confirm("sign_out", `sign pine out of TypeSafe\nThe key is taken out of pine's .env file.${at.length ? ` The decision models ${at.join(", ")} fail until pine is signed in again.` : ""}`, `this takes TypeSafe away from pine${careful()}`, signal);

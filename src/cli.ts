@@ -21,7 +21,8 @@ Start here
   pine tui                        chat with your agents; starts a daemon inside if none is running
   pine --ssh <host> [folder]      the same on the pine of another machine, over SSH: <host> as you would write
                                   it after ssh, signing in with a key. A folder is one on that machine
-  pine login <provider>           sign in to a model provider (OpenCode, Claude, ChatGPT, ...)
+  pine login <provider>           sign in to a model provider (OpenCode, Claude, ChatGPT, ...);
+                                  brave or keenable: a key for the agents' web search
   pine logout <provider>
   pine model add <name> <address> [--context tokens] [--reasoning | --no-reasoning]
                                   add a model server of your own (llama.cpp, vLLM, LM Studio, ...): pine asks
@@ -625,6 +626,35 @@ async function main(): Promise<void> {
 		const { runTui } = await import("./tui/run.ts");
 		if (flags.worktree !== undefined && flags.worktree !== false && !folder) throw new Error("--worktree goes with a folder: pine <folder> --worktree [name]");
 		return runTui(cfg, { folder, worktree: typeof flags.worktree === "string" ? flags.worktree : flags.worktree === true ? true : undefined });
+	}
+
+	if ((cmd === "login" || cmd === "logout") && (rest[0] === "brave" || rest[0] === "keenable")) {
+		// A key for web search (src/search.ts), not a model provider.
+		const { readSecret } = await import("./login.ts");
+		const { SEARCH, signInSearch, signOutSearch } = await import("./search.ts");
+		const engine = rest[0];
+		const s = SEARCH[engine];
+		const daemon = async (pathname: string, body: unknown) => {
+			try {
+				const api = client(cfg);
+				if (!(await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(800) })).ok) return false;
+				await api.post(pathname, body);
+				return true;
+			} catch (e) {
+				if (e instanceof Error && !/fetch failed|ECONNREFUSED|aborted|timeout/i.test(e.message)) throw e;
+				return false;
+			}
+		};
+		if (cmd === "login") {
+			const key = (await readSecret(`${s.name} API key (from ${s.console})`)).trim();
+			// A running daemon takes it at once; without one it is written here and read at the next start.
+			if (!(await daemon("/search/key", { engine, key }))) await signInSearch(cfg, engine, key);
+			out(`Web search can use ${s.name} now, for all agents.`);
+		} else {
+			if (!(await daemon("/search/key/remove", { engine }))) signOutSearch(cfg, engine);
+			out(`pine's ${s.name} key is gone; web search goes on without it.`);
+		}
+		return;
 	}
 
 	if ((cmd === "login" || cmd === "logout") && rest[0] === "typesafe") {

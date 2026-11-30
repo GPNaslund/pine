@@ -49,6 +49,8 @@ const SYNONYMS: string[][] = [
 	["chrome", "brave", "edge", "chromium", "vivaldi", "arc", "real", "logged", "cookies", "tabgroup"],
 	["skill", "procedure", "howto", "recipe", "playbook", "instruction", "knowhow"],
 	["secret", "token", "password", "key", "credential", "apikey", "env"],
+	// Web search: what somebody calls the engines and the plain search who has not read "Search engines".
+	["search", "google", "googling", "lookup", "engine", "websearch", "serp", "duckduckgo", "keenable", "brave"],
 	["approve", "approval", "permission", "confirm", "consent", "ask", "allow", "deny", "dialog", "prompt", "question"],
 	["sandbox", "isolation", "confine", "restrict", "jail", "permission", "access", "bubblewrap", "bwrap", "seccomp", "apparmor"],
 	["conversation", "session", "tab", "chat", "thread"],
@@ -154,6 +156,8 @@ const SYNONYMS: string[][] = [
 	["error", "problem", "fail", "broken", "troubleshoot", "debug", "wrong", "stuck"],
 	["log", "history", "audit", "record", "trace"],
 	["image", "picture", "photo", "screenshot", "video", "media", "clip"],
+	// Files from one agent to another: what somebody says who does not know give_files.
+	["give", "hand", "pass", "share", "transfer", "exchange"],
 	["sound", "audio", "speech", "voice", "music", "hear", "wav", "mp3"],
 	["bars", "waveform", "spectrum", "equalizer", "equaliser", "visualizer", "visualiser", "animation", "animated"],
 	["dictate", "dictating", "dictation", "transcribe", "stt", "microphone", "talk", "talking", "speak", "speaking"],

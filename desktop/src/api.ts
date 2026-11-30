@@ -321,6 +321,13 @@ export interface Decisions {
 	models: Array<{ name: string; model: string; server?: string; host?: string; where: string; routes: string[] }>;
 }
 
+/** Web search (src/search.ts): the engine used when an agent names none, and the keys pine keeps. */
+export interface WebSearch {
+	engine: "brave" | "keenable" | "duckduckgo";
+	chosen?: string;
+	keys: Record<"brave" | "keenable", { set: boolean; console: string }>;
+}
+
 export interface McpServer {
 	name: string;
 	scope: string;
@@ -776,6 +783,9 @@ export const api = {
 	decisions: () => get<Decisions>("/decisions"),
 	addDecision: (body: { name: string; server?: string; url?: string; model?: string; local?: boolean; key?: string }) => post<{ name: string; model: string; where: string; lines: string[] }>("/decisions", body),
 	removeDecision: (name: string) => post<{ removed: boolean }>("/decisions/remove", { name }),
+	search: () => get<WebSearch>("/search"),
+	searchKey: (engine: "brave" | "keenable", key: string) => post<WebSearch>("/search/key", { engine, key }),
+	searchKeyRemove: (engine: "brave" | "keenable") => post<WebSearch>("/search/key/remove", { engine }),
 	typesafeSignIn: (key: string) => post<{ signedIn: boolean }>("/decisions/typesafe", { key }),
 	typesafeSignOut: () => post<{ signedIn: boolean }>("/decisions/typesafe/remove", {}),
 	login: (provider: string, type?: "api_key" | "oauth") => post<{ id: string }>("/models/login", { provider, type }),
