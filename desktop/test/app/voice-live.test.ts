@@ -13,9 +13,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { startMock } from "../../baseline/tests/mock.mjs";
-import { buildVoiceWindows, voiceTools } from "../../src/tui/voice.ts";
-import { launchApp } from "./support/app.ts";
+import { startMock } from "../../../baseline/tests/mock.mjs";
+import { buildVoiceWindows, voiceTools } from "../../../src/tui/voice.ts";
+import { launchApp } from "../support/app.ts";
 
 const write = (file: string, content: string) => {
 	fs.mkdirSync(path.dirname(file), { recursive: true });

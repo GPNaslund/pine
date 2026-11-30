@@ -7,12 +7,12 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { startMock } from "../../baseline/tests/mock.mjs";
-import { browserPlaces } from "../../src/browser-build.ts";
-import { launchApp, patient } from "./support/app.ts";
-import { daemonGone, freePort, ours, stopKept, waitForDaemon } from "./support/daemon.ts";
+import { startMock } from "../../../baseline/tests/mock.mjs";
+import { browserPlaces } from "../../../src/browser-build.ts";
+import { launchApp, patient } from "../support/app.ts";
+import { daemonGone, freePort, ours, stopKept, waitForDaemon } from "../support/daemon.ts";
 
-const root = path.resolve(import.meta.dirname, "..");
+const root = path.resolve(import.meta.dirname, "..", "..");
 let app: any;
 let mock: any;
 let home: string;

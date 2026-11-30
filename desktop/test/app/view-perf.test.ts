@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { after, before, test } from "node:test";
-import { mockMsg, startMock } from "../../baseline/tests/mock.mjs";
-import { launchApp } from "./support/app.ts";
+import { mockMsg, startMock } from "../../../baseline/tests/mock.mjs";
+import { launchApp } from "../support/app.ts";
 
 const on = process.env.PINE_PERF === "1";
 let app: any;

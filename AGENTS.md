@@ -16,7 +16,7 @@ to change the code.
 | `npm run baseline` | The 59 pi SDK checks in `baseline/`. Run it after upgrading pi. |
 | `node src/cli.ts <command>` | The CLI without installing it. |
 | `npm run desktop` | The desktop app (`desktop/`, Electron), built and opened. It has its own `package.json` and `node_modules`: `npm install` in `desktop/` once. `npm run dev` there reloads the page as you edit. On a Mac both start a copy of Electron's app named Pine, with Pine's icon and signed again for this Mac, so that the menu bar and the Dock say Pine (`desktop/scripts/dev-electron.mjs`, made once per Electron version in `desktop/node_modules/.cache/pine-dev`). |
-| `npm run desktop:test` | The desktop app from end to end: the real app, through its real window, on a pine home of its own with the scripted model server. It builds the app once for the run into a temp folder of its own and every test starts that build (`desktop/scripts/test.mjs`, `desktop/test/support/app.ts`), so runs of several checkouts at once never test each other's build. The app's window is drawn and never shown, so a run takes no place on the screen and the owner's pointer and keys never reach a test (`PINE_DESKTOP_SHOW=1` shows the windows, to watch a test). As many files side by side as the computer has room for (one for every two idle processors, six at most, two at least), two minutes at most a test; a file with a failure is run again alone, and one that passes then is named and does not fail the run. Under a minute. The Test workflow runs it on Linux under `xvfb-run` when those change, and on macOS too for a push to `next`. Run it when you change `desktop/`, the control API the app uses (`src/http.ts`, `src/owner.ts`) or `pine service`. `npm run check` in `desktop/` is its type check. |
+| `npm run desktop:test` | The Pine app's tests, both kinds, one after the other (`npm test` in `desktop/`). `npm run test:unit` there: the modules of the app's main process and the page's store under plain Node (`desktop/test/*.test.ts`, `desktop/test/page/*.test.ts`), on a pine of the test's own with the scripted model server. Nothing is built and no window is opened; about twenty seconds, on every system. `npm run test:app` there: the few tests that need the real app (`desktop/test/app/*.test.ts`; TESTS.md says which those are), each with an app, a home and a pine of its own. The app is built once for the run into a temp folder of its own (`desktop/scripts/test.mjs`, `desktop/test/support/app.ts`), so runs of several checkouts at once never test each other's build, and its window is drawn and never shown (`PINE_DESKTOP_SHOW=1` shows the windows, to watch a test); under a minute. A file with a failure is run again alone, and one that passes then is named and does not fail the run. The Test workflow runs the first kind on Linux, macOS and Windows for every push to `next` (job `desktop`), and the second on Linux under `xvfb-run` and on macOS when the app or what it talks to changed (job `app`). Run `test:unit` when you change `desktop/` or the control API the app uses (`src/http.ts`, `src/owner.ts`), and `test:app` also when you change `desktop/electron/`, `pine service` or how the page draws an answer. `npm run check` in `desktop/` is its type check. |
 | `npm run dev:preview` (in `desktop/`) | The app's page in an ordinary browser on a throwaway pine; `dev:preview:home` on `~/.pine`, whose daemon it never stops. Each checkout has ports of its own, from its path (`desktop/scripts/launch-json.mjs`), and `.claude/launch.json` is written with them by `npm install` in `desktop/` (it is not in git). After pulling, or when the preview pane lists no `desktop-preview`, run `node desktop/scripts/launch-json.mjs` (or `npm install` in `desktop/`). A preview and `npm run dev` end with whatever started them (`desktop/scripts/leash.mjs`). |
 | `npm run storybook` (in `desktop/`) | Storybook for the parts of the app's page, at port 6006: a story sits beside the file of what it shows (`desktop/src/<File>.stories.tsx`, `desktop/src/components/<name>.stories.tsx`: `desktop/src/ApprovalDialog.stories.tsx`, `desktop/src/components/printed.stories.tsx`, `desktop/src/components/logo.stories.tsx`); `npm run build-storybook` builds it. Storybook is for looking at the parts, not a test: nothing publishes it and no check comes from it. Its toolbar draws a story in any of pine's themes and at a phone's width (360) and the window's (1280) (`desktop/.storybook/modes.ts`), so no dark or phone twin of a story is written. Add or update a story when you change a part in `desktop/src/components/` (outside `ui/`, which is stock). |
 | `npm run desktop:pack` | On a Mac `desktop/release/mac-arm64/Pine.app` (`mac/` on Intel); on Linux and Windows the app's folder (`linux-unpacked`, `win-unpacked`), and with `--dist` an AppImage and a deb, or an NSIS installer (`desktop/scripts/pack.mjs`). On a Mac: with the package of `npm run build` and its dependencies, the Node it runs on, pine's helpers built (`scripts/helpers.mjs`) and `pine` for a terminal inside, signed with the hardened runtime. `node desktop/scripts/smoke.mjs` starts that app from a folder of its own and checks that it runs on the pine and the Node it carries. Run both when you change `desktop/scripts/`, a helper's build function, `src/prebuilt.ts`, a native module of browser access (`ssh2`, `node-datachannel`) or `desktop/electron/service.ts`, and the smoke test also after a change to the page's markup that it finds the page by (`data-slot` names): no workflow runs it. |
@@ -709,7 +709,7 @@ These are invariants. A change that breaks one needs a test that shows why it is
    It renders with Streamdown, whose defaults are not safe here, and replaces three of them:
    its cleaning rules (`CLEAN`), its link component and its image component. On every upgrade
    of Streamdown read its defaults again and run `npm run desktop:test`.
-   `desktop/test/app.test.ts` has a test for it; keep it failing without each of the three.
+   `desktop/test/app/outside-content.test.ts` is the test for it, in the real window; keep it failing without each of the three.
    A view of the owner's (<home>/views, `src/views.ts`, docs/references/views.md) is the one script
    the page runs that is not the app's, and it runs in the page's one frame (`desktop/view.html`,
    `desktop/src/view-frame.ts`): sandboxed with `allow-scripts` and nothing else, so its origin is
@@ -719,7 +719,7 @@ These are invariants. A change that breaks one needs a test that shows why it is
    prompt, an answer, a path, a tool's arguments, an event's text), and what it asks the panel to show or
    open is checked against what the panel knows (`knownTarget`). Never add `allow-same-origin` or another
    permission to the frame, never hand it the bridge, the token or text, and never let it import more
-   than `pine/view`. `desktop/test/view-app.test.ts` has a view that tries to reach the bridge, the top
+   than `pine/view`. `desktop/test/app/view-frame.test.ts` has a view that tries to reach the bridge, the top
    window, storage and an address on this computer, and looks for a word from a prompt and a path; it
    fails without the sandbox. Only the desktop app's bridge says it can run a view (`AppState.views`);
    the mobile app and the web client build no frame and show no view.
@@ -1123,10 +1123,12 @@ Publishing needs no stored secret: on npmjs.com the package names this repositor
 
 ## Tests
 
-- [`TESTS.md`](TESTS.md) is the ground rules for every test: stable over fragile, assert on
-  behaviour and state (`data-slot`, `data-state`, routes, tool calls, data the test supplied) and
-  on established invariants, never on pixels, layout or exact UI copy. Fragile pixel/copy tests are
-  forbidden, and every new test must meet it. Read it before writing or reviewing a test.
+- [`TESTS.md`](TESTS.md) is the ground rules for every test. Read it before writing or reviewing one.
+  In short: test at the lowest place that holds the behaviour (a function; pine through `harness()`;
+  the app's page through its store with `openPage()`, without a window), and start the real app only
+  for the short list of things that exist nowhere else. Assert on state the code owns, on data the
+  test supplied and on established invariants, never on pixels, layout or UI copy. No test needs
+  another test, none assumes one system, none waits for the computer.
 - Every test builds its own home in a temp folder with `harness()` and talks to the scripted
   model server from `baseline/tests/mock.mjs`. A prompt containing `<<MOCK {"steps":[...]}>>`
   scripts the model's next replies; `@@REF:name@@` refers to `mock.state.scripts[name]` (use it
@@ -1147,12 +1149,12 @@ Publishing needs no stored secret: on npmjs.com the package names this repositor
 - A browser sign-in to a model provider cannot happen in a test. The daemon of one of the app's
   tests is given `PINE_LOGIN_STAND_IN=<file>` instead (`browserStandIn` in `src/owner.ts`, for tests
   only, not a user option): it shows a page and a device code, and once the test writes a key into
-  that file it stores it through pi's own sign-in with a key (`desktop/test/setup-conversation.test.ts`).
+  that file it stores it through pi's own sign-in with a key (`desktop/test/page/setup.test.ts`).
 - What answers on the usual ports of this computer (`GET /models/local`, `lookAround` in
   `src/models.ts`) is asked of stand-ins on port 0: `PINE_LOCAL_PORTS=8080=<port>,8090=<port>,...`
   (for tests only, not a user option) moves each usual port it names, and a usual port it does not
   name is not asked, so a test never reaches a model server of the developer's
-  (`test/local-models.test.ts`, `desktop/test/setup-local.test.ts`).
+  (`test/local-models.test.ts`, `desktop/test/page/setup.test.ts`).
 - `npm test` passes `--test-force-exit`, so a leaked handle cannot hang the run; a test that
   fails must still not leave a daemon behind (see the `after` hooks in `test/support/harness.ts`).
 - The source types are tested on stand-ins that run on any system and need no network: a web
@@ -1187,56 +1189,59 @@ Publishing needs no stored secret: on npmjs.com the package names this repositor
   (`state.slotActions`). The `live:` test at the end of `test/live.test.ts` asserts the same on a real
   server (`PINE_LIVE_URL`), by the tokens the server says it read and kept.
 - The desktop app has its own tests in `desktop/test/`, run by `npm run desktop:test` and not
-  by `npm test`: they start the real app (Electron, driven by Playwright through its window)
-  on a temp home with the mock model server, and a daemon of its own on port 0, so a pine the
-  developer has running is left alone. They start the build of the run (`launchApp` in
-  `desktop/test/support/app.ts`), never `desktop/dist`. `launchApp` starts the app without a
-  screen (`PINE_DESKTOP_HEADLESS`, for tests only: `electron/main.ts` makes the window and never
-  shows it, and the page goes on drawing as in a window in front), so a run can be left alone
-  on a computer that is being used, and nothing the owner does there reaches a test. It also
-  notes what the app would do in the owner's own session instead of doing it (`quiet`: a
-  notification, the clipboard, an address opened in the browser, a file shown in the Finder,
-  open at login, a dialog of the system's), in `globalThis.quiet` of the main process; a test
-  about one of them replaces it again. A new thing the main process does outside its window
-  goes into `quiet`. Start the app only with `launchApp`. The runner (`desktop/scripts/test.mjs`)
-  gives a run a temp folder of its own (`TMPDIR`), ends what a test left running and removes
-  the folder, and runs a file with a failure again, alone: a wait that ran out on a busy
-  computer passes then and is named, a broken test fails twice. A test never waits for what
-  may not come with Playwright's default of 30 seconds (`page.textContent(...).catch()` on a
-  part that is not there): ask for what is there (`$`, `$$eval`). A test that reads a file the
-  daemon writes reads it so that an empty one is "not yet" (`json()` in `desktop/test/support/window.ts`).
-  The tests of the app's one window are two files, `app.test.ts` (the start, a conversation, the
-  panel beside it, the settings) and `app-around.test.ts` (the side bar, the palette, tabs, a
-  narrow window, another machine), which run side by side, each with an app and a home of its
-  own made by `desktop/test/support/window.ts`; what both use to look at the window and drive it
-  is there too. Within a file the tests follow each other in the one window; nothing in one
-  file may need what the other set up. A file of these that grows past half a minute is split
-  the same way: the longest file is how long a run takes. A test that waits for a daemon, or for one
-  to be gone, asks `/overview` with the test home's token (`desktop/test/support/daemon.ts`), never
-  `/health`, which any daemon answers: runs of several checkouts start daemons side by side. `sees()` there waits for something on screen and says
-  what is there instead when it does not come. What a menu item does is sent as the menu
-  sends it (`menu()`): keys typed into the page do not reach the system's menus. Voice input
-  is tested with a stand-in for the helper (`PINE_DESKTOP_VOICE`, for tests only); the `live:`
-  test in `desktop/test/voice-live.test.ts` (`PINE_LIVE=1`) puts the real helper behind it,
-  listening to a recording. No test shows the app's real window with its title bar (only
-  `view-perf.test.ts` puts a window on the screen, to measure it in front): after a
-  change to the frame (`[-webkit-app-region:drag]` and `[-webkit-app-region:no-drag]`, written on
-  the parts of `src/App.tsx` that carry them: `TitleBar`, `Sidebar` and `Gate`; the side panel's sheet in a
-  narrow window, in `src/CodePanel.tsx`, whose header lies under the Mac window buttons and over
-  the title bar's drag area; the window's options in `electron/main.ts`: `titleBarStyle`,
-  `trafficLightPosition`, `vibrancy`), look at it once in light and dark, with the side panel
-  open in a window narrower than 1024 pixels too.
-- What the view costs is measured by `desktop/test/view-perf.test.ts`, skipped unless `PINE_PERF=1`: the app's
+  by `npm test`, in two kinds that are told apart by where a file lies (TESTS.md, "Where a test goes").
+  - `desktop/test/*.test.ts` and `desktop/test/page/*.test.ts` start no app. The first are modules of
+    the main process and of the page under plain Node. The second are the page's behaviour: its real
+    store (`desktop/src/model.ts`) and what it drives, on a real pine of the test's own, through
+    `openPage()` in `desktop/test/support/page.ts`. The bridge there is made of the module the main
+    process makes its calls with (`desktop/electron/daemon.ts`); what Vite would build in is stood in
+    for by `desktop/test/support/page-hooks.mjs` (the one component the store imports, `import.meta.env`),
+    which also gives every page a copy of the page's modules of its own, so that no test shares a store
+    with another. A test calls the store method a click would call and reads the store. What the page
+    does belongs here, whatever it looks like: a new behaviour of the page gets a test of this kind, and
+    where the behaviour sits in a component it is moved into the store first.
+  - `desktop/test/app/*.test.ts` start the real app (Electron, driven by Playwright through its
+    window), and are few on purpose: the app from end to end once (`start.test.ts`), what the main
+    process does with a pine (`attach.test.ts`, `restart.test.ts`, `prefs.test.ts`, `self-update.test.ts`)
+    and the security boundaries only the real renderer has (`outside-content.test.ts`,
+    `view-frame.test.ts`). Each test starts an app, a home and a pine of its own with `startApp()` in
+    `desktop/test/support/app.ts` and closes them: no test follows another in one window. A new file
+    there says at its top why the real app is needed.
+  The app is started only through `launchApp` (which `startApp` uses): the build of the run, never
+  `desktop/dist`, and without a screen (`PINE_DESKTOP_HEADLESS`, for tests only: `electron/main.ts`
+  makes the window and never shows it, and the page goes on drawing as in a window in front), so a
+  run can be left alone on a computer that is being used, and nothing the owner does there reaches a
+  test. It also notes what the app would do in the owner's own session instead of doing it (`quiet`:
+  a notification, the clipboard, an address opened in the browser, a file shown in the Finder, open
+  at login, a dialog of the system's), in `globalThis.quiet` of the main process; a test about one of
+  them replaces it again. A new thing the main process does outside its window goes into `quiet`.
+  The runner (`desktop/scripts/test.mjs`) builds the app only when a file of `test/app` is asked for,
+  gives a run a temp folder of its own (`TMPDIR`), ends what a test left running and removes the
+  folder, and runs a file with a failure again, alone: a wait that ran out on a busy computer passes
+  then and is named, a broken test fails twice. A test that waits for a daemon, or for one to be
+  gone, asks `/overview` with the test home's token (`desktop/test/support/daemon.ts`), never
+  `/health`, which any daemon answers: runs of several checkouts start daemons side by side. What a
+  menu item does is sent as the menu sends it (`menu()` of what `startApp` returns): keys typed into
+  the page do not reach the system's menus. The `live:` test in `desktop/test/app/voice-live.test.ts`
+  (`PINE_LIVE=1`) puts the real voice helper behind the app, listening to a recording.
+  Nothing tests how the window looks. After a change to the page, look at it (the app, or the
+  preview and Storybook); after a change to the frame (`[-webkit-app-region:drag]` and
+  `[-webkit-app-region:no-drag]`, written on the parts of `src/App.tsx` that carry them: `TitleBar`,
+  `Sidebar` and `Gate`; the side panel's sheet in a narrow window, in `src/CodePanel.tsx`, whose
+  header lies under the Mac window buttons and over the title bar's drag area; the window's options
+  in `electron/main.ts`: `titleBarStyle`, `trafficLightPosition`, `vibrancy`), look at it once in
+  light and dark, with the side panel open in a window narrower than 1024 pixels too.
+- What the view costs is measured by `desktop/test/app/view-perf.test.ts`, skipped unless `PINE_PERF=1`: the app's
   CPU as the system counts it (`top`, its own processes, not its pine) with the view's panel closed, open
   at rest, open while three agents work and open with the window behind, and the frames the view draws.
   The window has to be in front to measure the view as it draws in front. Run it after a change to how a
   view is drawn or fed (`desktop/src/View.tsx`, `view-state.ts`, `examples/home/views/office.ts`, `workshop.ts`, `overview.ts`).
 - Whether there is a newer app (`desktop/electron/updates.ts`) is asked of a stand-in for GitHub
-  on a loopback port, without a window in `desktop/test/updates.test.ts` and through the app in
-  `app.test.ts` (`PINE_DESKTOP_RELEASES`, for tests only: an app from a checkout asks nobody).
+  on a loopback port, without a window, in `desktop/test/updates.test.ts` (the app is told where to
+  ask by `PINE_DESKTOP_RELEASES`, for tests only: an app from a checkout asks nobody).
   No test reaches GitHub, and what would open in a browser is noted instead (`shell.openExternal`).
   The app's own update (`desktop/electron/updater.ts`) runs on a stand-in for macOS's updater in
-  `desktop/test/self-update.test.ts` (`PINE_DESKTOP_UPDATER`, for tests only: a folder with what it
+  `desktop/test/app/self-update.test.ts` (`PINE_DESKTOP_UPDATER`, for tests only: a folder with what it
   is to do and the calls it was given); a real install is tried by hand, from release N to N+1,
   with the feed and the zip on a stand-in for the release's downloads (`PINE_DESKTOP_DOWNLOADS`,
   for tests only, beside `PINE_DESKTOP_RELEASES`).
@@ -1250,19 +1255,20 @@ Publishing needs no stored secret: on npmjs.com the package names this repositor
   extension's own worker. Run it (`npm run test:live`) when you change `extension/`, `mcp/chrome.ts` or
   upgrade Playwright MCP. A real Chrome or Brave with the extension from a store is tried by hand.
   The app's tests start it with an account that has no browsers (`launchApp`), so that none finds or asks about
-  the developer's. The app's question at the start, which is only asked once the extension has a store page, is
-  tested with a page the test names (`PINE_CHROME_STORE`, for tests only: `desktop/test/own-browser.test.ts`).
+  the developer's. The app's question at the start, which is only asked once the extension has a store page, has
+  no test for now (`PINE_CHROME_STORE`, for tests only, names such a page for one: what the store does with the
+  answer belongs in `desktop/test/page/`).
 - The browser in the app's panel is tested without a browser: the relay on its stand-in for
   Playwright's server (`FAKE_BROWSER` in `test/browser.test.ts`, which also plays the owner's
   hand), the control API and the app on a stand-in for the browser's door (a file in the test
   home's `data/browser-view/` that names a server of the test's own). The `live:` test in
-  `desktop/test/browser-live.test.ts` (`PINE_LIVE=1`) puts the real browser behind the real
+  `desktop/test/app/browser-live.test.ts` (`PINE_LIVE=1`) puts the real browser behind the real
   app, on a page of its own on the loopback.
 - The terminal beside a conversation is tested without a window on a real pseudo-terminal with
   `/bin/sh`, `/bin/bash` and `/bin/zsh` (`desktop/test/terminal.test.ts`: the shell hooks of
-  `desktop/electron/shell-hooks.ts`, what a run reports, what a Run button refuses), and in the app
-  with `PINE_DESKTOP_SHELL=/bin/bash` (for tests only, like `PINE_DESKTOP_STILL_RUNNING_MS`). A shell
-  named that way reads none of the developer's startup files.
+  `desktop/electron/shell-hooks.ts`, what a run reports, what a Run button refuses).
+  `PINE_DESKTOP_SHELL` names the shell an app in a test starts (for tests only, like
+  `PINE_DESKTOP_STILL_RUNNING_MS`); a shell named that way reads none of the developer's startup files.
 - `pine` for a terminal (`desktop/electron/command.ts`) is tested without a window
   (`desktop/test/command.test.ts`), on folders of the test's own as the PATH and the home:
   no test writes into a folder of the real PATH, and none runs what asks for a password.
@@ -1272,9 +1278,9 @@ Publishing needs no stored secret: on npmjs.com the package names this repositor
   STUN server. The owner's relay is tested on a TURN server in the test (`node-turn` on a loopback
   UDP port, `desktop/test/support/turn.ts`), with which two peers that offer nothing but relay
   candidates reserve addresses and pass bytes (which pair the library picks between two peers on one
-  computer is its own choice: how a relay pair is named is tested on its own, `pathOfPair`). The app's tests put the stand-in host behind the app (`PINE_DESKTOP_ACCESS_STAND_IN`,
+  computer is its own choice: how a relay pair is named is tested on its own, `pathOfPair`). An app in a test can be given a stand-in host (`PINE_DESKTOP_ACCESS_STAND_IN`,
   for tests only, `desktop/electron/access/stand-in.ts`), which also switches the app to Chromium's
-  mock keychain. `web/test/peer.test.ts` pairs the web bridge with the real access host. Real
+  mock keychain; Settings > Browser access in the real window has no test for now, its parts have theirs. `web/test/peer.test.ts` pairs the web bridge with the real access host. Real
   networks (cellular, carrier NAT) are tried by hand.
 - The Android app has its own suites in `mobile/`, not run by `npm test` at the root. `npm run
   check` and `npm test` there are run by the `android` job of the Release workflow before it

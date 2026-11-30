@@ -2,7 +2,8 @@
 // owner presses "Restart to update" or quits. Driven through the real app on a stand-in for GitHub
 // (PINE_DESKTOP_RELEASES) and a stand-in for macOS's updater (PINE_DESKTOP_UPDATER, a folder: the
 // stand-in reads what to do from its plan.json and writes each call into calls.jsonl). Installing
-// quits the app, so each test starts an app of its own, apart from app.test.ts's one window.
+// quits the app, so each test starts an app of its own. What the page shows of an update (the wait
+// for work to end, the link where nothing is downloaded) is the store's, tested without a window.
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -10,15 +11,15 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { mockMsg, startMock } from "../../baseline/tests/mock.mjs";
-import { browserPlaces } from "../../src/browser-build.ts";
-import { launchApp } from "./support/app.ts";
-import { daemonGone, freePort, ours, waitForDaemon } from "./support/daemon.ts";
+import { startMock } from "../../../baseline/tests/mock.mjs";
+import { browserPlaces } from "../../../src/browser-build.ts";
+import { launchApp } from "../support/app.ts";
+import { daemonGone, freePort, ours, waitForDaemon } from "../support/daemon.ts";
 
 /** The app updates itself on a Mac alone (macOS's updater); on Linux and Windows it links to the release (test/updates.test.ts). */
 const OFF_MAC = process.platform !== "darwin" && "the app updates itself on a Mac only";
 
-const root = path.resolve(import.meta.dirname, "..");
+const root = path.resolve(import.meta.dirname, "..", "..");
 const FEED = `https://github.com/pmndre/pine/releases/download/v9.9.9/Pine-${process.arch}.json`;
 let mock: any;
 let github: http.Server;
@@ -79,16 +80,8 @@ async function setUp(prefs: Record<string, unknown>, outcome: "ready" | "failed"
 	return { home, port, updater, calls, launch, closed, prefs: () => JSON.parse(fs.readFileSync(path.join(home, "desktop-data", "prefs.json"), "utf8")) };
 }
 
-// What the side bar's foot says of an update, by its phase (`data-update`): downloaded and ready to install, waiting for
-// the work to end, or only a link to the release (9.9.9, the one the stand-in for GitHub names).
+// What the side bar's foot says of an update, by its phase (`data-update`): downloaded and ready to install.
 const RESTART = "[data-slot=sidebar-footer] [data-update=ready]";
-const PENDING = "[data-slot=sidebar-footer] [data-update=waiting]";
-const LINK = '[data-slot=sidebar-footer] [data-update=link][data-version="9.9.9"]';
-const settings = async (app: any, page: any) => {
-	await app.evaluate(({ BrowserWindow }: any) => BrowserWindow.getAllWindows()[0].webContents.send("pine:menu", "settings"));
-	await page.click("[role=navigation] [data-section=general]");
-};
-const AUTO = "[data-find=auto-update] [role=switch]";
 
 test("a newer release is downloaded without a word, and Restart to update stops the pine the app started, kept or not, then installs", { skip: OFF_MAC }, async () => {
 	const t = await setUp({ keepRunning: true });
@@ -131,114 +124,4 @@ test("a pine the app only attached to is left alone by an update, and quitting w
 		daemon.kill("SIGTERM");
 		await daemonGone(t.port, t.home);
 	}
-});
-
-test("with Update automatically off the release page is offered and nothing is downloaded; a download that fails says so in one line, with the link", { skip: OFF_MAC }, async () => {
-	const t = await setUp({ autoUpdate: false }, "failed");
-	const { app, page } = await t.launch();
-	await page.waitForSelector(LINK, { timeout: 20_000 });
-	assert.deepEqual(t.calls(), []);
-	await settings(app, page);
-	const sw = AUTO;
-	await page.waitForSelector(`${sw}[aria-checked=false]`);
-	// Turned on, it downloads at once: this one fails, which is said in the app's own words, with the link beside it.
-	await page.click(sw);
-	await page.waitForSelector(`${sw}[aria-checked=true]`);
-	assert.equal(t.prefs().autoUpdate, true);
-	for (let i = 0; i < 200 && !t.calls().length; i++) await new Promise((r) => setTimeout(r, 100));
-	assert.deepEqual(t.calls(), [{ call: "download", feed: FEED }]);
-	// It failed: Settings is back at the link to the release, with the way to its page, and so is the side bar.
-	await page.waitForSelector('[data-setting=updates][data-update=link][data-version="9.9.9"] [data-action=release-page]', { timeout: 20_000 });
-	await page.waitForSelector(LINK);
-	assert.equal(await page.locator(RESTART).count(), 0);
-	// Nothing was ready, so a quit installs nothing.
-	await app.close();
-	assert.deepEqual(t.calls().map((c: { call: string }) => c.call), ["download"]);
-});
-
-const WORKING = "[data-slot=sidebar] [data-slot=pulse]";
-const WARNING = "[data-slot=alert-dialog-content]";
-/** An answer to the warning, by its value: "done" (restart when the work is done), "now", "no". */
-const choose = (page: any, value: string) => page.click(`${WARNING} [data-slot=command-item][data-value=${value}]`);
-/** The main agent set to work for a while in a conversation of its own: the model takes `ms` before it answers. */
-async function setToWork(page: any, ms: number, words: string) {
-	await page.fill("[data-slot=composer] textarea", mockMsg([{ delayMs: ms, text: words }], "Take your time. "));
-	await page.keyboard.press("Enter");
-	await page.waitForSelector(WORKING, { timeout: 20_000 });
-}
-
-test("Restart to update while an agent works warns how many are at work: Cancel does nothing, and a wait for the end can be called off", { skip: OFF_MAC }, async () => {
-	const t = await setUp({});
-	const { app, page } = await t.launch();
-	await page.waitForSelector(RESTART, { timeout: 20_000 });
-	await setToWork(page, 4000, "First done.");
-	await page.click(RESTART);
-	// The warning offers the three ways on: wait for the work, restart over it, or not at all.
-	await page.waitForSelector(`${WARNING} [data-slot=command-item][data-value=done]`);
-	assert.deepEqual(await page.$$eval(`${WARNING} [data-slot=command-item]`, (els: Element[]) => els.map((e) => e.getAttribute("data-value")).sort()), ["done", "no", "now"]);
-	await choose(page, "no");
-	await page.waitForSelector(WARNING, { state: "detached" });
-	assert.deepEqual(t.calls().map((c: { call: string }) => c.call), ["download"]);
-	// Waiting for the end shows in the footer, and the footer calls it off.
-	await page.click(RESTART);
-	await choose(page, "done");
-	await page.waitForSelector(PENDING);
-	await page.click(PENDING);
-	await page.waitForSelector(PENDING, { state: "detached" });
-	await page.waitForSelector(RESTART);
-	// The work ends, and nothing is installed: the wait was called off.
-	await page.waitForSelector("[data-slot=markdown] >> text=First done.", { timeout: 20_000 });
-	await page.waitForSelector(WORKING, { state: "detached" });
-	await new Promise((r) => setTimeout(r, 300));
-	assert.deepEqual(t.calls().map((c: { call: string }) => c.call), ["download"]);
-	// Asked again on more work, it waits for the end this time, and installs then.
-	await setToWork(page, 2500, "Second done.");
-	await page.click(RESTART);
-	await choose(page, "done");
-	await page.waitForSelector(PENDING);
-	assert.deepEqual(t.calls().map((c: { call: string }) => c.call), ["download"]);
-	const exit = t.closed(app);
-	await exit;
-	assert.deepEqual(t.calls().map((c: { call: string }) => c.call), ["download", "install"]);
-});
-
-test("Restart now in the warning installs at once, with the agent still at work", { skip: OFF_MAC }, async () => {
-	const t = await setUp({});
-	const { app, page } = await t.launch();
-	await page.waitForSelector(RESTART, { timeout: 20_000 });
-	await setToWork(page, 15_000, "Never said.");
-	await page.click(RESTART);
-	const exit = t.closed(app);
-	await choose(page, "now");
-	await exit;
-	assert.deepEqual(t.calls().map((c: { call: string }) => c.call), ["download", "install"]);
-});
-
-test("an install that fails after Restart to update starts the app's pine again and offers the release page", { skip: OFF_MAC }, async () => {
-	const t = await setUp({}, "ready", "failed");
-	const { app, page } = await t.launch();
-	await page.waitForSelector(RESTART, { timeout: 20_000 });
-	await page.click(RESTART);
-	// The pine was stopped for the install; the install failed, so the app goes on with its pine started again.
-	await page.waitForSelector(LINK, { timeout: 20_000 });
-	assert.equal(await page.locator(RESTART).count(), 0);
-	await waitForDaemon(t.port, t.home, 30_000);
-	await page.waitForSelector("[data-slot=service-status][data-origin=started]", { timeout: 20_000 });
-	assert.deepEqual(t.calls().map((c: { call: string }) => c.call), ["download", "install"]);
-	await app.close();
-});
-
-test("with an update downloaded, turning Update automatically off offers the release page instead of Restart to update", { skip: OFF_MAC }, async () => {
-	const t = await setUp({});
-	const { app, page } = await t.launch();
-	await page.waitForSelector(RESTART, { timeout: 20_000 });
-	await settings(app, page);
-	const sw = AUTO;
-	await page.click(`${sw}[aria-checked=true]`);
-	await page.waitForSelector(`${sw}[aria-checked=false]`);
-	await page.waitForSelector(LINK, { timeout: 20_000 });
-	assert.equal(await page.locator(RESTART).count(), 0);
-	await page.waitForSelector("[data-setting=updates][data-update=link] [data-action=release-page]");
-	assert.equal(await page.locator("[data-setting=updates] [data-action=restart]").count(), 0);
-	await app.close();
 });

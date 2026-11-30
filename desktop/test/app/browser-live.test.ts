@@ -11,8 +11,8 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { mockMsg, startMock } from "../../baseline/tests/mock.mjs";
-import { launchApp } from "./support/app.ts";
+import { mockMsg, startMock } from "../../../baseline/tests/mock.mjs";
+import { launchApp } from "../support/app.ts";
 
 const shots = process.env.PINE_DESKTOP_SHOTS;
 const write = (file: string, content: string) => {
