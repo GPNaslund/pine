@@ -5,10 +5,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { sandboxAvailable } from "../../../src/security.ts";
 import { projectKey, projects, worktreeKey } from "../../src/lenses.ts";
 import { openPage } from "../support/page.ts";
 
 const SCOUT = { agent: { description: "Looks things up on the web" } };
+// pine makes a worktree with git in its sandbox, so without one (Windows) none is made.
+const worktrees = { skip: !sandboxAvailable() && "a worktree needs pine's sandbox, and this computer has none" };
 
 test("switching lenses, pinning projects/worktrees, and revealing a project update store and window layout", async (t) => {
 	const p = await openPage({ agents: { main: {}, scout: SCOUT } });
@@ -45,7 +48,7 @@ test("switching lenses, pinning projects/worktrees, and revealing a project upda
 	assert.deepEqual(JSON.parse(localStorage.getItem("pine.lensPins") ?? "[]"), []);
 });
 
-test("allEntries aggregates across agents and projects() groups folders and named worktrees", async (t) => {
+test("allEntries aggregates across agents and projects() groups folders and named worktrees", worktrees, async (t) => {
 	const p = await openPage({ agents: { main: {}, scout: SCOUT } });
 	t.after(() => p.close());
 
