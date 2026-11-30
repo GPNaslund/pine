@@ -151,7 +151,7 @@ test("nothing of the browser stand-in is in the built page", async () => {
 	}
 });
 
-test("stopping the preview removes the throwaway home and ends the daemon", async () => {
+test("stopping the preview removes the throwaway home and ends the daemon", { skip: process.platform === "win32" && "Windows ends a process without telling it, so a preview that is killed there cleans nothing up; it is stopped with Ctrl+C in its terminal" }, async () => {
 	assert.ok(fs.existsSync(path.join(home, "pine.json")));
 	const ended = new Promise((r) => child.once("close", r));
 	child.kill("SIGTERM");
