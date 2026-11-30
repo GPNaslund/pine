@@ -33,6 +33,7 @@ import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Toggle } from "@/components/ui/toggle";
 import { HoverTooltip } from "@/components/hover-tooltip";
+import { SwirlMarker } from "@/components/swirl-marker";
 import { QuoteChip } from "@/components/quote-chip";
 import { BookmarkList } from "@/components/bookmark-list";
 import { SelectionToolbar, SelectionToolbarButton, useTextSelection } from "@/components/selection-toolbar";
@@ -370,10 +371,7 @@ export function OwnerActions({ at, text, last, onRewind, onBranch }: { at?: numb
 					<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="rewind" aria-label="Go back to before this message" onClick={onRewind} />}>
 						<Undo2Icon />
 					</TooltipTrigger>
-					<TooltipContent>
-						Go back to before this message. It and everything after it are undone: files the agent changed are restored, the answers are removed, and this message returns to the message box.
-						{last ? <Kbd>{shortcut("⇧⌘Z")}</Kbd> : null}
-					</TooltipContent>
+					<UndoTip last={last} />
 				</HoverTooltip>
 				{onBranch ? (
 					<HoverTooltip>
@@ -818,6 +816,37 @@ export const Row = memo(function Row({ item, tab, last }: { item: Item; v: numbe
 			return <Entry entry={item.entry} agent={tab.agent} />;
 	}
 });
+
+/**
+ * What undoing a message does, said the same way by both buttons that do it: the wavy line's and a message's own.
+ * `last`: the message is the owner's last, which the shortcut undoes too.
+ */
+function UndoTip({ last }: { last?: boolean }) {
+	return (
+		<TooltipContent>
+			Undo this message and everything after it. The files the agent changed go back to how they were, its answers disappear, and your message returns to the message box so you can edit and resend it.
+			{last ? <Kbd>{shortcut("⇧⌘Z")}</Kbd> : null}
+		</TooltipContent>
+	);
+}
+
+/**
+ * The point the conversation goes back to (Checkpoint), drawn before the owner's last message: a wavy line with
+ * the one undo that is always in view. Earlier messages are gone back to from their own actions (`OwnerActions`).
+ */
+function Checkpoint({ tab }: { tab: Tab }) {
+	return (
+		<SwirlMarker>
+			<MarkerContent className="inline-flex items-center gap-2">
+				before your last message
+				<HoverTooltip>
+					<TooltipTrigger render={<Button size="xs" variant="outline" onClick={() => void store.undo(tab, false)} />}>Undo</TooltipTrigger>
+					<UndoTip last />
+				</HoverTooltip>
+			</MarkerContent>
+		</SwirlMarker>
+	);
+}
 
 /** pine's welcome letter, bound to the app: what it links to, and words put into this conversation's input. */
 function Letter({ tab }: { tab: Tab }) {
@@ -1433,6 +1462,9 @@ export function Conversation({ tab }: { tab: Tab }) {
 	const above = store.cardAbove(tab);
 	// What the card above the composer tells the composer (`HostedCard`): one for this view of the conversation.
 	const [slot] = useState(() => new ComposerCardSlot());
+	// The wavy line before the owner's last message, always shown, so that taking it back is in view without a
+	// hover; any earlier message is gone back to from its own actions.
+	const checkpoint = chat && !tab.busy ? lastOwnerMessage(tab.items) : -1;
 	return (
 		<div data-slot="conversation" className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background text-sm">
 			<ConvHead tab={tab} />
@@ -1487,6 +1519,11 @@ export function Conversation({ tab }: { tab: Tab }) {
 								) : (
 									tab.items.map((item, i) => (
 										<Fragment key={item.id}>
+											{i === checkpoint ? (
+												<MessageScrollerItem>
+													<Checkpoint tab={tab} />
+												</MessageScrollerItem>
+											) : null}
 											<MessageScrollerItem messageId={String(item.id)} scrollAnchor={scroll === "top" && item.t === "user" && !before.current?.has(item.id)}>
 												<Row item={item} v={item.v} tab={tab} last={item.id === lastOwner} />
 											</MessageScrollerItem>

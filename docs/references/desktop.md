@@ -216,7 +216,7 @@ Under each of your messages, when the pointer or the focus is on it (always on a
 how long ago you sent it, **Go back to before this message** (it and everything after it are taken back,
 its text returns to the input: [coding.md](coding.md), "Taking a message back"), **Branch from here** (as a
 right click on the message offers it) and **Copy**.
-`⇧⌘Z` undoes your last message. Scrolled up, the view holds still, and a
+A wavy line above your last message always shows **Undo**, and `⇧⌘Z` does the same. Scrolled up, the view holds still, and a
 button brings you back to the end. The top line shows the conversation (`main / notes`), its folder and how full
 its context is (hover: cache share, speed). Your sent message moves to the top with the answer
 below it, unless the agent follows the answer ("When you send a message" in Settings > Agents):
