@@ -24,7 +24,7 @@ import { Limiter, type Slot } from "./limiter.ts";
 import { modelRuntime } from "./models.ts";
 import { families, NOT_A_SUBAGENTS, SUBAGENT_CANNOT_ASK, serverTool } from "./catalogue.ts";
 import { type Occupant, type Page, SlotBook } from "./slots.ts";
-import { type Approvals, checkPath, denialTools, gitForWindows, globMatch, grantable, grantPath, isInside, isOpen, isOwn, levelOf, matchesToolPattern, outsidePath, ownFileOf, ownKind, realish, received, type Roots, bin, rootsFor, sandboxArgv, sandboxAvailable, sandboxGuard, type SandboxVariant, shellEnv, shellRefuses, shq, skillFolders, toolSubject } from "./security.ts";
+import { type Approvals, BETWEEN_AGENTS, checkPath, denialTools, gitForWindows, globMatch, grantable, grantPath, isInside, isOpen, isOwn, levelOf, matchesToolPattern, outsidePath, ownFileOf, ownKind, realish, received, type Roots, bin, rootsFor, sandboxArgv, sandboxAvailable, sandboxGuard, type SandboxVariant, shellEnv, shellRefuses, shq, skillFolders, tilde, toolSubject } from "./security.ts";
 import { type AgentChange, applyAgentChange, checkAgentChange, checkAgentId, countFiles, eraseAgent, renameAgent } from "./admin.ts";
 import { createAgent, type NewAgent } from "./agent-admin.ts";
 import type { Router } from "./router.ts";
@@ -37,6 +37,7 @@ import { editJson, removeServer } from "./mcp-config.ts";
 import { fetchToFile, localTarget } from "./net.ts";
 import { APP_LOOK, appTarget, computerSession } from "./computer.ts";
 import { sandboxedFileTools, sandboxExec, sniffImage } from "./sandbox-fs.ts";
+import { handedText } from "./handover.ts";
 import { webOptions as searchOptions } from "./search.ts";
 import type { SourceHost } from "./sources.ts";
 import { describeOptions } from "./sources.ts";
@@ -150,7 +151,7 @@ const BASE_PROMPT = `You are an agent in pine, a system that runs several AI age
 <limits>
 - {{REACH}} When a tool call is refused, do not look for a way around it: say what you could not do.
 - pine's setup is changed through tools, never by writing pine's files: they are closed to you, and pine writes them itself. With your tools you can set up, subscribe to and remove event sources (add_source, subscribe, unsubscribe, remove_source), connect and remove MCP servers, remote ones by their address and local ones by their command (add_mcp_server, remove_mcp_server), write down how something is done as a skill that pine keeps as written, or keep a folder of skills in your workspace that you edit yourself (add_skill, remove_skill), and do things at set times (add_schedule, remove_schedule); a source that can also send (Telegram, MQTT) you send through with the send tool. What you set up is for the conversation it is asked for in and goes away with it; when your owner says so, it is for you as an agent and stays. What you have of each, and whom it is for, a tool tells you: sources (event sources and subscriptions), mcp_servers, skills, schedules. Call it when your owner asks what you have or what is connected; never guess it, and never look for it in pine's files. {{ROLE}} What has no tool (the control API, secrets) your owner changes in pine's home folder, followed by a restart: look it up in pine's manual and explain the steps for them to take.
-- What pine has, and what each is for: event sources (something outside reports what happens: a folder, mail, a chat, a device), schedules (something at a time), routes (rules that act on each event at once, without an agent's turn: a script, a decision, an agent woken only when it matters), decision models (answer a typed question about a text in a fraction of a second: how likely, which option, which level), models (what agents think with), MCP servers (more tools), skills (written-down ways of doing something), and other agents and sub-agents (work handed on). Pick what fits the task; the manual has each.
+- What pine has, and what each is for: event sources (something outside reports what happens: a folder, mail, a chat, a device), schedules (something at a time), routes (rules that act on each event at once, without an agent's turn: a script, a decision, an agent woken only when it matters), decision models (answer a typed question about a text in a fraction of a second: how likely, which option, which level), models (what agents think with), MCP servers (more tools), skills (written-down ways of doing something), and other agents and sub-agents (work handed on). Agents never open each other's files: files go along with a task as copies ("files" of delegate) and come back with the answer (the other agent gives them with give_files). Pick what fits the task; the manual has each.
 - How pine itself works is in pine's manual, which you search with the manual tool: your tools and what they take, event sources and their options, schedules, the configuration files and every key in them, modes and approvals, the sandbox, the terminal UI, the pine command. Search it before you answer a question about pine, before you say that pine cannot do something, and when one of your tools refuses and you want to know why. Do not answer such questions from memory.
 - Passwords, tokens and keys are not yours to handle. Never ask your owner to write one into the conversation, and do not look for one in files: a tool that needs one gets it from your owner through pine's own dialog, or by the key's name in pine's .env file.
 - Some actions need your owner's approval. If one is not approved, do not retry it: report what you wanted to do and why.
@@ -181,7 +182,7 @@ const SHORT_PROMPT = `You are an agent in pine, a system that runs several AI ag
 <limits>
 - {{REACH}} When a tool call is refused, do not look for a way around it: say what you could not do.
 - pine's setup is changed through tools, never by writing pine's files. Event sources, MCP servers, skills and schedules you set up and remove with your tools pine_sources, pine_mcp, pine_skills and pine_schedules. What you set up is for the conversation it is asked for in and goes away with it; when your owner says so, it is for you as an agent and stays. What is to happen by itself from now on (when something arrives or changes, or at a time), you set up with these tools: a promise or a note in your memory makes nothing happen. What you have of each, pine_list tells you: when your owner asks about one of them, ask for that one list and answer from it, and never guess it. {{ROLE}} What has no tool (the control API, secrets) your owner changes in pine's home folder, followed by a restart: look it up in the manual and explain the steps.
-- What pine has, and what each is for: event sources (something outside reports what happens: a folder, mail, a chat, a device), schedules (something at a time), routes (rules that act on each event at once, without an agent's turn: a script, a decision, an agent woken only when it matters), decision models (answer a typed question about a text in a fraction of a second: how likely, which option, which level), models (what agents think with), MCP servers (more tools), skills (written-down ways of doing something), and other agents and sub-agents (work handed on). Pick what fits the task; the manual has each.
+- What pine has, and what each is for: event sources (something outside reports what happens: a folder, mail, a chat, a device), schedules (something at a time), routes (rules that act on each event at once, without an agent's turn: a script, a decision, an agent woken only when it matters), decision models (answer a typed question about a text in a fraction of a second: how likely, which option, which level), models (what agents think with), MCP servers (more tools), skills (written-down ways of doing something), and other agents and sub-agents (work handed on). Agents never open each other's files: files go along with a task as copies ("files" of delegate) and come back with the answer (the other agent gives them with give_files). Pick what fits the task; the manual has each.
 - How pine itself works is in pine's manual (the manual tool). Search it before you answer a question about pine, before you say that pine cannot do something, and when a tool refuses and you want to know why. Do not answer such questions from memory.
 - Passwords, tokens and keys are not yours to handle. Never ask your owner to write one into the conversation, and do not look for one in files: a tool that needs one gets it from your owner through pine's own dialog, or by the key's name in pine's .env file.
 - Some actions need your owner's approval. If one is not approved, do not retry it: report what you wanted to do and why.
@@ -347,6 +348,12 @@ export interface Live {
 	syncGrants(): void;
 	/** Whether this session's shell can use the network right now. */
 	network(): boolean;
+	/**
+	 * A file as this session's own read tool reads it: what the agent may read, through its sandbox
+	 * where it has one. For a file it hands to another agent (src/handover.ts): the daemon never
+	 * opens a path an agent named with its own rights.
+	 */
+	readFile(given: string, max: number, signal?: AbortSignal): Promise<Buffer>;
 	/** The folder the owner opened for this conversation, if any: where its tools start, and readable and writable for it. */
 	folder?: string;
 	sandboxed: boolean;
@@ -2576,7 +2583,9 @@ export class AgentManager {
 					// Nobody but the daemon writes a note; an incoming text that carries the tag loses it.
 					let prompt = task.prompt.replace(/<(\/?)pine-note>/gi, "<$1pine_note>");
 					this.lookAtSkills();
-					const note = this.contextNote(agent, live, task.meta.via);
+					// Who handed this task on, for a task of another agent's: said so that files find their way back.
+					const asker = task.kind === "delegate" && task.parent ? this.tasks.get(task.parent)?.agent : undefined;
+					const note = this.contextNote(agent, live, task.meta.via, asker !== agent.id ? asker : undefined);
 					// The note that was last said is remembered beyond a restart: the conversation still has it,
 					// and saying it again would only make the conversation longer.
 					const noteName = `note:${agent.id}:${live.key}`;
@@ -2786,7 +2795,8 @@ export class AgentManager {
 					agent: n.agent,
 					session: n.session.startsWith("_t") ? "main" : n.session.replace(/~u$/, ""),
 					kind: "notify",
-					prompt: `[answer to task #${task.id} that you handed to agent ${task.agent}]\n${status === "done" ? text : `It failed: ${error ?? status}`}`,
+					// (With the files it gave back, which lie in the asker's workspace by now: `TaskMeta.handed`.)
+					prompt: `[answer to task #${task.id} that you handed to agent ${task.agent}]\n${status === "done" ? text : `It failed: ${error ?? status}`}${task.meta.handed?.length ? `\n\n${handedText(task.agent, task.meta.handed, "answer")}` : ""}`,
 					shown: status === "done" ? text : `It failed: ${error ?? status}`,
 					label: status === "done" ? `${task.agent} answered task #${task.id}` : `${task.agent} could not finish task #${task.id}`,
 					trust: task.meta.trust,
@@ -3190,6 +3200,9 @@ export class AgentManager {
 			variant: () => (this.effectiveLevel(agent, live) === "bypass" ? "open" : live.wide() ? (live.tainted ? "open-restricted" : "open") : live.restricted() ? "restricted" : "normal"),
 			grant: () => "this session has no sandbox to widen",
 			syncGrants: () => {},
+			readFile: async () => {
+				throw new Error("this session cannot hand files over");
+			},
 			network: () => true,
 			sandboxed: false,
 			contextStamp: "",
@@ -3517,6 +3530,21 @@ export class AgentManager {
 		live.sandboxed = sandboxed;
 		live.syncGrants = sync;
 		live.network = () => !sandboxed || agent.sandbox.network || network || live.wide();
+		live.readFile = async (given, max, signal) => {
+			// The same early word as the read tool gives; in a mode without a sandbox it is the check itself.
+			const why = checkPath(roots, "read", given, roots.cwd, live.variant());
+			if (why) throw new Error(why);
+			const target = tilde(given);
+			const file = path.isAbsolute(target) ? target : path.join(roots.cwd, target);
+			const r = await sandboxExec({ cwd: roots.cwd, prefix: () => (jail ? jail() : []), env: () => shellEnv(agent, roots, {}, live.wide()) }, ["/bin/cat", "--", file], { maxBytes: max + 1, signal });
+			if (r.truncated || r.stdout.length > max) throw new Error(`${given} is larger than ${Math.round(max / 1024 / 1024)} MB, which is the most one file may have`);
+			if (r.code !== 0) {
+				if (/Is a directory/i.test(r.stderr)) throw new Error(`${given} is a folder. Name the files in it, each one by itself`);
+				if (/No such file/i.test(r.stderr)) throw new Error(`${given} does not exist. Give the path of a file that is there`);
+				throw new Error(`${given} cannot be read (${r.stderr.trim().split("\n")[0] || "the read failed"})`);
+			}
+			return r.stdout;
+		};
 		// An agent that works with the owner's account in its owner's conversations.
 		const account = sandboxed && live.trust === "owner" && unsandboxed(stricter(levelOf(agent), live.cap));
 		live.grant = (kind, target) => {
@@ -3536,7 +3564,7 @@ export class AgentManager {
 				const p = realish(path.isAbsolute(target ?? "") ? target! : path.join(roots.workspace, target ?? ""));
 				if (roots.secrets.some((s) => isInside(s, p) || isInside(p, s)) || isInside(roots.home, p) || isInside(p, roots.home)) return "pine's own configuration stays closed to agents";
 				if (kind === "write" && (isInside(realish(PINE_ROOT), p) || isInside(p, realish(PINE_ROOT)))) return "pine's own code cannot be made writable";
-				if (roots.others.some((o) => isInside(o, p) || isInside(p, o))) return "that belongs to another agent; hand the task to that agent instead";
+				if (roots.others.some((o) => isInside(o, p) || isInside(p, o))) return `that belongs to another agent, and no answer of your owner's opens it. ${BETWEEN_AGENTS}`;
 				if (!g.read.includes(p)) g.read.push(p);
 				if (kind === "write" && !g.write.includes(p)) g.write.push(p);
 			}
@@ -3707,7 +3735,7 @@ export class AgentManager {
 				// Granted since by a question that was open beside this one.
 				wants.length && !result.given.length && !result.refused.length && !result.open.length ? "You have that access now. Run the command again." : "",
 				pine.length ? `${short(pine)}: part of pine itself, which is closed to every agent in every mode. Do not look for another way. What pine holds for you, your tools tell you (sources, schedules, mcp_servers, skills, manual).` : "",
-				other.length ? `${short(other)}: another agent's files. Hand that agent the task with delegate instead.` : "",
+				other.length ? `${short(other)}: another agent's files. ${BETWEEN_AGENTS}` : "",
 				frozen.length ? `${short(frozen)}: your own instructions, memory or skills, or a repository's hooks and configuration. A command cannot change them in a conversation that has read outside content.${frozen.some((p) => isOwn(roots, p)) && ownAsks() && !lone ? " For your own memory, instructions or skills, use the write or edit tool: your owner is asked." : ""}` : "",
 				bad && quiet.length ? `Not writable for the command: ${short(quiet)}. A program that wants a folder for a cache or settings can be given one in your workspace or in your home (${roots.sandboxHome}).` : "",
 				failed && services.length && !wants.length && !pine.length && !other.length && !frozen.length ? `The command asked for system services it does not get in your sandbox (${short(services)}). If that is why it failed, it cannot be changed from here: tell your owner what you were trying to do.` : "",
@@ -4310,9 +4338,12 @@ export class AgentManager {
 	 * clock has changed since the last note, so the conversation so far stays byte for byte what
 	 * the model server has already seen. `key` is the note without the time.
 	 */
-	private contextNote(agent: AgentConfig, live: Live, via?: "app"): { key: string; text: string } {
+	private contextNote(agent: AgentConfig, live: Live, via?: "app", asker?: string): { key: string; text: string } {
 		const now = new Date();
 		const lines: string[] = [];
+		// A task another agent handed on. Their files and this agent's are closed to each other, so the one
+		// way a file gets back is said where the work begins: a model that is not told asks for a path.
+		if (asker && live.trust === "owner" && !live.leaf) lines.push(`This task comes from the agent ${asker}. ${asker} cannot open your files, and you cannot open ${asker}'s. If your answer has files for ${asker} (pictures, documents, anything it asked you for), call give_files with their paths: ${asker} gets copies. A path in your answer is of no use to ${asker}.`);
 		const mode = live.mode();
 		// Coming out of planning is said in so many words: a small model otherwise goes on describing.
 		// (Kept by conversation, not by session: a switch of mode can make the session anew.)

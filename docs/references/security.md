@@ -557,7 +557,8 @@ reads outside content and can send things out. Once agents hold private data, sp
 
 Scout's answer taints `main`'s conversation, so `main` then needs your yes to send out or hand on a
 task. Scout can be fooled but has nothing to give away, as long as it has `"delegates": []`. By
-default every agent can ask the others for their files.
+default every agent can ask the others for their files, and is given copies (`give_files`); after
+outside content each such task asks you first.
 
 ## What is not solved
 

@@ -172,6 +172,14 @@ export function tilde(target: string): string {
 	return target === "~" ? os.homedir() : target.startsWith("~/") ? path.join(os.homedir(), target.slice(2)) : target;
 }
 
+/**
+ * How a file gets from one agent to another, said wherever an agent meets another agent's folders:
+ * a model that is only told "closed" asks for a path, or for the files to be copied into its
+ * workspace, and neither can be done. (The copying is src/handover.ts.)
+ */
+export const BETWEEN_AGENTS =
+	'Agents never open each other\'s files. To get files from that agent, hand it a task with delegate that says which files you need: it gives you copies with give_files, and the answer says where they are. To give it files of yours, name them in "files" of delegate.';
+
 export function checkPath(roots: Roots, kind: "read" | "write", given: string, cwd: string, variant: SandboxVariant | boolean): string | undefined {
 	const target = tilde(given);
 	const p = realish(path.isAbsolute(target) ? target : path.join(cwd, target));
@@ -185,13 +193,13 @@ export function checkPath(roots: Roots, kind: "read" | "write", given: string, c
 	if (roots.secrets.some((s) => isInside(s, p))) return fromSource ? `${target} is a file an event source received. You can read it, not change it: copy it into your workspace (${roots.workspace}) and work on the copy` : `${target} is not accessible to agents`;
 	if (isOpen(variant)) {
 		// Said as what it is: a model that reads "pine's own configuration" does not think of the tools that are for this.
-		if (roots.others.some((o) => isInside(o, p))) return `${target} is in another agent's workspace, which is closed to you. What that agent is told is read with the agents tool (id) and changed with update_agent (instructions, soul), by the main agent`;
+		if (roots.others.some((o) => isInside(o, p))) return `${target} is in another agent's workspace, which is closed to you. ${BETWEEN_AGENTS} What that agent is told is read with the agents tool (id) and changed with update_agent (instructions, soul), by the main agent`;
 		if (isInside(roots.home, p) && !(kind === "read" ? roots.ownedRead : roots.ownedWrite).some((r) => isInside(r, p))) return `${target} is part of pine's own configuration, which stays closed in every mode`;
 		if (kind === "write" && isInside(PINE_CODE, p)) return `${target} is part of pine's own code, which agents cannot change`;
 		if (kind === "write" && restricted) return ownRules(roots, target, p);
 		return undefined;
 	}
-	if (roots.others.some((o) => isInside(o, p))) return `${target} belongs to another agent; ask that agent instead`;
+	if (roots.others.some((o) => isInside(o, p))) return `${target} belongs to another agent, whose workspace is closed to you. ${BETWEEN_AGENTS}`;
 	// Inside pine's home only the agent's own folders count, even if a shared temp root would cover the path.
 	const inHome = isInside(roots.home, p);
 	const allowed = kind === "read" ? (inHome ? roots.ownedRead : roots.read) : inHome ? roots.ownedWrite : roots.write;

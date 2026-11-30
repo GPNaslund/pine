@@ -98,8 +98,9 @@ Point `workspace` in `agent.json` at the folder the agent works in, often a repo
 In `safe` and `manual` mode its shell and file tools reach only that folder of your home; in
 `auto` and `bypass` mode, your whole account ([security.md](security.md), "Modes: how
 much an agent does without asking"). Its private home `sandbox/<id>/` is `~` in its sandboxed
-shell. Agents cannot open each other's workspaces; they work together through `delegate`. Two
-agents given the same path can overwrite each other's files.
+shell. Agents cannot open each other's workspaces; they work together through `delegate`, which
+also carries files between them as copies ("Files between agents"). Two agents given the same path
+can overwrite each other's files.
 
 To have one conversation work in another folder, open the folder for it (`pine <folder>`, or the
 terminal UI's bottom bar). Its `AGENTS.md` or `CLAUDE.md` then applies too ([coding.md](coding.md)).
@@ -289,7 +290,7 @@ Agents cannot branch.
 else). Name the main agent to allow it. An empty list removes `delegate`.
 
 ```
-delegate(agent, task, wait?, thread?, worktree?)
+delegate(agent, task, wait?, thread?, worktree?, files?)
 ```
 
 - The other agent gets the task text and who sent it, and works with its own workspace, tools and
@@ -308,6 +309,31 @@ The other agent works in its own mode or the caller's, whichever is stricter (`m
 that read outside content hands on `auto`. A `thread` held to a stricter mode is a conversation of
 its own (`thread-okapi~safe`). Once the caller has read outside content, every delegation asks you
 ([security.md](security.md), "What asks you") and marks the other run.
+
+### Files between agents
+
+Agents' workspaces are closed to each other, in both directions, and no answer of yours opens
+one. A picture, a document or any other file gets from one agent to another as a copy that pine
+makes, with a task or with its answer:
+
+| Tool | What it does |
+|---|---|
+| `delegate` with `files` | Files of the caller's go along with the task, as paths the caller can read. The other agent gets copies in its own workspace, in `inbox/from-<caller>-…/`, and the task says where they are |
+| `give_files` `files` | The agent that does a task gives files to the agent that handed it on. The copies land in that agent's workspace, in `inbox/from-<agent>-…/`, and the answer says where they are |
+
+So an agent that needs pictures or documents another agent keeps asks for them in the task
+("give me the six aerial pictures of the case"), and the other agent answers with `give_files`.
+Asking the other agent to write into the caller's workspace, or to name a path, does not work:
+neither can open the other's folders.
+
+- At most 20 files in a call, 20 MB each and 60 MB together. Files, not folders.
+- A copy keeps its name, made plain. One that would be read as instructions where it lands
+  (`AGENTS.md`, `SKILL.md`) is called `copy-of-…`.
+- The originals stay as they are, and a copy is the receiver's to change. Nothing keeps them in step.
+- `give_files` works only in a task that another agent handed on. Files for you are not given this
+  way: you read an agent's workspace yourself.
+- With `wait: false` the files are named in the message that brings the answer.
+- A run started from outside hands no files on and gives none back, and neither does a sub-agent.
 
 The caller sees the first paragraph of the other agent's `AGENTS.md`, up to 240 characters (else
 `description` in `agent.json`). Write it for a model: "You are gonzo. Contract law; you know the
@@ -579,6 +605,7 @@ in full, and `pine events --topic "agent/#" -f` follows what agents do ([command
 |---|---|
 | A named conversation is gone | Unused for `limits.conversationDays`. Pin or group what you keep |
 | `delegate` will not reach an agent | Not in `delegates`, the main agent (left out by `*`), or already waiting up the chain |
+| An agent says another agent's files are closed to it, or cannot copy files to another agent | That is so, by design. It asks for them with `delegate` and gets copies (`give_files`), or sends its own along with `files` ("Files between agents") |
 | `add_skill` is refused | The name exists in another scope or under `skills`. Pick another |
 | A skill is not in the list, or "skills could not be loaded" | The header of its `SKILL.md` cannot be read: `pine skills` says why ("A skill that cannot be loaded") |
 | Every new conversation starts slowly | See "What the model server keeps" |
