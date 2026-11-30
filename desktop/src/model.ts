@@ -445,6 +445,14 @@ export class Store extends Model {
 	sidebar = localStorage.getItem("pine.sidebar") !== "hidden";
 	/** Which part of the side panel is in front (its files, the browser, the terminal...). */
 	codeView: CodeView = "files";
+	/** The conversation whose browser is laid over the whole window instead of the side panel, if one is: a matter of the moment, never kept. */
+	private fullOf?: Tab;
+	/** Whether the browser fills the window: only while the conversation it was asked for is still the side panel's, so that a closed tab or another pine ends it. */
+	get browserFull(): boolean {
+		return this.fullOf !== undefined && this.fullOf === this.codeTab;
+	}
+	/** The owner just put that browser back into the side panel with its own button, key or menu item: the panel's button for it takes the focus, once (BrowserView). */
+	fullLeft = false;
 	/**
 	 * How the window's tabs and panes are arranged in a wide window: groups of tabs side by side and one above another
 	 * (dock.ts). Its items are tabs' ids and the panes (`PANE`). Kept with the window, for the next start.
@@ -1964,6 +1972,9 @@ export class Store extends Model {
 
 	activate(tab: Tab | undefined): void {
 		if (!tab) return;
+		// The browser over the whole window is its conversation's: another tab in front ends it, by whatever road that
+		// tab came (the palette's own lines are no command), so that it does not come back unasked with its tab.
+		if (tab !== this.fullOf) this.fullOf = undefined;
 		this.active = tab;
 		tab.unread = false;
 		if (tab.kind === "chat") ((this.chatLast = tab), (this.sidebarAgent = tab.agent), this.ended.delete(`${tab.agent}:${tab.session}`));
@@ -3581,6 +3592,14 @@ export class Store extends Model {
 	async command(name: string): Promise<void> {
 		const tab = this.active;
 		const chat = tab?.kind === "chat" ? tab : undefined;
+		// The browser over the whole window hides what any other command changes: it goes back into the panel first.
+		// (The palette is a dialog over it; the browser's own key then only leaves it.)
+		if (this.fullOf && name !== "browser-full" && name !== "palette") {
+			const was = this.browserFull;
+			this.fullOf = undefined;
+			this.touch();
+			if (was && name === "browser") return;
+		}
 		// A folder opened with the app from the Finder is this computer's.
 		if (name.startsWith("folder:")) return this.remote ? this.flash(`That folder is on this computer, but the app uses the pine on ${this.remote}. Use this ${computerWord(this.platform)}'s pine to open it.`, "warn", 7000) : this.openFolder(name.slice(7));
 		if (name.startsWith("focus:")) return this.activate(this.tabs.find((t) => t.key === name.slice(6)));
@@ -3608,6 +3627,14 @@ export class Store extends Model {
 			case "browser":
 				// The browser is a part of the side panel: the key shows it there, and puts the panel away when it is in front.
 				if (this.shown("code") && this.codeView === "browser") return this.toggle("code");
+				this.codeView = "browser";
+				this.open("code");
+				return this.touch();
+			case "browser-full":
+				// The same browser, over the whole window (BrowserFull in Browser.tsx): only where the app lays the page itself, and back in the panel when left.
+				if (!this.browserFull && !(bridge.browserShow && !this.remote && this.codeTab)) return this.flash("The browser fills the window only in the Pine app, for a conversation of this computer's pine.", "muted", 6000);
+				this.fullLeft = this.browserFull;
+				this.fullOf = this.browserFull ? undefined : this.codeTab;
 				this.codeView = "browser";
 				this.open("code");
 				return this.touch();

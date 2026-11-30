@@ -707,7 +707,9 @@ export function CodePanel({ tab }: { tab: Tab }) {
 			) : view === "board" ? (
 				<BoardTab tab={tab} />
 			) : view === "browser" ? (
-				<BrowserView tab={tab} />
+				// Over the whole window, the browser is drawn there (BrowserFull) and not here: one place for the page at a time.
+				// Nothing in its stead: the frame is over the panel, and nothing under it is seen or reached.
+				store.browserFull ? null : <BrowserView tab={tab} />
 			) : view === "terminal" ? (
 				store.remote ? <Empty><EmptyHeader><EmptyMedia variant="icon"><SquareTerminalIcon /></EmptyMedia><EmptyTitle>No terminal here</EmptyTitle><EmptyDescription>The terminal is a shell on this computer, but this conversation works on {store.remote}. Open a terminal there with ssh.</EmptyDescription></EmptyHeader></Empty> : <TerminalView tab={tab} />
 			) : (

@@ -647,7 +647,15 @@ These are invariants. A change that breaks one needs a test that shows why it is
    (`BROWSER_SWITCHES`, and each tab's WebRTC policy), a tab asks for no permission, keeps no
    download and goes to nothing but `http(s)` by itself, and the blocked tools are the same. Since
    the owner can act in that page at any time, every call of the agent's is guarded there as with
-   a window (`guarded`). Elsewhere (the phone, the web client, another machine's pine, pine
+   a window (`guarded`). The owner can lay that browser over the whole window instead of the panel
+   (`BrowserFull` in `desktop/src/Browser.tsx`, `store.browserFull`): it is the same view with the same
+   session and guard, and only the place the page measures for it grows (nothing in `browser-host.ts`
+   knows of it). The bar above it is the app's own page and the view never lies over it, and a dialog of
+   the app's takes the view away as in the panel (`covered`): a page that draws a window of pine's cannot
+   pass for one. While it lies there the window under it is `inert` and the bar's way back has the
+   keyboard, and the mode ends when another tab comes in front, by whatever road (`activate`). Keep the
+   bar, and never give that mode a second view or a place that covers the whole
+   window; `desktop/test/app/browser-full.test.ts` fails without each. Elsewhere (the phone, the web client, another machine's pine, pine
    without the app) a UI that shows the browser gets it as pictures and hands back what the owner
    did in them. The browser stays the one the agent has: the same process, the same guard proxy,
    the same blocked tools, no window. `mcp/browser.ts` has a door for that (`startViewDoor`): a server on the loopback that
@@ -1262,7 +1270,7 @@ Publishing needs no stored secret: on npmjs.com the package names this repositor
     window), and are few on purpose: the app from end to end once (`start.test.ts`), what the main
     process does with a pine (`attach.test.ts`, `restart.test.ts`, `prefs.test.ts`, `self-update.test.ts`, `use-pine.test.ts`)
     and the security boundaries only the real renderer has (`outside-content.test.ts`,
-    `view-frame.test.ts`). Each test starts an app, a home and a pine of its own with `startApp()` in
+    `view-frame.test.ts`, `browser-full.test.ts`). Each test starts an app, a home and a pine of its own with `startApp()` in
     `desktop/test/support/app.ts` and closes them: no test follows another in one window. A new file
     there says at its top why the real app is needed.
   The app is started only through `launchApp` (which `startApp` uses): the build of the run, never

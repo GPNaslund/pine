@@ -1377,6 +1377,8 @@ function buildMenu(): void {
 				item("Changes", "code-changes", "CmdOrCtrl+Shift+G"),
 				item("Terminal", "code-terminal", "Ctrl+`"),
 				item("Toggle Browser", "browser", "CmdOrCtrl+Shift+B"),
+				// The way out of the browser over the whole window while the focus is inside its page, where the page's own keys do not reach the app.
+				item("Browser in Full Window", "browser-full", "CmdOrCtrl+Alt+Shift+B"),
 				item("Toggle View", "view", "CmdOrCtrl+Shift+O"),
 				item("Events", "events", "CmdOrCtrl+Shift+L"),
 				{ type: "separator" },

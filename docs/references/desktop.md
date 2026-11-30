@@ -542,6 +542,7 @@ it.
 | What you can do | Click, type, scroll, drag, paste, go back and forward, reload, open (`+`) and close tabs, type an address: enough to log in for the agent, solve a captcha or confirm something |
 | An address of your own | Goes through pine's guard. Typing one on this computer or your network (`localhost:3000`) allows it for this conversation; pine's control port stays closed |
 | When the agent wants you to look | It calls `browser_show` and the panel opens on the browser |
+| `/browser-full` | With this computer's pine, the same page over the whole window instead of the panel: the button at the end of the address line, `⌥⇧⌘B`, View > Browser in Full Window. The bar on top is the app's own and the page never lies over it; **Back to the side panel** there, the same key or the menu item puts it back, and so does any other command or another tab in front. A question of pine's still comes out on top. The agent's page changes size with it |
 | What the agent knows | It sees your changes at its next look, and is told before it acts when you went elsewhere ([mcp.md](mcp.md), "Seeing the browser, and logging in yourself") |
 | No page | Empty until someone opens a page. It closes after 15 idle minutes and when pine restarts; opening an address starts it again, logins kept |
 | Running in this conversation | While no page is open: ports of programs this conversation left running |

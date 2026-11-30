@@ -3,12 +3,13 @@
 // page that the daemon hands over again and again, and what is done in the picture (a click, the
 // wheel, keys, an address) goes back to it through the daemon. Nothing of a web page is loaded
 // into this window: the picture is drawn, and its address and title are text.
-import { ChevronLeftIcon, ChevronRightIcon, EyeIcon, PlusIcon, RotateCwIcon, ShieldIcon, XIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, EyeIcon, Maximize2Icon, Minimize2Icon, PlusIcon, RotateCwIcon, ShieldIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useEffect, useRef, useState } from "react";
+import { Kbd } from "@/components/ui/kbd";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api, type BrowserState, media } from "./api.ts";
 import { bridge } from "./bridge.ts";
 import { store, type Tab, useModel } from "./model.ts";
@@ -41,6 +42,7 @@ function keyOf(e: React.KeyboardEvent): string | undefined {
 
 export function BrowserView({ tab }: { tab: Tab }) {
 	useModel(tab);
+	const full = useModel(store).browserFull;
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const line = useRef<HTMLInputElement>(null);
 	const [state, setState] = useState<BrowserState>();
@@ -62,6 +64,18 @@ export function BrowserView({ tab }: { tab: Tab }) {
 	/** The browser is the app's own, and this bridge lays its page over the panel: the page itself is there, not pictures. */
 	const inApp = state?.open && state.room && bridge?.browserShow && !noPage ? state.room : undefined;
 	const hosted = Boolean(state?.room);
+	/** The button that lays the browser over the whole window. */
+	const fill = useRef<HTMLButtonElement>(null);
+	// Put back into the panel by the owner's own act (`store.fullLeft`): the focus the bar's button had goes to the
+	// button that leads there again, once it is drawn, and not to nothing. A panel that goes first takes nothing later.
+	useEffect(() => {
+		if (full || !store.fullLeft || !fill.current) return;
+		store.fullLeft = false;
+		fill.current.focus();
+	}, [full, inApp]);
+	useEffect(() => {
+		if (!full) return () => void (store.fullLeft = false);
+	}, [full]);
 
 	// Reset canvas fallback when switching conversation, browser room, or browser tab.
 	useEffect(() => {
@@ -280,9 +294,16 @@ export function BrowserView({ tab }: { tab: Tab }) {
 					/>
 					{busy ? <InputGroupAddon align="inline-end"><Pulse label="Loading" /></InputGroupAddon> : null}
 				</InputGroup>
+				{/* Only where the page itself is here: pictures of a page elsewhere gain nothing from a larger place. */}
+				{inApp || full ? (
+					<HoverTooltip>
+						<TooltipTrigger render={<Button ref={fill} variant={full ? "secondary" : "ghost"} size="icon-xs" data-action="full" aria-label="Fill the window" aria-pressed={full} onClick={() => void store.command("browser-full")} />}><Maximize2Icon /></TooltipTrigger>
+						<TooltipContent>Fill the window<Kbd>{shortcut("⌥⇧⌘B")}</Kbd></TooltipContent>
+					</HoverTooltip>
+				) : null}
 			</div>
 			{inApp ? (
-				<HostedPage room={inApp} index={state?.current ?? 0} title={front?.title} refused={() => setNoPage(true)} />
+				<HostedPage room={inApp} index={state?.current ?? 0} title={front?.title} full={full} refused={() => setNoPage(true)} />
 			) : open ? (
 				<ScrollArea ref={room} className="flex min-h-0 flex-1 flex-col bg-accent *:data-[slot=scroll-area-viewport]:scroll-fade">
 					{/* The page keeps its shape: as wide as the panel, and scrolled down to when it is taller than the room. White under
@@ -389,7 +410,7 @@ function covered(el: HTMLElement, r: DOMRect): boolean {
  * changes size. While something of the app's own lies over it (a dialog, a menu), the page is taken away and a still
  * picture of it stands in its place, so that what the app shows is seen and can be answered.
  */
-function HostedPage({ room, index, title, refused }: { room: string; index: number; title?: string; refused: () => void }) {
+function HostedPage({ room, index, title, full, refused }: { room: string; index: number; title?: string; full: boolean; refused: () => void }) {
 	const place = useRef<HTMLDivElement>(null);
 	const [still, setStill] = useState<string>();
 	useEffect(() => {
@@ -453,8 +474,30 @@ function HostedPage({ room, index, title, refused }: { room: string; index: numb
 		};
 	}, [room, index]);
 	return (
-		<div ref={place} data-slot="browser-page" title={title} className="relative min-h-0 flex-1 bg-white">
+		<div ref={place} data-slot="browser-page" data-state={full ? "full" : "panel"} title={title} className="relative min-h-0 flex-1 bg-white">
 			{still ? <img src={still} alt="" className="absolute inset-0 size-full object-cover object-left-top" /> : null}
+		</div>
+	);
+}
+
+/**
+ * The browser over the whole window instead of the side panel: the same view of the same conversation, in a larger
+ * place (the side panel draws none meanwhile: two would fight over where the page lies). The bar on top is the app's
+ * own page and the web page never lies over it, so that a page that draws a window of pine's, an approval in it, is
+ * always seen to be a page in the browser. `children` are the window's own controls, where the page draws them.
+ * The way back takes the focus when the frame comes: the button that led here is gone with the panel's browser, and
+ * the rest of the window is inert under the frame (`App`).
+ */
+export function BrowserFull({ tab, children }: { tab: Tab; children?: ReactNode }) {
+	const s = useModel(store);
+	return (
+		<div data-slot="browser-full" className="fixed inset-0 z-40 flex flex-col bg-background">
+			<header data-slot="browser-full-bar" className={cn("flex h-11 flex-none items-center gap-1 border-b border-line-soft pl-window-buttons [-webkit-app-region:drag]", s.platform === "darwin" ? "pr-1.5" : "pr-window-controls")}>
+				<Button autoFocus variant="ghost" size="sm" data-action="leave-full" className="shrink-0 [-webkit-app-region:no-drag]" onClick={() => void s.command("browser-full")}><Minimize2Icon data-icon="inline-start" />Back to the side panel<Kbd>{shortcut("⌥⇧⌘B")}</Kbd></Button>
+				<span className="min-w-0 flex-1" />
+				{children}
+			</header>
+			<BrowserView tab={tab} />
 		</div>
 	);
 }

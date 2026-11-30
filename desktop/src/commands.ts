@@ -86,6 +86,7 @@ export const COMMANDS: Command[] = [
 	},
 	{ name: "terminal", title: "Terminal", about: "Your own shell in the conversation's folder, in the side panel", keys: "⌃`", chat: true, run: () => store.command("code-terminal") },
 	{ name: "browser", title: "Browser", about: "The agent's browser, in the side panel", keys: "⇧⌘B", run: menu("browser") },
+	{ name: "browser-full", title: "Browser in full window", about: "The agent's browser over the whole window, and back in the side panel", keys: "⌥⇧⌘B", run: menu("browser-full") },
 	{ name: "view", title: "View", about: "All of pine at a glance in a panel on the right, drawn by the view in pine's views folder", keys: "⇧⌘O", run: menu("view") },
 	{ name: "goal", title: "Goal", about: "Keep the agent working until a goal is met", hint: "[objective|pause|resume|clear]", chat: true, run: (args, tab) => (chat(tab) ? (args.trim() ? store.setGoal(tab!, args) : store.askGoal(tab!)) : undefined) },
 	{ name: "swarm", title: "Swarm", about: "Have the agent lead a job. Sub-agents work through it on the board, and the answer is checked", hint: "[what is to be done|pause|resume|clear]", chat: true, run: (args, tab) => (chat(tab) ? store.setSwarm(tab!, args) : undefined) },

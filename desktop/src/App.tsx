@@ -20,6 +20,7 @@ import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, 
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { type AgentInfo, api, type Conversation as Conv } from "./api.ts";
 import { bridge } from "./bridge.ts";
+import { BrowserFull } from "./Browser.tsx";
 import { CodePanel } from "./CodePanel.tsx";
 import { COMMANDS } from "./commands.ts";
 import { TabMenu, type TabMenuAction } from "@/components/tab-menu";
@@ -1069,17 +1070,23 @@ function WindowControls() {
 		<>
 			<BesideToggle which="code" label="Side panel: files, changes, output, terminal and browser for the current conversation" keys="⌥⌘B" icon={<PanelRightIcon />} />
 			{s.hasView ? <BesideToggle which="view" label={`View: all of pine at a glance, drawn by ${s.view}`} keys="⇧⌘O" icon={<RadarIcon />} /> : null}
-			{/* Off a Mac the window shows no menu bar (electron/main.ts): its menus open from here, beside the system's window controls. */}
-			{s.platform !== "darwin" && bridge.appMenu ? (
-				<HoverTooltip>
-					<TooltipTrigger render={<Button variant="ghost" size="icon" className="shrink-0 [-webkit-app-region:no-drag]" data-slot="app-menu" aria-label="Menu" onClick={(e) => {
-						const at = e.currentTarget.getBoundingClientRect();
-						void bridge.appMenu?.(at.left, at.bottom);
-					}} />}><MenuIcon /></TooltipTrigger>
-					<TooltipContent>Menu</TooltipContent>
-				</HoverTooltip>
-			) : null}
+			<AppMenuButton />
 		</>
+	);
+}
+
+/** Off a Mac the window shows no menu bar (electron/main.ts): its menus open from here, beside the system's window controls. */
+function AppMenuButton() {
+	const s = useModel(store);
+	if (s.platform === "darwin" || !bridge.appMenu) return null;
+	return (
+		<HoverTooltip>
+			<TooltipTrigger render={<Button variant="ghost" size="icon" className="shrink-0 [-webkit-app-region:no-drag]" data-slot="app-menu" aria-label="Menu" onClick={(e) => {
+				const at = e.currentTarget.getBoundingClientRect();
+				void bridge.appMenu?.(at.left, at.bottom);
+			}} />}><MenuIcon /></TooltipTrigger>
+			<TooltipContent>Menu</TooltipContent>
+		</HoverTooltip>
 	);
 }
 
@@ -1773,7 +1780,8 @@ export function App() {
 				// The stock provider follows the model: its own ⌘B, where the page gets the key before the menu, toggles the same
 				// setting in a wide window, and its sheet in a narrow one. Its height is the window's (h-full), not the stock
 				// min-h-svh: on a phone the page ends above the home indicator and the keyboard, short of the screen.
-				<SidebarProvider className="min-h-0" open={s.sidebar} onOpenChange={(open) => s.showSidebar(open)}>
+				// Under the browser over the whole window it is inert: what the frame hides is neither tabbed through nor read out.
+				<SidebarProvider inert={s.browserFull} className="min-h-0" open={s.sidebar} onOpenChange={(open) => s.showSidebar(open)}>
 					{narrow ? <Sidebar /> : null}
 					<ResizablePanelGroup orientation="horizontal" onLayoutChanged={(layout, meta) => meta.isUserInteraction && keepWidth(layout, "sidebar-panel", SIDE_KEY)}>
 						{column ? (
@@ -1792,7 +1800,8 @@ export function App() {
 									<TitleBar />
 									<div data-slot="room" className={cn("flex min-h-0 flex-1 pr-1.5 pb-1.5", !column && "pl-1.5")}>
 										{tab ? <Body item={tab.item} /> : <NoTab />}
-										{s.shown("code") ? <Body item={PANE.code} /> : null}
+										{/* (Not under the browser over the whole window: the sheet would lie over it.) */}
+										{s.shown("code") && !s.browserFull ? <Body item={PANE.code} /> : null}
 										{s.shown("view") ? <ViewAside /> : null}
 									</div>
 								</div>
@@ -1803,6 +1812,8 @@ export function App() {
 					</ResizablePanelGroup>
 				</SidebarProvider>
 			)}
+			{/* The browser over the whole window: under every dialog of the app's, which takes its page away while it is open. */}
+			{ready && s.browserFull && s.codeTab ? <BrowserFull tab={s.codeTab}><AppMenuButton /></BrowserFull> : null}
 			{s.browserAsk ? <BrowserAsk /> : null}
 			{/* One question at a time: the browser the web tools need comes first. */}
 			{s.ownBrowserAsk && !s.browserAsk ? <OwnBrowserAsk /> : null}

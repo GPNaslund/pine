@@ -109,7 +109,9 @@ For a change to the app's page, or to see pine run with your change:
    again when you are told somebody is there. In the Pine app on this computer your owner sees the
    page in the browser beside the conversation ([desktop.md](desktop.md), "The browser").
 4. The page opens narrow there: its side bar is hidden, and a sample question may lie over it. Put
-   the question away with its `Later` button and open the side bar with the button for it.
+   the question away with its `Later` button and open the side bar with the button for it. Your
+   owner sees the page whole by laying the browser over the whole window (`⌥⇧⌘B`, or the button at
+   the end of its address line; [desktop.md](desktop.md), "The browser"): say so when you show it.
 5. The preview's model is a script that echoes what it is told. Look at the page, not at answers.
 6. A change under `desktop/src` shows in the open page by itself. The preview's pine was started
    with the code as it was then: after a change under `src/`, stop the preview and start it again.
