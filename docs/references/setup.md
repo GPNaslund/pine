@@ -291,8 +291,8 @@ and conversations are in the sections above.
 |---|---|
 | **Events** | |
 | `sources` | Lists the event sources this conversation can use and who is subscribed |
-| `add_source` `name` `type` `description` [`options`] [`scope`] [`note`] [`throttle`] [`own`] [`ask`] | Sets up a source ([source-types.md](source-types.md)); with `note` it also subscribes. `own: true`: your own device or folder, whose events are trusted. `ask`: secrets you type into the dialog |
-| `subscribe` `source` [`scope`] [`note`] [`when`] [`throttle`] [`fresh`] | Starts being woken by a source; `fresh` gives each event a new conversation ([sources.md](sources.md)) |
+| `add_source` `name` `type` `description` [`options`] [`scope`] [`note`] [`when`] [`throttle` \| `debounce`] [`fresh`] [`own`] [`ask`] | Sets up a source ([source-types.md](source-types.md)); with `note` it also subscribes, with `when`, `throttle` or `debounce`, and `fresh` as `subscribe` takes them. `own: true`: your own device or folder, whose events are trusted. `ask`: secrets you type into the dialog |
+| `subscribe` `source` [`scope`] [`note`] [`when`] [`throttle` \| `debounce`] [`fresh`] | Starts being woken by a source. `throttle`: act on the first event, then ignore the source for a while (default 10 seconds; `"0s"` for every event). `debounce`: wait until the source is quiet, then act once on the last event, for bursts such as files saved into a folder. One of the two. `when`: only matching events. `fresh`: each event in a new conversation ([sources.md](sources.md), "How often the agent is woken") |
 | `unsubscribe` `source` [`scope`] | Ends it; scope `all` ends all of the agent's on that source |
 | `send` `source` [`text`] [`file`] [`data`] | Sends through a source that can (Telegram, MQTT); `file` attaches a workspace picture, video or sound. A message to you on Telegram is never held for approval |
 | `read_source` `source` [`data`] | Reads earlier messages through a source that can be asked (a Slack channel or thread: `data` is `{"channel": "C0123", "thread": "..."}`). Not asked about; the result is outside content |

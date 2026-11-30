@@ -39,6 +39,9 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 	// [what is asked, a part that must be among the first four]
 	const cases: Array<[string, RegExp]> = [
 		["telegram pairing code", /^source-types#telegram$/],
+		["one save in my editor wakes the agent several times, how do I make it act once when I am done", /^sources#how-often-the-agent-is-woken/],
+		["should I use throttle or debounce for a folder that many files are copied into", /^sources#(how-often-the-agent-is-woken|in-the-configuration\/(throttle|debounce))/],
+		["the agent misses clicks, every second event is lost", /^sources#(how-often-the-agent-is-woken|in-the-configuration\/throttle)/],
 		["where can I read the documentation myself in the app", /^desktop#the-manual$/],
 		["the app's side bar only lists one agent, how do I see another agent's conversations", /^desktop#the-window/],
 		["how do I see which of my other agents needs me or failed while the side bar shows one agent", /^desktop#the-window/],

@@ -73,7 +73,7 @@ Talking to a running daemon
 
 Event sources
   pine sources                    configured sources, whether they run, who is subscribed, last event
-  pine subscribe <agent> <source> [--session name | --fresh] [--note text] [--throttle 5m] [--when json] [--separate]
+  pine subscribe <agent> <source> [--session name | --fresh] [--note text] [--throttle 5m | --debounce 5s] [--when json] [--separate]
                                   wake that agent whenever the source reports something: in the agent's main
                                   conversation, only the conversation named with --session, or with
                                   --fresh in a new conversation for every event
@@ -944,14 +944,14 @@ async function main(): Promise<void> {
 		}
 		case "subscribe":
 		case "unsubscribe": {
-			const details = { note: flags.note, throttle: flags.throttle, separate: flags.separate === true, when: typeof flags.when === "string" ? JSON.parse(flags.when) : undefined };
+			const details = { note: flags.note, throttle: flags.throttle, debounce: flags.debounce, separate: flags.separate === true, when: typeof flags.when === "string" ? JSON.parse(flags.when) : undefined };
 			if (flags.global === true) {
 				if (!rest[0]) throw new Error(`usage: pine ${cmd} --global <source>`);
 				if (cmd === "unsubscribe") return out(((await api.post("/unsubscribe", { source: rest[0] })) as any).unsubscribed ? `all agents: no longer subscribed to ${rest[0]}` : `there was no subscription of all agents to ${rest[0]}`);
 				const all: any = await api.post("/subscribe", { source: rest[0], ...details });
 				return out(`all agents are subscribed to ${rest[0]} (${all.running ? "running" : "not running"}); it wakes ${all.agents.join(", ") || "nobody yet"}, each in their main conversation`);
 			}
-			if (!rest[0] || !rest[1]) throw new Error(`usage: pine ${cmd} <agent> <source>${cmd === "subscribe" ? " [--session name] [--note text] [--throttle 5m] [--when json]" : " [--session name]"}\n       pine ${cmd} --global <source>`);
+			if (!rest[0] || !rest[1]) throw new Error(`usage: pine ${cmd} <agent> <source>${cmd === "subscribe" ? " [--session name] [--note text] [--throttle 5m | --debounce 5s] [--when json]" : " [--session name]"}\n       pine ${cmd} --global <source>`);
 			if (cmd === "unsubscribe") {
 				const r: any = await api.post(`/agents/${rest[0]}/unsubscribe`, { source: rest[1], session: typeof flags.session === "string" ? flags.session : undefined });
 				return out(r.unsubscribed ? `${rest[0]} is no longer subscribed to ${rest[1]}${r.sessions.some((x: string) => x !== "main") ? ` (conversations: ${r.sessions.join(", ")})` : ""}` : `${rest[0]} was not subscribed to ${rest[1]}`);

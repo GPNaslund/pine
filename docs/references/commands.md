@@ -40,7 +40,7 @@ Every `pine` command, and which ones need a running daemon. Installing and start
 | `pine cancel <id>` | Stops a task |
 | `pine state [pattern]` | Shared state |
 | `pine sources` | Event sources: running or idle, subscribers, last event, last look of a polling source |
-| `pine subscribe <agent> <source> [--session name \| --fresh] [--note text] [--throttle 5m] [--when json] [--separate]`, `pine unsubscribe <agent> <source> [--session name]` | Wakes an agent on a source's events, or stops. `--session`: one conversation; `--fresh`: a new one per event. See [sources.md](sources.md) |
+| `pine subscribe <agent> <source> [--session name \| --fresh] [--note text] [--throttle 5m \| --debounce 5s] [--when json] [--separate]`, `pine unsubscribe <agent> <source> [--session name]` | Wakes an agent on a source's events, or stops. `--session`: one conversation; `--fresh`: a new one per event; `--throttle`: the first event, then a pause; `--debounce`: the last event, once the source is quiet. See [sources.md](sources.md) |
 | `pine subscribe --global <source> ...`, `pine unsubscribe --global <source>` | The same for every agent that can use the source |
 | `pine approvals`, `pine approve <id> [--always]`, `pine deny <id>` | Answers approval requests; `--always` stops the question for that conversation |
 | `pine reset <agent> [session]` | Starts a conversation over and clears its taint |
