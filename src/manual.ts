@@ -175,6 +175,8 @@ const SYNONYMS: string[][] = [
 	["type", "typing", "keystroke", "hotkey", "shortcut", "keyboard"],
 	["accessibility", "outline", "snapshot", "grant", "privacy"],
 	["code", "repository", "repo", "git", "diff", "project"],
+	// Changing pine itself: what somebody says who wants an agent to work on pine's own code.
+	["change", "modify", "hack", "hacking", "contribute", "contribution", "contributor", "develop", "improve", "tinker", "patch", "reprogram"],
 	["route", "rule", "pipeline", "automation"],
 	["state", "variable", "store", "value"],
 	["limit", "quota", "budget", "timeout", "throttle", "debounce", "rate"],
@@ -193,6 +195,8 @@ const PHRASES: Array<[RegExp, string]> = [
 	[/\bget(?:ting)?\s+started\b/gi, "onboarding getting started"],
 	// "set up", "set pine up", "setting up". Not "set something up": the setup tools answer that.
 	[/\bset(?:ting)?\s+(pine\s+)?up\b/gi, "setup $1"],
+	// "self-coding", "self modifying", "selfimprovement": an agent that works on pine's own code, which the manual calls changing pine itself.
+	[/\bself[- ]?(?:cod(?:e|ing)|modif\w*|improv\w*|program\w*|develop\w*|hack\w*)\b/gi, "changing pine itself"],
 ];
 
 const SYNONYM_MAP = new Map<string, Set<string>>();

@@ -39,6 +39,13 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 	// [what is asked, a part that must be among the first four]
 	const cases: Array<[string, RegExp]> = [
 		["telegram pairing code", /^source-types#telegram$/],
+		["can you change your own code and add a feature to yourself", /^changing-pine/],
+		["my owner wants me to fix a bug in pine itself", /^changing-pine/],
+		["how do I contribute to pine", /^changing-pine/],
+		["hack on pine and modify its source code", /^changing-pine/],
+		["is pine self-coding", /^changing-pine/],
+		["which commands do I run to test my change to pine", /^changing-pine#the-commands$/],
+		["the agent says it cannot run npm, the Pine app has no npm", /^changing-pine#(the-commands|what-the-computer-needs|problems)/],
 		["where can I read the documentation myself in the app", /^desktop#the-manual$/],
 		["the app's side bar only lists one agent, how do I see another agent's conversations", /^desktop#the-window/],
 		["how do I see which of my other agents needs me or failed while the side bar shows one agent", /^desktop#the-window/],

@@ -51,6 +51,7 @@ The manual has six parts. Each chapter is one file in `references/`.
 | [Extensions](references/extensions.md) | pi extensions and packages: installing, updating, removing, where they are kept |
 | [Teams of agents: boards and swarms](references/boards.md) | Agents and sub-agents sharing a job on a board; swarms |
 | [Working on code](references/coding.md) | Folders and worktrees, the code pane, programs left running, `/undo` |
+| [Changing pine itself](references/changing-pine.md) | An agent changes pine's own code in a clone: what the computer needs, the commands, looking at the result |
 | [MCP servers, web search and the browser](references/mcp.md) | Adding MCP servers; web search, page reading and the bundled browser |
 | [Operating apps on the computer](references/computer.md) | Reading windows, clicking, typing; who may |
 
@@ -79,7 +80,9 @@ The manual has six parts. Each chapter is one file in `references/`.
 | [Control API](references/api.md) | The HTTP API for scripts and programs of your own |
 | [Technology](references/stack.md) | What pine runs on and uses, what is not verified yet |
 
-To change pine's own code, read [AGENTS.md](../AGENTS.md) and [docs/dev](dev/README.md).
+To change pine's own code, read [Changing pine itself](references/changing-pine.md). The rules of a
+change are `AGENTS.md` at the top of pine's repository, which a pine installed from npm or with the
+Pine app does not carry, and [docs/dev](dev/README.md).
 
 ## If you are an agent running inside pine
 
