@@ -6,6 +6,7 @@ import { type AgentConfig, delegatesText, effectiveMcp, EVERYDAY_TYPES, mainAgen
 import { AGENT_TOOLS, checkNewAgent, createAgent } from "./agent-admin.ts";
 import { addRoute, type AgentChange, applyAgentChange, applySetting, checkAgentChange, checkAgentId, checkRoute, checkSetting, dropRoute, namedBy, planModelAdd, planModelChange, planModelRemove, routesText, SETTINGS, settingsText, settleModel } from "./admin.ts";
 import { type AgentManager, type Live, type Profile, THINKING_LEVELS } from "./agents.ts";
+import { HAND_BYTES, HAND_FILES, HAND_TOTAL, handedText, handList, placeFiles } from "./handover.ts";
 import { finish as finishWorktree, type Worktree, worktreeName } from "./worktrees.ts";
 import { NOT_A_SUBAGENTS, SUBAGENT_CANNOT_ASK, serverTool } from "./catalogue.ts";
 import { type Board, type BoardItem, boardName, type BoardScope, MAX_FAILED_FINALS, MAX_REWORK, verdictOf, type Who, JOB_NOTE_CHARS, TASK_CHARS } from "./boards.ts";
@@ -15,10 +16,11 @@ import { addServer, findServer, mcpEnvName, piMcp, removeServer, splitCommand, v
 import { addDecision, checkDecision, decisionsText, removeDecision, signInTypesafe, signOutTypesafe, TYPESAFE, usersOf, whereIs } from "./decisions.ts";
 import { login, logout, type Prompter } from "./login.ts";
 import { setEnv } from "./env-file.ts";
-import { type ApprovalRequest, isInside, levelOf, type QuestionOption, realish } from "./security.ts";
+import { type ApprovalRequest, isInside, levelOf, type QuestionOption, realish, skillFolders } from "./security.ts";
+import { isKeyed, SEARCH, searchLine, signInSearch, signOutSearch } from "./search.ts";
 import { type Part, pineManual, showRead, showSearch } from "./manual.ts";
 import { addModelServer, checkServerName, listModelServers, lookAt, modelServerUsers, removeModelServer, type ServerModel, servedBy, serverUrl } from "./models.ts";
-import { allSkills, checkSkill, deleteSkill, listSkills, skillDir, skillsBeside, unreadSkills, unreadText, writeSkill } from "./skills.ts";
+import { allSkills, checkSkill, checkSkillFolder, deleteSkill, findSkillFolder, listSkills, SKILL_KINDS, SKILL_REMOVAL, skillDir, skillFolderChange, skillFolderNamed, skillsBeside, unreadSkills, unreadText, writeSkill } from "./skills.ts";
 import { describeOptions, FRESH } from "./sources.ts";
 import { type ExtensionInfo, install as installExtension, listExtensions, newer as newerExtension, proposalText, propose as proposeExtension, uninstall as uninstallExtension } from "./extensions.ts";
 import { localTime } from "./timers.ts";
@@ -154,6 +156,20 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 				}
 			}),
 		);
+	/** Copy files of this agent's into another agent's workspace (src/handover.ts): read as this session reads, written inside the other's sandbox. */
+	const handFiles = async (to: AgentConfig | undefined, given: unknown, signal: AbortSignal | undefined) => {
+		if (!to) throw new Error("there is no such agent to give files to");
+		const paths = handList(given);
+		const files: Array<{ from: string; data: Buffer }> = [];
+		let total = 0;
+		for (const p of paths) {
+			const data = await live.readFile(p, HAND_BYTES, signal);
+			total += data.length;
+			if (total > HAND_TOTAL) throw new Error(`these files are more than ${HAND_TOTAL / 1024 / 1024} MB together. Hand them over in several calls, or make them smaller first`);
+			files.push({ from: p, data });
+		}
+		return placeFiles(cfg, to, agent.id, files, signal);
+	};
 	const absorb = (from: string, res: TaskResult) => {
 		if (res.tainted) live.taint(`a result from ${from} (${res.tainted})`);
 	};
@@ -479,13 +495,14 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 			defineTool({
 				name: "delegate",
 				label: "Delegate",
-				description: `Hand a task to another agent, one of those listed below, and get the answer. Not for sub-agents: a sub-agent is a copy of you, started with subagent, and "sub-agents" always means subagent, never delegate or a new agent. Each agent has a separate workspace, knowledge and tools, and sees only what you write in "task", so include everything it needs. To give tasks to several agents at once, call delegate for each of them in the same message: they work side by side, and you get every answer. Agents: ${roster}`,
+				description: `Hand a task to another agent, one of those listed below, and get the answer. Not for sub-agents: a sub-agent is a copy of you, started with subagent, and "sub-agents" always means subagent, never delegate or a new agent. Each agent has a separate workspace, knowledge and tools, and sees only what you write in "task", so include everything it needs. Its files are closed to you and yours to it: files it needs for the task go along with "files" (it gets copies), and files you need from it you ask for in the task: it gives them with give_files, and its answer says where your copies are. Never ask it to write into your workspace or to tell you a path of its own; neither can be done. To give tasks to several agents at once, call delegate for each of them in the same message: they work side by side, and you get every answer. Agents: ${roster}`,
 				parameters: Type.Object({
 					agent: Type.String({ description: "Id of the agent" }),
 					task: Type.String({ description: "Your owner's words as they gave them, never reworded, and all the agent needs. It sees nothing else: never other words for what your owner asked, and never a tool they did not name. Tasks of a board: the board's name and the tasks' numbers" }),
 					wait: Type.Optional(Type.Boolean({ description: "false: do not wait; the answer arrives later as a message. Default true." })),
 					thread: Type.Optional(Type.String({ description: "Name of an ongoing thread with that agent, so it remembers earlier tasks of the same thread. Omit for a fresh start." })),
 					...(live.trust === "owner" ? { worktree: Type.Optional(Type.Boolean({ description: WORKTREE_PARAM })) } : {}),
+					...(live.trust === "owner" ? { files: Type.Optional(Type.Array(Type.String(), { description: `Files of yours that the agent needs for the task, as paths (at most ${HAND_FILES}, each up to ${HAND_BYTES / 1024 / 1024} MB). The agent cannot open your files: it gets copies in its own workspace and is told where they are` })) } : {}),
 				}),
 				execute: async (_id, p: any, signal) => {
 					const r = run();
@@ -504,9 +521,13 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					if (onBoard) p.wait = true;
 					const board = onBoard ? boards.ensure("local", who.conversation.agent, who.conversation.session, "") : undefined;
 					const posted = board ? boards.post(board, { kind: "task", text: String(p.task), data: { agent: String(p.agent) }, ...postedAs() }) : undefined;
+					// Files that go along: copied into the other agent's workspace before its work begins, and named in the task.
+					// Only in the owner's conversations: a run that an event from outside started copies nothing into another agent's workspace.
+					if (p.files !== undefined && live.trust !== "owner") throw new Error("files do not go along with a task from this run: it was started by an event from outside, not by your owner. Hand the task on without \"files\", and say in it what the agent needs to know.");
+					const sent = p.files !== undefined ? await handFiles(cfg.agents[p.agent], p.files, signal) : undefined;
 					const child = manager.submit({
 						agent: p.agent,
-						prompt: `[task from agent ${agent.id}]\n${p.task}`,
+						prompt: `[task from agent ${agent.id}]\n${p.task}${sent ? `\n\n${handedText(agent.id, sent.files, "task")}` : ""}`,
 						session: p.thread ? `thread-${safeName(p.thread)}` : "new",
 						kind: "delegate",
 						parent: r.task,
@@ -522,7 +543,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 						label: truncate(p.task, 80),
 					});
 					if (board && posted) boards.claim(board, { id: posted.id, holder: String(p.agent), run: child.id, cause: causeOf() });
-					if (p.wait === false) return ok(`Task #${child.id} handed to ${p.agent}. The answer will arrive as a separate message later; do not wait for it now.`);
+					if (p.wait === false) return ok(`Task #${child.id} handed to ${p.agent}${sent ? `, with ${sent.files.length} file${sent.files.length === 1 ? "" : "s"}` : ""}. The answer will arrive as a separate message later; do not wait for it now.`);
 					const waited = await manager.awaitChildren(r, [child.id], signal).then((x) => ({ res: x }), (error) => ({ res: undefined, error }));
 					// Its worktree is tidied whatever became of the task: what it did stays on its branch.
 					const left = tree ? await gather([tree], [truncate(p.task, 200)]) : [];
@@ -530,7 +551,32 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					const res = waited.res;
 					absorb(p.agent, res[0]);
 					if (res[0].status !== "done") throw new Error(`${p.agent} did not finish the task (${res[0].status}): ${res[0].error ?? "no details"}${left.length ? `\n${left[0]}` : ""}`);
-					return ok(`[${p.agent}] ${res[0].text || "(empty answer)"}${left.length ? `\n\n${left[0]}` : ""}`);
+					// What the other agent gave back with its answer lies in this agent's workspace now: said with the answer.
+					const back = manager.tasks.get(child.id)?.meta.handed ?? [];
+					return ok(`[${p.agent}] ${res[0].text || "(empty answer)"}${back.length ? `\n\n${handedText(p.agent, back, "answer")}` : ""}${left.length ? `\n\n${left[0]}` : ""}`);
+				},
+			}),
+		);
+	}
+	// The other direction: the agent that does a task gives files to the agent that handed it on. Agents'
+	// workspaces are closed to each other, so this is how a picture or a document gets back; the copy lands
+	// in the asker's workspace at once, and the asker is told of it with the answer (`TaskMeta.handed`).
+	if (live.trust === "owner" && !profile.leaf) {
+		tools.push(
+			defineTool({
+				name: "give_files",
+				label: "Give files",
+				description: `Give files of yours to the agent whose task you are doing: pictures, documents, data, anything that agent asked for or needs with your answer. Use it whenever another agent's task wants a file from you, and whenever your answer would otherwise name a path: the other agent cannot open your files, and you cannot write into its folders, so a path is of no use to it. It gets copies in its own workspace and is told where they are when your answer arrives; your own files stay as they are. At most ${HAND_FILES} files in one call, each up to ${HAND_BYTES / 1024 / 1024} MB. Only while you work on a task that another agent handed to you with delegate: files for your owner are not given this way (your owner reads your workspace), and to send files along with a task you hand on, use "files" of delegate.`,
+				parameters: Type.Object({ files: Type.Array(Type.String(), { description: "The files, as paths, each one by itself (not a folder)" }) }),
+				execute: async (_id, p, signal) => {
+					const r = run();
+					const asker = r.task.kind === "delegate" ? (r.task.meta.chain ?? []).at(-1) : undefined;
+					const to = asker && asker !== agent.id ? cfg.agents[asker] : undefined;
+					if (!to) throw new Error(`there is nobody to give files to: this is not a task another agent handed to you. Your owner reads the files in your workspace as they are; to send files along with a task you hand to another agent, use "files" of delegate.`);
+					const given = await handFiles(to, p.files, signal);
+					r.task.meta.handed = [...(r.task.meta.handed ?? []), ...given.files];
+					manager.tasks.update(r.task.id, { meta: r.task.meta });
+					return ok(`Given to ${to.id}: ${given.files.length} file${given.files.length === 1 ? "" : "s"}, as copies in ${to.id}'s workspace (${given.files.map((f) => path.basename(f)).join(", ")}). ${to.id} is told where they are when your answer arrives: say in your answer what each file is, by its name.`);
 				},
 			}),
 		);
@@ -1236,7 +1282,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 						const count = names.filter((n) => n.startsWith(prefix)).length;
 						const whom = name in agent.mcp ? (sv.session ? "only this conversation has it" : "yours as an agent, in all your conversations") : "for all agents";
 						const state = !names.length ? `the server's tools are the actions of your tool "${tool}"` : count ? `connected: your tool "${tool}" has the server's ${count} ${count === 1 ? "tool" : "tools"} as actions` : `NOT connected: there is no tool "${tool}" in your tool list. It did not start, or it needs a sign-in`;
-						return `- ${name} (${targetOf(sv)})${sv.description ? `: ${sv.description}` : ""}\n    ${whom}; ${state}`;
+						return `- ${name} (${targetOf(sv)})${sv.description ? `: ${sv.description}` : ""}\n    ${whom}; ${state}${sv.pine === "web" ? `\n    ${searchLine(cfg, sv, isMain)}` : ""}`;
 					});
 					const elsewhere = Object.entries(agent.mcp).filter(([, sv]) => sv.session && sv.session !== session && sv.enabled !== false);
 					const other = elsewhere.map(([name, sv]) => `- ${name} (${targetOf(sv)}): only your conversation "${sv.session}" has it. To have it here too, call add_mcp_server with the same name and scope "agent"; your owner is asked, and then all your conversations have it.`);
@@ -1246,7 +1292,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 			defineTool({
 				name: "add_mcp_server",
 				label: "Add MCP server",
-				description: `Propose an MCP server to be added to pine: a remote one (the https URL) or a local one (the command that starts it, for example "npx -y some-package"). It is added for this conversation, for yourself as an agent${isMain ? ", or for all agents" : ""}. Your owner sees the proposal and decides; you cannot add it without them. Use it when your owner asks you to install or connect an MCP server: do not tell them to type a command instead.${isMain ? "" : ` A server for all agents is the main agent's to add (${mainId}).`}`,
+				description: `Propose an MCP server to be added to pine: a remote one (the https URL) or a local one (the command that starts it, for example "npx -y some-package"). It is added for this conversation, for yourself as an agent${isMain ? ", or for all agents" : ""}. Your owner sees the proposal and decides; you cannot add it without them. Use it when your owner asks you to install or connect an MCP server: do not tell them to type a command instead. Not for a Brave or Keenable key for web search: the web tool every agent has searches with them once pine has the key, which the main agent takes with sign_in.${isMain ? "" : ` A server for all agents is the main agent's to add (${mainId}).`}`,
 				parameters: Type.Object({
 					name: Type.String({ description: "Short name: lowercase letters, digits and _ (for example home_link). The server's tools will be the actions of a tool with this name" }),
 					url: Type.Optional(Type.String({ description: "For a remote server: the https URL" })),
@@ -1447,6 +1493,44 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 		// Skills: how something is done, written down once. They are part of what an agent is told, like
 		// its instruction files, and so they are written by pine and never from a conversation that
 		// outside content may steer.
+		// Taking a skill folder out of the agent's list again (remove_skill with a folder). The owner confirms; the files stay.
+		const dropSkillFolder = async (given: string, signal: AbortSignal | undefined) => {
+			const found = findSkillFolder(cfg, agent, given);
+			const decision = await confirm(
+				"remove_skill",
+				`${found.dir} is no longer a skill folder of agent ${agent.id}\n${found.skills.length ? `${found.skills.length} skill${found.skills.length === 1 ? "" : "s"} leave${found.skills.length === 1 ? "s" : ""} the agent's list: ${found.skills.map((sk) => sk.name).join(", ")}` : "There is no skill in it."}`,
+				`this takes away what ${agent.id} was told how to do, in all of the agent's conversations. The folder and its files stay where they are${careful()}`,
+				signal,
+			);
+			if (!decision.allow) throw new Error(`not changed (${decision.by}). Do not retry; tell your owner.`);
+			applyAgentChange(cfg, agent, { json: skillFolderChange(agent, found.dir) });
+			await manager.refreshSessions([agent.id]);
+			return ok(`Your owner confirmed it. ${found.dir} is no longer a skill folder${found.skills.length ? `: ${found.skills.map((sk) => sk.name).join(", ")} ${found.skills.length === 1 ? "is" : "are"} gone from your skills from your next message on` : ""}. The folder and its files are where they were.`);
+		};
+		// A skill folder: skills that lie in the agent's workspace, which the agent keeps itself as files.
+		// It is an entry in the agent's configuration, so the owner confirms it in every mode. What the
+		// agent may then change by itself is what it could write before; what changes is that it is read
+		// as instructions, and so guarded like its memory after outside content (`Roots.ownDirs`).
+		const addSkillFolder = async (given: string, signal: AbortSignal | undefined) => {
+			const found = checkSkillFolder(cfg, agent, given);
+			const names = found.skills.slice(0, 15).map((sk) => `- ${sk.name}: ${truncate(sk.description, 160)}`);
+			const summary = `make ${found.dir} a skill folder of agent ${agent.id}
+${found.skills.length ? `${found.skills.length} skill${found.skills.length === 1 ? "" : "s"} in it now:\n${names.join("\n")}${found.skills.length > names.length ? `\n... and ${found.skills.length - names.length} more` : ""}` : "No skill in it yet."}${found.unread.length ? `\n${found.unread.length} SKILL.md in it cannot be loaded yet.` : ""}`;
+			const decision = await confirm(
+				"add_skill",
+				summary,
+				`every SKILL.md in this folder becomes part of what ${agent.id} is told, in all of the agent's conversations, now and whenever one is added or changed. The folder is in the agent's workspace: the agent changes these skills itself, without asking you. After a conversation has read outside content, pine asks you once before the agent changes them, in safe and manual mode; in auto and bypass mode it does not ask. You see names and descriptions here, not what the skills say: look into the folder for that. A skill the agent writes down with name and instructions is the safer kind: pine keeps it and it stays as written${careful()}`,
+				signal,
+			);
+			if (!decision.allow) throw new Error(`not made a skill folder (${decision.by}). Do not retry; tell your owner what it was for. The folder is as it was.`);
+			applyAgentChange(cfg, agent, { json: skillFolderChange(agent, found.dir, found.entry) });
+			await manager.refreshSessions([agent.id]);
+			return ok(`Your owner confirmed it. ${found.dir} is a skill folder of yours now${found.skills.length ? `, with ${found.skills.length} skill${found.skills.length === 1 ? "" : "s"}: ${found.skills.map((sk) => sk.name).join(", ")}` : ", empty so far"}. From your next message on they are listed among your skills, in all your conversations.
+- To add a skill: make ${path.join(found.dir, "<name>")} and write a SKILL.md into it (a line ---, then name: and description: with the description in double quotes, then ---, then the instructions). Files it refers to go beside it.
+- To change one: edit its files. What a skill says counts as soon as you read it again; a new skill, or a new name or description, is in your list once this conversation's session starts again.
+- These skills are files of your workspace: nothing but you keeps them right. After reading outside content, changing them asks your owner first.
+- To stop using the folder as a skill folder: remove_skill with "folder". Its files stay.${found.unread.length ? `\n\n${unreadText(found.unread, agent.workspace)}` : ""}`);
+		};
 		tools.push(
 			defineTool({
 				name: "skills",
@@ -1456,33 +1540,49 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 				execute: async () => {
 					const session = here();
 					const mine = listSkills(cfg, agent, session);
-					const lines = mine.map((sk) => `- ${sk.name}: ${truncate(sk.description, 300)}\n    ${sk.scope === "local" ? "only this conversation has it" : sk.scope === "agent" ? "yours as an agent, in all your conversations" : "for all agents"}${sk.managed ? "" : "; your owner put it there, so add_skill and remove_skill leave it alone"}`);
+					const lines = mine.map((sk) => `- ${sk.name}: ${truncate(sk.description, 300)}\n    ${sk.scope === "local" ? "only this conversation has it" : sk.scope === "agent" ? "yours as an agent, in all your conversations" : "for all agents"}${sk.managed ? "; kept by pine, fixed" : sk.own ? `; in your skill folder, you edit it yourself: ${path.join(sk.dir, "SKILL.md")}` : "; your owner put it there, so add_skill and remove_skill leave it alone"}`);
 					const other = allSkills(cfg)
 						.filter((sk) => sk.agent === agent.id && sk.session !== undefined && sk.session !== safeName(session) && !mine.some((m) => m.name === sk.name))
 						.map((sk) => `- ${sk.name}: only your conversation "${sk.session}" has it. To have it in all your conversations, write it again with add_skill and scope "agent".`);
 					const unread = unreadSkills(cfg, agent, session);
-					return ok(`${lines.length ? `Your skills in this conversation (read one's instructions when a task calls for it):\n${lines.join("\n")}` : "This conversation has no skills."}${other.length ? `\n\nNOT in this conversation:\n${other.join("\n")}` : ""}${unread.length ? `\n\n${unreadText(unread, agent.workspace)}` : ""}\n\nadd_skill writes down how something is done, remove_skill takes a skill away.`);
+					const folders = skillFolders(cfg, agent);
+					return ok(`${lines.length ? `Your skills in this conversation (read one's instructions when a task calls for it):\n${lines.join("\n")}` : "This conversation has no skills."}${other.length ? `\n\nNOT in this conversation:\n${other.join("\n")}` : ""}${unread.length ? `\n\n${unreadText(unread, agent.workspace)}` : ""}\n\n${folders.length ? `Your skill folder${folders.length === 1 ? "" : "s"}: ${folders.join(", ")}. A new skill there is a new folder with a SKILL.md; it is in your list once this conversation's session starts again.\n\n` : ""}${SKILL_KINDS} ${SKILL_REMOVAL}`);
 				},
 			}),
 			defineTool({
 				name: "add_skill",
 				label: "Add skill",
-				description: `Write down how something is done, as a skill, so that you can do it again later without being told: a procedure your owner explained, the way through a system you worked out, a format they want. A skill has a name, a description (one or two sentences on what it is for and when to use it: that line is always in front of you, and you decide by it whether to read the rest) and instructions (the steps, written to yourself, with the paths and commands that matter). Files the instructions refer to (scripts, templates, references) can go along: put them into a folder in your workspace and name it in "files". Calling this again with the same name replaces the skill. A skill is for this conversation, for yourself as an agent${isMain ? ", or for all agents" : ""}.${isMain ? "" : ` One for all agents is the main agent's to add (${mainId}).`} Use it when your owner says "remember how to do this" or "make a skill for this"; what is a fact rather than a way of doing something belongs into your MEMORY.md instead. In a conversation that has read outside content it is checked before it is written, or your owner is asked.`,
+				description: `Give yourself a skill, so that you can do something again later without being told. A skill has a name, a description (one or two sentences on what it is for and when to use it: that line is always in front of you, and you decide by it whether to read the rest) and instructions (the steps, written to yourself, with the paths and commands that matter). There are two kinds, and what you give decides which.
+
+1. A skill that pine keeps: give "name", "description" and "instructions". Use it when your owner says "remember how to do this" or "make a skill for this": a procedure they explained, the way through a system you worked out, a format they want. pine keeps it in a folder of its own, which you read and cannot write: it stays exactly as written until this is called again with the same name, which replaces it, and nothing you read later can change it. That is what most skills should be. Files the instructions refer to (scripts, templates, references) can go along: put them into a folder in your workspace and name it in "files"; they are copied. It is for this conversation, for yourself as an agent${isMain ? ", or for all agents" : ""} ("scope").${isMain ? "" : ` One for all agents is the main agent's to add (${mainId}).`} In a conversation that has read outside content it is checked before it is written, or your owner is asked.
+
+2. A skill folder: give "folder" and nothing else, a folder in your workspace. Every folder in it that holds a SKILL.md is then one of your skills, in all your conversations, and stays a file that you edit. Use it only for knowledge that grows and is corrected all the time: a collection with one skill per subject and its reference files beside it. From then on you add a skill by writing <folder>/<name>/SKILL.md and change one by editing its files, with your file tools, without a tool call and without a question. The price: such a skill is only as safe as your workspace. Whatever writes there changes what you are told in every later conversation; so once a conversation has read outside content, pine asks your owner before you change these skills (in auto and bypass mode it cannot ask, and nothing holds them). Your owner sees the folder and its skills and confirms. A SKILL.md starts with a line ---, then name: and description: (the description in double quotes), then ---, then the instructions.
+
+What is a fact rather than a way of doing something belongs into your MEMORY.md instead.`,
 				parameters: Type.Object({
-					name: Type.String({ description: "Short name: lowercase letters, digits and single hyphens (for example invoices, solar-yield)" }),
-					description: Type.String({ description: "One or two sentences: what it is for and when to use it" }),
-					instructions: Type.String({ description: "What to do, step by step, in Markdown, written to yourself. Refer to files that go along by their path relative to the skill" }),
-					files: Type.Optional(Type.String({ description: "A folder in your workspace whose files go along with the skill (scripts, templates, references). They are copied; the folder itself stays yours" })),
-					scope: Type.Optional(Type.String({ description: `Who gets it. ${forWhom("the skill")}` })),
+					name: Type.Optional(Type.String({ description: "For a skill that pine keeps: its short name, in lowercase letters, digits and single hyphens (for example invoices, solar-yield)" })),
+					description: Type.Optional(Type.String({ description: "For a skill that pine keeps: one or two sentences on what it is for and when to use it" })),
+					instructions: Type.Optional(Type.String({ description: "For a skill that pine keeps: what to do, step by step, in Markdown, written to yourself. Refer to files that go along by their path relative to the skill" })),
+					files: Type.Optional(Type.String({ description: "For a skill that pine keeps: a folder in your workspace whose files go along with the skill (scripts, templates, references). They are copied; the folder itself stays yours" })),
+					folder: Type.Optional(Type.String({ description: "Instead of name, description and instructions: a folder in your workspace to make a skill folder, whose skills you edit yourself as files (for example skills). It has to exist; it may be empty" })),
+					scope: Type.Optional(Type.String({ description: `Who gets a skill that pine keeps. ${forWhom("the skill")}` })),
 				}),
 				execute: async (_id, p, signal) => {
 					run();
+					// A folder: the other kind of skill, which the agent keeps itself. One or the other, so that it is clear which was meant.
+					if (p.folder?.trim()) {
+						if (p.instructions?.trim() || p.files?.trim()) throw new Error('give either "folder" (a skill folder in your workspace, whose skills you edit yourself as files) or "name", "description" and "instructions" (a skill that pine keeps as written), not both. To copy files along with a skill that pine keeps, use "files".');
+						if (String(p.scope ?? "").toLowerCase() === "global") throw new Error("a skill folder lies in one agent's workspace and is that agent's own: it cannot be for all agents. Leave \"scope\" out.");
+						return addSkillFolder(p.folder, signal);
+					}
+					if (!p.name?.trim()) throw new Error('give "name", "description" and "instructions" for a skill that pine keeps as written, or "folder" alone to make a folder in your workspace a skill folder, whose skills you edit yourself.');
 					const scope = scopeOf(p.scope, "add skills");
-					const skill = checkSkill({ name: p.name, description: p.description, instructions: p.instructions, files: p.files }, agent.workspace);
+					const skill = checkSkill({ name: p.name ?? "", description: p.description ?? "", instructions: p.instructions ?? "", files: p.files }, agent.workspace);
 					const dir = skillDir(cfg, agent, scope, here(), skill.name);
 					// One name, one skill, as far as anyone who would get it can see.
 					const seen = skillsBeside(cfg, agent, scope, here());
 					const there = seen.find((x) => x.name === skill.name && realish(x.dir) !== realish(dir));
+					if (there?.own) throw new Error(`a skill named "${skill.name}" is in your skill folder already (${there.dir}). That one you change yourself, by editing ${path.join(there.dir, "SKILL.md")}; or pick another name`);
 					if (there) throw new Error(`a skill named "${skill.name}" exists already${there.managed ? ` (${there.scope === "global" ? "for all agents" : there.scope === "agent" ? "an agent's own" : "one conversation's own"})` : ", set up by your owner"}; pick another name${there.managed ? ", or remove that one first" : ""}`);
 					const replaces = seen.some((x) => x.name === skill.name);
 					// Its own thing needs no question; what reaches beyond this conversation does. And a
@@ -1505,13 +1605,22 @@ ${truncate(skill.instructions, 1200)}`;
 			defineTool({
 				name: "remove_skill",
 				label: "Remove skill",
-				description: `Remove a skill that was added with add_skill, when your owner no longer wants it or it is wrong. You can remove a skill of this conversation or of your own agent${isMain ? ", and as the main agent one that is for all agents" : "; one that is for all agents is the main agent's to remove"}. Your owner confirms it unless it is this conversation's own. To change a skill, add it again under the same name instead.`,
-				parameters: Type.Object({ name: Type.String({ description: "The skill's name, as it is listed among your skills" }) }),
+				description: `Remove a skill that was added with add_skill, when your owner no longer wants it or it is wrong: give its "name". Or stop using a skill folder that add_skill made from a folder of your workspace: give its "folder" instead; its skills leave your list, in all your conversations, the folder and its files stay where they are as ordinary files, and your owner confirms it. One skill inside a skill folder is a folder of files: delete or move it there with your shell. You can remove a skill of this conversation or of your own agent${isMain ? ", and as the main agent one that is for all agents" : "; one that is for all agents is the main agent's to remove"}. Your owner confirms it unless it is this conversation's own. To change a skill, add it again under the same name instead.`,
+				parameters: Type.Object({
+					name: Type.Optional(Type.String({ description: "The skill's name, as it is listed among your skills" })),
+					folder: Type.Optional(Type.String({ description: "Instead of a name: a skill folder of yours, to stop using it as one. Its files stay" })),
+				}),
 				execute: async (_id, p, signal) => {
 					run();
 					const mine = listSkills(cfg, agent, here());
 					const found = mine.find((x) => x.name === p.name);
-					if (!found) throw new Error(`there is no skill called "${p.name}". Yours: ${mine.map((x) => `${x.name} (${x.scope === "global" ? "all agents" : x.scope})`).join(", ") || "none"}`);
+					// A skill folder, named as one, or given where the name goes: what is in the agent's own list of folders is what is meant.
+					const folder = p.folder?.trim() ? p.folder : !found && skillFolderNamed(cfg, agent, p.name) ? p.name : undefined;
+					if (folder) return dropSkillFolder(folder, signal);
+					if (!p.name?.trim()) throw new Error('give "name" (a skill that pine keeps) or "folder" (a skill folder of yours). The skills tool lists both.');
+					const folders = skillFolders(cfg, agent);
+					if (!found) throw new Error(`there is no skill called "${p.name}". Yours: ${mine.map((x) => `${x.name} (${x.scope === "global" ? "all agents" : x.scope})`).join(", ") || "none"}${folders.length ? `. Your skill folders: ${folders.join(", ")}` : ""}`);
+					if (found.own) throw new Error(`"${found.name}" is in your skill folder (${found.dir}): a folder of files that you keep yourself. To take this one skill away, delete or move its folder with your shell. To stop using the whole skill folder, call remove_skill with "folder": "${found.folder ?? path.dirname(found.dir)}".`);
 					if (!found.managed) throw new Error(`"${found.name}" was put there by your owner (${found.dir}) and is theirs to remove.`);
 					if (found.scope === "global") mainOnly("remove a skill");
 					const own = found.scope === "local" || (found.scope === "agent" && inMain);
@@ -1913,14 +2022,30 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 				defineTool({
 					name: "sign_in",
 					label: "Sign in to a model provider",
-					description: `Sign pine in to a model provider when your owner asks: with an account or subscription in the browser (Claude, ChatGPT, GitHub Copilot), or with an API key (OpenAI, Gemini, Mistral, OpenRouter and the other providers pine knows). pine runs the sign-in itself. Your owner confirms it, then pine's own dialog shows them the page to open, or a field to type the key into. What they type goes to pine and never to you: never ask for a key in the conversation, and never take one from it. Afterwards the provider's models can be used, and if the agents had no model that answers, pine chooses one of the new ones. Not possible in a conversation that has read outside content.`,
+					description: `Sign pine in to a model provider when your owner asks: with an account or subscription in the browser (Claude, ChatGPT, GitHub Copilot), or with an API key (OpenAI, Gemini, Mistral, OpenRouter and the other providers pine knows). Also a key for web search: provider brave or keenable, when your owner has one for Brave Search or Keenable (it goes to the web tool all agents search with; never add an MCP server for it). pine runs the sign-in itself. Your owner confirms it, then pine's own dialog shows them the page to open, or a field to type the key into. What they type goes to pine and never to you: never ask for a key in the conversation, and never take one from it. Afterwards the provider's models can be used, and if the agents had no model that answers, pine chooses one of the new ones. Not possible in a conversation that has read outside content.`,
 					parameters: Type.Object({
-						provider: Type.String({ description: "The provider's id: anthropic (Claude), openai-codex (ChatGPT), github-copilot, openai, google, mistral, openrouter, and so on. A wrong one is answered with the list. typesafe: TypeSafe, for its decision model Jev (a key)" }),
+						provider: Type.String({ description: "The provider's id: anthropic (Claude), openai-codex (ChatGPT), github-copilot, openai, google, mistral, openrouter, and so on. A wrong one is answered with the list. typesafe: TypeSafe, for its decision model Jev (a key). brave, keenable: a key for web search" }),
 						way: Type.Optional(Type.Union([Type.Literal("browser"), Type.Literal("key")], { description: "browser: sign in with an account or subscription; key: with an API key. Left out: the provider's usual way" })),
 					}),
 					execute: async (_id, p, signal) => {
 						run();
 						if (live.tainted) throw new Error(`This conversation has read outside content (${live.tainted}), and no sign-in is started from such a conversation. Tell your owner: in a new conversation you can do it, or they sign in under Settings > Models, or with: pine login ${p.provider}`);
+						if (isKeyed(p.provider)) {
+							// A search engine's key: for the bundled web search of all agents. Typed into pine's
+							// dialog and never into the conversation, tried with one search, kept in .env.
+							const s = SEARCH[p.provider];
+							const asked = await confirm("sign_in", `give web search a ${s.name} key, for all agents\nA key from ${s.console}. What you type goes to pine, not to the agent; pine tries it with one search and keeps it in pine's .env file, which no agent can read. From then on agents' web search can use ${s.name}, and pays for what they search with your key.`, `searches with ${s.name} are made with your key, and count against your plan there`, signal, [{ name: "key", label: `${s.name} API key (${s.console})`, secret: true }]);
+							if (!asked.allow) throw new Error(`no key given (${asked.by}). Do not retry; tell your owner they can give it under Settings > MCP servers > Web search, or with: pine login ${p.provider}`);
+							const key = String(asked.values?.key ?? "").trim();
+							manager.sources?.keepOut([key]);
+							try {
+								await signInSearch(cfg, p.provider, key);
+							} catch (e) {
+								throw new Error(`${errText(e)}. Tell your owner; they can try again with you or under Settings > MCP servers > Web search`);
+							}
+							await manager.refreshSessions();
+							return ok(`${s.name} is set up for web search, for all agents. Their conversations get it with their next turn (yours too): search then uses ${cfg.defaults.search && cfg.defaults.search !== p.provider ? `${cfg.defaults.search}, as your owner chose, unless a call names engine "${p.provider}"` : `${s.name} unless a call names another engine`}. To make another engine the default: set_setting defaults.search.`);
+						}
 						if (p.provider === "typesafe") {
 							const asked = await confirm("sign_in", `sign pine in to TypeSafe, for its decision model Jev\nA key from ${TYPESAFE.console}. What you type goes to pine, not to the agent; pine checks it with TypeSafe and keeps it in pine's .env file, which no agent can read. Routes that ask a decision model at TypeSafe send it the event's data.`, "this lets routes send events to TypeSafe in your name", signal, [{ name: "key", label: `TypeSafe API key (${TYPESAFE.console})`, secret: true }]);
 							if (!asked.allow) throw new Error(`not signed in (${asked.by}). Do not retry; tell your owner they can sign in under Settings > Models, or with: pine login typesafe`);
@@ -1953,11 +2078,20 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 				defineTool({
 					name: "sign_out",
 					label: "Sign out of a model provider",
-					description: "Remove pine's sign-in to a model provider (the stored key or account) when your owner asks. Agents that run on that provider's models stop answering until it is signed in again or they get another model. Your owner confirms it.",
+					description: "Remove pine's sign-in to a model provider (the stored key or account), or web search's key (brave, keenable), when your owner asks. Agents that run on that provider's models stop answering until it is signed in again or they get another model. Your owner confirms it.",
 					parameters: Type.Object({ provider: Type.String({ description: "The provider's id, as sign_in takes it" }) }),
 					execute: async (_id, p, signal) => {
 						run();
 						if (live.tainted) throw new Error(`This conversation has read outside content (${live.tainted}), and no sign-in is removed from such a conversation. Tell your owner: they sign out under Settings > Models, or with: pine logout ${p.provider}`);
+						if (isKeyed(p.provider)) {
+							const s = SEARCH[p.provider];
+							if (!cfg.search[p.provider]) return ok(`pine has no ${s.name} key: there is nothing to take away.`);
+							const gone = await confirm("sign_out", `take pine's ${s.name} key away\nIt is taken out of pine's .env file. Web search goes on with the engines that need no key.`, `this takes ${s.name} away from the agents' web search${careful()}`, signal);
+							if (!gone.allow) throw new Error(`the key stays (${gone.by}). Do not retry; tell your owner they can take it away under Settings > MCP servers > Web search, or with: pine logout ${p.provider}`);
+							signOutSearch(cfg, p.provider);
+							await manager.refreshSessions();
+							return ok(`pine's ${s.name} key is gone. Agents' web search goes on without ${s.name}, from their next turn.`);
+						}
 						if (p.provider === "typesafe") {
 							const at = Object.entries(cfg.decisions).filter(([, d]) => d.server === "typesafe").map(([n]) => n);
 							const gone = await confirm("sign_out", `sign pine out of TypeSafe\nThe key is taken out of pine's .env file.${at.length ? ` The decision models ${at.join(", ")} fail until pine is signed in again.` : ""}`, `this takes TypeSafe away from pine${careful()}`, signal);

@@ -64,6 +64,7 @@ pine writes these entries itself, and removes each with the thing it belongs to:
 | `PINE_MODEL_<NAME>_API_KEY` | The key of a model server of yours ("A server that wants a key") |
 | `PINE_DECISION_<NAME>_KEY` | The key of a decision model at another server ("Decision models") |
 | `TYPESAFE_API_KEY` | pine's sign-in at TypeSafe |
+| `BRAVE_API_KEY`, `KEENABLE_API_KEY` | The keys of web search, given with `sign_in brave` or `keenable`, Settings > MCP servers > Web search, or `pine login brave` ([mcp.md](mcp.md), "A key for Brave or Keenable") |
 
 ## pine.json
 
@@ -94,6 +95,7 @@ settings").
 | `defaults.checker` | not set | Model that checks a swarm's answer; not set: the agent's own. `/swarm` is refused while it names a missing model ([boards.md](boards.md), "A swarm"). |
 | `defaults.introduce` | `true` | Each agent introduces itself in its answer to your first message ([agents.md](agents.md), "Meeting an agent"). |
 | `defaults.browser` | `pine` | `chrome`: the agents' browser in your own conversations is your own (Chrome, Brave, Edge) whenever it runs with pine's extension ([mcp.md](mcp.md), "Your own browser"). |
+| `defaults.search` | not set | The engine of web search when a search names none: `brave`, `keenable` or `duckduckgo`. Not set: Brave where pine has a Brave key, else Keenable where it has a Keenable key, else DuckDuckGo ([mcp.md](mcp.md), "Search engines"). |
 | `defaults.thinking` | `medium` | Reasoning level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Ignored by a model that cannot reason. |
 | `defaults.mode` | not set | Mode of agents that name none: `auto`, `safe`, `manual`, `bypass`, `plan`. Not set: `auto` for the main agent, `safe` (in the sandbox) for others ([security.md](security.md), "Modes: how much an agent does without asking"). |
 | `defaults.bashTimeoutSec` | `900` | Longest a shell command may run (15 minutes); the model cannot raise it. Longer work goes in the background ([coding.md](coding.md), "Commands in the background"). |
@@ -170,7 +172,7 @@ The main agent changes them with `update_agent`, you with `pine agent update`
 | `sources` | `{}` | Event sources only this agent can subscribe to; with `"session"`, one conversation's ([sources.md](sources.md)). |
 | `subscribe` | `[]` | Its subscriptions: names, objects with `note`, `when`, `throttle`, `debounce`, `separate`, `prompt`, or entries with `source` and `session` ([sources.md](sources.md), "In the configuration"). |
 | `schedules` | `[]` | `{ "name", "cron" or "every" or "at", "task" }`, with `"session"` for one conversation ([events.md](events.md), "Schedules"). |
-| `extensions`, `skills` | `[]` | Further pi extension files and skill folders; its own `skills/` needs no entry. |
+| `extensions`, `skills` | `[]` | Further pi extension files and skill folders; its own `skills/` needs no entry. A skill folder inside the agent's workspace is one the agent edits itself (`add_skill` with `folder` writes this entry); one elsewhere it only reads. |
 | `bashTimeoutSec` | from `defaults` | Longest shell command. |
 | `bashDeny` | `[]` | Regular expressions that refuse a matching shell command. A convenience, not a boundary. |
 

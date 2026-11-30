@@ -158,6 +158,7 @@ you: whoever has the token is you. Each POST matches the tool or command named.
 | `GET /shared`, `POST /shared` `{ name, text }` | The files for all agents (`AGENTS.md`, `TOOLS.md`, `USER.md`) as `{ name, about, text }`, and replacing one |
 | `GET /skills` | Every skill with its `instructions` |
 | `GET /skills/unread` | The `SKILL.md` files that are not loaded: `{ file, why, scope, managed, agent?, session? }` |
+| `GET /skills/folders`, `POST /skills/folder` `{ agent, folder }`, `POST /skills/folder/remove` `{ agent, folder }` | The skill folders agents keep themselves; makes a folder of an agent's workspace one (as `add_skill` with `folder` does), or takes it away again, the files staying |
 | `POST /skills` `{ name, description, instructions, agent? }`, `POST /skills/remove` `{ name, agent?, session? }` | Writes (`add_skill`) or removes a skill; one from a folder named in a configuration file is refused |
 | `GET /schedules` | `{ name, scope, session?, when, task?, next?, topic }`; `scope` is `global` or an agent |
 | `POST /schedules` `{ name, task, cron? \| every? \| at? \| in?, agent?, session?, replace? }`, `POST /schedules/remove` `{ name, agent? }` | Adds (`add_schedule`) with exactly one of `cron`, `every` (at least `1m`), `at` (`"2026-12-24 17:00"`), `in` (`"20m"`), or removes. With `replace`, the schedule of that name and agent is changed in place; if the change fails, it stays as it was |

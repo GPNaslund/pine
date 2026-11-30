@@ -128,6 +128,53 @@ test("the owner changes a setting and a file for all agents", async () => {
 	await h.close();
 });
 
+test("the owner makes a folder of an agent's workspace a skill folder and takes it away again, by the checks the agent's own tool has", async () => {
+	const skill = (name: string) => `---\nname: ${name}\ndescription: "How the ${name} is handled."\n---\n\nDo it.\n`;
+	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: {}, books: { files: { "kb/solis/SKILL.md": skill("solis"), "kb/pump/SKILL.md": skill("pump"), "empty/readme.md": "nothing yet\n" } } } });
+	const a = api(h);
+	const kb = path.join(fs.realpathSync(h.workspace("books")), "kb");
+	const config = () => JSON.parse(fs.readFileSync(path.join(h.home, "agents", "books", "agent.json"), "utf8"));
+	assert.deepEqual((await a.get("/skills/folders")).body, []);
+
+	// Only a folder that exists, inside that agent's workspace.
+	for (const [folder, why] of [["", /"folder" is missing/], ["../..", /inside your workspace/], ["nowhere", /is not a folder that exists/], [h.home, /inside your workspace/]] as const) {
+		const no = await a.post("/skills/folder", { agent: "books", folder });
+		assert.equal(no.status, 400);
+		assert.match(no.body.error, why);
+	}
+	assert.equal((await a.post("/skills/folder", { agent: "nobody", folder: "kb" })).status, 404);
+	assert.equal(config().skills, undefined);
+
+	const made = (await a.post("/skills/folder", { agent: "books", folder: "kb" })).body;
+	assert.deepEqual({ ...made, skills: [...made.skills].sort() }, { agent: "books", dir: kb, skills: ["pump", "solis"], unread: 0 });
+	assert.deepEqual(config().skills, ["workspace/kb"]);
+	const folders = (await a.get("/skills/folders")).body as any[];
+	assert.deepEqual(folders.map((f) => ({ ...f, skills: [...f.skills].sort() })), [{ agent: "books", dir: kb, folder: "kb", skills: ["pump", "solis"], listed: true }]);
+	// Its skills are the agent's, marked as ones it keeps itself; pine's own tools for skills leave them alone.
+	const skills = (await a.get("/skills")).body as any[];
+	assert.deepEqual(skills.map((s) => `${s.name}:${s.agent}:${s.managed}:${s.own}`).sort(), ["pump:books:false:true", "solis:books:false:true"]);
+	const taken = await a.post("/skills", { name: "solis", description: "x", instructions: "y", agent: "books" });
+	assert.equal(taken.status, 409);
+	assert.match(taken.body.error, /is in a skill folder of books already/);
+	const kept = await a.post("/skills/remove", { name: "solis", agent: "books" });
+	assert.equal(kept.status, 409);
+	assert.match(kept.body.error, /which the agent keeps itself as files/);
+	assert.match((await a.post("/skills/folder", { agent: "books", folder: "kb" })).body.error, /is a skill folder of yours already/);
+	// A second one, empty so far, is listed too.
+	assert.deepEqual((await a.post("/skills/folder", { agent: "books", folder: "empty" })).body.skills, []);
+	assert.equal(((await a.get("/skills/folders")).body as any[]).length, 2);
+
+	// Taken away: the entry goes, the files stay.
+	assert.match((await a.post("/skills/folder/remove", { agent: "books", folder: "nowhere" })).body.error, /is not a skill folder of yours/);
+	assert.deepEqual((await a.post("/skills/folder/remove", { agent: "books", folder: "empty" })).body, { removed: true, skills: [] });
+	const gone = (await a.post("/skills/folder/remove", { agent: "books", folder: kb })).body;
+	assert.deepEqual({ ...gone, skills: [...gone.skills].sort() }, { removed: true, skills: ["pump", "solis"] });
+	assert.equal(config().skills, undefined, "as it was before");
+	assert.ok(fs.existsSync(path.join(kb, "solis", "SKILL.md")));
+	assert.deepEqual((await a.get("/skills")).body, []);
+	await h.close();
+});
+
 test("the owner adds, replaces and removes skills, schedules and routes", async (t) => {
 	const mine = tmp(t, "pine-own-skills-");
 	fs.mkdirSync(path.join(mine, "kept"));

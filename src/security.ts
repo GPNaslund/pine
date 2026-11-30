@@ -78,6 +78,13 @@ export interface Roots {
 	 * and for the main agent the files for all agents) although it has read outside content.
 	 */
 	ownOpen?: boolean;
+	/**
+	 * The agent's skill folders: folders of skills that lie where the agent writes (its workspace),
+	 * so that it keeps those skills itself, as files. What is in them is read as instructions, like
+	 * its own files, and is guarded like them: closed to a run that has handled outside content
+	 * until `ownOpen`.
+	 */
+	ownDirs: string[];
 	/** Read access is refused here even when a broader rule would allow it. */
 	secrets: string[];
 	/** Workspaces of the other agents. Agents exchange information through delegation, not through each other's files. */
@@ -105,6 +112,7 @@ export function rootsFor(cfg: PineConfig, agent: AgentConfig): Roots {
 	const ownedRead = [...new Set([workspace, realish(sandboxHome), realish(path.join(PINE_ROOT, "docs")), ...skills, ...agent.sandbox.read.map(realish), ...keepsUser])];
 	const ownedWrite = [...new Set([workspace, realish(sandboxHome), ...agent.sandbox.write.map(realish), ...keepsUser])];
 	return {
+		ownDirs: skillFolders(cfg, agent),
 		workspace,
 		cwd: workspace,
 		sandboxHome: realish(sandboxHome),
@@ -164,6 +172,14 @@ export function tilde(target: string): string {
 	return target === "~" ? os.homedir() : target.startsWith("~/") ? path.join(os.homedir(), target.slice(2)) : target;
 }
 
+/**
+ * How a file gets from one agent to another, said wherever an agent meets another agent's folders:
+ * a model that is only told "closed" asks for a path, or for the files to be copied into its
+ * workspace, and neither can be done. (The copying is src/handover.ts.)
+ */
+export const BETWEEN_AGENTS =
+	'Agents never open each other\'s files. To get files from that agent, hand it a task with delegate that says which files you need: it gives you copies with give_files, and the answer says where they are. To give it files of yours, name them in "files" of delegate.';
+
 export function checkPath(roots: Roots, kind: "read" | "write", given: string, cwd: string, variant: SandboxVariant | boolean): string | undefined {
 	const target = tilde(given);
 	const p = realish(path.isAbsolute(target) ? target : path.join(cwd, target));
@@ -177,13 +193,13 @@ export function checkPath(roots: Roots, kind: "read" | "write", given: string, c
 	if (roots.secrets.some((s) => isInside(s, p))) return fromSource ? `${target} is a file an event source received. You can read it, not change it: copy it into your workspace (${roots.workspace}) and work on the copy` : `${target} is not accessible to agents`;
 	if (isOpen(variant)) {
 		// Said as what it is: a model that reads "pine's own configuration" does not think of the tools that are for this.
-		if (roots.others.some((o) => isInside(o, p))) return `${target} is in another agent's workspace, which is closed to you. What that agent is told is read with the agents tool (id) and changed with update_agent (instructions, soul), by the main agent`;
+		if (roots.others.some((o) => isInside(o, p))) return `${target} is in another agent's workspace, which is closed to you. ${BETWEEN_AGENTS} What that agent is told is read with the agents tool (id) and changed with update_agent (instructions, soul), by the main agent`;
 		if (isInside(roots.home, p) && !(kind === "read" ? roots.ownedRead : roots.ownedWrite).some((r) => isInside(r, p))) return `${target} is part of pine's own configuration, which stays closed in every mode`;
 		if (kind === "write" && isInside(PINE_CODE, p)) return `${target} is part of pine's own code, which agents cannot change`;
 		if (kind === "write" && restricted) return ownRules(roots, target, p);
 		return undefined;
 	}
-	if (roots.others.some((o) => isInside(o, p))) return `${target} belongs to another agent; ask that agent instead`;
+	if (roots.others.some((o) => isInside(o, p))) return `${target} belongs to another agent, whose workspace is closed to you. ${BETWEEN_AGENTS}`;
 	// Inside pine's home only the agent's own folders count, even if a shared temp root would cover the path.
 	const inHome = isInside(roots.home, p);
 	const allowed = kind === "read" ? (inHome ? roots.ownedRead : roots.read) : inHome ? roots.ownedWrite : roots.write;
@@ -255,6 +271,17 @@ const present = (p: string) => {
 	}
 };
 
+/**
+ * The skill folders an agent keeps itself: every folder listed under `skills` (the agent's, or the
+ * one for all agents) that lies where this agent writes. Where a folder lies decides it, not who
+ * listed it: skills in pine's home are written by pine and stay as they are, skills in the
+ * workspace are files the agent edits.
+ */
+export function skillFolders(cfg: Pick<PineConfig, "skills">, agent: Pick<AgentConfig, "workspace" | "skills" | "sandbox">): string[] {
+	const writes = [agent.workspace, ...agent.sandbox.write].map(realish);
+	return [...new Set([...agent.skills, ...cfg.skills].map(realish))].filter((d) => writes.some((w) => isInside(w, d)));
+}
+
 /** What a run that has handled outside content may not write in the agent's own folders, however far it reaches otherwise. */
 function ownRules(roots: Roots, target: string, p: string): string | undefined {
 	// Its own files, when the owner has said so for this conversation.
@@ -262,8 +289,13 @@ function ownRules(roots: Roots, target: string, p: string): string | undefined {
 	const mine = [roots.workspace, ...(roots.folder !== undefined ? [roots.folder] : [])];
 	if (mine.some((r) => isGitRunPath(r, p))) return `${target} is part of a repository's hooks or configuration, which make git run programs, and cannot be changed in a run that has handled outside content`;
 	if (mine.some((r) => isInstructionPath(r, p)) || isOwnFile(roots, p)) return `${target} holds agent instructions and cannot be changed in a run that has handled outside content`;
+	// Its own skills, and the folders on the way to them: with a folder above moved aside, another could be put in its place.
+	if (!roots.ownOpen && (roots.ownDirs.some((d) => isInside(d, p)) || pinned(roots).includes(p))) return `${target} is part of your skills, which are read as instructions, and cannot be changed in a run that has handled outside content`;
 	return undefined;
 }
+
+/** The folders between a folder the agent writes and one of its skill folders. They stay where they are while the skill folder is closed. */
+const pinned = (roots: Roots): string[] => [...new Set(roots.ownDirs.flatMap((d) => above(roots.ownedWrite.find((w) => isInside(w, d)) ?? d, d)))];
 
 /**
  * A name as the file system tells names apart. macOS and Windows ignore case by default, so
@@ -292,11 +324,27 @@ export function ownFiles(roots: Roots): string[] {
 	return [...WORKSPACE_FILES.map((f) => path.join(roots.workspace, f)), ...roots.shared.filter((f) => roots.ownedWrite.includes(f))];
 }
 
+/**
+ * Whether a path is the agent's own to keep: one of its own files, or something in one of its
+ * skill folders. (Not what stays closed there in any case: an instruction file of a coding agent,
+ * a repository's hooks.)
+ */
+export function isOwn(roots: Roots, p: string): boolean {
+	if (ownFiles(roots).includes(p)) return true;
+	return roots.ownDirs.some((d) => isInside(d, p) && !isInstructionPath(d, p) && !isGitRunPath(d, p));
+}
+
 /** The own file a path given to a file tool means, if it means one. */
 export function ownFileOf(roots: Roots, given: string, cwd: string): string | undefined {
 	const target = tilde(given);
 	const p = realish(path.isAbsolute(target) ? target : path.join(cwd, target));
-	return ownFiles(roots).includes(p) ? p : undefined;
+	return isOwn(roots, p) ? p : undefined;
+}
+
+/** What an own file is, in words for the owner and the agent: its memory, its instructions, or a skill of its own. */
+export function ownKind(roots: Roots, p: string): "memory" | "instructions" | "skills" {
+	if (roots.ownDirs.some((d) => isInside(d, p))) return "skills";
+	return path.basename(p) === "MEMORY.md" ? "memory" : "instructions";
 }
 
 /** Whether a path in one of the agent's folders is a repository's hooks or configuration, or the repository's own folder. */
@@ -342,7 +390,11 @@ export function sandboxProfile(_cfg: PineConfig, agent: AgentConfig, roots: Root
 	const restricted = variant === true || variant === "restricted";
 	// What is read into the prompt cannot be rewritten by a run that outside content may steer.
 	const frozen = () => {
-		const out = [`(deny file-write* ${[...roots.shared, ...WORKSPACE_FILES.map((f) => path.join(roots.workspace, f))].map((f) => `(literal ${q(f)})`).join(" ")}${said})`];
+		// Its skill folders too, until the owner said yes, and the folders on the way to them, so that
+		// none is moved aside and another put in its place. Before the rules below, which hold inside
+		// a skill folder also after the yes.
+		const skills = roots.ownOpen ? "" : ` ${subpaths(roots.ownDirs)} ${pinned(roots).map((d) => `(literal ${q(d)})`).join(" ")}`.trimEnd();
+		const out = [`(deny file-write* ${[...roots.shared, ...WORKSPACE_FILES.map((f) => path.join(roots.workspace, f))].map((f) => `(literal ${q(f)})`).join(" ")}${skills}${said})`];
 		for (const dir of [roots.workspace, ...(roots.folder ? [roots.folder] : [])]) {
 			out.push(`(deny file-write* (regex #"^${rx(dir)}/(.*/)?(${INSTRUCTION_FILES.map(rx).join("|")})$") (regex #"^${rx(dir)}/${GIT_RUNS_PROFILE}") ${subpaths(INSTRUCTION_DIRS.map((d) => path.join(dir, d)))}${said})`);
 		}
@@ -550,10 +602,11 @@ export const sandboxMissing = () => (sandboxKind() ? "" : whyNot);
 /** What a run that has handled outside content must not change, as the Linux sandbox needs it said. */
 const protectedOf = (roots: Roots): Protected => ({
 	roots: [roots.workspace, ...(roots.folder ? [roots.folder] : [])],
-	files: [...roots.shared, ...WORKSPACE_FILES.map((f) => path.join(roots.workspace, f))],
+	files: [...roots.shared, ...WORKSPACE_FILES.map((f) => path.join(roots.workspace, f)), ...roots.ownDirs],
 	names: INSTRUCTION_FILES,
 	dirs: INSTRUCTION_DIRS.filter((d) => !d.includes("/")),
-	open: roots.ownOpen ? ownFiles(roots) : [],
+	open: roots.ownOpen ? [...ownFiles(roots), ...roots.ownDirs] : [],
+	pinned: roots.ownOpen ? [] : pinned(roots),
 });
 
 /**

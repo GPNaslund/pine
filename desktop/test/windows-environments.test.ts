@@ -213,7 +213,7 @@ after(async () => {
 	for (const dir of [home, far, localFolder]) if (dir) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("simultaneous local and SSH windows: Open in new window, concurrent chat, per-window media, titles, environment pill, themes, and Forget flow", async () => {
+test("simultaneous local and SSH windows: Open in new window, concurrent chat, per-window media, titles, the machine in the side bar, themes, and Forget flow", async () => {
 	assert.ok(app, "app is running");
 	const win1 = app.windows()[0];
 	await win1.waitForSelector("[data-slot=tab][data-active]");
@@ -222,9 +222,6 @@ test("simultaneous local and SSH windows: Open in new window, concurrent chat, p
 	const localTitle = await win1.title();
 	assert.ok(localTitle.includes("main"), `the title names the tab in front: ${localTitle}`);
 	assert.ok(!localTitle.includes("elsewhere"), localTitle);
-
-	// On local window with sidebar open, title bar environment pill is hidden.
-	assert.equal(await win1.locator("[data-slot=window-environment]").count(), 0);
 
 	// Open Settings > Environments and add you@elsewhere. The title follows the tab in front.
 	await sendMenuTo(app, 0, "settings:environments");
@@ -251,24 +248,12 @@ test("simultaneous local and SSH windows: Open in new window, concurrent chat, p
 	await win2.waitForSelector("[data-slot=tab][data-active]");
 	await win2.waitForFunction(() => document.title.includes("main") && document.title.includes("elsewhere"), undefined, { timeout: patient(10_000) });
 
-	// Window 2 (on another machine) has the title bar's environment pill even with its side bar open: it says which machine, and opens the list of machines.
-	const pill2 = win2.locator("[data-slot=window-environment]");
-	await pill2.waitFor({ state: "visible" });
-	assert.equal(await pill2.getAttribute("data-host"), "you@elsewhere");
-	await pill2.click();
-	await win2.locator("[data-slot=dropdown-menu-radio-item][data-host='you@elsewhere']").waitFor();
+	// Window 2's side bar says which machine it is on, and its list of machines has that one picked.
+	const status2 = win2.locator("[data-slot=service-status]");
+	await status2.waitFor({ state: "visible" });
+	await status2.click();
+	await win2.locator("[data-slot=dropdown-menu-radio-item][data-host='you@elsewhere'][data-checked]").waitFor();
 	await win2.keyboard.press("Escape");
-
-	// With its side bar put away, local Window 1 has the pill too, for this computer.
-	await sendMenuTo(app, 0, "sidebar");
-	await win1.waitForSelector("#sidebar-panel [data-slot=sidebar]", { state: "detached" });
-	const pill1 = win1.locator("[data-slot=window-environment]");
-	await pill1.waitFor({ state: "visible" });
-	assert.equal(await pill1.getAttribute("data-host"), "local");
-	// Restore sidebar on Window 1.
-	await sendMenuTo(app, 0, "sidebar");
-	await win1.waitForSelector("#sidebar-panel [data-slot=sidebar]");
-	assert.equal(await win1.locator("[data-slot=window-environment]").count(), 0);
 
 	// Per-window themes: each window is in the theme its own pine names (pmndre here, github-light there); focusing a window makes its kind the system's.
 	await win2.waitForFunction(() => document.documentElement.dataset.theme === "github-light", undefined, { timeout: patient(10_000) });

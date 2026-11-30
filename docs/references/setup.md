@@ -158,6 +158,7 @@ The keys `set_setting` takes (`settings` lists them with current values):
 | `defaults.introduce` | Agents introduce themselves once, in their first answer to you |
 | `defaults.judge` | Model of goal mode's judge; not set: the agent's own |
 | `defaults.checker` | Model of the sub-agent that checks a swarm's answer; not set: the agent's own |
+| `defaults.search` | The engine of web search when a search names none: `brave`, `keenable`, `duckduckgo`; not set: Brave with a key, else Keenable with a key, else DuckDuckGo ([mcp.md](mcp.md), "Search engines") |
 | `defaults.bashTimeoutSec` | Longest shell command, in seconds (from the next start) |
 | `defaults.taskTimeoutSec` | Longest task, in seconds (from the next start) |
 | `limits.maxConcurrentRuns` | Agents and sub-agents at work at once, all conversations together; 8 (from the next start) |
@@ -310,8 +311,8 @@ and conversations are in the sections above.
 | `remove_mcp_server` `name` | Removes a server, also from the conversation it belongs to |
 | **Skills** | |
 | `skills` | Lists this conversation's skills and whom each is for |
-| `add_skill` `name` `description` `instructions` [`files`] [`scope`] | Writes or replaces a skill; `files` is a workspace folder to copy along ([agents.md](agents.md), "Skills") |
-| `remove_skill` `name` | Deletes a skill from pine's skill folders (not one you listed under `skills`) |
+| `add_skill` `name` `description` `instructions` [`files`] [`scope`], or `folder` | With a name: writes or replaces a skill that pine keeps; `files` is a workspace folder to copy along. With `folder` alone: makes that folder of the agent's workspace a skill folder, whose skills the agent edits itself as files; you are asked in every mode ([agents.md](agents.md), "Two kinds of skills") |
+| `remove_skill` `name` or `folder` | With a name: deletes a skill that pine keeps (not one you listed under `skills`). With `folder`: stops using a skill folder; you confirm, the files stay |
 | **Agents** | |
 | `create_agent` `id` `instructions` [`model`] [`tools`] [`color`] | Main agent only. See "Creating an agent" |
 | **Model servers and models** | |
@@ -322,7 +323,7 @@ and conversations are in the sections above.
 | `remove_model` `model` | Main agent only. Removes a model from pine; refused while used, or for a server's last model |
 | `models` | Lists models (`provider/model`), what each can do, and the agent's own. For the main agent, also what your servers serve that pine lacks or no longer finds |
 | **Signing in** | |
-| `sign_in` `provider` [`way`] | Main agent only. Logs pine in to a provider, such as a Claude or ChatGPT subscription (`way`: `browser`) or an API key (`key`); `typesafe` for Jev. After you confirm, pine's own dialog takes the page, key or code, which never reaches the agent; it is kept in `auth.json`. Same as `pine login` |
+| `sign_in` `provider` [`way`] | Main agent only. Logs pine in to a provider, such as a Claude or ChatGPT subscription (`way`: `browser`) or an API key (`key`); `typesafe` for Jev. `brave` or `keenable`: a key for the agents' web search, kept in `.env` ([mcp.md](mcp.md), "A key for Brave or Keenable"). After you confirm, pine's own dialog takes the page, key or code, which never reaches the agent; it is kept in `auth.json`. Same as `pine login` |
 | `sign_out` `provider` | Main agent only. Removes a sign-in and names the agents that use it |
 | `sign_in_mcp_server` `name` [`agent`] | Main agent only. After you confirm, signs in to a remote MCP server in the browser of pine's computer; pine keeps the token. Same as `pine mcp login <name>` |
 | **Asking, and keeping track** | |
@@ -331,7 +332,8 @@ and conversations are in the sections above.
 | **Other tools** | |
 | `stop_program` [`id`] | Stops a program the conversation's commands left running or started with `background: true`; without `id`, lists them. Never asks. Only with `bash` ([coding.md](coding.md)) |
 | `request_access` [`path`] [`write`] [`network`] `reason` | Asks you for a path outside the workspace (`write: true` to change it) or the network, until reset or restart ([security.md](security.md), "When a call needs something outside: pine asks you") |
-| `delegate` `agent` `task` [`wait`] [`thread`] [`worktree`] | Hands a task to another agent ([agents.md](agents.md), "Handing work to another agent") |
+| `delegate` `agent` `task` [`wait`] [`thread`] [`worktree`] [`files`] | Hands a task to another agent; `files` are files of the caller's that go along as copies ([agents.md](agents.md), "Handing work to another agent") |
+| `give_files` `files` | In a task another agent handed on: gives that agent copies of files, in its own workspace. How a picture or a document gets from one agent to another ([agents.md](agents.md), "Files between agents") |
 | `subagent` `tasks` [`stages`] [`model`] [`thinking`] [`worktree`] [`pool`] [`ids`] [`note`] [`check`] [`verify`] | Runs copies of the agent side by side ([agents.md](agents.md), "Sub-agents"; [boards.md](boards.md)) |
 | `download` `url` `path` | Fetches a file from the web into the workspace ([mcp.md](mcp.md), "Files and pictures from a remote server") |
 | `boards`, `board_read`, `board_post`, `board_claim`, `board_done`, `board_answer`, `board_remove` | Tasks and notes of a job several agents share ([boards.md](boards.md)) |
@@ -361,8 +363,10 @@ which tells pine whose it is.
 
 Removing "taxes" removes its source, subscription and read access; the server and schedule stay.
 
-A skill needs no entry: its folder, holding a `SKILL.md` and its files, says whom it is for. Agents
-read these folders but cannot write them, and `pine skills` lists them.
+A skill that pine keeps needs no entry: its folder, holding a `SKILL.md` and its files, says whom
+it is for. Agents read these folders but cannot write them, and `pine skills` lists them. A skill
+folder in an agent's workspace, which the agent writes itself, is the one kind with an entry:
+`skills` in its `agent.json`.
 
 ```
 ~/.pine/

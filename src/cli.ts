@@ -21,7 +21,8 @@ Start here
   pine tui                        chat with your agents; starts a daemon inside if none is running
   pine --ssh <host> [folder]      the same on the pine of another machine, over SSH: <host> as you would write
                                   it after ssh, signing in with a key. A folder is one on that machine
-  pine login <provider>           sign in to a model provider (OpenCode, Claude, ChatGPT, ...)
+  pine login <provider>           sign in to a model provider (OpenCode, Claude, ChatGPT, ...);
+                                  brave or keenable: a key for the agents' web search
   pine logout <provider>
   pine model add <name> <address> [--context tokens] [--reasoning | --no-reasoning]
                                   add a model server of your own (llama.cpp, vLLM, LM Studio, ...): pine asks
@@ -627,6 +628,35 @@ async function main(): Promise<void> {
 		return runTui(cfg, { folder, worktree: typeof flags.worktree === "string" ? flags.worktree : flags.worktree === true ? true : undefined });
 	}
 
+	if ((cmd === "login" || cmd === "logout") && (rest[0] === "brave" || rest[0] === "keenable")) {
+		// A key for web search (src/search.ts), not a model provider.
+		const { readSecret } = await import("./login.ts");
+		const { SEARCH, signInSearch, signOutSearch } = await import("./search.ts");
+		const engine = rest[0];
+		const s = SEARCH[engine];
+		const daemon = async (pathname: string, body: unknown) => {
+			try {
+				const api = client(cfg);
+				if (!(await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(800) })).ok) return false;
+				await api.post(pathname, body);
+				return true;
+			} catch (e) {
+				if (e instanceof Error && !/fetch failed|ECONNREFUSED|aborted|timeout/i.test(e.message)) throw e;
+				return false;
+			}
+		};
+		if (cmd === "login") {
+			const key = (await readSecret(`${s.name} API key (from ${s.console})`)).trim();
+			// A running daemon takes it at once; without one it is written here and read at the next start.
+			if (!(await daemon("/search/key", { engine, key }))) await signInSearch(cfg, engine, key);
+			out(`Web search can use ${s.name} now, for all agents.`);
+		} else {
+			if (!(await daemon("/search/key/remove", { engine }))) signOutSearch(cfg, engine);
+			out(`pine's ${s.name} key is gone; web search goes on without it.`);
+		}
+		return;
+	}
+
 	if ((cmd === "login" || cmd === "logout") && rest[0] === "typesafe") {
 		// TypeSafe is no model provider of pi's: its key is for decision models (src/decisions.ts).
 		const { readSecret } = await import("./login.ts");
@@ -755,7 +785,7 @@ async function main(): Promise<void> {
 		if (!list.length && unread.length) return cannot();
 		if (!list.length) return out("no skills yet. An agent writes one when you ask it to (\"make a skill for this\"), or put a folder with a SKILL.md into the skills folder of pine's home or of an agent; see docs/references/agents.md");
 		for (const s of list) {
-			out(`${s.name}  ${s.scope === "global" ? "all agents" : s.scope === "agent" ? `agent ${s.agent}` : `conversation ${s.session} of ${s.agent}`}${s.managed ? "" : "  [yours, from the configuration]"}`);
+			out(`${s.name}  ${s.scope === "global" ? "all agents" : s.scope === "agent" ? `agent ${s.agent}` : `conversation ${s.session} of ${s.agent}`}${s.managed ? "" : s.own ? "  [in a skill folder of the agent, which it edits itself]" : "  [yours, from the configuration]"}`);
 			out(`    ${s.description}`);
 			out(`    ${s.dir}`);
 		}

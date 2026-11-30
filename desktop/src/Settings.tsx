@@ -3,7 +3,7 @@
 // checks every change as it checks the main agent's, and nothing here writes a file itself.
 import { AudioLinesIcon, BlocksIcon, BookIcon, MonitorSmartphoneIcon, LaptopIcon, ServerIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, CpuIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, InfoIcon, MessageSquareIcon, PlugIcon, PlusIcon, RotateCwIcon, SearchIcon, SlidersHorizontalIcon, Trash2Icon, TriangleAlertIcon, Undo2Icon, UsersIcon, XIcon, ZapIcon, TerminalSquareIcon } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -20,7 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "cn";
 import { Activity, type ComponentProps, Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
-import { type AgentDetail, api, type Decisions, type Extension, type ExtensionProposal, type ModelServer, type Provider, type Route, type Schedule, type Setting, type Skill, type SourceInfo, type SourceType } from "./api.ts";
+import { type AgentDetail, api, type Decisions, type Extension, type ExtensionProposal, type ModelServer, type Provider, type Route, type Schedule, type Setting, type Skill, type SourceInfo, type SourceType, type WebSearch } from "./api.ts";
 import { bridge } from "./bridge.ts";
 import { AgentFiles, changedFiles, FilesSkeleton, FileTabs, UnsavedBar } from "./AgentFiles.tsx";
 import { Editor } from "./Editor.tsx";
@@ -447,7 +447,7 @@ function General() {
 						<FieldSeparator />
 						<Section title={g.title} about={g.about}>
 							<FieldGroup>
-								{settings.data!.filter((x) => x.key.startsWith(g.prefix)).map((x) => <SettingRow key={x.key} s={x} models={models.data ?? (models.error ? [] : undefined)} reload={settings.reload} />)}
+								{settings.data!.filter((x) => x.key.startsWith(g.prefix) && x.key !== "defaults.search").map((x) => <SettingRow key={x.key} s={x} models={models.data ?? (models.error ? [] : undefined)} reload={settings.reload} />)}
 							</FieldGroup>
 						</Section>
 					</Fragment>
@@ -731,7 +731,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 			</Section>
 			<FieldSeparator />
 			{/* What the agent has of its own, each where it can be opened, added and removed; things for all agents are on their pages. */}
-			<SkillList agent={d.id} />
+			<SkillList agent={d.id} workspace={d.workspace} />
 			<FieldSeparator />
 			<ExtensionList agent={d.id} />
 			<FieldSeparator />
@@ -1551,11 +1551,112 @@ function McpList({ agent }: { agent?: string }) {
 	);
 }
 
+/** The engines of web search that take a key, as the app names and describes them. */
+const SEARCH_KEYS = [
+	{ engine: "brave", name: "Brave", with: "Agents can search Brave's own index: the broadest for news, recent pages, exact names and rare pages. Each search counts against your Brave plan.", without: "A search engine with an index of its own, the broadest for news and recent pages. With an API key from Brave, agents can search it." },
+	{ engine: "keenable", name: "Keenable", with: "Agents search Keenable with your key, without its hourly limit.", without: "A search engine made for agents, good with questions in plain words. Agents use it without a key, up to 1000 searches an hour; a key lifts that limit." },
+] as const;
+
+/** Settings › MCP servers › Web search: the engine agents search with when they name none, and the keys of Brave and Keenable. */
+function WebSearchSection() {
+	useModel(LISTS);
+	const state = useLoad(() => api.search(), [LISTS.v]);
+	const settings = useLoad(() => api.settings(), [LISTS.v]);
+	const setting = settings.data?.find((x) => x.key === "defaults.search");
+	const reload = () => (state.reload(), settings.reload());
+	return (
+		<Section title="Web search" data-find="web-search" about="How agents search the web. Every agent can name an engine for a search; this is the one they use when they name none.">
+			<FieldGroup>{setting ? <SettingRow s={setting} reload={reload} /> : settings.error ? <Failed error={settings.error} /> : <FieldSkeleton />}</FieldGroup>
+			<ItemGroup>
+				{state.data ? SEARCH_KEYS.map((k) => <SearchKeyRow key={k.engine} engine={k} state={state.data!} reload={reload} />) : state.error ? <Failed error={state.error} /> : <SettingsItemsSkeleton count={2} />}
+			</ItemGroup>
+		</Section>
+	);
+}
+
+/** One engine that takes a key: whether pine has one, and the way to give or take it. */
+function SearchKeyRow({ engine: k, state, reload }: { engine: (typeof SEARCH_KEYS)[number]; state: WebSearch; reload: () => void }) {
+	const set = state.keys[k.engine].set;
+	return (
+		<SettingsItem
+			data-engine={k.engine}
+			data-state={set ? "set" : "unset"}
+			title={<>
+					{k.name}
+					{set ? <Badge>key kept</Badge> : null}
+					{state.engine === k.engine ? <Badge variant="secondary">used when none is named</Badge> : null}
+				</>}
+			description={set ? k.with : k.without}
+			actions={<>
+				{set ? (
+					<AlertDialog>
+						<AlertDialogTrigger render={<Button variant="ghost" size="sm" data-action="remove-key" />}>Remove key</AlertDialogTrigger>
+						<AlertDialogContent>
+							<AlertDialogHeader>
+								<AlertDialogTitle>Remove pine's {k.name} key?</AlertDialogTitle>
+								<AlertDialogDescription>Agents go on searching with the engines that need no key.</AlertDialogDescription>
+							</AlertDialogHeader>
+							<AlertDialogFooter>
+								<AlertDialogCancel>Cancel</AlertDialogCancel>
+								<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void store.attempt(() => api.searchKeyRemove(k.engine)).then((r) => r && reload())}>Remove key</AlertDialogPrimitive.Close>
+							</AlertDialogFooter>
+						</AlertDialogContent>
+					</AlertDialog>
+				) : null}
+				<Dialog onOpenChange={(open) => open || reload()}>
+					<DialogTrigger render={<Button variant="outline" size="sm" data-action="api-key" />}>{set ? "New API key" : "API key"}</DialogTrigger>
+					<DialogContent showCloseButton={false} className="sm:max-w-xl"><SearchKey engine={k.engine} name={k.name} console={state.keys[k.engine].console} /></DialogContent>
+				</Dialog>
+			</>}
+		/>
+	);
+}
+
+/** The content of a stock Dialog: a key for a search engine, tried with one search before it is kept. */
+function SearchKey({ engine, name, console: where }: { engine: "brave" | "keenable"; name: string; console: string }) {
+	const [key, setKey] = useState("");
+	const [busy, setBusy] = useState(false);
+	const [refused, setRefused] = useState("");
+	const [done, setDone] = useState(false);
+	const field = useId();
+	const save = async () => {
+		setBusy(true);
+		try {
+			await api.searchKey(engine, key.trim());
+			setDone(true);
+		} catch (e) {
+			setRefused(errText(e));
+		}
+		setBusy(false);
+	};
+	return (
+		<>
+			<DialogHeader>
+				<DialogTitle>{name} API key</DialogTitle>
+				<DialogDescription>pine tries the key with one search and keeps it in pine's .env file, which no agent can read. Agents' web search can use {name} from their next message on.</DialogDescription>
+			</DialogHeader>
+			<FieldGroup>
+				<Field data-invalid={refused ? true : undefined}>
+					<FieldLabel htmlFor={`${field}-key`}>API key</FieldLabel>
+					<Input id={`${field}-key`} autoFocus className="font-mono" type="password" autoComplete="off" aria-invalid={refused ? true : undefined} value={key} disabled={done} onChange={(e) => (setKey(e.target.value), setRefused(""))} onKeyDown={(e) => e.key === "Enter" && key.trim() && !busy && void save()} />
+					<FieldDescription>{done ? `Kept. Agents can search with ${name} now.` : refused || <>Get one at <Button variant="link" className="h-auto p-0" onClick={() => void bridge.open(where)}>{where.replace(/^https:\/\//, "")}</Button>.</>}</FieldDescription>
+				</Field>
+			</FieldGroup>
+			<DialogFooter>
+				<DialogClose render={<Button variant={done ? "default" : "outline"} />}>{done ? "Done" : "Cancel"}</DialogClose>
+				{done ? null : <Button disabled={!key.trim() || busy} onClick={() => void save()}>{busy ? <><Pulse label="Checking" data-icon="inline-start" />Asking {name}…</> : "Save key"}</Button>}
+			</DialogFooter>
+		</>
+	);
+}
+
 function Mcp() {
 	useModel(LISTS);
 	const servers = useLoad(() => api.mcp(), [LISTS.v]);
 	return (
 		<Page title="MCP servers" lead="Servers that give agents more tools, such as a calendar, a database or a service you use. A server is a web address or a program on this computer.">
+			<WebSearchSection />
+			<FieldSeparator />
 			<McpList />
 			<AgentsOwn own={ownBy(servers.data, (x) => (x.scope === "global" ? undefined : x.scope), (x) => x.name)} find="mcp" about="Servers that only one agent gets. They are listed on that agent's page." />
 		</Page>
@@ -1593,7 +1694,7 @@ function SkillDialog({ draft, close, lockAgent }: { draft: SkillDraft; close: ()
 			<DialogContent showCloseButton={false} className="sm:max-w-3xl">
 				<DialogHeader>
 					<DialogTitle>{was ? was.name : "New skill"}</DialogTitle>
-					<DialogDescription>{managed ? "Steps an agent follows for one kind of task. The agent always sees the “when to use it” line and reads the steps only when that applies." : was?.scope === "local" ? `This skill exists only in ${was.agent}'s conversation “${was.session}”. Ask the agent there to change it.` : "This skill is in one of your folders, listed in pine.json. Change it there."}</DialogDescription>
+					<DialogDescription>{managed ? "Steps an agent follows for one kind of task. The agent always sees the “when to use it” line and reads the steps only when that applies." : was?.own ? `This skill is a file in ${was.agent}'s skill folder. ${was.agent} writes and edits it itself, in ${tilde(was.dir)}.` : was?.scope === "local" ? `This skill exists only in ${was.agent}'s conversation “${was.session}”. Ask the agent there to change it.` : "This skill is in one of your folders, listed in pine.json. Change it there."}</DialogDescription>
 				</DialogHeader>
 				<ScrollArea className="-mx-4 flex max-h-[65vh] min-w-0 wrap-break-word min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 					<FieldGroup className="px-4 select-text">
@@ -1631,18 +1732,88 @@ function SkillDialog({ draft, close, lockAgent }: { draft: SkillDraft; close: ()
 	);
 }
 
-/** Skills: those for all agents (no `agent`), or one agent's own and its conversations'. A row opens the skill. */
-function SkillList({ agent }: { agent?: string }) {
+/** A folder of an agent's workspace made a skill folder: where it is, and what that means next to a skill pine keeps. */
+function SkillFolderDialog({ agent, workspace, close }: { agent: string; workspace?: string; close: () => void }) {
+	const [folder, setFolder] = useState("");
+	const field = useId();
+	const add = async () => {
+		const done = await store.attempt(() => api.addSkillFolder(agent, folder.trim()));
+		if (!done) return;
+		store.flash(`${tilde(done.dir)} is a skill folder of ${agent} now, with ${plural(done.skills.length, "skill")}.`, "good");
+		changed();
+		close();
+	};
+	return (
+		<Dialog open onOpenChange={(open) => open || close()}>
+			<DialogContent showCloseButton={false}>
+				<DialogHeader>
+					<DialogTitle>Add a skill folder</DialogTitle>
+					<DialogDescription>A folder in {agent}'s workspace whose skills {agent} writes and edits itself. Every folder in it that holds a SKILL.md is a skill.</DialogDescription>
+				</DialogHeader>
+				<FieldGroup>
+					<Field>
+						<FieldLabel htmlFor={`${field}-folder`}>Folder</FieldLabel>
+						<Input id={`${field}-folder`} className="font-mono" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="skills" onKeyDown={(e) => e.key === "Enter" && folder.trim() && void add()} />
+						<FieldDescription>{workspace ? `Inside ${tilde(workspace)}. It has to be there already.` : `Inside ${agent}'s workspace. It has to be there already.`}</FieldDescription>
+					</Field>
+					<Alert>
+						<InfoIcon />
+						<AlertTitle>{agent} changes these skills without asking you</AlertTitle>
+						<AlertDescription>Good for knowledge that keeps growing. After {agent} has read something from outside, pine asks you first in safe and manual mode, and not in auto and bypass mode. For a skill that should stay as it is written, use New skill.</AlertDescription>
+					</Alert>
+				</FieldGroup>
+				<DialogFooter>
+					<DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+					<Button disabled={!folder.trim()} data-action="submit" onClick={() => void add()}>Add skill folder</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+/** Skills: those for all agents (no `agent`), or one agent's own and its conversations'. A row opens the skill. An agent's also lists its skill folders. */
+function SkillList({ agent, workspace }: { agent?: string; workspace?: string }) {
 	useModel(LISTS);
 	const skills = useLoad(() => api.skills(), [LISTS.v]);
+	// (An older pine has no skill folders to list.)
+	const folders = useLoad(() => (agent ? api.skillFolders().catch(() => []) : Promise.resolve([])), [LISTS.v, agent]);
+	const [adding, setAdding] = useState(false);
 	const list = skills.data?.filter((x) => (agent ? x.agent === agent : x.scope === "global"));
+	const mine = (folders.data ?? []).filter((f) => f.agent === agent);
+	const removeFolder = async (dir: string) => {
+		if (!agent || !(await store.attempt(() => api.removeSkillFolder(agent, dir)))) return;
+		store.flash(`${tilde(dir)} is no longer a skill folder. Its files are where they were.`);
+		changed();
+	};
 	return (
 		<Section
 			title={agent ? "Skills" : "For all agents"}
 			data-find={agent ? "agent-skills" : undefined}
 			about={agent ? `Skills only ${agent} uses.` : undefined}
-			actions={<Button variant="outline" data-action="new-skill" onClick={() => openThing({ kind: "skill", agent })}><PlusIcon data-icon="inline-start" />New skill</Button>}
+			actions={<>
+					{agent ? <Button variant="outline" data-action="new-skill-folder" onClick={() => setAdding(true)}><FolderIcon data-icon="inline-start" />Add skill folder</Button> : null}
+					<Button variant="outline" data-action="new-skill" onClick={() => openThing({ kind: "skill", agent })}><PlusIcon data-icon="inline-start" />New skill</Button>
+				</>}
 		>
+			{agent && adding ? <SkillFolderDialog agent={agent} workspace={workspace} close={() => setAdding(false)} /> : null}
+			{mine.length ? (
+				<ItemGroup>
+					{mine.map((f) => (
+						<SettingsItem
+							key={f.dir}
+							data-find={`skill-folder:${f.dir}`}
+							media={<FolderIcon />}
+							mediaVariant="icon"
+							title={<>
+									<span className="font-mono">{f.folder}</span>
+									<Badge variant="secondary">skill folder</Badge>
+								</>}
+							description={`${f.skills.length ? plural(f.skills.length, "skill") : "No skills yet"}. ${agent} writes and edits them itself, in ${tilde(f.dir)}.`}
+							actions={f.listed ? <RemoveButton what={`${f.folder} as a skill folder (its files stay)`} onRemove={() => removeFolder(f.dir)} /> : null}
+						/>
+					))}
+				</ItemGroup>
+			) : null}
 			<Listed load={skills} list={list} bars={agent ? 1 : 3} empty={<NoneYet agent={agent} icon={BookIcon} title="No skills for all agents">Ask an agent to make one (“make a skill of this”), or add one here.</NoneYet>}>
 				{(x) => (
 					<SettingsItem
@@ -1653,7 +1824,7 @@ function SkillList({ agent }: { agent?: string }) {
 						title={<>
 								{x.name}
 								<OnlyIn session={x.session} />
-								{x.managed ? null : <Badge variant="secondary">in your own folder</Badge>}
+								{x.managed ? null : <Badge variant="secondary">{x.own ? "in a skill folder" : "in your own folder"}</Badge>}
 							</>}
 						description={short(x.description, 220)}
 						actions={<ChevronRightIcon />}
@@ -3485,7 +3656,6 @@ export function Settings() {
 	useEffect(() => {
 		if (searching || !want) return;
 		let tries = 0;
-		let unmark: ReturnType<typeof setTimeout> | undefined;
 		const look = setInterval(() => {
 			const el = want.find ? root.current?.querySelector<HTMLElement>(`[data-slot=settings-page] ${want.find}`) : undefined;
 			if (!el && ++tries < 30) return;
@@ -3494,9 +3664,16 @@ export function Settings() {
 			if (!el) return;
 			el.scrollIntoView({ block: "center" });
 			el.setAttribute("data-found", "");
-			unmark = setTimeout(() => el.removeAttribute("data-found"), 1600);
+			// The mark goes after its moment whatever is drawn again meanwhile: this effect ends with the next
+			// drawing (what was looked for is no longer wanted), and a timer that ended with it left the mark for good.
+			setTimeout(() => el.removeAttribute("data-found"), 1600);
 		}, 100);
-		return () => (clearInterval(look), clearTimeout(unmark));
+		return () => {
+			clearInterval(look);
+			// Left before it was found (another page, Settings put away): it is not looked for at the next visit,
+			// where the page would jump to it under the owner's hand.
+			if (store.settingsFind === want) store.settingsFind = undefined;
+		};
 	}, [want, searching, section, s.settingsAgent]);
 	const keys = (e: React.KeyboardEvent<HTMLInputElement>) => {
 		if (e.key === "Enter" && found[0]) (e.preventDefault(), pick(found[0]));

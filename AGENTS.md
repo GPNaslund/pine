@@ -102,6 +102,8 @@ src/
   net.ts            address guard (no private ranges) and fetchToFile, used by the download tool and mcp/web.ts
   router.ts         routes: filter, debounce, set / publish / call / agent
   timers.ts         the scheduler: cron, intervals and one-offs; a schedule with a task wakes an agent
+  handover.ts       files from one agent to another, as copies pine makes: along with a task (`files` of delegate) and back with
+                    its answer (`give_files`). Read as the giver reads, written inside the receiver's sandbox, into its inbox
   goals.ts          goal mode (`/goal`): a conversation's objective, the judge that says whether it is met, the task that calls the agent again
   swarm.ts          a swarm (`/swarm`): a job the conversation's agent leads. What the lead is told, and what pine does each time
                     the lead ends a turn, going by the conversation's board alone: call it again while tasks are not done, put a
@@ -348,6 +350,20 @@ These are invariants. A change that breaks one needs a test that shows why it is
    whom it is for (`src/skills.ts`). They are written by `add_skill` into pine's home, which
    the agent reads and cannot write. In a tainted conversation `add_skill` is put to the
    owner with its instructions, as `add_schedule` does with a task.
+   The one kind an agent writes itself is a skill folder: a folder in its own workspace, listed
+   under `skills` in its `agent.json` (`add_skill` and `remove_skill` given `folder` in place of
+   a name, `addSkillFolder` and `dropSkillFolder` in `src/tools.ts`; or the owner's own entry).
+   There is one pair of tools for both kinds, and what it is given decides which: do not add a
+   second pair. Where a folder lies decides the kind, not who listed it (`skillFolders` in
+   `src/security.ts`). With `folder` the tools take only a folder inside the agent's workspace
+   and are put to the owner in every mode, with what a skill folder costs said in the dialog. What lies in one
+   is guarded as the agent's own files are (`Roots.ownDirs`, `isOwn`): a tainted conversation
+   asks once in `safe` and `manual` mode (`ownAsks`), both sandboxes close the folder until the
+   yes and hold the folders above it in place (`pinned`), an `AGENTS.md` or a repository's hooks
+   stay closed inside it after the yes, and a run started from outside never writes it. The
+   tool descriptions, the `skills` list and the manual tell an agent how the two kinds differ
+   (`SKILL_KINDS` in `src/skills.ts`): keep them true to each other. `test/skills.test.ts` fails
+   without the deny and without the pins.
 2. **The mode says whether there is a sandbox, and where there is one the OS enforces file
    access, not a path check.** One setting says how much an agent asks and how far it reaches
    (`Level` in `src/config.ts`): `safe` and `manual` work in the sandbox, `auto` and `bypass`
@@ -944,6 +960,26 @@ These are invariants. A change that breaks one needs a test that shows why it is
    view when the view names a board and a task by their numbers (`knownTarget`, `BoardDetail` in
    `desktop/src/View.tsx`): the app reads it from pine and draws it as text, and the view is told none of it. `test/boards.test.ts` and
    `desktop/test/view-state.test.ts` fail without each of these.
+
+15. **A file gets from one agent to another only as a copy that pine makes.** Agents' workspaces
+   are closed to each other in both directions (`Roots.others`), and nothing the owner answers
+   opens one (`grantable`). A file crosses with a task (`files` of `delegate`) or with its answer
+   (`give_files`, which works only in a task another agent handed on), through `src/handover.ts`
+   and nowhere else. What is given is read as the giver's own read tool reads it (`Live.readFile`:
+   `checkPath`, then through the giver's sandbox), never by the daemon with its own rights on a
+   path an agent named. The copy is written inside the receiver's sandbox in the restricted
+   variant (`placeFiles`), into `inbox/from-<giver>-…/` of its workspace, so that a link there
+   leads nowhere the receiver could not write and nothing that is read as instructions is
+   written; a name that would be read as instructions gets another one (`copyNames`). Both are
+   for the owner's own conversations: a run started from outside has neither (`files` is not
+   declared to it and is refused, `give_files` is not registered), and a sub-agent gives no files.
+   What comes back follows the mark of the run that gave it, as its answer does (`absorb`), and
+   after outside content the task that asks for files is put to the owner like every delegation.
+   Do not give an agent a path into another agent's folders instead, do not open a workspace to
+   another agent, and do not add a second road for files. Every word an agent is told about
+   another agent's files says how files do cross (`BETWEEN_AGENTS` in `src/security.ts`): keep
+   that, the tool descriptions and the manual true to each other. `test/handover.test.ts` fails
+   without each of these.
 
 ## pi behaviours pine depends on
 
