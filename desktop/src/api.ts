@@ -170,6 +170,8 @@ export interface SwarmInfo {
 	until: number;
 	/** The sub-agent that checks the answer right now. */
 	checking?: number;
+	/** The task of the round it is in: for a swarm that was just started, the owner's job as a message. */
+	task?: number;
 	note: string;
 	event?: string;
 }
@@ -181,6 +183,8 @@ export interface GoalInfo {
 	status: "active" | "paused" | "met" | "blocked" | "limit";
 	round: number;
 	until: number;
+	/** The task of the round it is in: for a goal that was just set, the owner's objective as a message. */
+	task?: number;
 	note: string;
 	reason?: string;
 	event?: string;

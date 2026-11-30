@@ -194,6 +194,8 @@ export class Tab extends Model {
 	baseDepth = 0;
 	items: Item[] = [];
 	loaded = false;
+	/** For a conversation that is still being read: what happened in it meanwhile, taken once its history stands (`Store.fill`). */
+	held?: PineEvent[];
 
 	roots = new Set<number>();
 	running = new Set<number>();
@@ -310,7 +312,9 @@ const NO_AGENTS = "This pine has no agents.";
 export const SETUP = "setup";
 /** Kept once the home-screen suggestion was made, so that it is never made again. */
 const HOME_SCREEN_KEY = "pine.homeScreen";
-const sessionName = () => `s${Date.now().toString(36)}`;
+let named = 0;
+/** A name for a new conversation: when it was made, and never the same twice (two asked for in one millisecond are two). */
+const sessionName = () => `s${(named = Math.max(Date.now(), named + 1)).toString(36)}`;
 /** What a tab has not sent yet, to go with it into another window; nothing when it has nothing. */
 const draftOf = (tab: Tab): WindowDraft | undefined =>
 	tab.draft.trim() || tab.attachments.length || tab.quotes.length
@@ -2134,6 +2138,7 @@ export class Store extends Model {
 		if (!this.agent(agent)) this.agents = await this.askAgents().catch(() => this.agents);
 		if (!this.agent(agent)) return this.flash(`There is no agent called ${agent}.`, "bad");
 		const tab = new Tab("chat", agent, session);
+		tab.held = [];
 		const kept = this.drafts.get(tab.key);
 		if (kept) ((tab.draft = kept.draft), (tab.attachments = kept.attachments), (tab.quotes = kept.quotes), this.drafts.delete(tab.key));
 		this.tabs.push(tab);
@@ -2159,39 +2164,74 @@ export class Store extends Model {
 		tab.goal = goal?.goal;
 		tab.swarm = (await api.swarm(agent, session).catch(() => undefined))?.swarm;
 		tab.bookmarks = await api.bookmarks(agent, session).catch(() => []);
-		// The tab can be used before it is filled (the window shows first): what came live meanwhile (a message
-		// the owner sent, the work it started, a question) goes after the history, and once only.
-		const early = tab.items;
-		tab.items = [];
+		// The tab can be used before it is filled (the window shows first). What the owner did in it meanwhile (a
+		// message, a question answered) goes after the history, and once only: a message the history shows already
+		// is the history's. What the daemon said meanwhile waited (`held`) and is taken at the end.
+		const done = new Set<number>();
 		try {
 			const history = (await api.history(agent, session)).filter((t) => t.depth === 0).reverse();
+			// Nothing waits from here to the end of the loop: no message can come between the history and what was there before it.
+			const early = tab.items;
+			tab.items = [];
 			for (const t of history) this.past(tab, t);
 			const told = new Set(history.map((t) => t.id));
-			const done = new Set(history.filter((t) => t.status !== "running" && t.status !== "pending").map((t) => t.id));
-			// The owner's message is in the history once it is a task; the rest of a task that is over is too.
-			// A turn's questions are in its record from the moment they were asked.
-			for (const item of early) if (!("task" in item && item.task !== undefined && (done.has(item.task) || ((item.t === "user" || item.t === "questions") && told.has(item.task))))) tab.items.push(item);
+			for (const t of history) if (t.status !== "running" && t.status !== "pending") done.add(t.id);
+			for (const item of early) if (!this.inHistory(item, told, done)) tab.items.push(item);
 			this.takeStats(tab, history.at(-1)?.meta?.stats);
 			// What is still at work goes on live from here.
 			for (const t of history) {
-				if (t.status === "running" || t.status === "pending") {
-					tab.roots.add(t.id);
-					if (t.status === "running") tab.running.add(t.id);
-				} else tab.roots.add(t.id);
+				tab.roots.add(t.id);
+				if (t.status === "running") tab.running.add(t.id);
 			}
 			if (tab.running.size) tab.startedAt = history.find((t) => t.status === "running")?.started ?? Date.now();
 			const steps = await api.todos(agent, session).catch(() => [] as Todo[]);
 			if (steps.some((t) => t.status !== "done")) this.showSteps(tab, -1, steps);
-			if (tab.goal) tab.add({ t: "goal", goal: tab.goal, full: true });
-			if (tab.swarm && tab.swarm.status !== "done") tab.add({ t: "swarm", swarm: tab.swarm, full: true });
+			// (A goal or a swarm set while the tab was read has said so itself.)
+			if (tab.goal && !tab.items.some((i) => i.t === "goal")) tab.add({ t: "goal", goal: tab.goal, full: true });
+			if (tab.swarm && tab.swarm.status !== "done" && !tab.items.some((i) => i.t === "swarm")) tab.add({ t: "swarm", swarm: tab.swarm, full: true });
 		} catch (e) {
-			tab.items.push(...early.filter((item) => !tab.items.includes(item)));
 			tab.note(`Could not load the conversation: ${errText(e)}`, "bad");
 		}
+		// What happened meanwhile, in the order it happened. A turn the history shows whole is not told again;
+		// one that was still at work goes on from where the history left it.
+		const held = tab.held ?? [];
+		tab.held = undefined;
+		for (const e of held) {
+			const p = (e.payload ?? {}) as any;
+			const kind = e.topic.split("/")[2];
+			if (!done.has(Number(p.root ?? p.task))) this.turnEvent(kind, p, e);
+			// Its message is not waited for any more.
+			else if (kind === "started" && p.depth === 0) tab.awaiting = tab.awaiting.filter((x) => !ownMessage(p.prompt, x));
+		}
+		for (const m of this.dirty) m.touch();
+		this.dirty.clear();
 		tab.loaded = true;
 		this.rehome(tab);
 		tab.touch();
 	}
+
+	/** Whether the history shows this item of a tab already: the owner's message once it is a task, a turn's questions, the rest of a turn that is over. */
+	private inHistory(item: Item, told: Set<number>, done: Set<number>): boolean {
+		// A picture that went with a message is shown with the message's task.
+		const of = this.sentWith.get(item) ?? item;
+		if (of.t === "user" && of.steer && told.has(of.steer.task)) return true;
+		const task = "task" in of ? of.task : undefined;
+		if (task === undefined) return false;
+		return done.has(task) || ((of.t === "user" || of.t === "questions") && told.has(task));
+	}
+
+	/**
+	 * The owner's message is a task now. Where the history showed that task first (the tab was still being read
+	 * when the message was sent), the history's stands and this one goes, with the pictures sent along.
+	 */
+	private sentAs(tab: Tab, mine: Of<"user">, task: number, steered?: number): boolean {
+		if (!tab.items.some((x) => x !== mine && x.t === "user" && (steered === undefined ? x.task === task : x.steer?.task === task))) return false;
+		tab.items = tab.items.filter((x) => x !== mine && this.sentWith.get(x) !== mine);
+		return true;
+	}
+
+	/** A picture shown with a message of the owner's, until the history shows both. */
+	private sentWith = new WeakMap<Item, Of<"user">>();
 
 	/**
 	 * Questions shown in another tab before this one knew its tasks (the window shows before the tabs are
@@ -2831,7 +2871,7 @@ export class Store extends Model {
 		const files = alone ? [] : tab.attachments.splice(0);
 		if (!alone) tab.draft = "";
 		const mine = tab.add({ t: "user", text: typed, files: files.map((f) => f.name), quotes: sent, at: Date.now() });
-		for (const f of files) if (f.preview) tab.add({ t: "media", kind: "image", name: f.name, url: f.preview });
+		for (const f of files) if (f.preview) this.sentWith.set(tab.add({ t: "media", kind: "image", name: f.name, url: f.preview }), mine);
 		tab.awaiting.push(text);
 		tab.touch();
 		// What it answered is no longer open: the tab's mark and the app's icon say so at once.
@@ -2852,6 +2892,9 @@ export class Store extends Model {
 				mine.steer ??= { task, into: steered, at: Date.now() };
 				mine.v++;
 				tab.awaiting = tab.awaiting.filter((p) => p !== text);
+			}
+			if (this.sentAs(tab, mine, task, steered)) tab.touch();
+			if (steered !== undefined) {
 				this.flash(`Sent to the agent while it works. Use ${shortcut("⌥↩")} to queue a message until the agent is done instead.`, "muted", 3000);
 			} else if (busy) this.flash("Queued. The agent answers it after finishing the current work.", "muted", 3000);
 		} catch (e) {
@@ -3065,13 +3108,23 @@ export class Store extends Model {
 		tab.awaiting.push(arg.trim());
 		tab.touch();
 		try {
-			await api.setGoal(tab.agent, tab.session, { objective: arg.trim() });
+			this.firstRound(tab, mine, (await api.setGoal(tab.agent, tab.session, { objective: arg.trim() })).goal?.task);
 		} catch (e) {
 			tab.awaiting = tab.awaiting.filter((x) => x !== arg.trim());
 			tab.remove(mine);
 			tab.note(`No goal set: ${errText(e)}`, "bad");
 			tab.touch();
 		}
+	}
+
+	/** The objective of a goal or the job of a swarm is a message of the owner's and a task, like one that was typed. */
+	private firstRound(tab: Tab, mine: Of<"user">, task?: number): void {
+		if (task === undefined) return;
+		tab.roots.add(task);
+		mine.task = task;
+		mine.v++;
+		this.sentAs(tab, mine, task);
+		tab.touch();
 	}
 
 	/** /swarm: show it, start one on a job, or pause, resume or clear it. The daemon keeps it and decides everything about it. */
@@ -3094,7 +3147,7 @@ export class Store extends Model {
 		tab.awaiting.push(arg.trim());
 		tab.touch();
 		try {
-			await api.setSwarm(tab.agent, tab.session, { objective: arg.trim() });
+			this.firstRound(tab, mine, (await api.setSwarm(tab.agent, tab.session, { objective: arg.trim() })).swarm?.task);
 		} catch (e) {
 			tab.awaiting = tab.awaiting.filter((x) => x !== arg.trim());
 			tab.remove(mine);
@@ -3779,6 +3832,15 @@ export class Store extends Model {
 			if (t.roots.has(p.task)) this.live(t, kind, p, (p.depth ?? 0) - t.baseDepth);
 		}
 
+		// A conversation that is still being read takes what happens in it once its history stands (fill):
+		// until then nothing says which of it the history shows already.
+		const filling = this.tabs.find((t) => t.kind === "chat" && t.held && (t.roots.has(p.root) || (t.agent === p.agent && t.session === p.session)));
+		if (filling) return void filling.held!.push(e);
+		this.turnEvent(kind, p, e);
+	}
+
+	/** What happened in a turn of a conversation, for the tab that shows it. */
+	private turnEvent(kind: string, p: any, e: PineEvent): void {
 		if (kind === "read") {
 			// The work read a message that was steered into it.
 			for (const tab of this.tabs) {

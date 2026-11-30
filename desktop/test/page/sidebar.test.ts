@@ -130,6 +130,17 @@ test("a conversation no tab shows is among its agent's, and opens in front with 
 	assert.deepEqual(p.answers(), ["seven herons"]);
 });
 
+test("new conversations asked for in one moment are as many conversations", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const before = p.store.tabs.length;
+	// Nothing waits between them: they are asked for within the same millisecond.
+	await Promise.all([p.store.newConversation("main"), p.store.newConversation("main"), p.store.newConversation("main")]);
+	const made = p.store.tabs.slice(before).map((x) => x.session);
+	assert.equal(made.length, 3);
+	assert.equal(new Set(made).size, 3, "each has a name of its own");
+});
+
 test("asked from where no agent is in front, a new conversation asks with whom, every agent offered", async (t) => {
 	const p = await openPage({ agents: { main: {}, scout: SCOUT } });
 	t.after(() => p.close());
@@ -307,6 +318,23 @@ test("a conversation is renamed: its tab follows, and the daemon keeps it under 
 	assert.ok(back, "a page loaded anew opens it by its new name");
 	await again.until(() => back.loaded, "the renamed conversation to be read");
 	assert.deepEqual(again.answers(back), ["named later"]);
+});
+
+test("a conversation renamed, pinned or removed in another UI is followed: its tab takes the new name, its pin shows, and removed its tab is gone", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	await p.store.openTab("main", "notes");
+	const tab = p.tab();
+	await p.store.submit(tab, say("ELSEWHERE", "kept for later"));
+	await p.until(() => p.answers(tab).length === 1 && !tab.busy, "the answer");
+	// Another UI's hand, through the control API.
+	await p.call("POST", "/agents/main/rename", { session: "notes", to: "kept" });
+	await p.until(() => tab.session === "kept", "the tab to take the new name");
+	await p.call("POST", "/agents/main/pin", { session: "kept", pinned: true });
+	await p.until(() => p.store.pins.has("main:kept"), "the pin to show");
+	await p.call("POST", "/agents/main/remove", { session: "kept" });
+	await p.until(() => !p.store.tabs.includes(tab), "the tab of the removed conversation to go");
+	assert.equal(p.tab().session, "main", "another tab is in front");
 });
 
 test("an agent's main conversation is not renamed: nothing is asked", async (t) => {
