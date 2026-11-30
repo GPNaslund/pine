@@ -651,9 +651,9 @@ These are invariants. A change that breaks one needs a test that shows why it is
    address, a title) is handed on as one line of text each. What the owner did is checked piece
    by piece by the browser's server (`cleanOps`, `webAddress`) and goes into code of the server's
    own as values (`OWNER_HAND`), or, for a single click, a key and plain letters, to Playwright's
-   own input tools as values: `browser_run_code_unsafe` and the tools that act at a place in
-   the picture are used by the server for this and stay closed to the agent (`ALWAYS_BLOCKED`,
-   `VISION_TOOLS`). Never put text from a page, an agent or the owner into that code as code,
+   own input tools as values: `browser_run_code_unsafe` is used by the server for this and
+   stays closed to the agent (`ALWAYS_BLOCKED`); the tools that act at a place in the picture
+   (`browser_mouse_*`) are the agent's as well, among its core tools, for what has no element to name. Never put text from a page, an agent or the owner into that code as code,
    and never give the door a road that does more than look and act in the page. An address on
    this computer that the owner types there is allowed for the conversation by it
    (`browserOpen`: the control API is the owner); pine's control port is refused there too.

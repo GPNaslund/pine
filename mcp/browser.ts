@@ -100,11 +100,6 @@ export const ALWAYS_BLOCKED = ["browser_run_code_unsafe", "browser_file_upload",
  * visible one. To an agent they are offered only where the owner asked for them (`caps`).
  */
 const STORAGE_TOOLS = /^browser_(cookie|localstorage|sessionstorage)_/;
-/**
- * And for its tools that act at a place in the picture ("vision"), to turn the wheel where the
- * owner turns it in their own window. To an agent they are offered only where the owner asked for them.
- */
-const VISION_TOOLS = /^browser_mouse_/;
 const hasCap = (caps: string | undefined, cap: string) => (caps ?? "").split(",").some((c) => c.trim() === cap);
 /** pine's own: the browser as a window on the owner's screen. */
 export const WINDOW_TOOLS = [
@@ -145,6 +140,9 @@ export const CORE_TOOLS = [
 	"browser_press_key", "browser_select_option", "browser_hover", "browser_wait_for", "browser_tabs", "browser_handle_dialog", "browser_close",
 	// To look at a page the way a person does, and to see why it does not work: an agent that builds a page needs both.
 	"browser_take_screenshot", "browser_console_messages",
+	// The pointer at a free position, for what has no element to name: a canvas, a map, a drawing, a game. (This server
+	// asks Playwright for them anyway, its "vision" tools, to pass on the owner's own hand: `caps` in start.)
+	"browser_mouse_move_xy", "browser_mouse_click_xy", "browser_mouse_drag_xy", "browser_mouse_down", "browser_mouse_up", "browser_mouse_wheel",
 ];
 
 export function toolAllowed(name: string, o: Pick<BrowserOptions, "tools" | "block" | "window" | "caps" | "chromeFile">): boolean {
@@ -152,7 +150,6 @@ export function toolAllowed(name: string, o: Pick<BrowserOptions, "tools" | "blo
 	if (isWindowTool(name)) return o.window === true;
 	if (isChromeTool(name)) return o.window === true && typeof o.chromeFile === "string";
 	if (STORAGE_TOOLS.test(name) && !hasCap(o.caps, "storage")) return false;
-	if (VISION_TOOLS.test(name) && !hasCap(o.caps, "vision")) return false;
 	const tools = o.tools ?? "core";
 	return tools === "all" ? true : (tools === "core" ? CORE_TOOLS : tools).includes(name);
 }
@@ -959,7 +956,7 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 			seen = tabs;
 			const others = (tabs?.tabs ?? []).filter((t) => t.url && t.url !== "about:blank" && t.url !== page);
 			say(
-				`Your browser is now a tab group named pine in your owner's own browser, with their logins. Tell them it is there. You work only in the tabs of that group: the ones you open, and the ones your owner drags into it to hand them to you. Your owner uses these tabs too, so look at a page (browser_snapshot) before you act on it. In these tabs you have a pointer of your own, which your owner sees on the page with the label pine: when they speak of the mouse or the cursor on a page, they mean that one. browser_hover moves it over an element and browser_click clicks; it goes from element to element, not to a free position. Never move your owner's real mouse or press their keys for something on a page. browser_to_pine moves back to pine's own browser.${page === undefined ? "" : `\nYou are on: ${page}`}${others.length ? `\nTabs your owner put into the group:\n${others.map((t) => `- ${shown(t.title, 120) || "a page"} (${shown(t.url, 300)})`).join("\n")}\nbrowser_tabs lists and selects them.` : ""}`,
+				`Your browser is now a tab group named pine in your owner's own browser, with their logins. Tell them it is there. You work only in the tabs of that group: the ones you open, and the ones your owner drags into it to hand them to you. Your owner uses these tabs too, so look at a page (browser_snapshot) before you act on it. In these tabs you have a pointer of your own, which your owner sees on the page with the label pine: when they speak of the mouse or the cursor on a page, they mean that one. browser_hover moves it over an element and browser_click clicks one; browser_mouse_move_xy moves it to a free position. Never move your owner's real mouse or press their keys for something on a page. browser_to_pine moves back to pine's own browser.${page === undefined ? "" : `\nYou are on: ${page}`}${others.length ? `\nTabs your owner put into the group:\n${others.map((t) => `- ${shown(t.title, 120) || "a page"} (${shown(t.url, 300)})`).join("\n")}\nbrowser_tabs lists and selects them.` : ""}`,
 			);
 		} catch (e) {
 			say(`The browser could not be moved: ${e instanceof Error ? e.message : String(e)}`, true);

@@ -419,6 +419,12 @@ test("live: an agent works in a tab group of the owner's own browser, in the tab
 	// (The pointer's picture hangs beside the page's own content, on top of everything and taking no click.)
 	const drawn = "[...document.documentElement.children].some(e => e.getAttribute('aria-hidden') === 'true' && e.style.pointerEvents === 'none' && e.style.zIndex === '2147483647')";
 	await until(async () => (await owner(`chrome.debugger.sendCommand({tabId:${tab!.id}}, "Runtime.evaluate", {expression: ${JSON.stringify(drawn)}, returnByValue: true}).then(r => r.result.value)`)) === true, 10_000, "the pointer in the page");
+	// A free position, for what has no element to name: the agent's pointer goes there, and its click lands on what is under it.
+	const spot = await owner(`chrome.debugger.sendCommand({tabId:${tab!.id}}, "Runtime.evaluate", {expression: "(r => ({x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)}))(document.querySelector('button').getBoundingClientRect())", returnByValue: true}).then(r => r.result.value)`);
+	assert.ok(!(await call("browser_mouse_move_xy", spot)).failed);
+	const free = await call("browser_mouse_click_xy", spot);
+	assert.ok(!free.failed, free.text);
+	await until(async () => (await call("browser_snapshot")).text.includes("clicked 2"), 10_000, "the click at a position to land on the button");
 	// The extension asks for no site and for no tab's address: what it does there, it does through the debugger.
 	assert.deepEqual(await owner("chrome.runtime.getManifest().host_permissions ?? []"), []);
 	assert.deepEqual(await owner("chrome.runtime.getManifest().permissions.filter(p => ['scripting', 'tabs', 'activeTab'].includes(p))"), []);

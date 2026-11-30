@@ -223,11 +223,14 @@ Mark the server `"approve": "tainted"` if a command changes something.
 ## Bundled: browser
 
 A real browser for JavaScript, clicks, forms and logins: Playwright's MCP server behind a guard.
-`pine init` downloads it; `pine browser-install` fetches it again. Its sixteen core tools:
+`pine init` downloads it; `pine browser-install` fetches it again. Its twenty-two core tools:
 `mcp__browser__browser_navigate`, `..._snapshot`, `..._click`, `..._type`, `..._fill_form`,
 `..._press_key`, `..._select_option`, `..._hover`, `..._wait_for`, `..._find`, `..._tabs`,
 `..._navigate_back`, `..._handle_dialog`, `..._close`, `..._take_screenshot`,
-`..._console_messages`. A snapshot is a text outline (cut at 24,000 characters; `browser_find`
+`..._console_messages`, and the pointer at a free position, for what has no element to name (a
+canvas, a map, a drawing): `..._mouse_move_xy`, `..._mouse_click_xy`, `..._mouse_drag_xy`,
+`..._mouse_down`, `..._mouse_up`, `..._mouse_wheel`, with positions in the page's points as a
+screenshot shows them. A snapshot is a text outline (cut at 24,000 characters; `browser_find`
 searches longer pages) whose references the click and type tools take.
 
 | Option | Default | Meaning |
@@ -235,7 +238,7 @@ searches longer pages) whose references the click and type tools take.
 | `headed` | `false` | A window from the start, in every conversation. |
 | `profile` | none | A folder that keeps cookies and logins. Treat it like a password. |
 | `images` | `true` | `false`: screenshots without the picture. |
-| `tools` | `"core"` | The sixteen tools; `"all"`: everything not blocked; or a list. |
+| `tools` | `"core"` | The twenty-two tools; `"all"`: everything not blocked; or a list. |
 | `block` | `[]` | Further tools to withhold. |
 | `allowHosts`, `denyHosts` | none | Where it may go, subdomains included. |
 | `allowPrivate` | `false` | Every local address without asking. Leave it off. |
@@ -287,9 +290,8 @@ own browser instead: Chrome, Brave, Edge, Chromium, Vivaldi or Arc, with pine's 
   labelled pine where it clicks.
 - That pointer is the agent's own mouse in the page, and has nothing to do with yours: your cursor
   never moves. The agent moves it over an element (`browser_hover`) and clicks one (`browser_click`),
-  by the element's reference in the page text. It goes from element to element. A free position
-  (a canvas, a map, a drawing) needs the mouse tools of the browser server, which are off unless
-  its options say `"caps": "vision"` and `"tools": "all"` (the table of its options above).
+  by the element's reference in the page text, or moves it to a free position and clicks there
+  (`browser_mouse_move_xy`, `browser_mouse_click_xy`) where a page has no elements to name.
 - The browser shows "Pine started debugging this browser" while an agent is attached. Cancel
   there takes every tab back from the agents at once.
 - Closing a conversation's browser or moving back closes the tabs the agent opened. A conversation
