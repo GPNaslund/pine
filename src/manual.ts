@@ -54,7 +54,7 @@ const SYNONYMS: string[][] = [
 	["mcp", "server", "connector", "integration", "plugin", "extension", "tool"],
 	["extension", "plugin", "addon", "package", "npm", "module"],
 	// The owner's own browser as the agents' browser: what somebody calls it who has not read "your own browser".
-	["chrome", "brave", "edge", "chromium", "vivaldi", "arc", "real", "logged", "cookies", "tabgroup"],
+	["chrome", "brave", "edge", "chromium", "vivaldi", "arc", "real", "logged", "cookies", "tabgroup", "extension", "mouse", "cursor", "pointer"],
 	["skill", "procedure", "howto", "recipe", "playbook", "instruction", "knowhow"],
 	["secret", "token", "password", "key", "credential", "apikey", "env"],
 	// Web search: what somebody calls the engines and the plain search who has not read "Search engines".

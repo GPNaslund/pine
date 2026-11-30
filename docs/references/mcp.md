@@ -285,6 +285,11 @@ own browser instead: Chrome, Brave, Edge, Chromium, Vivaldi or Arc, with pine's 
   told when a tab came, and looks before it acts.
 - The agent works in the background: its tab does not come to the front, and you see a pointer
   labelled pine where it clicks.
+- That pointer is the agent's own mouse in the page, and has nothing to do with yours: your cursor
+  never moves. The agent moves it over an element (`browser_hover`) and clicks one (`browser_click`),
+  by the element's reference in the page text. It goes from element to element. A free position
+  (a canvas, a map, a drawing) needs the mouse tools of the browser server, which are off unless
+  its options say `"caps": "vision"` and `"tools": "all"` (the table of its options above).
 - The browser shows "Pine started debugging this browser" while an agent is attached. Cancel
   there takes every tab back from the agents at once.
 - Closing a conversation's browser or moving back closes the tabs the agent opened. A conversation

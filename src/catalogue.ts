@@ -165,7 +165,7 @@ const BROWSER_BRIEF: Record<string, string> = {
 	browser_fill_form: "fill several fields at once",
 	browser_select_option: "pick an option in a dropdown",
 	browser_press_key: "press a key, e.g. Enter, Escape, ArrowDown",
-	browser_hover: "move the pointer over an element",
+	browser_hover: "move your pointer in the page over an element (the browser's own pointer, never your owner's real mouse)",
 	browser_find: "search the page text for words or a regular expression",
 	browser_wait_for: "wait for text to appear or to go, or for a number of seconds",
 	browser_navigate_back: "go back one page",
@@ -176,7 +176,7 @@ const BROWSER_BRIEF: Record<string, string> = {
 	browser_close: "close the page, when your owner asks for that (a page you have read can stay open)",
 	browser_show: "show the browser as a window on your owner's screen",
 	browser_hide: "take the browser's window off your owner's screen again",
-	browser_to_chrome: 'work in your owner\'s own browser from now on (their Chrome, Brave or Edge, with their logins). Call it first, before you open anything, when they say "my browser", "Chrome" or "Brave", or when a site refuses pine\'s browser',
+	browser_to_chrome: 'work in your owner\'s own browser from now on (their Chrome, Brave or Edge, with their logins), in a tab group of your own that pine\'s browser extension makes there. Call it first, before you open anything, when they say "my browser", "Chrome", "Brave", "your tab group" or "the extension", or when a site refuses pine\'s browser',
 	browser_to_pine: "go back from your owner's own browser to pine's own",
 };
 
