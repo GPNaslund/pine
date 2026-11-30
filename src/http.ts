@@ -4,7 +4,7 @@ import { checkAgentId } from "./admin.ts";
 import { checkNewAgent, instructionsWith } from "./agent-admin.ts";
 import { chromeState, connectChrome, disconnectChrome } from "./chrome.ts";
 import type { AgentManager } from "./agents.ts";
-import { mainAgentId, type PineConfig, purposeOf } from "./config.ts";
+import { mainAgentId, type PineConfig, purposeOf, RESERVED_TOPICS } from "./config.ts";
 import { type Approvals, timingSafeEqual } from "./security.ts";
 import type { Bus, State, TaskStore } from "./store.ts";
 import { addServer, listServers, removeServer } from "./mcp-config.ts";
@@ -15,7 +15,7 @@ import type { SourceHost } from "./sources.ts";
 import { pineVersion } from "./service.ts";
 import { readQuotes } from "./quotes.ts";
 import type { Scheduler } from "./timers.ts";
-import { errText, type Logger, topicMatches } from "./util.ts";
+import { errText, type Logger, matchesAny, topicMatches } from "./util.ts";
 
 const MAX_BODY = 1024 * 1024;
 
@@ -283,7 +283,9 @@ export class HttpServer {
 				}
 			}
 			if (url.pathname === "/events") {
-				if (typeof body.topic !== "string") throw new HttpError(400, "topic required");
+				if (typeof body.topic !== "string" || !body.topic) throw new HttpError(400, "topic required");
+				// What pine says itself (a turn's events, a question, a changed conversation) nobody else says: a UI goes by it.
+				if (/[+#]/.test(body.topic) || matchesAny(RESERVED_TOPICS, body.topic)) throw new HttpError(400, `"${body.topic}" is a topic only pine itself publishes on. Pick one of your own, for example cam/seen`);
 				const e = this.bus.publish(body.topic, body.payload ?? null, { source: "api", trust: body.trust === "untrusted" ? "untrusted" : "owner" });
 				return send(202, { id: e.id });
 			}

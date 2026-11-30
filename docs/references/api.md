@@ -39,7 +39,7 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 | `GET /agents/<id>/sessions` | Each conversation's name, messages, last use, pin, tab, folder, removal date, `branch` (`from`, `at`), `worktree`, `group` |
 | `POST /agents/<id>/pin` `{ session, pinned? }` | Pins (keeps) a conversation; `pinned: false` unpins |
 | `POST /agents/<id>/rename` `{ session, to }` | Renames a conversation, also while it works |
-| `POST /agents/<id>/remove` `{ session }` | Removes one for good; not `main`, not while it works |
+| `POST /agents/<id>/remove` `{ session }` | Removes one for good; not `main`, not while it works. A pin, a rename and a removal are told to every UI that is running, so that their tabs follow |
 | `POST /agents/<id>/close` `{ session }` | A UI closed its tab; ends the subscriptions it alone had |
 | `GET /agents/<id>/groups` | Groups (`name`, `conversations`) and `order` (`recent` or `name`) ([agents.md](agents.md#groups-of-conversations)) |
 | `POST /agents/<id>/group` `{ session, group }` | Moves a conversation and its branches into a group; `null` takes it out; 409 for a branch alone |
@@ -120,7 +120,7 @@ For a UI that shows and drives the bundled browser of one of your conversations 
 |---|---|
 | `GET /events?topic=&after=&limit=` | The event log; `after=<id>` pages forward |
 | `GET /events/stream?topic=` | Every event as server-sent events, including streamed text and tool calls ([events.md](events.md), "Topics") |
-| `POST /events` `{ topic, payload, trust? }` | Publishes as owner; `"trust": "untrusted"` lowers it |
+| `POST /events` `{ topic, payload, trust? }` | Publishes as owner; `"trust": "untrusted"` lowers it. A topic pine itself speaks on (`agent/`, `approval/`, `question/`, `pine/`, `state/`, `timer/`, `board/`) is refused |
 | `GET /state?key=`, `POST /state` `{ key, value }` | Shared state; `null` deletes |
 | `GET /boards`, `GET /boards/<id>`, `GET /agents/<id>/boards?session=`, `POST /agents/<id>/boards/post`, `POST /boards/<id>/post`, `POST /boards/items/<n>`, `POST /boards/<id>/remove` | Boards ([boards.md](boards.md), "From the control API") |
 | `POST /hook/<name>` | A webhook of `http.hooks` or a `webhook` source. No token, but its own secret unless `"open": true`; refused from a web page (`Origin`, `Sec-Fetch-Site`) |

@@ -84,6 +84,18 @@ const contextOf = (session: any): ContextUse | undefined => {
 	return u ? { tokens: u.tokens ?? undefined, window: u.contextWindow, percent: u.percent == null ? undefined : Math.round(u.percent) } : undefined;
 };
 
+/**
+ * How full the context is right after a model call. pi counts it from what the session has written
+ * down, and at the end of a message that is not yet that message: so it is what the model server
+ * said of this call, where it said it, as pi itself counts it once the message is written down.
+ */
+const contextAfter = (session: any, message: any): ContextUse | undefined => {
+	const now = contextOf(session);
+	const u = message?.usage;
+	const tokens = u && message.stopReason !== "aborted" && message.stopReason !== "error" ? u.totalTokens || (u.input ?? 0) + (u.output ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) : 0;
+	return now && tokens > 0 ? { tokens, window: now.window, percent: Math.round((100 * tokens) / now.window) } : now;
+};
+
 /** Tools that only look. In manual mode everything else waits for approval. */
 // The last ones change pine's setup and ask the owner themselves, each where it matters.
 const LOOK_ONLY = [...LOOK_TOOLS, ...SETUP_TOOLS];
@@ -1680,7 +1692,10 @@ export class AgentManager {
 	pinSession(agentId: string, session: string, on: boolean): boolean {
 		if (!this.cfg.agents[agentId]) throw new Error(`unknown agent "${agentId}"`);
 		const key = `${agentId}:${session}`;
-		this.kv.set("conversations:pinned", [...this.pinned().filter((x) => x !== key), ...(on ? [key] : [])]);
+		const was = this.pinned();
+		this.kv.set("conversations:pinned", [...was.filter((x) => x !== key), ...(on ? [key] : [])]);
+		// Every UI that is running follows, whichever hand it was (the owner's in one of them, the main agent's).
+		if (was.includes(key) !== on) this.conversationChanged("pin", agentId, session);
 		return on;
 	}
 
@@ -1821,7 +1836,6 @@ export class AgentManager {
 			out.sources.push(...gone.sources);
 			out.servers.push(...gone.servers);
 			if (gone.worktree) out.worktrees.push(gone.worktree);
-			this.conversationChanged("remove", agentId, m);
 		}
 		const g = this.groups(agentId);
 		this.saveGroups(agentId, { ...g, names: g.names.filter((n) => n !== name) });
@@ -2006,10 +2020,13 @@ export class AgentManager {
 			this.programs.stopAll(`${agentId}:${key}`);
 		}
 		if (this.tasks.forget(agentId, keys)) removed = true;
-		this.pinSession(agentId, session, false);
+		// (Its pin goes with it, without a word of its own: that it is gone is said below.)
+		this.kv.set("conversations:pinned", this.pinned().filter((x) => x !== `${agentId}:${session}`));
 		const ui = this.uiTabs();
 		this.saveUiTabs(ui.tabs.filter((t) => !(t.agent === agentId && t.session === session)), ui.active);
 		if (removed) this.log.info(`removed the conversation ${session} of ${agentId}${sources.length ? `, with the sources ${sources.join(", ")}` : ""}${servers.length ? `, with the MCP servers ${servers.join(", ")}` : ""}`);
+		// A tab that shows it, in whichever UI, has nothing left to show.
+		this.conversationChanged("remove", agentId, session);
 		return { removed, unsubscribed, sources, servers, ...(worktree ? { worktree } : {}) };
 	}
 
@@ -2268,6 +2285,8 @@ export class AgentManager {
 		this.kv.set(`branch:${agentId}:${a}`, null);
 		if (own) this.kv.set(`branch:${agentId}:${b}`, own);
 		this.log.info(`the conversation ${from} of ${agentId} is now called ${b}`);
+		// A tab that shows it, in whichever UI, goes on under the new name.
+		this.conversationChanged("rename", agentId, from, b);
 		return { session: b };
 	}
 
@@ -2531,7 +2550,7 @@ export class AgentManager {
 					callAt = 0;
 					const sum = (stats.timing ??= { readTokens: 0, readMs: 0, writeTokens: 0, writeMs: 0 });
 					for (const k of ["readTokens", "readMs", "writeTokens", "writeMs"] as const) sum[k] += took[k];
-					stats.context = contextOf(live!.session);
+					stats.context = contextAfter(live!.session, e.message);
 					this.bus.publish(`agent/${agent.id}/message`, { ...ids, input: stats.input, output: stats.output, cached: stats.cached, context: stats.context, speed: speedOf(took) }, live_);
 				} else if (e.type === "tool_execution_start" && ROUTERS.has(e.toolName)) {
 					// A tool that only hands the call on: what the owner is shown, and what is counted, is the call it leads to.

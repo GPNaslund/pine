@@ -685,10 +685,14 @@ These are invariants. A change that breaks one needs a test that shows why it is
    link's target is printed next to its text, and `Linked` makes only printed `http(s)`
    addresses clickable. Do not render agent output in a way that hides a link's target.
 10. **The terminal UI is only a client.** It uses the control API like the CLI; it must not reach
-   into the daemon, so that attached and embedded modes behave the same. What the main agent
-   changes about a conversation reaches it as an event (`pine/conversation`, a topic only pine
-   publishes on), and its tabs follow (`followed`): a tab opened that way never takes the place
-   of the one the owner is in. The same event says that the owner gave a conversation another
+   into the daemon, so that attached and embedded modes behave the same. What is changed about a
+   conversation, by the main agent or by the owner in any UI, reaches it as an event
+   (`pine/conversation`), and its tabs follow (`followed`): a tab opened that way never takes the
+   place of the one the owner is in. The functions that make the change say it themselves
+   (`pinSession`, `renameNow`, `removeSession` in `src/agents.ts`), so no caller has to remember
+   to, and a UI hears of its own change too and has to take that. The topic is one only pine
+   publishes on: the control API refuses it like every topic of pine's own (`RESERVED_TOPICS`,
+   `POST /events`), since a UI acts on it. The same event says that the owner gave a conversation another
    folder or a worktree in another UI (`folder`, from `setFolder` in `src/agents.ts`). It names
    the conversation and nothing else; where it works now, each UI asks the control API.
    The desktop app (`desktop/`) is a client in the same way, and a stricter one: it does not

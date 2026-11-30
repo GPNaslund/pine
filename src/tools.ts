@@ -2417,7 +2417,6 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						const done: string[] = [];
 						if (rename) {
 							const to = (await manager.renameSession(a.id, key, rename)).session;
-							if (to !== key) manager.conversationChanged("rename", a.id, key, to);
 							done.push(to === key ? `it is called "${to}" already` : `it is now called "${to}"`);
 							key = to;
 						}
@@ -2425,7 +2424,6 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 							if (key === "main") done.push("it is the agent's own conversation and is always kept: it needs no pin");
 							else {
 								manager.pinSession(a.id, key, p.pinned);
-								manager.conversationChanged("pin", a.id, key);
 								done.push(p.pinned ? "it is pinned: it stays until it is removed" : "the pin is off: it is removed by itself once it has not been used for some days");
 							}
 						}
@@ -2471,7 +2469,6 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						const decision = await confirm("remove_conversation", `remove the conversation "${key}" of ${a.id} for good\n${state}\nWhat was said in it is deleted and cannot be brought back.${with_.length ? `\nWith it go: ${with_.join(", ")}.` : ""}`, "this deletes a conversation", signal);
 						if (!decision.allow) throw new Error(`not removed (${decision.by}). Do not retry; tell your owner.`);
 						const gone = await manager.removeSession(a.id, key);
-						manager.conversationChanged("remove", a.id, key);
 						const went = [...(gone.sources.length ? [`event source${gone.sources.length === 1 ? "" : "s"} ${gone.sources.join(", ")}`] : gone.unsubscribed.length ? [`subscription${gone.unsubscribed.length === 1 ? "" : "s"} to ${gone.unsubscribed.join(", ")}`] : []), ...(gone.servers.length ? [`MCP server${gone.servers.length === 1 ? "" : "s"} ${gone.servers.join(", ")}`] : [])];
 						return ok(`Your owner confirmed it. The conversation "${key}" ${of(a)} is removed${went.length ? `, with ${went.join(" and ")}` : ""}.`);
 					},

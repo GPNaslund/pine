@@ -2600,19 +2600,22 @@ export class PineTui {
 			},
 			remove: async (conv) => {
 				let gone: { unsubscribed: string[]; sources: string[]; servers: string[] };
+				const inFront = this.active.kind === "chat" && this.active.agent === agent && this.active.session === conv.session;
 				try {
 					gone = await this.client.removeSession(agent, conv.session);
 				} catch (e) {
 					this.flash(errText(e), 6000);
 					return false;
 				}
-				// A tab that showed it has nothing left to show.
+				// A tab that showed it has nothing left to show. (pine says so to every UI, this one too: the tabs
+				// may have followed that already.)
 				const showing = this.tabs.filter((x) => x.kind === "chat" && x.agent === agent && x.session === conv.session);
 				for (const tab of showing) this.tabs.splice(this.tabs.indexOf(tab), 1);
-				if (showing.includes(this.active)) {
+				if (inFront) {
 					close();
-					if (this.tabs.length) this.activate(this.tabs[0]);
-					else await this.openTab(agent, "main");
+					const moved = this.tabs.includes(this.active);
+					if (!moved && this.tabs.length) this.activate(this.tabs[0]);
+					else if (!moved) await this.openTab(agent, "main");
 				}
 				this.saveTabs();
 				// What was set up for it alone went with it; say so, since it is gone for good.

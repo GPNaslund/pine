@@ -769,3 +769,44 @@ test("the owner asks which conversation works in a folder, and pine says so howe
 		for (const dir of [project, other]) fs.rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("a conversation the owner pins, renames or removes in one UI is told to every UI that is running", async () => {
+	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: {} } });
+	const a = api(h);
+	try {
+		await h.pine.agents.run({ agent: "main", session: "notes", prompt: "something to keep", trust: "owner" });
+		const told: any[] = [];
+		h.pine.bus.subscribe("pine/conversation", (e) => void told.push(e.payload));
+		assert.equal((await a.post("/agents/main/pin", { session: "notes", pinned: true })).status, 200);
+		// Pinned again, nothing changed: nothing is said.
+		assert.equal((await a.post("/agents/main/pin", { session: "notes", pinned: true })).status, 200);
+		assert.deepEqual((await a.post("/agents/main/rename", { session: "notes", to: "kept" })).body, { session: "kept" });
+		assert.equal((await a.post("/agents/main/remove", { session: "kept" })).status, 200);
+		await until(() => told.some((p) => p.change === "remove"), 2000, "the removal to be told");
+		const said = told.filter((p) => p.change !== "group").map((p) => [p.change, p.agent, p.session, p.to]);
+		assert.deepEqual(said.filter(([change]) => change !== "pin"), [["rename", "main", "notes", "kept"], ["remove", "main", "kept", undefined]]);
+		assert.deepEqual(said[0], ["pin", "main", "notes", undefined], "the pin first, and once");
+		assert.equal(said.filter(([change, , session]) => change === "pin" && session === "notes").length, 1);
+	} finally {
+		await h.close();
+	}
+});
+
+test("an event published through the control API is on a topic of the owner's, never on one that pine itself speaks on", async () => {
+	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: {} } });
+	const a = api(h);
+	try {
+		const told: string[] = [];
+		h.pine.bus.subscribe("#", (e) => void told.push(e.topic));
+		for (const topic of ["pine/conversation", "agent/main/done", "approval/decided", "question/asked", "board/bugs/task", "state/house/mode", "timer/tick", "house/#", "house/+/door", ""]) {
+			const res = await a.post("/events", { topic, payload: { change: "remove", agent: "main", session: "main" } });
+			assert.equal(res.status, 400, `"${topic}" is refused`);
+		}
+		assert.deepEqual(told, [], "and nothing was published");
+		assert.equal((await a.post("/events", { topic: "house/door", payload: { open: true } })).status, 202);
+		await until(() => told.length > 0, 2000, "the owner's own event");
+		assert.deepEqual(told, ["house/door"]);
+	} finally {
+		await h.close();
+	}
+});
