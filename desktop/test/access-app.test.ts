@@ -243,6 +243,23 @@ test("Settings > Browser access: the open-at-login switch and the service addres
 	await until("the address is back", async () => (await bridge("access")).service === SERVICE);
 });
 
+test("Settings > Browser access: Test services is apart, at the end, off by default, and checked while it is on", async () => {
+	const section = "[data-slot=settings-page]";
+	await sees("[data-section=access][aria-current=page]");
+	const setting = `${section} [data-setting=access-test-services]`;
+	const checked = () => page.getAttribute(`${setting} [role=switch]`, "aria-checked");
+	await sees(`${setting} [role=switch]`);
+	assert.equal(await checked(), "false");
+	await page.click(`${setting} [role=switch]`);
+	await until("it is on", async () => (await bridge("access")).testServices === true);
+	assert.equal(JSON.parse(fs.readFileSync(path.join(data, "prefs.json"), "utf8")).access.testServices, true);
+	await until("the switch shows it", async () => (await checked()) === "true");
+	await page.click(`${setting} [role=switch]`);
+	await until("it is off", async () => (await bridge("access")).testServices === undefined);
+	await until("the switch shows it off", async () => (await checked()) === "false");
+	assert.equal(JSON.parse(fs.readFileSync(path.join(data, "prefs.json"), "utf8")).access.testServices, undefined);
+});
+
 test("Settings > Browser access: a relay server is saved from its fields and tried; its password is kept sealed, never shown, and never told to the page", async () => {
 	const turn = await startTurn();
 	try {
@@ -345,4 +362,70 @@ test("adding a device from anywhere: pine://pair opens a pairing and its link in
 	await page.waitForSelector("[data-slot=pairing-dialog]", { state: "detached" });
 	await until("the pairing is cancelled", async () => (await bridge("access")).pairing === undefined);
 	await bridge("setAccess", { enabled: false });
+});
+
+test("pine://pair from a preview of the web client: with Test services off it pairs through the usual service; on, it pairs through the preview, said in the dialog and the question, Allow takes the device's digits typed, and the usual service is kept", async () => {
+	const opened = () => app.evaluate(() => (globalThis as any).quiet?.opened as string[]);
+	const openUrl = (url: string) => app.evaluate(({ app }: any, u: string) => app.emit("open-url", { preventDefault() {} }, u), url);
+	const PREVIEW = "https://pine-pr-134.drcmda.workers.dev";
+	const fromPreview = `pine://pair?service=${encodeURIComponent(PREVIEW)}`;
+	const kept = () => JSON.parse(fs.readFileSync(path.join(data, "prefs.json"), "utf8")).access.service;
+	await bridge("setAccess", { enabled: true, testServices: false });
+	await until("it waits", async () => (await bridge("access")).status === "waiting");
+
+	// Off: the address is not used; the pairing is the usual service's, as for pine://pair, and nothing says otherwise.
+	await openUrl(fromPreview);
+	await until("a pairing is open", async () => (await bridge("access")).pairing !== undefined);
+	assert.ok((await bridge("access")).pairing.link.startsWith(`${SERVICE}/#pair=`));
+	assert.equal((await bridge("access")).testService, undefined);
+	await sees("[data-slot=pairing-dialog] [data-slot=qr-code]");
+	assert.equal(await page.$("[data-slot=pairing-dialog] [data-slot=pairing-test-service]"), null);
+	await page.keyboard.press("Escape");
+	await until("the pairing is cancelled", async () => (await bridge("access")).pairing === undefined);
+
+	// On, an address that is no test service is not used either.
+	await bridge("setAccess", { testServices: true });
+	await openUrl(`pine://pair?service=${encodeURIComponent("https://pine-pr-134.drcmda.workers.dev.evil.com")}`);
+	await until("a pairing is open", async () => (await bridge("access")).pairing !== undefined);
+	assert.ok((await bridge("access")).pairing.link.startsWith(`${SERVICE}/#pair=`));
+	assert.equal((await bridge("access")).testService, undefined);
+	await page.keyboard.press("Escape");
+	await until("the pairing is cancelled", async () => (await bridge("access")).pairing === undefined);
+
+	// On, a preview: the pairing is the preview's, its link goes to the browser, the dialog names the service.
+	await openUrl(fromPreview);
+	await until("a pairing is open at the preview", async () => (await bridge("access")).pairing?.link.startsWith(`${PREVIEW}/#pair=`) === true);
+	assert.equal((await bridge("access")).testService, PREVIEW);
+	await until("its link went to the browser", async () => (await opened()).at(-1)?.startsWith(`${PREVIEW}/#pair=`) === true);
+	await sees("[data-slot=pairing-dialog] [data-slot=pairing-test-service]");
+	assert.match(await page.textContent("[data-slot=pairing-dialog] [data-slot=pairing-test-service]"), new RegExp(PREVIEW.replace(/[.]/g, "\\.")));
+	assert.equal((await bridge("access")).service, SERVICE);
+	assert.equal(kept(), SERVICE, "the owner's service is not changed");
+
+	// The stand-in phone uses the link: the question names the service, shows no digits, and takes them typed.
+	await sees("[data-slot=pairing-request][data-test-service=yes] [data-slot=pairing-digits]");
+	assert.equal(await page.$("[data-slot=pairing-request] [data-slot=pairing-code]"), null, "the digits are the device's to show");
+	const { request } = await bridge("access");
+	const allow = "[data-slot=pairing-request] [data-slot=pairing-allow]";
+	await assert.rejects(bridge("answerPairing", true, request.id), "nor does the main process take a yes without them");
+	const other = String((Number(request.code) + 1) % 10_000).padStart(4, "0");
+	await page.click("[data-slot=pairing-request] [data-slot=pairing-digits]");
+	await page.keyboard.type(other);
+	await page.waitForSelector(`${allow}:enabled`);
+	await page.click(allow);
+	await new Promise((r) => setTimeout(r, 300));
+	assert.equal((await bridge("access")).request?.id, request.id, "other digits allow nothing: the question stands");
+	assert.deepEqual((await bridge("access")).devices, []);
+	// Said in the stock invalid state, the boxes empty to type again.
+	await sees("[data-slot=pairing-request] [data-slot=field][data-invalid] [data-slot=input-otp-slot][aria-invalid=true]");
+	assert.equal(await page.inputValue("[data-slot=pairing-request] [data-slot=pairing-digits]"), "");
+	await page.click("[data-slot=pairing-request] [data-slot=pairing-digits]");
+	await page.keyboard.type(request.code);
+	await page.waitForSelector(`${allow}:enabled`);
+	await page.click(allow);
+	await until("the device is added", async () => (await bridge("access")).devices.length === 1);
+	await until("back at the usual service", async () => (await bridge("access")).testService === undefined && (await bridge("access")).status === "waiting");
+	assert.equal(kept(), SERVICE);
+	await bridge("removeDevice", (await bridge("access")).devices[0].id);
+	await bridge("setAccess", { enabled: false, testServices: false });
 });
