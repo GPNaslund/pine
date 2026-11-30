@@ -324,11 +324,24 @@ open:
 
 | When | Shown |
 |---|---|
-| While the agent works | `▸ 6 tool calls so far · bash ×4 · read ×2 · 1 thought · click to see all`, and the last six calls under it (`●` running, `✓`, `✗`) |
+| While the agent works | `▸ 6 tool calls so far · bash ×4 · read ×2 · 1 thought · click to see all`, and the last six calls under it (`●` running, `✓`, `✗`); how many is `ui.toolCalls`, below |
 | When the turn is over | `▸ 12 tool calls · bash ×6 · read ×4 · edit · +1 more · 2 thoughts · 1 failed · 48s · click to open`, with the answer under it |
 | Opened (`▾`) | Every call with its time (a failed one with its error), thoughts, sub-tasks with `▸ open`, and the words between. Stays open |
 
-A turn with a single call or thought shows just that. Approval requests, questions, messages you
+How much shows while the agent works is the global setting `ui.toolCalls` in `pine.json`, the same
+in the terminal UI, the Pine app and the web client:
+
+| `ui.toolCalls` | While the agent works |
+|---|---|
+| `compact` | The summary line alone |
+| `standard` (default) | The summary line and the last six calls |
+| `extended` | The summary line and every call, opened; a click folds it to the summary line |
+
+Whichever it is, the turn folds to one line when it is over, unless you opened it. Change it in
+the Pine app's Settings > General > **Conversations**, or ask the main agent (`set_setting`); a UI that is open follows at once.
+
+A turn with a single call or thought shows just that once it is over; while the agent works,
+`compact` and `extended` show the summary line for it too. Approval requests, questions, messages you
 typed meanwhile, the list of steps and pictures from tools are never folded away. Tool calls show
 only while pine runs; after a restart, look in the code pane's Output view ([coding.md](coding.md),
 "The code pane") or the task's tab (`/task <id>`).

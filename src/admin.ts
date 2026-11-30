@@ -9,7 +9,7 @@ import path from "node:path";
 import { AGENT_TOOLS } from "./agent-admin.ts";
 import { askProblem, type AskQuestions } from "./ask.ts";
 import { whereIs } from "./decisions.ts";
-import { listenProblem, ownListens, type AgentConfig, delegatesText, isColor, isScroll, loadConfig, mainAgentId, MAX_MODEL_RUNS, MODEL_KEY, modelLimit, type Mode, MODES, PINE_ROOT, SERVER_KEY, type PineConfig, RESERVED_TOPICS, type RouteConfig, unsandboxed } from "./config.ts";
+import { listenProblem, ownListens, type AgentConfig, delegatesText, isColor, isScroll, loadConfig, mainAgentId, MAX_MODEL_RUNS, MODEL_KEY, modelLimit, type Mode, MODES, PINE_ROOT, SERVER_KEY, type PineConfig, RESERVED_TOPICS, type RouteConfig, TOOL_CALLS, unsandboxed } from "./config.ts";
 import { renameEnv, secretName, unsetEnv } from "./env-file.ts";
 import { DEFAULT_THEME, listThemes } from "./themes.ts";
 import { listViews, viewInForce } from "./views.ts";
@@ -930,6 +930,13 @@ export const SETTINGS: Record<string, Setting> = {
 		about: "What the Pine app's panel draws: a view, by the view's file name in the views folder of pine's home (office for office.ts), also picked at the top of the panel. off: no panel, and no button for it. Not set: the view whose name comes first.",
 		kind: "view",
 		now: (c) => c.ui.view ?? `not set (${viewInForce(undefined, listViews(c.home)) ?? "no view"})`,
+		live: true,
+	},
+	"ui.toolCalls": {
+		title: "Tool calls while an agent works",
+		about: "How a conversation shows the tool calls of a turn while the agent works, in the Pine app, the terminal UI and the web client. Once the turn is over they fold into one line, whichever it is.\ncompact: only the line that sums them up.\nstandard: that line and the last six calls.\nextended: that line and every call.",
+		kind: { one: TOOL_CALLS },
+		now: (c) => c.ui.toolCalls,
 		live: true,
 	},
 };

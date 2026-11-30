@@ -55,6 +55,7 @@ export const GROUPS: Array<{ prefix: string; title: string; about: string }> = [
 	{ prefix: "defaults.", title: "Defaults for agents", about: "Used by all agents unless an agent's own page says otherwise." },
 	{ prefix: "limits.", title: "Limits", about: "How much work runs at the same time, and how large a download may be." },
 	{ prefix: "security.", title: "Security", about: "When pine asks you before an agent continues." },
+	{ prefix: "ui.toolCalls", title: "Conversations", about: "How a conversation shows an agent's work, in this app, the terminal UI and the web client." },
 ];
 
 const at = (name: string) => `[data-find="${name}"]`;

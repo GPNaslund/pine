@@ -171,6 +171,7 @@ The keys `set_setting` takes (`settings` lists them with current values):
 | `security.bypassWhenTainted` | Whether bypass mode stays after outside content |
 | `ui.theme` | The Pine app's theme, by name (`dracula`) |
 | `ui.view` | The view the Pine app draws beside a conversation, by name (`office`), or `off` |
+| `ui.toolCalls` | How a turn's tool calls show while an agent works: `compact`, `standard`, `extended` |
 
 You see old and new value; where the new one gives something up, the question says so. Other
 settings hold at once. No agent can set the control API or secrets. Other keys of `pine.json`

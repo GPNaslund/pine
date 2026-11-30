@@ -160,6 +160,7 @@ export class Client {
 	post = <T>(url: string, body: unknown = {}) => this.call<T>("POST", url, body);
 
 	agents = () => this.get<AgentInfo[]>("/agents");
+	settings = () => this.get<Array<{ key: string; now: string }>>("/settings");
 	status = () => this.get<any>("/status");
 	models = () => this.get<string[]>("/models");
 	sessions = (agent: string) => this.get<Conversation[]>(`/agents/${agent}/sessions`);
