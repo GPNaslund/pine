@@ -359,6 +359,11 @@ export interface ViewState {
 	scale: number;
 	/** The browser is the Pine app's own, a page in its window (hostFile): the app shows it there itself. */
 	hosted?: boolean;
+	/**
+	 * The browser is the owner's own (Chrome, Brave, Edge with pine's extension): its pages are tabs there, where
+	 * the owner sees and uses them. No picture is taken of them and nothing is done in them from a UI of pine's.
+	 */
+	own?: boolean;
 	/** Why the last thing the owner asked for was not done. */
 	error?: string;
 }
@@ -805,7 +810,7 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 		const tabs = page === undefined ? undefined : await tabsNow();
 		const front = tabs?.tabs[tabs.current];
 		if (front && front.url !== "about:blank") page = front.url;
-		return { open: page !== undefined, tabs: (tabs?.tabs ?? []).map((t) => ({ title: shown(t.title, 200), url: shown(t.url, 2000) })), current: tabs?.current ?? 0, window: headed, scale: headed || hosted ? 1 : (io.scale ?? 1), ...(hosted && !inChrome ? { hosted: true } : {}), ...(error ? { error: shown(error, 300) } : {}) };
+		return { open: page !== undefined, tabs: (tabs?.tabs ?? []).map((t) => ({ title: shown(t.title, 200), url: shown(t.url, 2000) })), current: tabs?.current ?? 0, window: headed, scale: headed || hosted ? 1 : (io.scale ?? 1), ...(hosted && !inChrome ? { hosted: true } : {}), ...(inChrome ? { own: true } : {}), ...(error ? { error: shown(error, 300) } : {}) };
 	};
 	/** Before the owner's hand moves: what the agent last saw is kept, so that its next call notices. */
 	const touch = async () => {
@@ -823,7 +828,9 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 		// page; one of those that comes meanwhile waits for the picture (next).
 		frame: () =>
 			(framing ??= (async () => {
-				if (page === undefined || (inFlight !== undefined && ends(inFlight))) return undefined;
+				// Not of the owner's own browser: they look at that page itself, and a picture taken of it several times
+				// a second makes it flash in front of them (the browser lays the page out anew for each one).
+				if (inChrome || page === undefined || (inFlight !== undefined && ends(inFlight))) return undefined;
 				// In the device's pixels: the browser draws io.scale of them for a point (VIEW_SCALE). With a window,
 				// in the page's points, which ViewState.scale says.
 				const msg = await ask("tools/call", { name: "browser_take_screenshot", arguments: { type: "jpeg", filename: shot, scale: headed || hosted ? "css" : "device" } }, 10_000);
@@ -842,7 +849,8 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 			between(async () => {
 				// The app's own browser has the panel's size already: nothing is laid out for a picture.
 				const ops = cleanOps(given).filter((op) => !(hosted && op.do === "size"));
-				if (page === undefined || !ops.length) return where();
+				// In their own browser the owner's hand is on the page itself: none comes through a UI of pine's.
+				if (inChrome || page === undefined || !ops.length) return where();
 				// Looking is not touching: the pointer over the page, the wheel and the size of the room leave the agent's page where it was.
 				if (ops.some((op) => !["move", "wheel", "size"].includes(op.do))) await touch();
 				let error: string | undefined;

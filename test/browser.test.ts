@@ -708,8 +708,13 @@ test("browser: the agent moves into the owner's own browser and back; no login i
 	b.owner("newtab https://mail.example/inbox");
 	const looked = await b.call("browser_snapshot");
 	assert.ok(looked.text.startsWith("The browser has changed since you last looked") && looked.text.includes("https://mail.example/inbox"), looked.text);
-	// What the owner's own window (the Pine app) shows of it is a picture in the page's points, and it is not the app's own browser.
-	assert.deepEqual(((s) => ({ hosted: s.hosted, scale: s.scale }))(await b.view.state()), { hosted: undefined, scale: 1 });
+	// A UI of pine's is told that the page is in the owner's own browser, and mirrors nothing of it: no picture is taken there
+	// (one after another made the page flash in front of the owner), and no hand reaches it through pine.
+	assert.deepEqual(((s) => ({ hosted: s.hosted, own: s.own, open: s.open }))(await b.view.state()), { hosted: undefined, own: true, open: true });
+	const before = b.log().length;
+	assert.equal(await b.view.frame(), undefined);
+	assert.equal((await b.view.input([{ do: "click", x: 10, y: 10, button: "left", count: 1 }])).own, true);
+	assert.deepEqual(b.log().slice(before).filter((l) => /screenshot|mouse|run_code/.test(l)), []);
 	assert.match((await b.call("browser_show")).text, /^Your owner sees the browser in their own browser/);
 	assert.ok(!b.log().includes("start headed"), "no window of pine's");
 
