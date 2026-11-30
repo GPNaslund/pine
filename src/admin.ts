@@ -9,7 +9,7 @@ import path from "node:path";
 import { AGENT_TOOLS } from "./agent-admin.ts";
 import { askProblem, type AskQuestions } from "./ask.ts";
 import { whereIs } from "./decisions.ts";
-import { type AgentConfig, delegatesText, isColor, isScroll, loadConfig, mainAgentId, MAX_MODEL_RUNS, MODEL_KEY, modelLimit, type Mode, MODES, PINE_ROOT, SERVER_KEY, type PineConfig, RESERVED_TOPICS, type RouteConfig, unsandboxed } from "./config.ts";
+import { listenProblem, ownListens, type AgentConfig, delegatesText, isColor, isScroll, loadConfig, mainAgentId, MAX_MODEL_RUNS, MODEL_KEY, modelLimit, type Mode, MODES, PINE_ROOT, SERVER_KEY, type PineConfig, RESERVED_TOPICS, type RouteConfig, unsandboxed } from "./config.ts";
 import { renameEnv, secretName, unsetEnv } from "./env-file.ts";
 import { DEFAULT_THEME, listThemes } from "./themes.ts";
 import { listViews, viewInForce } from "./views.ts";
@@ -53,6 +53,8 @@ export interface AgentChange {
 	write?: string[];
 	/** Folders to take out of both lists again. */
 	forget?: string[];
+	/** The topics of events that are nobody's (the owner's own, a webhook's) its own routes may listen to: the whole new list. */
+	listen?: string[];
 }
 
 const scrollText = (s: string) => (s === "top" ? "your message moves to the top" : "the conversation follows the answer");
@@ -131,6 +133,20 @@ export function checkAgentChange(cfg: PineConfig, agent: AgentConfig, change: Ag
 		if (unknown.length) throw new Error(`"delegates" names ${unknown.join(", ")}, which ${unknown.length === 1 ? "is" : "are"} not another agent. Agents: ${Object.keys(cfg.agents).filter((id) => id !== agent.id).join(", ") || "none"}; "*" is every agent but the main one`);
 		lines.push(`may hand work to: ${delegatesText(cfg, agent)} -> ${delegatesText(cfg, { ...agent, delegates: change.delegates })}`);
 		steps.push((raw) => (raw.delegates = change.delegates));
+	}
+	if (change.listen !== undefined) {
+		if (!Array.isArray(change.listen)) throw new Error('"listen" is a list of topics, for example ["house/#", "hook/door"]; an empty list takes them away');
+		const topics = [...new Set(change.listen.map((t) => String(t).trim()).filter(Boolean))];
+		for (const t of topics) {
+			const wrong = listenProblem(t);
+			if (wrong) throw new Error(wrong);
+		}
+		lines.push(`topics its own routes may listen to: ${agent.listen.join(", ") || "none"} -> ${topics.join(", ") || "none"}`);
+		if (topics.length) warnings.push("a route of the agent's own can then act on these events by itself; an event keeps the trust it came with");
+		steps.push((raw) => {
+			if (topics.length) raw.listen = topics;
+			else delete raw.listen;
+		});
 	}
 	if (change.network !== undefined) {
 		lines.push(`network for shell commands: ${agent.sandbox.network ? "yes" : "no"} -> ${change.network ? "yes" : "no"}`);
@@ -396,10 +412,11 @@ export function renameAgent(cfg: PineConfig, store: { kv: Kv; tasks: TaskStore; 
 	renameEnv(cfg.home, secrets);
 
 	// pine.json: the routes that wake it or listen to its own sources and schedules, the lists of all agents' sources and servers, and which agent is the main one.
-	const routes = cfg.routes.filter((r) => r.agent === from || r.of === from || r.run?.agent === from || r.on.some((t) => topic(t) !== t || t.startsWith(`state/agent/${from}/`))).map((r) => r.name);
+	const routes = cfg.routes.filter((r) => r.agent === from || r.of === from || r.run?.agent === from || r.on.some((t) => topic(t) !== t || t.startsWith(`state/agent/${from}/`) || t.startsWith(`agent/${from}/`))).map((r) => r.name);
 	// A route of its own writes its state and publishes under its name: those follow too.
 	const stateKey = (k: string) => (k.startsWith(`agent/${from}/`) ? `agent/${to}/${k.slice(`agent/${from}/`.length)}` : k);
-	const onTopic = (t: string) => (t.startsWith(`state/agent/${from}/`) ? `state/${stateKey(t.slice("state/".length))}` : topic(t));
+	// (And what a route hears of the agent's own tasks: agent/<id>/done.)
+	const onTopic = (t: string) => (t.startsWith(`state/agent/${from}/`) ? `state/${stateKey(t.slice("state/".length))}` : t.startsWith(`agent/${from}/`) ? stateKey(t) : topic(t));
 	const keepMain = main === from ? to : main;
 	editJson(path.join(cfg.home, "pine.json"), (raw) => {
 		for (const r of Array.isArray(raw.routes) ? raw.routes : []) {
@@ -574,6 +591,23 @@ const object = (text: string | undefined, what: string): Record<string, unknown>
 	return v as Record<string, unknown>;
 };
 
+/** What a route of an agent's own may listen to, as that agent is told it: with its own names in it. */
+export function ownTopics(cfg: PineConfig, own: string): string {
+	const agent = cfg.agents[own];
+	const mine = Object.keys(agent?.sources ?? {}).map((n) => `source/${n}@${own}/...`);
+	const shared = Object.entries(cfg.sources).filter(([, s]) => !s.agents || s.agents.includes("*") || s.agents.includes(own)).map(([n]) => `source/${n}/...`);
+	const timers = (agent?.schedules ?? []).map((s) => `timer/${s.name}@${own}`);
+	return [
+		`your sources (${[...mine, ...shared].join(", ") || "you have none yet, add_source makes one"})`,
+		`shared state you may read (state/<key>; your own is state/agent/${own}/...)`,
+		`your own tasks (agent/${own}/started, /done, /failed, /goal, /swarm)`,
+		`your schedules (${timers.join(", ") || `timer/<name>@${own}`})`,
+		"pine's start (pine/started)",
+		"boards for all agents and your own (board/<name>/task, /note, /done, /failed, /blocked)",
+		...(agent?.listen.length ? [`what your owner listed for you (${agent.listen.join(", ")})`] : []),
+	].join("; ");
+}
+
 /** Check a proposed route and say what it does, line by line. Nothing is written. */
 export function checkRoute(cfg: PineConfig, input: RouteInput, models: string[], own?: string): { entry: Record<string, unknown>; lines: string[]; wider?: string } {
 	const name = String(input.name ?? "").trim();
@@ -583,15 +617,21 @@ export function checkRoute(cfg: PineConfig, input: RouteInput, models: string[],
 	if (!on.length) throw new Error('"on" is the topic the route listens to, for example source/house/message. The sources tool shows a source\'s topic');
 	const entry: Record<string, unknown> = { name, on: on.length === 1 ? on[0] : on };
 	const lines = [`on ${on.join(", ")}`];
-	// An agent other than the main one makes routes of its own: on its own sources' events and its own
-	// state, acting within itself. Everything else of a route is pine-wide, and the main agent's to make.
+	// An agent other than the main one makes routes of its own: on what it can see by another road already
+	// (`ownListens`), acting within itself. Everything else of a route is pine-wide, and the main agent's to make.
 	const mine = own ? Object.keys(cfg.agents[own]?.sources ?? {}) : [];
 	const ownSource = (t: string, prefix: string) => t.startsWith(prefix) && mine.some((n) => t.slice(prefix.length).split("/")[0] === `${n}@${own}`);
 	if (own) {
-		const wrong = on.find((t) => !ownSource(t, "source/") && !t.startsWith(`state/agent/${own}/`));
-		if (wrong) throw new Error(`"${wrong}" is not an event of yours. A route of yours listens to your own sources (source/<name>@${own}/..., the sources tool lists them: ${mine.map((n) => `${n}@${own}`).join(", ") || "you have none yet, add_source makes one"}) or your own shared state (state/agent/${own}/...). Other routes are the main agent's to make`);
+		const kinds = on.map((t) => ownListens(cfg, own, t));
+		const wrong = on.find((_t, i) => !kinds[i]);
+		if (wrong) throw new Error(`"${wrong}" is not for a route of yours. A route of yours listens to: ${ownTopics(cfg, own)}. Other routes are the main agent's to make`);
 		if (input.trust !== undefined && input.trust !== "") throw new Error('a route of yours takes no "trust": its events keep the trust they came with');
 		if (input.agent && input.agent !== own) throw new Error(`a route of yours wakes only you (${own})`);
+		// Woken by the end of its own task it would end another task, and so on: what it does there, it does without a turn.
+		if (input.agent && kinds.includes("self")) throw new Error(`a route on your own tasks (agent/${own}/...) does not wake you: every turn it started would end and start the next. Have it act without a turn: "run_command" (a script in your sandbox), "set" (your shared state) or "publish_topic" through a source of yours`);
+		// pine's start is not your owner's word, so a turn it started would have the few tools of a run from outside.
+		if (input.agent && kinds.includes("start")) throw new Error('to be woken when pine starts, use add_schedule with "start": true: that runs with your own tools. A route on pine/started acts without a turn ("run_command", "set", "publish_topic")');
+		if (kinds.includes("board")) lines.push("of boards, only those for all agents and your own");
 		if (input.run_agent && input.run_agent !== own) throw new Error(`a route of yours runs its command only in your own sandbox (${own})`);
 		const keys = Object.keys(object(input.set, "set") ?? {});
 		const outside = keys.find((k) => !k.startsWith(`agent/${own}/`));

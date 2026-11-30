@@ -39,6 +39,9 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 	// [what is asked, a part that must be among the first four]
 	const cases: Array<[string, RegExp]> = [
 		["telegram pairing code", /^source-types#telegram$/],
+		["have an agent do something every time pine starts up after a reboot", /^events#(when-pine-starts|schedules)/],
+		["can an agent that is not the main one add a route on a board or on its own finished tasks", /^events#an-agent-s-own-routes/],
+		["let the helper agent react to my own event house/door that I publish with pine emit", /^(events#the-listen-list|events#an-agent-s-own-routes|configuration#.*listen)/],
 		["one save in my editor wakes the agent several times, how do I make it act once when I am done", /^sources#how-often-the-agent-is-woken/],
 		["should I use throttle or debounce for a folder that many files are copied into", /^sources#(how-often-the-agent-is-woken|in-the-configuration\/(throttle|debounce))/],
 		["the agent misses clicks, every second event is lost", /^sources#(how-often-the-agent-is-woken|in-the-configuration\/throttle)/],

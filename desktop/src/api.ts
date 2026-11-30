@@ -445,10 +445,12 @@ export interface Schedule {
 	task?: string;
 	next?: number;
 	topic: string;
-	/** Its times as the form takes them: one of the three. */
+	/** Its times as the form takes them: one of the four. */
 	cron?: string;
 	every?: string;
 	at?: string;
+	/** Each time pine has started. */
+	start?: boolean;
 }
 
 export interface AskQuestion {
@@ -730,7 +732,7 @@ export const api = {
 	subscribeAll: (source: string, details: Record<string, unknown> = {}) => post<any>("/subscribe", { source, ...details }),
 	unsubscribeAll: (source: string) => post<{ unsubscribed: boolean }>("/unsubscribe", { source }),
 	schedules: () => get<Schedule[]>("/schedules"),
-	addSchedule: (body: { name: string; task: string; cron?: string; every?: string; at?: string; agent?: string; session?: string; replace?: string }) => post<Schedule>("/schedules", body),
+	addSchedule: (body: { name: string; task: string; cron?: string; every?: string; at?: string; start?: boolean; agent?: string; session?: string; replace?: string }) => post<Schedule>("/schedules", body),
 	removeSchedule: (name: string, agent?: string) => post<{ removed: boolean }>("/schedules/remove", { name, agent }),
 	routes: () => get<Route[]>("/routes"),
 	addRoute: (body: Record<string, string | undefined>) => post<{ name: string; lines: string[]; wider?: string }>("/routes", body),

@@ -78,7 +78,7 @@ and pine undoes a change that its own loader cannot read back.
 | Tool | Does |
 |---|---|
 | `agents` [`id`] | Lists the agents with purpose, model, mode, reach and what each has. With `id`, one in full |
-| `update_agent` `id` [`color`] [`scroll`] [`instructions`] [`soul`] [`tooling`] [`model`] [`thinking`] [`mode`] [`tools`] [`delegates`] [`network`] [`read`] [`write`] [`forget`] | Changes only what is given, after you confirm. See "Changing and removing an agent" |
+| `update_agent` `id` [`color`] [`scroll`] [`instructions`] [`soul`] [`tooling`] [`model`] [`thinking`] [`mode`] [`tools`] [`delegates`] [`network`] [`read`] [`write`] [`forget`] [`listen`] | Changes only what is given, after you confirm. `listen`: the topics of your own that the agent's routes may hear ([events.md](events.md), "The `listen` list"). See "Changing and removing an agent" |
 | `rename_agent` `id` `to` | Gives an agent another id ("Renaming an agent") |
 | `remove_agent` `id` [`keep_files`] | Deletes an agent for good; `keep_files` keeps its folder |
 | `settings` | Lists what `set_setting` can change, with current values |
@@ -243,8 +243,10 @@ subscription.
 something to do, no topic only pine publishes on, typed questions without `{{...}}`.
 
 Other agents have `routes`, `add_route` and `remove_route` in your conversations for routes of
-their own: on their own sources' events or shared state, acting only within themselves, never with
-`trust`. They can ask existing decision models; only the main agent adds and removes them.
+their own: on their sources, shared state they may read, their own tasks and schedules, boards,
+pine's start and the topics you listed for them (`listen`), acting only within themselves, never
+with `trust` ([events.md](events.md), "An agent's own routes"). They can ask existing decision
+models; only the main agent adds and removes them.
 
 `trust: "owner"` makes every event on the route count as your words, giving whoever causes one the
 agent's full tools; the question says so. `reply`, `whenBusy`, `priority`, `key` and `label` are
@@ -303,7 +305,7 @@ and conversations are in the sections above.
 | `add_extension` `source` [`agent`] [`scripts`], `update_extension` `source` [`agent`], `remove_extension` `source` [`agent`] | Main agent only. Installs, updates or removes a pi extension or package; you confirm each ([extensions.md](extensions.md)) |
 | **Schedules** | |
 | `schedules` | Lists the agent's schedules and when each is next due |
-| `add_schedule` `name` `task` + one of `cron`, `every`, `at`, `in` [`scope`] | Runs the task at set times, repeatedly, or once ([events.md](events.md), "Schedules") |
+| `add_schedule` `name` `task` + one of `cron`, `every`, `at`, `in`, `start` [`scope`] | Runs the task at set times, repeatedly, once, or with `start: true` each time pine starts ([events.md](events.md), "Schedules") |
 | `remove_schedule` `name` | Ends a schedule |
 | **MCP servers** | |
 | `mcp_servers` | Lists this conversation's servers, whom each is for, and whether its tools are there or missing (it did not start, or needs a sign-in) |

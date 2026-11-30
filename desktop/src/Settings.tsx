@@ -2351,11 +2351,13 @@ function Sources({ agent }: { agent?: string }) {
 	);
 }
 
-const WHEN: Record<"cron" | "every" | "at" | "in", { label: string; name: string; hint: string; example: string }> = {
+const WHEN: Record<"cron" | "every" | "at" | "in" | "start", { label: string; name: string; hint: string; example: string }> = {
 	cron: { label: "At set times", name: "Times", example: "0 7 * * 1-5", hint: "minute hour day month weekday: 0 7 * * 1-5 is weekdays at seven, 30 18 * * * every evening at half past six" },
 	every: { label: "Every", name: "Interval", example: "6h", hint: "An interval of at least a minute: 30m, 6h, 1d" },
 	at: { label: "Once, at", name: "Moment", example: "2026-12-24 17:00", hint: "A local time, once" },
 	in: { label: "Once, in", name: "From now", example: "20m", hint: "Once, after this long: 20m, 2h" },
+	// (No time to fill in: the choice says it all.)
+	start: { label: "When pine starts", name: "", example: "", hint: "Each time pine has started, for example after the computer was restarted. Not now: the first time is the next start." },
 };
 
 /** The options or levels as the form takes them: one on each line; an option as "name: when it applies". */
@@ -2394,7 +2396,7 @@ const ROUTE_PACE = {
  */
 export function ScheduleForm({ schedule: was, agent, made }: { schedule?: Schedule; agent?: string; made: () => void }) {
 	const s = useModel(store);
-	const kindOf = (x?: Schedule): keyof typeof WHEN => (x?.every ? "every" : x?.at ? "at" : "cron");
+	const kindOf = (x?: Schedule): keyof typeof WHEN => (x?.start ? "start" : x?.every ? "every" : x?.at ? "at" : "cron");
 	const [f, setF] = useState({ name: was?.name ?? "", kind: kindOf(was), when: was?.cron ?? was?.every ?? was?.at ?? "", task: was?.task ?? "", agent: was ? (was.scope === "global" ? "" : was.scope) : (agent ?? "") });
 	const [busy, setBusy] = useState(false);
 	const field = useId();
@@ -2403,7 +2405,7 @@ export function ScheduleForm({ schedule: was, agent, made }: { schedule?: Schedu
 	const save = async () => {
 		setBusy(true);
 		const session = was?.session && was.session !== "main" ? was.session : undefined;
-		const done = await store.attempt(() => api.addSchedule({ name: f.name.trim(), task: f.task.trim(), [f.kind]: f.when.trim(), agent: f.agent || undefined, session, replace: was?.name } as any));
+		const done = await store.attempt(() => api.addSchedule({ name: f.name.trim(), task: f.task.trim(), [f.kind]: f.kind === "start" ? true : f.when.trim(), agent: f.agent || undefined, session, replace: was?.name } as any));
 		setBusy(false);
 		if (!done) return;
 		store.flash(`${was ? "Saved" : "Scheduled"} ${done.name}: ${done.when}.`, "good");
@@ -2419,7 +2421,7 @@ export function ScheduleForm({ schedule: was, agent, made }: { schedule?: Schedu
 		<>
 			<DialogHeader>
 				<DialogTitle>{was ? was.name : "New schedule"}</DialogTitle>
-				<DialogDescription>At the time you set, an agent gets the task as if you had sent it.</DialogDescription>
+				<DialogDescription>At the time you set, or when pine starts, an agent gets the task as if you had sent it.</DialogDescription>
 			</DialogHeader>
 			<ScrollArea className="-mx-4 flex max-h-[50vh] min-w-0 wrap-break-word min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 				<FieldGroup className="px-4">
@@ -2429,12 +2431,15 @@ export function ScheduleForm({ schedule: was, agent, made }: { schedule?: Schedu
 							<Field>
 								<FieldLabel htmlFor={`${field}-kind`}>Runs</FieldLabel>
 								<Choose id={`${field}-kind`} items={Object.entries(WHEN).map(([value, w]) => ({ value: value as keyof typeof WHEN, label: w.label }))} value={f.kind} onChange={(kind) => setF({ ...f, kind, when: "" })} />
+								{f.kind === "start" ? <FieldDescription>{WHEN.start.hint}</FieldDescription> : null}
 							</Field>
-							<Field>
-								<FieldLabel htmlFor={`${field}-when`}>{WHEN[f.kind].name}</FieldLabel>
-								<Input id={`${field}-when`} className="font-mono" placeholder={WHEN[f.kind].example} value={f.when} onChange={(e) => setF({ ...f, when: e.target.value })} />
-								<FieldDescription>{WHEN[f.kind].hint}</FieldDescription>
-							</Field>
+							{f.kind === "start" ? null : (
+								<Field>
+									<FieldLabel htmlFor={`${field}-when`}>{WHEN[f.kind].name}</FieldLabel>
+									<Input id={`${field}-when`} className="font-mono" placeholder={WHEN[f.kind].example} value={f.when} onChange={(e) => setF({ ...f, when: e.target.value })} />
+									<FieldDescription>{WHEN[f.kind].hint}</FieldDescription>
+								</Field>
+							)}
 						</FieldGroup>
 					</FieldSet>
 					<FieldSeparator />
@@ -2464,7 +2469,7 @@ export function ScheduleForm({ schedule: was, agent, made }: { schedule?: Schedu
 			<DialogFooter>
 				{was ? <RemoveButton what={`the schedule ${was.name}`} size="default" className="sm:mr-auto" onRemove={remove} /> : null}
 				<DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-				<Button disabled={busy || !f.name.trim() || !f.when.trim() || !f.task.trim()} data-action="submit" onClick={() => void save()}>{was ? "Save changes" : "Add schedule"}</Button>
+				<Button disabled={busy || !f.name.trim() || (f.kind !== "start" && !f.when.trim()) || !f.task.trim()} data-action="submit" onClick={() => void save()}>{was ? "Save changes" : "Add schedule"}</Button>
 			</DialogFooter>
 		</>
 	);

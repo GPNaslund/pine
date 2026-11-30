@@ -325,7 +325,7 @@ export class OwnerApi {
 			return {
 				id: a.id, main: a.id === mainAgentId(cfg), description: purposeOf(a), ...(a.color ? { color: a.color } : {}), scroll: a.scroll, workspace: a.workspace, dir: a.dir,
 				...(a.model ? { model: a.model } : {}), defaultModel: cfg.defaults.model, thinking: a.thinking, mode: a.mode,
-				tools: a.tools ?? AGENT_TOOLS, allTools: AGENT_TOOLS, delegates: a.delegates, network: a.sandbox.network === true, read: a.sandbox.read, write: a.sandbox.write,
+				tools: a.tools ?? AGENT_TOOLS, allTools: AGENT_TOOLS, delegates: a.delegates, listen: a.listen, network: a.sandbox.network === true, read: a.sandbox.read, write: a.sandbox.write,
 				holdings: { ...this.manager.holdings(a.id), routes: cfg.routes.filter((r) => r.agent === a.id).map((r) => r.name) },
 				files: Object.fromEntries(Object.entries(files).filter(([, text]) => text !== undefined)),
 			};
@@ -526,8 +526,8 @@ export class OwnerApi {
 		if (at === "schedules") {
 			const sched = this.need(this.schedules, "a scheduler");
 			const agent = this.maybeAgent(body.agent);
-			const given = [body.cron, body.every, body.at, body.in].filter((x) => x !== undefined && x !== null && x !== "");
-			if (given.length !== 1) throw new Refusal(400, 'give exactly one of "cron" (set times), "every" (an interval), "at" (once, at a time) or "in" (once, after this long)');
+			const given = [body.cron, body.every, body.at, body.in, body.start === true ? true : undefined].filter((x) => x !== undefined && x !== null && x !== "");
+			if (given.length !== 1) throw new Refusal(400, 'give exactly one of "cron" (set times), "every" (an interval), "at" (once, at a time), "in" (once, after this long) or "start": true (each time pine starts)');
 			if (str(body.every) && parseDuration(body.every) < 60_000) throw new Refusal(400, '"every" must be at least "1m"');
 			let when: number | undefined;
 			if (str(body.in)) when = Date.now() + parseDuration(body.in);
@@ -537,7 +537,7 @@ export class OwnerApi {
 				if (when! < Date.now() - 60_000) throw new Refusal(400, `${body.at} is in the past: it is ${localTime(Date.now()).replace("T", " ")} now`);
 			}
 			if (str(body.session) && !agent) throw new Refusal(400, '"session" names a conversation of an agent: give "agent" too');
-			const raw = { name: body.name, task: body.task, cron: str(body.cron), every: str(body.every), at: when, session: agent ? str(body.session) : undefined };
+			const raw = { name: body.name, task: body.task, cron: str(body.cron), every: str(body.every), at: when, start: body.start === true, session: agent ? str(body.session) : undefined };
 			// `replace` names the schedule of the same agent (or of all agents) this one takes the place of.
 			if (str(body.replace)) return sched.replace(agent?.id, String(body.replace), raw);
 			return sched.add(agent?.id, sched.check(raw));

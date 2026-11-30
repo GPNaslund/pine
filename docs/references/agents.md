@@ -438,6 +438,11 @@ Routes write it (`"set": { "house/mode": "{{payload.value}}" }`). Agents use `st
 
 Values are shown as facts, cut to 200 characters. Don't route untrusted text into a key agents see.
 
+Every write is an event on `state/<key>`. An agent can add a route of its own on a key it may
+read, to act when the value changes ([events.md](events.md), "An agent's own routes"). By
+default an agent reads every key (`state.read` is `["#"]`) and writes its own, under
+`agent/<its id>/`.
+
 ## What an agent's answer does
 
 The final text of a task is its result, sent to the reply target if there is one. `NO_REPLY` (or

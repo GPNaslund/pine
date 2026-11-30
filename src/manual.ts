@@ -38,6 +38,10 @@ const SYNONYMS: string[][] = [
 	["source", "watch", "monitor", "observe", "listen", "trigger", "event", "sensor", "feed"],
 	["subscribe", "subscription", "listen", "follow", "wake", "notify", "notification"],
 	["unsubscribe", "stop", "mute", "silence"],
+	// What happens when pine starts: what somebody says who has not read "start".
+	["start", "startup", "boot", "reboot", "restart", "launch", "login"],
+	// What an agent's own routes may hear.
+	["listen", "hear", "react", "topic", "topics"],
 	// How often a subscription wakes: what somebody says who has not read "throttle" or "debounce".
 	["debounce", "burst", "bursts", "settle", "quiet", "batch", "coalesce", "repeatedly", "flood", "spam"],
 	["throttle", "pause", "cooldown", "often", "frequency", "limit", "repeatedly", "flood", "spam"],

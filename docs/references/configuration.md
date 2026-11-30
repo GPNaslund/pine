@@ -183,6 +183,7 @@ The main agent changes them with `update_agent`, you with `pine agent update`
 | `delegates` | `["*"]` | Agents it may hand tasks to; `*` is all but the main one, which you name to include. `[]`: no `delegate` tool. The task runs in the stricter of the two modes. |
 | `subagents` | on, `limits.maxSubagents` (4) at a time | `false`, or `{ "maxParallel": 4, "tools": [...], "mcp": true }`: `tools` narrows theirs, `mcp: false` takes MCP servers away. |
 | `publish` | `[]` | Topic patterns `publish_event` may publish on; empty: no such tool. |
+| `listen` | `[]` | Topic patterns of events that are nobody's (your own, a webhook's `hook/<name>`) which routes of this agent's own may listen to. No topic of pine's own ([events.md](events.md), "The `listen` list"). |
 | `state.read` | `["#"]` | State keys the agent may read. |
 | `state.write` | `["agent/<id>/#"]` | State keys the agent may write. |
 | `state.inject` | `[]` | State keys shown to the agent in every turn. |

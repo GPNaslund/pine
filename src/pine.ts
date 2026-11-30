@@ -181,6 +181,8 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 	const warnings = audit(cfg);
 	for (const w of warnings) log.warn(`security: ${w}`);
 	bus.publish("pine/started", { agents: Object.keys(cfg.agents) }, { source: "pine" });
+	// What was scheduled for the start (a schedule with `start`) fires now that everything is up.
+	timers.started();
 	const src = sources.list();
 	log.info(`pine is up: ${Object.keys(cfg.agents).length} agents, ${cfg.routes.length} routes, ${src.length} event sources (${src.filter((s) => s.running).length} running)`);
 

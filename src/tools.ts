@@ -1466,7 +1466,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 				defineTool({
 					name: "add_schedule",
 					label: "Add schedule",
-					description: `Do something at a time: again and again ("every morning at seven", "every 15 minutes") or once ("remind me at five", "in twenty minutes check the build"). When it is time you are woken with the task you write now, also when your owner is not there, and you do it then. Write the task so that it is self-contained: what to do, and how your owner hears of it (if they may be away: the send tool). Give exactly one of cron, every, at, in. One that happens once removes itself afterwards. A schedule is for this conversation, for yourself as an agent${isMain ? ", or for all agents" : ""}.${isMain ? "" : ` One for all agents is the main agent's to add (${mainId}).`} For something that should happen when a thing changes or arrives rather than at a time, set up an event source instead (add_source).`,
+					description: `Do something at a time: again and again ("every morning at seven", "every 15 minutes") or once ("remind me at five", "in twenty minutes check the build"). When it is time you are woken with the task you write now, also when your owner is not there, and you do it then. Write the task so that it is self-contained: what to do, and how your owner hears of it (if they may be away: the send tool). Give exactly one of cron, every, at, in, start. One that happens once removes itself afterwards. "start": true is for what is to be done each time pine starts (after the computer was restarted, after an update): it does not run now, only from the next start on. A schedule is for this conversation, for yourself as an agent${isMain ? ", or for all agents" : ""}.${isMain ? "" : ` One for all agents is the main agent's to add (${mainId}).`} For something that should happen when a thing changes or arrives rather than at a time, set up an event source instead (add_source).`,
 					parameters: Type.Object({
 						name: Type.String({ description: "Short name: lowercase letters, digits, - and _ (for example morning, dentist, build-check)" }),
 						task: Type.String({ description: "What you are to do when it is time, written to yourself and self-contained" }),
@@ -1474,11 +1474,12 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 						every: Type.Optional(Type.String({ description: 'A fixed interval, e.g. "15m", "2h". At least "1m"' })),
 						at: Type.Optional(Type.String({ description: 'Once, at this local time: "2026-12-24 17:00". The note in front of each message tells you the time now' })),
 						in: Type.Optional(Type.String({ description: 'Once, after this long: "10s", "20m", "2h". Seconds are fine: only "every" has a least interval' })),
+						start: Type.Optional(Type.Boolean({ description: "true: each time pine starts, once everything is up. Not now: from the next start on" })),
 						scope: Type.Optional(Type.String({ description: `Who is woken. ${forWhom("the schedule")}` })),
 					}),
 					execute: async (_id, p, signal) => {
 						run();
-						if ([p.cron, p.every, p.at, p.in].filter((x) => x !== undefined && x !== "").length !== 1) throw new Error('give exactly one of "cron" (set times), "every" (an interval), "at" (once, at a time) or "in" (once, after this long)');
+						if ([p.cron, p.every, p.at, p.in, p.start === true ? "start" : undefined].filter((x) => x !== undefined && x !== "").length !== 1) throw new Error('give exactly one of "cron" (set times), "every" (an interval), "at" (once, at a time), "in" (once, after this long) or "start": true (each time pine starts)');
 						if (p.every && parseDuration(p.every) < 60_000) throw new Error('"every" must be at least "1m"');
 						let at: number | undefined;
 						if (p.in) at = Date.now() + parseDuration(p.in);
@@ -1488,16 +1489,16 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 							if (at < Date.now() - 60_000) throw new Error(`${p.at} is in the past: it is ${localTime(Date.now()).replace("T", " ")} now`);
 						}
 						const scope = scopeOf(p.scope, "add schedules");
-						const entry = sched.check({ name: p.name, task: p.task, cron: p.cron, every: p.every, at, session: scope === "local" ? here() : undefined });
-						const when = p.cron ? `at the times "${p.cron.trim()}" (minute hour day month weekday)` : p.every ? `every ${p.every}` : `once, at ${localTime(at!).replace("T", " ")}`;
+						const entry = sched.check({ name: p.name, task: p.task, cron: p.cron, every: p.every, at, start: p.start === true, session: scope === "local" ? here() : undefined });
+						const when = p.start ? "each time pine starts" : p.cron ? `at the times "${p.cron.trim()}" (minute hour day month weekday)` : p.every ? `every ${p.every}` : `once, at ${localTime(at!).replace("T", " ")}`;
 						// Its own conversation's needs no question; what reaches further, or may not be the owner's wish, does.
 						if (scope === "global" || (scope === "agent" && !inMain) || live.tainted || live.mode() === "manual") {
-							const decision = await confirm("add_schedule", `add the schedule "${entry.name}" for ${whoIs(scope)}\n${when}\nTask: ${truncate(String(entry.task), 1200)}`, `from then on ${scope === "global" ? "every agent" : "the agent"} is woken at ${at ? "that time" : "those times"} and does this as your wish, also when you are not there${careful()}`, signal);
+							const decision = await confirm("add_schedule", `add the schedule "${entry.name}" for ${whoIs(scope)}\n${when}\nTask: ${truncate(String(entry.task), 1200)}`, `from then on ${scope === "global" ? "every agent" : "the agent"} is woken ${p.start ? "whenever pine starts" : at ? "at that time" : "at those times"} and does this as your wish, also when you are not there${careful()}`, signal);
 							if (!decision.allow) throw new Error(`not scheduled (${decision.by}). Do not retry; tell your owner what you wanted to schedule.`);
 						}
 						const made = sched.add(scope === "global" ? undefined : agent.id, entry);
 						const woken = scope === "global" ? "all agents are woken, each in their main conversation" : scope === "agent" ? `you are woken in your main conversation${inMain ? " (this one)" : ""}` : "you are woken here, in this conversation";
-						return ok(`Scheduled "${made.name}" for ${whose(scope)}: ${made.when}.${made.next && !at ? ` Next: ${localTime(made.next).replace("T", " ")}.` : ""} When it is time, ${woken} with the task. ${at ? "It removes itself once it has fired." : "It stays until it is removed (remove_schedule)."} Tell your owner when it will happen.`);
+						return ok(`Scheduled "${made.name}" for ${whose(scope)}: ${made.when}.${made.next && !at ? ` Next: ${localTime(made.next).replace("T", " ")}.` : ""} When it is time, ${woken} with the task. ${at ? "It removes itself once it has fired." : "It stays until it is removed (remove_schedule)."}${p.start ? " It does not run now: the first time is the next start of pine." : ""} Tell your owner when it will happen.`);
 					},
 				}),
 				defineTool({
@@ -1698,7 +1699,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 				defineTool({
 					name: "add_route",
 					label: "Add route",
-					description: `${own ? `Only on events of your own sources (source/<name>@${own}/...) or your own shared state (state/agent/${own}/...), acting within yourself: answer through that source (publish_topic out/source/<name>@${own}), run a script in your sandbox, write your state, wake yourself. ` : ""}Add a route: a rule that says what happens when an event arrives. Only when your owner asks for a rule that a subscription or a schedule cannot do: run a script on each event with no model and no agent turn ("run_command": the fast way to react, e.g. to update a page), write shared state from an event ("set"), ask a model one question without tools and publish the answer ("call_prompt" with "publish_topic"; {{result}} is the answer), have a decision model answer typed questions about each event, in a fraction of a second, and act on the answers ("ask_questions" with "ask_model", then "run_command", "publish_topic" or "set"; for a judgement such as "only urgent mail"), publish another event, or wake an agent only when a condition holds ("when"). To have an agent react to a source, use subscribe instead; for a time, add_schedule. In texts, {{payload.x}}, {{topic}} and {{time}} stand for the event's values. Your owner sees the route and confirms it; it works at once.`,
+					description: `${own ? `A route of yours listens to what is yours to hear: your sources (source/<name>@${own}/..., and source/<name>/... of one for all agents), shared state you may read (state/<key>), the start and end of your own tasks (agent/${own}/done, /failed, /started), your schedules (timer/<name>@${own}), boards for all agents and your own (board/<name>/task), pine's start (pine/started), and what your owner listed for you. It acts within yourself: answer through a source of yours (publish_topic out/source/<name>@${own}), run a script in your sandbox, write your state (agent/${own}/...), wake yourself. To be woken when pine starts, use add_schedule with "start": true instead. ` : ""}Add a route: a rule that says what happens when an event arrives. Only when your owner asks for a rule that a subscription or a schedule cannot do: run a script on each event with no model and no agent turn ("run_command": the fast way to react, e.g. to update a page), write shared state from an event ("set"), ask a model one question without tools and publish the answer ("call_prompt" with "publish_topic"; {{result}} is the answer), have a decision model answer typed questions about each event, in a fraction of a second, and act on the answers ("ask_questions" with "ask_model", then "run_command", "publish_topic" or "set"; for a judgement such as "only urgent mail"), publish another event, or wake an agent only when a condition holds ("when"). To have an agent react to a source, use subscribe instead; for a time, add_schedule. In texts, {{payload.x}}, {{topic}} and {{time}} stand for the event's values. Your owner sees the route and confirms it; it works at once.`,
 					parameters: Type.Object({
 						name: Type.String({ description: "Short name for it: lowercase letters, digits, - and _ (for example front-door)" }),
 						on: Type.String({ description: "The topic it listens to, as the sources tool shows it for a source (for example source/house/message). Several separated by commas; + and # are wildcards" }),
@@ -2193,13 +2194,13 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						const kept = (t: string | undefined) => (t === undefined ? t : ownText(t));
 						const soul = kept(readOwn(path.join(a.workspace, "SOUL.md"), 3000));
 						const tooling = kept(readOwn(path.join(a.workspace, "TOOLS.md"), 3000));
-						return ok(`${about(a)}\n    workspace: ${a.workspace}\n    may hand work to: ${delegatesText(cfg, a)}\n\nInstructions (AGENTS.md in the agent's workspace, which the agent also keeps itself; update_agent "instructions" replaces them):\n${text === undefined ? "(none, or not readable)" : text.trim() || "(empty)"}\n\nCharacter and tone (SOUL.md in the agent's workspace; update_agent "soul" replaces it):\n${soul === undefined ? "(none, or not readable)" : soul.trim() || "(empty)"}\n\nThe agent's own defaults and preferences for tools (TOOLS.md in the agent's workspace, on top of the TOOLS.md for all agents; update_agent "tooling" replaces it):\n${tooling === undefined ? "(none, or not readable)" : tooling.trim() || "(empty)"}`);
+						return ok(`${about(a)}\n    workspace: ${a.workspace}\n    may hand work to: ${delegatesText(cfg, a)}${a.listen.length ? `\n    its own routes may also listen to: ${a.listen.join(", ")}` : ""}\n\nInstructions (AGENTS.md in the agent's workspace, which the agent also keeps itself; update_agent "instructions" replaces them):\n${text === undefined ? "(none, or not readable)" : text.trim() || "(empty)"}\n\nCharacter and tone (SOUL.md in the agent's workspace; update_agent "soul" replaces it):\n${soul === undefined ? "(none, or not readable)" : soul.trim() || "(empty)"}\n\nThe agent's own defaults and preferences for tools (TOOLS.md in the agent's workspace, on top of the TOOLS.md for all agents; update_agent "tooling" replaces it):\n${tooling === undefined ? "(none, or not readable)" : tooling.trim() || "(empty)"}`);
 					},
 				}),
 				defineTool({
 					name: "update_agent",
 					label: "Change agent",
-					description: `Change an agent's settings, when your owner asks for it: the agent's color in the Pine app, where its conversations scroll when your owner sends a message, instructions (whose first paragraph says what the agent is for), model, how much it reasons, mode, built-in tools, whom it may hand work to, how far the agent's shell and file tools reach, and folders outside the agent's workspace that it may use. Give only what changes; the rest stays. Your owner sees the change and confirms it, and it holds from the agent's next message on. What an agent has (event sources, MCP servers, schedules, skills) is not changed here: use those tools with "agent".`,
+					description: `Change an agent's settings, when your owner asks for it: the agent's color in the Pine app, where its conversations scroll when your owner sends a message, instructions (whose first paragraph says what the agent is for), model, how much it reasons, mode, built-in tools, whom it may hand work to, how far the agent's shell and file tools reach, folders outside the agent's workspace that it may use, and which topics of your owner's own the agent's routes may listen to. Give only what changes; the rest stays. Your owner sees the change and confirms it, and it holds from the agent's next message on. What an agent has (event sources, MCP servers, schedules, skills) is not changed here: use those tools with "agent".`,
 					parameters: Type.Object({
 						id: Type.String({ description: `The agent. Agents: ${Object.keys(cfg.agents).join(", ")}` }),
 						color: Type.Optional(Type.String({ description: 'The agent\'s color in the Pine app, as #rrggbb (for example #3366cc for blue). "none" takes it away' })),
@@ -2216,13 +2217,14 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						read: Type.Optional(Type.Array(Type.String(), { description: "Folders outside the agent's workspace that it may read from now on, each as a full path" })),
 						write: Type.Optional(Type.Array(Type.String(), { description: "Folders outside the agent's workspace that it may read and change from now on, each as a full path" })),
 						forget: Type.Optional(Type.Array(Type.String(), { description: "Folders to take away from it again, each as a full path" })),
+						listen: Type.Optional(Type.String({ description: 'Topics of events that are nobody\'s (your owner\'s own, such as house/door, or a webhook\'s, hook/<name>) which routes of the agent\'s own may listen to, all of them, separated by commas; + and # are wildcards. "none" takes them all away. What an agent\'s own routes hear of pine\'s topics (its sources, schedules, tasks, boards, shared state) is fixed and not set here' })),
 					}),
 					execute: async (_id, p, signal) => {
 						run();
 						notHere("changing an agent");
 						const target = cfg.agents[p.id];
 						if (!target) throw new Error(`there is no agent "${p.id}". Agents: ${Object.keys(cfg.agents).join(", ")}`);
-						const change: AgentChange = { color: p.color, scroll: p.scroll, instructions: p.instructions, soul: p.soul, tooling: p.tooling, model: p.model, thinking: p.thinking, mode: p.mode, tools: listOf(p.tools), delegates: listOf(p.delegates), network: p.network, read: p.read, write: p.write, forget: p.forget };
+						const change: AgentChange = { color: p.color, scroll: p.scroll, instructions: p.instructions, soul: p.soul, tooling: p.tooling, model: p.model, thinking: p.thinking, mode: p.mode, tools: listOf(p.tools), delegates: listOf(p.delegates), network: p.network, read: p.read, write: p.write, forget: p.forget, listen: p.listen === undefined ? undefined : p.listen.trim().toLowerCase() === "none" ? [] : listOf(p.listen) };
 						const checked = checkAgentChange(cfg, target, change, p.model && p.model !== "default" ? await manager.availableModels() : []);
 						const decision = await confirm("update_agent", `change the agent "${target.id}"\n${checked.lines.join("\n")}`, `this changes an agent in pine's configuration${checked.warnings.length ? `. Note: ${checked.warnings.join("; ")}` : ""}`, signal);
 						if (!decision.allow) throw new Error(`not changed (${decision.by}). Do not retry; tell your owner what you proposed.`);

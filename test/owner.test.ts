@@ -264,11 +264,11 @@ test("the owner adds, replaces and removes skills, schedules and routes", async 
 	const own = (await a.post("/routes", { name: "flagged", of: "books", on: "state/agent/books/flag", set: '{"agent/books/seen": "yes"}' })).body;
 	assert.ok(own.lines.some((l: string) => l.includes("of books")));
 	assert.equal(((await a.get("/routes")).body as any[]).find((r) => r.name === "flagged").of, "books");
-	assert.match((await a.post("/routes", { name: "wide", of: "books", on: "test/door", agent: "books" })).body.error, /not an event of yours/);
+	assert.match((await a.post("/routes", { name: "wide", of: "books", on: "test/door", agent: "books" })).body.error, /not for a route of yours/);
 	assert.equal((await a.post("/routes", { name: "admin", of: "main", on: "x/y", agent: "main" })).status, 400);
 	await a.post("/routes", { replace: "flagged", name: "flagged", on: "state/agent/books/flag", set: '{"agent/books/seen": "twice"}' });
 	assert.equal(((await a.get("/routes")).body as any[]).find((r) => r.name === "flagged").of, "books");
-	assert.match((await a.post("/routes", { replace: "flagged", name: "flagged", on: "test/door", agent: "books" })).body.error, /not an event of yours/);
+	assert.match((await a.post("/routes", { replace: "flagged", name: "flagged", on: "test/door", agent: "books" })).body.error, /not for a route of yours/);
 	await a.post("/routes/remove", { name: "flagged" });
 	assert.deepEqual((await a.post("/routes/remove", { name: "door" })).body, { removed: true });
 	assert.equal((await a.post("/routes/remove", { name: "door" })).status, 404);

@@ -295,10 +295,22 @@ These are invariants. A change that breaks one needs a test that shows why it is
    `bypass`, which the owner's dialog says. Never a program with the daemon's environment,
    and never through a shell. Global scope, agent creation and new source types are
    refused to every agent but the main one. Routes are the main agent's too, but for an agent's
-   own (`of` on the route, `checkRoute` with `own`): on its own sources' events or its own state,
-   acting only within itself (its own source to answer through, its own state, its own sandbox,
-   waking only itself, never `trust`), put to the owner, and taken along by `eraseAgent` and
-   `renameAgent`. Such a route asks the decision models there are; adding and removing one
+   own (`of` on the route, `checkRoute` with `own`): on what that agent can see by another road
+   already, and nothing of another agent's work or of what the owner is asked and answers.
+   `ownListens` in `src/config.ts` is the one place that says what that is (its own sources and
+   those for all agents it may use, state it may read, the start and end of its own tasks, its
+   own schedules, `pine/started`, named boards, and the topics its `listen` list names), and the
+   router asks it again for every event, so that a route goes quiet when what it rested on is
+   taken away; of boards with one name it hears the one for all agents and its own agent's
+   (`ownBoardEvent`), never another agent's. A new topic of pine's is closed to such routes until
+   it is added there, with a test. The `listen` list (`agent.json`, `update_agent`, put to the
+   owner) is for topics that are nobody's and takes none of pine's own (`listenProblem`): it is
+   no way around `ownListens`. Such a route acts only within its agent (its own source to answer
+   through, its own state, its own sandbox, waking only itself, never `trust`), is put to the
+   owner, and is taken along by `eraseAgent` and `renameAgent`. It does not wake its agent on that
+   agent's own tasks (a turn that ends would start the next) nor on `pine/started` (an event that
+   is not the owner's word: the agent's task at the start is a schedule with `start`, rule 3).
+   `test/agent-routes.test.ts` fails without each of these. Such a route asks the decision models there are; adding and removing one
    (`add_decision_model`, `remove_decision_model`) is the main agent's alone. Removing something must leave things as they were
    before it was added.
    The main agent is pine's administrator: besides `create_agent` it has `agents`,
@@ -424,7 +436,10 @@ These are invariants. A change that breaks one needs a test that shows why it is
    reports the opt-ins on routes and on sources other than Telegram. A schedule acts in the
    owner's name, so one made from a tainted conversation is always put to the owner with its
    task (`add_schedule`). Time is the scheduler's business (`src/timers.ts`): there is no timer
-   source, and nothing else should fire on a clock of its own. Children
+   source, and nothing else should fire on a clock of its own. pine's start is a moment of that
+   kind: a schedule with `start` fires each time pine is up (`Scheduler.started`, called once by
+   `startPine`), with the owner's trust like every schedule and under the same questions, and
+   it is how an agent acts at the start. `pine/started` itself stays untrusted. Children
    inherit the weaker trust (`AgentManager.submit`).
    A goal (`src/goals.ts`) calls an agent again in the owner's name too. Only the owner sets,
    resumes or clears one, through the control API; there is no tool for it, and a run started

@@ -3,7 +3,7 @@ import path from "node:path";
 import { parseEnv } from "node:util";
 import { type AskConfig, askProblem } from "./ask.ts";
 import type { ReplyTarget } from "./types.ts";
-import { expandHome, parseDuration, resolvePath, type LogLevel } from "./util.ts";
+import { expandHome, parseDuration, patternWithin, resolvePath, type LogLevel } from "./util.ts";
 
 /** One MCP server, in the shape of an `mcpServers` entry of pi's mcp.json, plus `agents` for global servers. */
 export interface McpServerConfig {
@@ -77,6 +77,66 @@ export const EVERYDAY_TYPES = ["folder", "mqtt", "webhook", "ftp", "telegram", "
 
 /** Topics only the daemon itself publishes on: the publish_event tool and route definitions refuse them. */
 export const RESERVED_TOPICS = ["approval/#", "agent/#", "pine/#", "state/#", "timer/#", "board/#", "question/#"];
+
+/**
+ * What is wrong with an entry of an agent's `listen` list, if anything. The list is for events that are
+ * nobody's: the owner's own topics and a webhook's. What pine speaks on, what a source reports and what
+ * goes out through one have rules of their own (`ownListens`), and a list must not be a way around them.
+ */
+export function listenProblem(topic: string): string | undefined {
+	const t = String(topic ?? "").trim();
+	if (!t || /\s/.test(t)) return `"${topic}" is not a topic: parts separated by /, without spaces, for example house/door`;
+	const first = t.split("/")[0];
+	if (first === "#" || first === "+") return `"${t}" would be every topic. Name what is meant, for example house/#`;
+	if (["approval", "agent", "pine", "state", "timer", "board", "question", "source", "out"].includes(first)) return `"${t}" is a topic of pine's own, which a list does not open. What an agent's own routes hear of those is fixed: its own events, schedules and sources, the state it may read, its boards, and pine's start`;
+	return undefined;
+}
+
+/** What an agent's own task says on the bus that a route of its own may act on. (The live ones, a tool call or a piece of text, are not kept and are not for routes.) */
+export const OWN_EVENTS = ["started", "done", "failed", "goal", "swarm"];
+
+/**
+ * Whether a route of an agent's own (not the main agent's) may listen to a topic, and as what kind.
+ * The rule: what the agent can see by another road already, and nothing of another agent's work
+ * or of what the owner is asked and answers. `topic` is a pattern as a route names it, or the
+ * topic of an event that arrived: the router asks again for each event, so a route goes quiet
+ * when the owner takes away what it rested on (a source's `agents`, `state.read`, `listen`).
+ *
+ * - source: its own sources, and those for all agents that it may use
+ * - state: its own shared state, and what its `state.read` lets it read
+ * - self: the start and end of its own tasks, its goal and its swarm
+ * - timer: its own schedules
+ * - start: pine has started
+ * - board: a named board (which of them are its to hear, the event says: `ownBoardEvent`)
+ * - listed: what its `listen` list names
+ */
+export function ownListens(cfg: PineConfig, own: string, topic: string): "source" | "state" | "self" | "timer" | "start" | "board" | "listed" | undefined {
+	const agent = cfg.agents[own];
+	if (!agent) return undefined;
+	const parts = topic.split("/");
+	const plain = (s: string | undefined) => Boolean(s) && !/[+#]/.test(s!);
+	if (parts[0] === "source" && plain(parts[1])) {
+		const [name, of] = parts[1].split("@");
+		if (of !== undefined) return of === own && agent.sources[name] ? "source" : undefined;
+		const all = cfg.sources[name];
+		return all && (!all.agents || all.agents.includes("*") || all.agents.includes(own)) ? "source" : undefined;
+	}
+	if (parts[0] === "state" && parts.length > 1) {
+		const key = parts.slice(1).join("/");
+		return patternWithin(key, `agent/${own}/#`) || agent.state.read.some((p) => patternWithin(key, p)) ? "state" : undefined;
+	}
+	if (parts[0] === "agent") return parts.length === 3 && parts[1] === own && OWN_EVENTS.includes(parts[2]) ? "self" : undefined;
+	if (parts[0] === "timer") return parts.length === 2 && plain(parts[1]) && parts[1].endsWith(`@${own}`) ? "timer" : undefined;
+	if (topic === "pine/started") return "start";
+	if (parts[0] === "board") return parts.length === 3 && plain(parts[1]) ? "board" : undefined;
+	return !listenProblem(topic) && agent.listen.some((p) => patternWithin(topic, p)) ? "listed" : undefined;
+}
+
+/** Whether an event of a board is one an agent's own route hears: of a board for all agents, or of one of its own. Never of another agent's board that has the same name. */
+export const ownBoardEvent = (own: string, payload: unknown): boolean => {
+	const p = (payload ?? {}) as { scope?: unknown; owner?: unknown };
+	return p.scope === "global" || (p.scope === "agent" && p.owner === own);
+};
 
 /**
  * A subscription: one conversation of an agent listens to one source, and each event of the source
@@ -192,6 +252,8 @@ export interface ScheduleConfig {
 	every?: number;
 	/** Once, at this moment (milliseconds since 1970). The schedule is removed when it has fired. */
 	at?: number;
+	/** Each time pine has started. */
+	start?: boolean;
 	/** What the agent is to do when it fires, written to the agent. */
 	task?: string;
 	/** The conversation that is woken. Leaving it out is the agent as such: its main conversation. */
@@ -291,6 +353,8 @@ export interface AgentConfig {
 	subagents: { enabled: boolean; maxParallel: number; tools?: string[]; mcp: boolean };
 	/** Topics the publish_event tool may publish to. */
 	publish: string[];
+	/** Topics of events that are nobody's (the owner's own, a webhook's) which a route of this agent's may listen to (`ownListens`). */
+	listen: string[];
 	state: { read: string[]; write: string[]; inject: string[] };
 	trustWorkspace: boolean;
 	mode: Mode;
@@ -513,6 +577,11 @@ function loadAgent(id: string, dir: string, raw: any, cfg: PineConfig, problems:
 		delegates: strings(raw.delegates, ["*"]),
 		subagents: { enabled: sub.enabled ?? true, maxParallel: sub.maxParallel ?? cfg.limits.maxSubagents, tools: sub.tools, mcp: sub.mcp ?? true },
 		publish: strings(raw.publish, []),
+		listen: strings(raw.listen, []).filter((t) => {
+			const wrong = listenProblem(t);
+			if (wrong) problems.push(`${where}: listen: ${wrong}`);
+			return !wrong;
+		}),
 		state: { read: strings(state.read, ["#"]), write: strings(state.write, [`agent/${id}/#`]), inject: strings(state.inject, []) },
 		trustWorkspace: raw.trustWorkspace === true,
 		// What nobody chose is settled once all agents are known: the main agent is "auto", the others "safe".
@@ -602,7 +671,8 @@ function loadSchedules(raw: unknown, problems: string[], file = "pine.json", age
 			return [];
 		}
 		if (!/^[a-z][a-z0-9_-]{0,39}$/.test(s.name)) problems.push(`${where}: a schedule's name is lowercase letters, digits, - and _`);
-		if ([s.cron, s.every, s.at].filter((x) => x !== undefined).length !== 1) problems.push(`${where}: needs exactly one of cron, every, at`);
+		if (s.start !== undefined && s.start !== true) problems.push(`${where}: "start" is true (each time pine starts) or left out`);
+		if ([s.cron, s.every, s.at, s.start === true ? true : undefined].filter((x) => x !== undefined).length !== 1) problems.push(`${where}: needs exactly one of cron, every, at, start`);
 		const task = typeof s.task === "string" && s.task.trim() ? s.task.trim() : undefined;
 		if (agent && !task) problems.push(`${where}: needs "task": what the agent is to do when it fires`);
 		let every: number | undefined;
@@ -618,7 +688,7 @@ function loadSchedules(raw: unknown, problems: string[], file = "pine.json", age
 		}
 		const key = agent ? `${s.name}@${agent}` : s.name;
 		// A task that was due while pine was not running is still worth doing; an event for a route is not repeated unless asked.
-		return [{ name: s.name, cron: s.cron, every, at, task, session: typeof s.session === "string" && s.session ? s.session : undefined, topic: s.topic ?? `timer/${key}`, payload: s.payload, catchUp: s.catchUp === undefined ? Boolean(task) : s.catchUp === true }];
+		return [{ name: s.name, cron: s.cron, every, at, ...(s.start === true ? { start: true } : {}), task, session: typeof s.session === "string" && s.session ? s.session : undefined, topic: s.topic ?? `timer/${key}`, payload: s.payload, catchUp: s.catchUp === undefined ? Boolean(task) : s.catchUp === true }];
 	});
 }
 
