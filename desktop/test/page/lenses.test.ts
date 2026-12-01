@@ -32,7 +32,7 @@ test("switching lenses, pinning projects/worktrees, and revealing a project upda
 
 	p.store.toggleSection(projectKey(dir), "projects");
 	assert.equal(p.store.sectionOpen(projectKey(dir), "projects"), false);
-	p.store.setScope(["scout"], "projects");
+	p.store.setScope(["scout"]);
 	p.store.toggleLensFilter("pinned", "projects");
 	p.store.setGroupBy("agent", "projects");
 	p.store.sidebar = false;
@@ -40,7 +40,8 @@ test("switching lenses, pinning projects/worktrees, and revealing a project upda
 	p.store.showProject(dir);
 	assert.equal(p.store.sidebar, true);
 	assert.equal(p.store.lens, "projects");
-	assert.deepEqual(p.store.lensViews.projects, { scope: [], group: "agent", filters: [] }, "every project shows, the group-by the owner chose stays");
+	assert.deepEqual(p.store.scope, []);
+	assert.deepEqual(p.store.lensViews.projects, { group: "agent", filters: [] }, "every project shows, the group-by the owner chose stays");
 	assert.equal(p.store.sectionOpen(projectKey(dir), "projects"), true, "the project shown is unfolded");
 	assert.equal(p.store.consumeProjectReveal(), dir);
 	assert.equal(p.store.consumeProjectReveal(), undefined);
@@ -132,29 +133,49 @@ test("allEntries aggregates across agents and projects() groups folders and name
 	assert.ok(p.store.lensPins.has(wtKey));
 });
 
-test("each lens keeps its own scope, which follows an agent renamed and loses one removed", async (t) => {
-	const p = await openPage({ agents: { main: {}, scout: SCOUT, spare: {} } });
+test("the agent scope is shared across every lens, follows an agent renamed, and loses one removed here or elsewhere", async (t) => {
+	const p = await openPage({ agents: { main: {}, scout: SCOUT, spare: {}, extra: {} } });
 	t.after(() => p.close());
 
 	p.store.setScope(["scout"]);
 	p.store.toggleScope("spare");
-	p.store.toggleScope("spare", "projects");
-	p.store.toggleScope("scout", "automations");
-	assert.deepEqual([p.store.lensViews.all.scope, p.store.lensViews.projects.scope, p.store.lensViews.automations.scope], [["scout", "spare"], ["spare"], ["scout"]]);
-	assert.deepEqual(p.store.scopedAgents().map((a) => a.id), ["scout", "spare"]);
-	p.store.toggleScope("scout", "automations");
-	assert.deepEqual(p.store.lensViews.automations.scope, [], "taking the last one out shows all agents again");
-	assert.deepEqual(p.store.scopedAgents("automations").map((a) => a.id), ["main", "scout", "spare"], "all agents: main first, then by name");
+	p.store.toggleScope("extra");
+	assert.deepEqual(p.store.scope, ["scout", "spare", "extra"]);
+	for (const lens of ["all", "projects", "automations"] as const) {
+		p.store.setLens(lens);
+		assert.deepEqual(p.store.scopedAgents().map((a) => a.id), ["scout", "spare", "extra"], `${lens} shows the same picked agents`);
+	}
+	p.store.setLens("all");
+
+	const dirMain = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-lens-main-")));
+	const dirScout = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-lens-scout-")));
+	t.after(() => fs.rmSync(dirMain, { recursive: true, force: true }));
+	t.after(() => fs.rmSync(dirScout, { recursive: true, force: true }));
+	await p.store.openFolder(dirMain, "main");
+	await p.store.openFolder(dirScout, "scout");
+	assert.deepEqual(p.store.projectSections().flatMap((s) => s.projects.map((proj) => proj.folder)), [dirScout], "Projects filters by the scope picked in Conversations");
+
+	const schedules = [{ name: "main-job", scope: "main", when: "every 1h", topic: "schedule/main-job" }, { name: "scout-job", scope: "scout", when: "every 1h", topic: "schedule/scout-job" }];
+	assert.deepEqual(p.store.automationSections({ sources: [], schedules, routes: [] }).sections.flatMap((s) => s.items.map((x) => (x.kind === "schedule" ? x.schedule.name : ""))), ["scout-job"], "Automations filters by the same shared scope");
 
 	assert.equal(await p.store.renameAgent("scout", "finder"), true);
-	assert.deepEqual(p.store.lensViews.all.scope, ["finder", "spare"]);
+	assert.deepEqual(p.store.scope, ["finder", "spare", "extra"]);
 
 	const removed = p.store.removeAgent("spare");
 	await p.until(() => p.store.picker && !p.store.picker.loading, "the question of how to remove it");
 	p.store.picker!.done("erase");
 	assert.equal(await removed, true);
-	assert.deepEqual([p.store.lensViews.all.scope, p.store.lensViews.projects.scope], [["finder"], []]);
+	assert.deepEqual(p.store.scope, ["finder", "extra"]);
+
+	// Removed elsewhere (CLI, another UI, the main agent): refreshAgents drops it from the scope too.
+	await p.call("POST", "/agents/extra/erase", { agent: "extra", keepFiles: false });
+	await p.store.refreshAgents();
+	assert.deepEqual(p.store.scope, ["finder"]);
 	assert.equal(p.store.soleAgent()?.id, "finder");
+
+	p.store.toggleScope("finder");
+	assert.deepEqual(p.store.scope, [], "taking the last one out shows all agents again");
+	assert.deepEqual(p.store.scopedAgents().map((a) => a.id), ["main", "finder"], "all agents: main first, then by name");
 });
 
 test("the group-by follows the scope until the owner chooses one, which then sticks, and Projects for one agent draws by folder", async (t) => {
@@ -166,6 +187,7 @@ test("the group-by follows the scope until the owner chooses one, which then sti
 	p.store.setScope(["scout"]);
 	assert.equal(p.store.groupBy(), "agent", "one agent: its own list, with its groups");
 	assert.equal(p.store.rowShowsAgent(), false, "one agent in scope: rows do not repeat it");
+	assert.equal(p.store.rowShowsAgent("projects"), false, "one agent in scope in Projects too");
 	p.store.setGroupBy("none");
 	p.store.setScope([]);
 	assert.equal(p.store.groupBy(), "none");
@@ -173,9 +195,9 @@ test("the group-by follows the scope until the owner chooses one, which then sti
 	assert.equal(p.store.groupBy(), "none", "a change of scope never overrides the choice");
 
 	p.store.setGroupBy("agent", "projects");
-	p.store.setScope(["scout"], "projects");
+	p.store.setScope(["scout"]);
 	assert.equal(p.store.groupBy("projects"), "folder");
-	p.store.toggleScope("main", "projects");
+	p.store.toggleScope("main");
 	assert.equal(p.store.groupBy("projects"), "agent", "the choice returns when the scope widens");
 	p.store.setGroupBy("time", "projects");
 	assert.equal(p.store.lensViews.projects.group, "agent", "a mode the lens does not have is not taken");
@@ -225,16 +247,16 @@ test("an agent that waits for an approval is in the activity as needing the owne
 	await p.until(() => tab.loaded, "the conversation to be read");
 	await p.store.submit(tab, mockMsg([{ tools: [{ name: "bash", args: { command: "echo asked" } }] }, { text: "done" }], "run it "));
 	await p.until(() => p.store.asking !== undefined, "the approval to be asked");
-	assert.deepEqual(p.store.activity("all").map((c) => [c.agent.id, c.standing]), [["main", "waits"]]);
+	assert.deepEqual(p.store.activity(), [["main", "waits"]].map(([id, standing]) => ({ agent: p.store.agent(id)!, standing })));
 	assert.deepEqual(p.store.agentsActivityFirst().map((a) => a.id), ["main", "scout"]);
 	p.store.setScope(["main"]);
-	assert.deepEqual(p.store.activity("all"), [], "the agent the lens shows alone is not repeated");
-	// A click on it opens the conversation that waits, and leaves every scope as it was.
+	assert.deepEqual(p.store.activity(), [], "the agent shown alone is not repeated");
+	// A click on it opens the conversation that waits, and leaves the scope as it was.
 	await p.store.openEvents();
-	p.store.setScope(["scout"], "projects");
+	p.store.setScope(["scout"]);
 	await p.store.openCalling("main");
 	assert.equal(p.tab().key, tab.key);
-	assert.deepEqual([p.store.lensViews.all.scope, p.store.lensViews.projects.scope], [["main"], ["scout"]]);
+	assert.deepEqual(p.store.scope, ["scout"]);
 	await p.store.decide(p.store.asking!, false);
 	await p.until(() => !tab.busy, "the turn to end");
 	assert.deepEqual(p.store.activity(), []);

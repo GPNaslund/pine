@@ -38,13 +38,14 @@ const meta = {
 	component: Rows,
 	parameters: { layout: "centered" },
 	beforeEach: () => {
-		const { agents, titled, lens, lensViews, busy } = store;
+		const { agents, titled, scope, lens, lensViews, busy } = store;
 		store.agents = AGENTS;
 		store.titled = true;
+		store.scope = [];
 		store.lens = "all";
-		store.lensViews = { ...freshLensViews(), all: { scope: [], group: "time", filters: [] } };
+		store.lensViews = { ...freshLensViews(), all: { group: "time", filters: [] } };
 		store.busy = new Map([["books:vat 2026", new Set([1])]]);
-		return () => void Object.assign(store, { agents, titled, lens, lensViews, busy });
+		return () => void Object.assign(store, { agents, titled, scope, lens, lensViews, busy });
 	},
 } satisfies Meta<typeof Rows>;
 export default meta;
@@ -63,7 +64,10 @@ export const WithAgents: Story = {
 
 /** One agent in scope: the rows do not repeat it, and the times stay in their column. */
 export const OneAgent: Story = {
-	beforeEach: () => void (store.lensViews = { ...freshLensViews(), all: { scope: ["main"], group: "time", filters: [] } }),
+	beforeEach: () => {
+		store.scope = ["main"];
+		store.lensViews = { ...freshLensViews(), all: { group: "time", filters: [] } };
+	},
 	play: async ({ canvasElement }) => {
 		await waitFor(() => expect(canvasElement.querySelectorAll("[data-slot=row-time]")).toHaveLength(ENTRIES.length));
 		await expect(canvasElement.querySelectorAll("[data-slot=sidebar-menu-badge] [data-agent]")).toHaveLength(0);

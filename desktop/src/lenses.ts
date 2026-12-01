@@ -39,19 +39,18 @@ export type Filter = (typeof FILTERS)[Lens][number];
 export const FILTER_LABEL: Record<Filter, string> = { unread: "Unread", working: "Working", pinned: "Pinned", errors: "With errors" };
 
 /**
- * What a lens shows, each lens its own: the agents in scope (none means all of them), the group-by the owner chose
- * (none chosen means the default for the scope) and the filters that are on.
+ * What each lens keeps of its own: the group-by the owner chose (none chosen means the default for the scope) and the
+ * filters that are on. Which agents are shown (`scope`) is shared across every lens.
  */
 export interface LensView {
-	scope: string[];
 	group?: GroupBy;
 	filters: Filter[];
 }
 
 export const freshLensViews = (): Record<Lens, LensView> => ({
-	all: { scope: [], filters: [] },
-	projects: { scope: [], filters: [] },
-	automations: { scope: [], filters: [] },
+	all: { filters: [] },
+	projects: { filters: [] },
+	automations: { filters: [] },
 });
 
 // ---- scope ----------------------------------------------------------------------------------------------
@@ -79,9 +78,9 @@ export function defaultGroupBy(lens: Lens, scope: string[]): GroupBy {
 const agentOffered = (lens: Lens, scope: string[]) => lens === "all" || scope.length !== 1;
 
 /** The group-by a lens draws with. */
-export function groupByOf(lens: Lens, view: LensView): GroupBy {
-	const chosen = view.group ?? defaultGroupBy(lens, view.scope);
-	return chosen === "agent" && !agentOffered(lens, view.scope) ? GROUP_BY[lens][0] : chosen;
+export function groupByOf(lens: Lens, scope: string[], group?: GroupBy): GroupBy {
+	const chosen = group ?? defaultGroupBy(lens, scope);
+	return chosen === "agent" && !agentOffered(lens, scope) ? GROUP_BY[lens][0] : chosen;
 }
 
 /** The modes the group-by menu offers. For one agent, Conversations' Agent mode shows its groups and is named so. */

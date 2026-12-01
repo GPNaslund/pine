@@ -32,8 +32,8 @@ const meta = {
 	parameters: { layout: "padded" },
 	// What a story sets on the store is put back after it: the next story starts from the store as it was.
 	beforeEach: () => {
-		const { local, service, prefs, connected, agents, conversations, groups, busy, folded, titled, openHosts, sidebar, lens, lensViews, lensPins, foldedSections } = store;
-		return () => void Object.assign(store, { local, service, prefs, connected, agents, conversations, groups, busy, folded, titled, openHosts, sidebar, lens, lensViews, lensPins, foldedSections });
+		const { local, service, prefs, connected, agents, conversations, groups, busy, folded, titled, openHosts, sidebar, scope, lens, lensViews, lensPins, foldedSections } = store;
+		return () => void Object.assign(store, { local, service, prefs, connected, agents, conversations, groups, busy, folded, titled, openHosts, sidebar, scope, lens, lensViews, lensPins, foldedSections });
 	},
 	// Opened, so that the snapshot shows the list of machines.
 	play: async ({ canvas, userEvent }) => await userEvent.click(canvas.getByRole("button", { name: /The pine this app uses/ })),
@@ -202,8 +202,9 @@ function Opened() {
 	return null;
 }
 
-/** The side bar on a lens; `view` is that lens's scope, group-by and filters (one agent, main, by default), `folded` its folded sections ("<lens>:<key>"). */
-function Side({ conversations, working = [], lens = "all", view = { scope: ["main"], filters: [] }, folded = [] }: { conversations: Record<string, Conversation[]>; working?: string[]; lens?: Lens; view?: LensView; folded?: string[] }) {
+/** The side bar on a lens; `view` sets the side bar's scope (one agent, main, by default) and that lens's group-by and filters, `folded` its folded sections ("<lens>:<key>"). */
+function Side({ conversations, working = [], lens = "all", view = { scope: ["main"], filters: [] }, folded = [] }: { conversations: Record<string, Conversation[]>; working?: string[]; lens?: Lens; view?: LensView & { scope: string[] }; folded?: string[] }) {
+	const { scope, ...lensView } = view;
 	store.local = true;
 	store.service = { status: "ready", mode: "started here", started: true, home: "~/.pine", version: "0.23.0" } as typeof store.service;
 	store.connected = true;
@@ -214,8 +215,9 @@ function Side({ conversations, working = [], lens = "all", view = { scope: ["mai
 	store.groups = new Map([["books", { order: "recent", groups: conversations.books?.some((c) => c.group) ? [{ name: "Taxes", conversations: 2 }] : [] }]]);
 	store.busy = new Map(working.map((key) => [key, new Set([1])]));
 	store.folded = new Set();
+	store.scope = scope;
 	store.lens = lens;
-	store.lensViews = { ...freshLensViews(), [lens]: view };
+	store.lensViews = { ...freshLensViews(), [lens]: lensView };
 	store.lensPins = new Set();
 	store.foldedSections = new Set(folded);
 	return (
