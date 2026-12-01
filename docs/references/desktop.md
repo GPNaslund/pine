@@ -180,9 +180,9 @@ click on a project or a worktree pins it: it goes first in its list and has a
 star. Folds and pins are kept with the window.
 
 A conversation's row: its mark (else a star for the agent's own one or a pinned one, a branch for a
-branch or a worktree), its name, its agent's avatar (not with one agent shown or grouped by Agent)
-and how long ago it was used (`now`, `5 min`, `3 h`, `2 d`, `Nov 12`). Under the pointer, the button
-that removes it takes the time's place.
+branch or a worktree), its name, how long ago it was used (`now`, `5 min`, `3 h`, `2 d`, `Nov 12`,
+none before anything was said) and its agent's avatar (not with one agent shown or grouped by
+Agent). Under the pointer, the button that removes it takes the last place.
 
 | In the agent picker | What it does |
 |---|---|
