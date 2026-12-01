@@ -15,13 +15,13 @@ export function LensBar({ lens, onChange }: { lens: Lens; onChange: (lens: Lens)
 		if (isLens(value)) onChange(value);
 	};
 	return (
-		<Tabs data-slot="lens-bar" data-lens={lens} value={lens} onValueChange={picked} className="min-w-0 flex-1 [-webkit-app-region:no-drag]">
+		<Tabs data-slot="lens-bar" data-lens={lens} value={lens} onValueChange={picked} className="flex-1 [-webkit-app-region:no-drag]">
 			<TabsList aria-label="What the side bar lists" className="w-full">
 				{LENSES.map((l) => {
 					const Icon = LENS_ICON[l];
 					return (
 						<HoverTooltip key={l}>
-							<TooltipTrigger render={<TabsTrigger value={l} data-lens={l} aria-label={LENS_LABEL[l]} className="min-w-0 px-0" />}>
+							<TooltipTrigger render={<TabsTrigger value={l} data-lens={l} aria-label={LENS_LABEL[l]} className="min-w-7 px-0" />}>
 								<Icon />
 							</TooltipTrigger>
 							<TooltipContent>{`${LENS_LABEL[l]}: ${LENS_ABOUT[l]}`}</TooltipContent>
