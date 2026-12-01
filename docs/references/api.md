@@ -26,7 +26,7 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 
 | Request | Purpose |
 |---|---|
-| `POST /agents` `{ id, instructions, description?, color?, model?, tools? }`, `POST /agents/<id>/update` `{ color?, scroll?, instructions?, soul?, tooling?, model?, thinking?, mode?, tools?, delegates?, network?, read?, write?, forget? }`, `POST /agents/<id>/id` `{ agent, to }`, `POST /agents/<id>/erase` `{ agent, keepFiles? }` | Create, change, rename (409 while it works) or remove an agent with everything it has, as `pine agent add`, `update`, `rename`, `remove`. `id` and `erase` repeat the id in `agent` |
+| `POST /agents` `{ id, instructions, description?, color?, model?, tools? }`, `POST /agents/<id>/update` `{ color?, scroll?, instructions?, soul?, tooling?, model?, thinking?, mode?, tools?, delegates?, network?, read?, write?, forget?, listen?, subagentWait? }`, `POST /agents/<id>/id` `{ agent, to }`, `POST /agents/<id>/erase` `{ agent, keepFiles? }` | Create, change, rename (409 while it works) or remove an agent with everything it has, as `pine agent add`, `update`, `rename`, `remove`. `id` and `erase` repeat the id in `agent` |
 | `POST /agents/<id>/model` `{ model }` | Sets and saves the agent's model |
 | `POST /agents/<id>/thinking` `{ level }` | Sets and saves its reasoning level |
 | `POST /agents/<id>/mode` `{ mode, session?, anyway? }` | Sets its mode; `anyway: true` with a `session` keeps bypass there after outside content |

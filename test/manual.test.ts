@@ -408,6 +408,8 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 		["pine in docker without a sandbox what happens to the agents", /^(operations#in-a-container|security#(3-the-sandbox|on-linux))/],
 		["which servers did the agent leave running and how do I stop them", /^(coding#what-an-agent-left-running|coding#the-code-pane|setup#the-tools|pine#if-you-are-an-agent-running-inside-pine)/],
 		["stop_program", /stop-program$/],
+		["keep chatting with the agent while its sub-agents run in the background", /^agents#sub-agents/],
+		["make my agents never wait for their sub-agents", /^(agents#sub-agents|setup#pine-s-settings\/defaults-subagentwait|configuration#.*subagentwait)/],
 		["run a long build without waiting for it to finish", /^coding#commands-in-the-background/],
 		["run a command async and be notified when it finishes", /^coding#commands-in-the-background/],
 		["command takes longer than the time limit", /^coding#commands-in-the-background/],

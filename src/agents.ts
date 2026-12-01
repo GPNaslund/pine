@@ -2906,7 +2906,8 @@ export class AgentManager {
 		if (!ids?.length || done.parent === undefined || this.stopping) return;
 		const rows = ids.map((id) => (id === done.id ? done : this.tasks.get(id)));
 		if (rows.some((t) => t && (t.status === "pending" || t.status === "running" || t.meta.batch?.told))) return;
-		this.tasks.update(done.id, { meta: { ...done.meta, batch: { ids, told: true } } });
+		// Every task of the call is marked, so that the look after a restart finds only calls whose answer was never given.
+		for (const t of rows) if (t) this.tasks.update(t.id, { meta: { ...t.meta, batch: { ids, told: true } } });
 		if (this.hushed.has(done.meta.root ?? done.parent)) return;
 		if (rows.every((t) => !t || t.status === "cancelled")) return;
 		const parent = this.tasks.get(done.parent);
@@ -2919,6 +2920,8 @@ export class AgentManager {
 				session: parent.session.startsWith("_t") ? "main" : parent.session.replace(/~u$/, ""),
 				kind: "notify",
 				prompt: `[answer of the sub-agents you started without waiting (tasks ${ids.map((id) => `#${id}`).join(", ")})]\n${subtaskReport(res)}`,
+				shown: subtaskReport(res),
+				label: `${ids.length === 1 ? "the sub-agent" : `${ids.length} sub-agents`} answered`,
 				trust,
 				reply: parent.reply,
 				tainted: res.find((x) => x.tainted)?.tainted,
@@ -2935,7 +2938,7 @@ export class AgentManager {
 
 	private batchesLeft(): void {
 		const last = new Map<string, Task>();
-		for (const t of this.tasks.recentBatches(500)) {
+		for (const t of this.tasks.untoldBatches()) {
 			if (!t.meta.batch?.ids?.length) continue;
 			const key = t.meta.batch.ids.join(",");
 			const seen = last.get(key);
@@ -2951,6 +2954,9 @@ export class AgentManager {
 	}
 
 	private finish(task: Task, status: TaskStatus, text: string, error: string | undefined, stats: Task["meta"]["stats"]): void {
+		// A sub-agent nobody waits for that pine's stop ends was not taken back by anybody: after the start its
+		// conversation is told it was cut off (`batchesLeft`), where a cancelled one would be passed over in silence.
+		if (this.stopping && status === "cancelled" && task.meta.batch) [status, error] = ["failed", INTERRUPTED];
 		const meta = { ...task.meta, stats };
 		this.tasks.update(task.id, { status, finished: Date.now(), result: text, error, meta });
 		const done: Task = { ...task, status, result: text, error, meta };

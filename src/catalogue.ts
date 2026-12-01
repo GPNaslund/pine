@@ -444,7 +444,8 @@ function guideOf(text: unknown): string | undefined {
 	return `${(at > SERVER_GUIDE / 2 ? head.slice(0, at) : head.replace(/\s+\S*$/, "")).trim()} …`;
 }
 
-export const SUBAGENTS_LATER = ' The call returns at once and their answers come later as one message: go on with other work meanwhile, and do not do their tasks yourself. With "pool" or "worktree" it waits for them.';
+/** What `subagent` says of "wait". The same words whatever the owner set, so that a change of the setting changes no declaration: the call does what the setting says when it runs, and its answer says what happened. */
+export const SUBAGENTS_LATER = ' With "wait": false the call returns at once and their answers come later as one message: go on with other work meanwhile, and do not do their tasks yourself. Your owner may have set that you always wait, or never: the answer says which it was.';
 
 /** One declaration, short. */
 export function shortTool(name: string, description: string, parameters: any): { description: string; parameters: any } {
@@ -453,7 +454,7 @@ export function shortTool(name: string, description: string, parameters: any): {
 	const more = name === "bash" && parameters?.properties?.background ? " For a command that takes long or does not end by itself (a build, tests, an install, a server) set background: true: the call returns at once and pine tells you when the command has ended." : "";
 	// A session whose sub-agents can share a board is told of the pool.
 	const pool = name === "subagent" && parameters?.properties?.pool ? ' With "pool": all the tasks in one call, every piece of the job and never one first to try it out, worked through a few at a time. "note": what all of them need, said once and in full (read it first); each task is then one line that names its piece. A value the job needs that nobody gave you (a rate, a date, which of two readings) is your owner\'s: ask them with question, and never tell the copies to leave it out or to assume one. "stages" instead of "tasks" when pieces build on others: a list of lists, a stage starts when the one before is done and is shown what came of it. "verify": one check of the finished whole at the end, by a copy that did none of it: for a result that has to be right. "check": when every piece is to be checked by a second copy (your owner asks for that, or the pieces are written under rules), say here what to check: what fails is done again and checked again by itself, in this same call, so you do not hand out checks and fixes in rounds of your own. It doubles the copies, so not for pieces that only read and report. It comes back early when a copy asks or fails: board_answer, then call again without tasks. Tasks you were given on a board: their numbers in "ids", never their text in "tasks", so that the copies settle those very tasks.' : "";
-	const wait = name !== "subagent" ? "" : parameters?.properties?.wait ? ' With "wait": false the call returns at once and their answers come later as one message: go on meanwhile, and do not do their tasks yourself.' : description.includes(SUBAGENTS_LATER) ? SUBAGENTS_LATER : "";
+	const wait = name === "subagent" && parameters?.properties?.wait ? SUBAGENTS_LATER : "";
 	return { description: `${SHORT[name] ?? lead(description, 200)}${more}${pool}${wait}`, parameters: leanSchema(parameters, name in SHORT ? "first" : "all") };
 }
 

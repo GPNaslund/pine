@@ -360,9 +360,10 @@ export class TaskStore {
 		return (this.db.prepare(sql).all(agent, ...sessions) as any[]).map((r) => r.id);
 	}
 
-	recentBatches(limit: number): Task[] {
-		const sql = `SELECT * FROM (SELECT * FROM tasks ORDER BY id DESC LIMIT ?) WHERE status NOT IN ('pending', 'running') AND instr(meta, '"batch":') > 0 AND instr(meta, '"told":true') = 0`;
-		return this.db.prepare(sql).all(limit).map((r) => this.fromRow(r));
+	/** Ended sub-agents of a call that did not wait for them, whose answer was not given yet: those that ended while pine stopped. */
+	untoldBatches(): Task[] {
+		const sql = `SELECT * FROM tasks WHERE status NOT IN ('pending', 'running') AND instr(meta, '"batch":') > 0 AND instr(meta, '"told":true') = 0`;
+		return this.db.prepare(sql).all().map((r) => this.fromRow(r));
 	}
 
 	byStatus(status: TaskStatus): Task[] {
