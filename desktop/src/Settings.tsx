@@ -29,7 +29,7 @@ import { SignInRun } from "./sign-in.ts";
 
 /** What a part follows while what it follows is not there yet. */
 const IDLE = new Model();
-import { ago, commaList, errText, MODES, newApp, plural, REASONING, sameList, SCROLLS, short, tilde } from "./text.ts";
+import { ago, commaList, errText, MODES, newApp, plural, REASONING, sameList, SCROLLS, short, SUBAGENT_WAITS, tilde } from "./text.ts";
 import type { DialogRootActions } from "@base-ui/react/dialog";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
@@ -373,7 +373,7 @@ function SettingRow({ s, models, reload }: { s: Setting; models?: string[]; relo
 		const items =
 			k === "model"
 				? [{ value: "", label: unset ? s.now.replace(/^not set \((.+)\)$/, "$1") : "pine's default" },...(!unset && !models!.includes(s.now) ? [s.now] : []).concat(models!).map((m) => ({ value: m, label: m }))]
-				: [...(k.one.includes(s.now) ? [] : [{ value: "", label: s.now }]), ...k.one.map((v) => ({ value: v, label: v }))];
+				: [...(k.one.includes(s.now) ? [] : [{ value: "", label: s.now }]), ...k.one.map((v) => ({ value: v, label: s.labels?.[v] ?? v }))];
 		const value = k === "model" ? (unset ? "" : s.now) : k.one.includes(s.now) ? s.now : "";
 		control = (
 			<Choose row id={id} items={items} value={value} onChange={(v) => void set(v || "default")} />
@@ -581,6 +581,13 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 	const reasoningItems = REASONING.map((r) => ({ value: r, label: r }));
 	const scroll = now("scroll") ?? "top";
 	const scrollItems = SCROLLS.map((x) => ({ value: x.value, label: x.label }));
+	const globalWait = SUBAGENT_WAITS.find((x) => x.value === (d.defaultSubagentWait ?? "agent"));
+	const ownWait = change.subagentWait === "default" ? "" : ((change.subagentWait as string | undefined) ?? d.subagentWait ?? "");
+	const waitItems = [{ value: "", label: `Use the global setting (${globalWait?.label})` }, ...SUBAGENT_WAITS.map((x) => ({ value: x.value, label: x.label }))];
+	const setWait = (v: string) => {
+		const { subagentWait: omit, ...rest } = change;
+		setChange((v || undefined) === d.subagentWait ? rest : { ...rest, subagentWait: v || "default" });
+	};
 	const modeItems = MODES.map((m) => ({ value: m.value, label: m.label }));
 	const modeAbout = MODES.find((m) => m.value === mode)?.about;
 	const tools = now("tools");
@@ -591,7 +598,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 	const listen = (text: string) => {
 		setListening(text);
 		const topics = commaList(text);
-		const { listen: _was, ...rest } = change;
+		const { listen: omit, ...rest } = change;
 		setChange(sameList(topics, d.listen) ? rest : { ...rest, listen: topics });
 	};
 	// The folders it has, and those added since the last save: one list, each saying which it is.
@@ -642,6 +649,15 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 						</FieldContent>
 						{select(`${field}-scroll`, scrollItems, scroll, (v) => v && put("scroll", v))}
 					</Field>
+					{d.subagents === false ? null : (
+						<Field orientation="responsive" data-find="agent-subagent-wait">
+							<FieldContent className="min-w-0">
+								<FieldLabel htmlFor={`${field}-subagent-wait`}>Wait for sub-agents</FieldLabel>
+								<FieldDescription>{SUBAGENT_WAITS.find((x) => x.value === (ownWait || globalWait?.value))?.about}</FieldDescription>
+							</FieldContent>
+							{select(`${field}-subagent-wait`, waitItems, ownWait, setWait)}
+						</Field>
+					)}
 				</FieldGroup>
 			</Section>
 			<FieldSeparator />

@@ -119,7 +119,7 @@ const BRIEF: Record<string, string> = {
 	remove_skill: 'with "name": remove a skill that pine keeps (to change one: add it again under the same name). With "folder": stop using a skill folder; its files stay',
 	agents: "pine's agents: what each is for, the model, mode, reach and what each has; with \"id\", one agent in full with the instructions",
 	create_agent: "create a new agent when your owner asks for one: it has a separate job, workspace and instructions, and exists at once. Never for sub-agents: those are copies of an agent for one task, started with subagent, and are not created. The job goes into the agent's instructions and belongs to that agent from then on: do not start on it yourself",
-	update_agent: "change an agent when your owner asks: color, scroll, instructions (the first paragraph is what the agent is for), model, reasoning, mode, tools, whom it may hand work to, reach. Give only what changes",
+	update_agent: "change an agent when your owner asks: color, scroll, instructions (the first paragraph is what the agent is for), model, reasoning, mode, tools, whom it may hand work to, reach, whether it waits for its sub-agents. Give only what changes",
 	rename_agent: "give an agent another id when your owner asks; everything that names it follows",
 	remove_agent: "remove an agent for good, with everything it has and the agent's folders",
 	settings: "pine's settings with what is in force: the answer to how pine is set up",
@@ -234,6 +234,7 @@ const ARG_HINT: Record<string, string> = {
 	"update_agent.read": "folders outside the agent's workspace it may read, full paths",
 	"update_agent.write": "folders outside the agent's workspace it may change, full paths",
 	"update_agent.forget": "folders to take away from it again",
+	"update_agent.subagentWait": 'whether it waits for its sub-agents: agent (it decides), always, never; "default" for the setting defaults.subagentWait',
 	"rename_agent.to": "the new id: lowercase letters, digits, - and _",
 	"remove_agent.keep_files": "true to keep the agent's folder",
 	"set_setting.value": 'as text; "default" removes the entry',
@@ -443,6 +444,8 @@ function guideOf(text: unknown): string | undefined {
 	return `${(at > SERVER_GUIDE / 2 ? head.slice(0, at) : head.replace(/\s+\S*$/, "")).trim()} …`;
 }
 
+export const SUBAGENTS_LATER = ' The call returns at once and their answers come later as one message: go on with other work meanwhile, and do not do their tasks yourself. With "pool" or "worktree" it waits for them.';
+
 /** One declaration, short. */
 export function shortTool(name: string, description: string, parameters: any): { description: string; parameters: any } {
 	if (AS_IS.includes(name)) return { description, parameters };
@@ -450,7 +453,8 @@ export function shortTool(name: string, description: string, parameters: any): {
 	const more = name === "bash" && parameters?.properties?.background ? " For a command that takes long or does not end by itself (a build, tests, an install, a server) set background: true: the call returns at once and pine tells you when the command has ended." : "";
 	// A session whose sub-agents can share a board is told of the pool.
 	const pool = name === "subagent" && parameters?.properties?.pool ? ' With "pool": all the tasks in one call, every piece of the job and never one first to try it out, worked through a few at a time. "note": what all of them need, said once and in full (read it first); each task is then one line that names its piece. A value the job needs that nobody gave you (a rate, a date, which of two readings) is your owner\'s: ask them with question, and never tell the copies to leave it out or to assume one. "stages" instead of "tasks" when pieces build on others: a list of lists, a stage starts when the one before is done and is shown what came of it. "verify": one check of the finished whole at the end, by a copy that did none of it: for a result that has to be right. "check": when every piece is to be checked by a second copy (your owner asks for that, or the pieces are written under rules), say here what to check: what fails is done again and checked again by itself, in this same call, so you do not hand out checks and fixes in rounds of your own. It doubles the copies, so not for pieces that only read and report. It comes back early when a copy asks or fails: board_answer, then call again without tasks. Tasks you were given on a board: their numbers in "ids", never their text in "tasks", so that the copies settle those very tasks.' : "";
-	return { description: `${SHORT[name] ?? lead(description, 200)}${more}${pool}`, parameters: leanSchema(parameters, name in SHORT ? "first" : "all") };
+	const wait = name !== "subagent" ? "" : parameters?.properties?.wait ? ' With "wait": false the call returns at once and their answers come later as one message: go on meanwhile, and do not do their tasks yourself.' : description.includes(SUBAGENTS_LATER) ? SUBAGENTS_LATER : "";
+	return { description: `${SHORT[name] ?? lead(description, 200)}${more}${pool}${wait}`, parameters: leanSchema(parameters, name in SHORT ? "first" : "all") };
 }
 
 /** The order tools are declared in: see shortDeclarations. */
