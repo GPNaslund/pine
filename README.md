@@ -102,7 +102,7 @@ coding, memory, schedules and orchestration are all there too.
 | --- | --- |
 | [The Pine app](docs/references/desktop.md) | Conversations in tabs and windows, with an editor, a terminal, the agent's browser and a view of every agent at work beside them. Settings for agents, models, MCP servers, skills, extensions and events. Dictation. On a Mac it updates itself |
 | [The terminal UI](docs/references/tui.md) | `pine`: tabs, mouse, a code pane, dictation, and pictures and video inline in Kitty-protocol terminals such as Ghostty, with fallbacks for others. `pine .` opens a conversation in the current folder |
-| [The phone app](docs/references/mobile.md) | Android and iPhone. It shows the pine of another machine, over SSH or paired with the Pine app by QR code, and runs no pine itself. Each release has the APK; the IPA is built by hand for now and sideloaded |
+| [The phone app](docs/references/mobile.md) | Android, iPhone and iPad. It shows the pine of another machine, over SSH or paired with the Pine app by QR code, and runs no pine itself. On an iPhone or an iPad, install it from TestFlight with the link on the [latest release's page](https://github.com/pmndre/pine/releases/latest), and every later release comes as an update. Each release has the APK for Android; the IPA to sideload instead is built by hand for now. It collects nothing ([privacy policy](docs/privacy.md)) |
 | [The web client](docs/references/web.md) | The same page in any browser, with nothing installed, at <https://pine-main.drcmda.workers.dev>. Over SSH to your pine, or paired with the Pine app by QR code |
 | Telegram | A bot you pair with pine carries your messages, the agents' answers and their approval requests |
 | Another machine | `pine --ssh <host>` in a terminal, or Settings > Environments in the app, uses the pine of a server |
@@ -157,6 +157,7 @@ and MCP servers it talks to are the ones its owner sets up. One exception, in th
 start it asks GitHub (`api.github.com`) for pine's latest release, and on a Mac downloads a newer
 app from there. That request carries nothing about your computer or your pine, and Settings >
 General turns it off.
+The phone app collects nothing either ([privacy policy](docs/privacy.md)).
 
 ## License
 

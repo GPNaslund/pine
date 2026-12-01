@@ -12,12 +12,14 @@ computer, SSH runs inside a direct connection between the two devices.
 ## Getting it
 
 Releases of pine are at <https://github.com/pmndre/pine/releases/latest>. Every release carries the
-Android app. A release that carries the iPhone app lists it there too.
+Android app, and its page gives the TestFlight link for an iPhone or an iPad. The unsigned IPA to
+sideload is built by hand for now: a release that carries it lists it there too.
 
-| File | For |
+| What | For |
 |---|---|
 | `Pine-<version>.apk` | Android 8 or later, phone or tablet |
-| `Pine-<version>.ipa` | An iPhone with iOS 17 or later |
+| The TestFlight link | An iPhone or an iPad with iOS 17 or later: nothing but the device (see "On an iPhone, from TestFlight") |
+| `Pine-<version>.ipa` | An iPhone or an iPad with iOS 17 or later, sideloaded with your own Apple ID (see "On an iPhone, sideloaded") |
 
 ### On Android
 
@@ -25,10 +27,27 @@ Open the file on the phone, and allow the app you opened it with (the browser, F
 apps when Android asks. A later version installs over this one and keeps your machines and key.
 There is no Play Store version.
 
-### On an iPhone
+### On an iPhone, from TestFlight
 
-There is no App Store or TestFlight version. To install pine on an iPhone, you sign the IPA with
-your own Apple ID (a free one will do) as you install it, with a sideloading tool on a computer.
+TestFlight is Apple's app for trying apps before the App Store. Pine is there, signed by pine's
+maintainer, for anybody with the public link. To install pine on an iPhone or an iPad this way, you
+need the device alone: no computer, no cable, no certificate to trust, no Developer Mode, no
+renewal every 7 days.
+
+1. On the iPhone or iPad, open the TestFlight link from the page of the latest release.
+2. Install TestFlight from the App Store when the page asks for it, then come back to the link.
+3. Tap Accept, then Install.
+
+Every later release comes as an update in TestFlight, which says what changed ("What to Test"). A
+release reaches TestFlight after Apple's review of that build, which can take a day after it
+appears on GitHub. A TestFlight build stops opening 90 days after its upload; a newer release
+replaces it before then. An update keeps your machines and your key. There is no App Store version.
+
+### On an iPhone, sideloaded
+
+For whoever prefers to sign the app themselves: to install pine on an iPhone this way, you sign the
+IPA with your own Apple ID (a free one will do) as you install it, with a sideloading tool on a
+computer.
 
 - AltStore (altstore.io): install AltServer on your Mac or PC and AltStore on the iPhone from it,
   then open the IPA in AltStore (My Apps, +).
@@ -60,7 +79,9 @@ echo 'ssh-ed25519 AAAA... pine' >> ~/.ssh/authorized_keys
 The app signs in with this key only: no password, no imported key.
 
 On an iPhone the key belongs to the Apple ID that signed the app: a reinstall under another Apple
-ID (or bundle ID) makes a new key. Add the new key to your servers' `authorized_keys` and remove
+ID (or bundle ID) makes a new key. So does a switch between TestFlight and a sideloaded install, in
+either direction: the TestFlight app is signed by pine's maintainer, a sideloaded one by your own
+Apple ID, and the two never read each other's key. An update within TestFlight keeps the key. Add the new key to your servers' `authorized_keys` and remove
 the old line. A paired
 computer then says "This phone is no longer known": pair again, and remove the old entry in the
 Pine app (Settings > Browser access).
@@ -184,7 +205,8 @@ way.
 The app runs no daemon, and has no "This Mac", restart of pine, `pine` command, terminal or Run
 button, dictation, folder picker or app updates (install a new APK). No notifications while it is
 closed: use Telegram ([source-types.md](source-types.md)). No `~/.ssh/config` names, ssh-agent,
-jump hosts or password.
+jump hosts or password. No App Store version: the iPhone app comes from TestFlight or is
+sideloaded (see "Getting it").
 
 The Android back button closes the open dialog, sheet or menu, then leaves the app. On an iPhone,
 close a sheet with its own button.
@@ -199,5 +221,14 @@ about"). On the phone:
 | The page has no token | The token and the direct connection stay in the app's native part, which makes every call through SSH, encrypted end to end. Nothing listens on the phone for another app to use. The meeting service sees neither key nor token |
 | `ACCESS_NETWORK_STATE` | Android's second permission besides the network: it reads which networks the phone has, to find a way to a paired computer, and is granted at install. No camera, microphone or other permission |
 | The page stays the app | It loads nothing from the web, navigates nowhere, opens no window. Links open in your browser (`http`, `https`). Photos come through the system's file chooser. The native part serves pictures, video and sound |
+
+## Privacy
+
+The app collects no data about you. It sends nothing to pine's maintainer, to Apple beyond what iOS
+itself does for any app, or to anybody else: no analytics, no crash reports, no account, no
+advertising identifier. What it keeps stays on the phone: the machines you added, their host keys
+and the phone's SSH key. What it shows comes from the pine of the machine you added, over SSH, and
+goes nowhere else. The TestFlight version is the same app. The privacy policy says it in full:
+[privacy.md](../privacy.md).
 
 Building the apps, their tests and releases: [docs/dev/mobile.md](../dev/mobile.md).
