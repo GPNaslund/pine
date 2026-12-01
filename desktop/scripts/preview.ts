@@ -231,7 +231,7 @@ async function seedThrowaway(daemon: Service, model: { state: { scripts: Record<
 		// The one that works on: a long answer that comes 24 letters every two seconds.
 		model.state.scripts.bench = [{ text: "Running the bench on mm against next. ".repeat(160), chunkDelayMs: 2000 }];
 		await call("/agents/coder/prompt", { prompt: "Run the whole bench on mm and tell me if anything got slower @@REF:bench@@", session: "nightly-bench", wait: false });
-		// Other agents that call for something, one state each, for the marks of the side bar's agent picker: one more at work,
+		// Other agents that call for something, one state each, for the activity row under the agent picker: one more at work,
 		// one waiting for a yes, one whose run failed, one with an answer.
 		model.state.scripts.digest = [{ text: "Reading the reports one by one. ".repeat(160), chunkDelayMs: 2000 }];
 		await call("/agents/research/prompt", { prompt: "Sum up this quarter's reports @@REF:digest@@", session: "quarter", wait: false });

@@ -50,7 +50,7 @@ test("the topics an agent's own routes can react to are read with the agent and 
 	assert.equal("listen" in read(p, "agents", "scout", "agent.json"), false);
 });
 
-test("an agent that was made is in the page's list once it is asked again, and its conversation opens in a tab the side bar follows", async (t) => {
+test("an agent that was made is in the page's list once it is asked again, and its conversation opens in a tab", async (t) => {
 	const p = await openPage({ agents: { main: {}, scout: {} } });
 	t.after(() => p.close());
 	const made = await p.api.createAgent({ id: "books", instructions: "You are books. You keep the books.\n\nYou answer in one line." });

@@ -58,11 +58,7 @@ export interface WindowLayout {
 	pinned?: string[];
 }
 
-/**
- * The three sidebar lenses, in tab order. Single source of truth for both Electron main and renderer. `all` is the
- * Conversations lens. A lens kept by an older app that is no longer one (`agents`, merged into Conversations) is read
- * as no lens, so the window opens on the default.
- */
+/** The sidebar lenses, in tab order ("all" is Conversations). Single source of truth for both Electron main and renderer. */
 export const LENSES = ["all", "projects", "automations"] as const;
 
 export type Lens = (typeof LENSES)[number];

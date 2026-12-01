@@ -1,23 +1,23 @@
 import type { ComponentType } from "react";
-import type { Lens } from "../lenses.ts";
-import { AllAdd, AllBody, AllHeader, AllView } from "./all.tsx";
-import { AutomationsAdd, AutomationsBody, AutomationsHeader, AutomationsView } from "./automations.tsx";
-import { ProjectsAdd, ProjectsBody, ProjectsHeader, ProjectsView } from "./projects.tsx";
+import type { Filter, Lens } from "../lenses.ts";
+import { store } from "../model.ts";
+import { AllAdd, AllBody } from "./all.tsx";
+import { AutomationsAdd, AutomationsBody, automationCounts } from "./automations.tsx";
+import { ProjectsAdd, ProjectsBody } from "./projects.tsx";
 
-export interface LensView {
-	/** What stands under the lens bar: the agent picker. */
-	Header: ComponentType;
+/** What a lens draws of its own: its "+" menu, its list, and its filter counts. */
+interface LensParts {
 	Add: ComponentType;
 	Body: ComponentType;
-	/** What ends the lens's toolbar: how its list is filtered and grouped. */
-	View: ComponentType;
+	/** How many rows each filter keeps, asked when the filter menu opens. */
+	counts: () => Partial<Record<Filter, number>>;
 }
 
-export const LENS_VIEW: Record<Lens, LensView> = {
-	all: { Header: AllHeader, Add: AllAdd, Body: AllBody, View: AllView },
-	projects: { Header: ProjectsHeader, Add: ProjectsAdd, Body: ProjectsBody, View: ProjectsView },
-	automations: { Header: AutomationsHeader, Add: AutomationsAdd, Body: AutomationsBody, View: AutomationsView },
+export const LENS_VIEW: Record<Lens, LensParts> = {
+	all: { Add: AllAdd, Body: AllBody, counts: () => store.filterCounts("all") },
+	projects: { Add: ProjectsAdd, Body: ProjectsBody, counts: () => store.filterCounts("projects") },
+	automations: { Add: AutomationsAdd, Body: AutomationsBody, counts: automationCounts },
 };
 
-export { AgentConversations } from "./groups.tsx";
-export { ActivityRow, ConversationRow, Title } from "./rows.tsx";
+export { AgentConversations } from "./agents.tsx";
+export { ConversationRow, Title } from "./rows.tsx";
