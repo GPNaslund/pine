@@ -157,7 +157,7 @@ export function ProjectsBody() {
 		listRef.current?.querySelector(`[data-folder="${CSS.escape(folder)}"]`)?.scrollIntoView({ block: "nearest" });
 	}, [reveal]);
 
-	if (s.agents.length > 0 && s.conversations.size === 0) return <SidebarGroup className="gap-1"><ConversationsSkeleton /></SidebarGroup>;
+	if (s.agents.length > 0 && s.conversations.size === 0) return <SidebarGroup className="gap-1 pt-0"><ConversationsSkeleton /></SidebarGroup>;
 	const sections = s.projectSections();
 	const view = s.lensViews.projects;
 	const sole = s.soleAgent();
