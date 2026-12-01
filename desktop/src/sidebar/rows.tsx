@@ -152,6 +152,8 @@ function Row({ agent, c, depth = 0, inset = 0, showAgent = false }: { agent: str
 	const kept = main ? "the agent's main conversation, always kept" : c.pinned ? "pinned" : c.group ? `kept in the group ${c.group}` : c.open ? "open in a tab" : c.expires ? `removed ${until(c.expires)}` : "kept";
 	const standing = s.standing(agent, [c.session]);
 	const on = Boolean(tab && tab === s.active);
+	const time = c.tasks ? shortAgo(c.last) : undefined;
+	const pad = time ? (showAgent ? "pr-22 group-has-data-[sidebar=menu-action]/menu-item:pr-22" : "pr-16 group-has-data-[sidebar=menu-action]/menu-item:pr-16") : showAgent ? "pr-8" : undefined;
 	return (
 		// The row is the stock menu button drawn as the list's option, so the list keeps its one tab stop and its arrows.
 		<SidebarMenuItem
@@ -166,16 +168,18 @@ function Row({ agent, c, depth = 0, inset = 0, showAgent = false }: { agent: str
 			onDragStart={movable ? (e) => ((dragging = { agent, session: c.session, group: c.group }), (e.dataTransfer.effectAllowed = "move"), e.dataTransfer.setData("text/plain", s.titleOf(agent, c.session))) : undefined}
 			onDragEnd={() => (dragging = undefined)}
 		>
-			{/* The badge is drawn over the button, so the button keeps its room (stock pr-8 fits an action alone; the same selector as stock, so it takes the place of its pr-8). */}
-			<SidebarMenuButton isActive={on} data-agent={agent} data-session={c.session} data-pinned={c.pinned || undefined} onClick={() => setOpenMobile(false)} className={cn(INDENT[Math.min(depth + inset, INDENT.length - 1)], showAgent ? "pr-22 group-has-data-[sidebar=menu-action]/menu-item:pr-22" : "pr-16 group-has-data-[sidebar=menu-action]/menu-item:pr-16")} render={<ListboxItem value={conversationKey(agent, c.session)} label={s.titleOf(agent, c.session)} title={`${agent} · ${c.session} · ${kept}${c.branch ? ` · a branch of ${c.branch.from}` : ""}${c.worktree ? ` · in the worktree ${c.worktree.branch} of ${c.worktree.repo}` : c.folder ? ` · works in ${c.folder}` : ""}`} />}>
+			{/* The badge is drawn over the button, so the button keeps its room (stock pr-8 fits an action or avatar alone; the same selector as stock, so a wider pad takes the place of its pr-8). */}
+			<SidebarMenuButton isActive={on} data-agent={agent} data-session={c.session} data-pinned={c.pinned || undefined} onClick={() => setOpenMobile(false)} className={cn(INDENT[Math.min(depth + inset, INDENT.length - 1)], pad)} render={<ListboxItem value={conversationKey(agent, c.session)} label={s.titleOf(agent, c.session)} title={`${agent} · ${c.session} · ${kept}${c.branch ? ` · a branch of ${c.branch.from}` : ""}${c.worktree ? ` · in the worktree ${c.worktree.branch} of ${c.worktree.repo}` : c.folder ? ` · works in ${c.folder}` : ""}`} />}>
 				<span className="grid size-4 flex-none place-items-center">{standing ? <StatusMark standing={standing} /> : main || c.pinned ? <StarIcon className="text-faint" /> : depth || c.worktree ? <GitBranchIcon className="text-faint" /> : <MessageSquareIcon className="text-faint" />}</span>
 				<span className="min-w-0 flex-1 truncate"><Title agent={agent} session={c.session} /></span>
 			</SidebarMenuButton>
-			{/* The time keeps its column when there is none, so that the avatars stand in one column; the remove button takes its place. */}
-			<SidebarMenuBadge className="gap-2">
-				{showAgent ? <AgentAvatar agent={s.agent(agent) ?? { id: agent }} size="sm" className="data-[size=sm]:size-4" aria-label={agent} /> : null}
-				<span data-slot="row-time" className={cn("w-11 text-left whitespace-nowrap tabular-nums", !main && UNDER_ACTIONS)}>{c.tasks ? shortAgo(c.last) : null}</span>
-			</SidebarMenuBadge>
+			{/* The avatar stands last, flush with the right edge, so every row's avatar lines up without an empty time column; the remove button takes the last place. */}
+			{time || showAgent ? (
+				<SidebarMenuBadge className="gap-2">
+					{time ? <span data-slot="row-time" className={cn("whitespace-nowrap tabular-nums", !showAgent && !main && UNDER_ACTIONS)}>{time}</span> : null}
+					{showAgent ? <AgentAvatar agent={s.agent(agent) ?? { id: agent }} size="sm" className={cn("data-[size=sm]:size-4", !main && UNDER_ACTIONS)} aria-label={agent} /> : null}
+				</SidebarMenuBadge>
+			) : null}
 			{main ? null : (
 				// A stop of its own after the row (Tab from the list), shown with the pointer or the keyboard on the row; its keys are not the list's.
 				<AlertDialog>
