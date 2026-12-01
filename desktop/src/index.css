@@ -176,6 +176,7 @@
 	--color-warn-soft: var(--warn-soft);
 	--color-info: var(--info);
 	--color-faint: var(--faint);
+	--color-select: var(--select);
 	--color-line-soft: var(--line-soft);
 	--color-add: var(--add);
 	--color-del: var(--del);

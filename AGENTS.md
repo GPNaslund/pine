@@ -1022,6 +1022,21 @@ These are invariants. A change that breaks one needs a test that shows why it is
    that, the tool descriptions and the manual true to each other. `test/handover.test.ts` fails
    without each of these.
 
+16. **A conversation goes from one agent to another only by the owner's hand, as a copy and a removal.**
+   `moveSession` in `src/agents.ts` is reached from the control API only (`POST /agents/<id>/move`);
+   there is no tool for it, and it is how the owner hands a conversation on, never a way for one agent
+   to reach another's. It is `branchFile` and `tasks.copy` into the other agent, then `removeSession`
+   of the original: no third road. So what goes along is what a branch takes (what was said, the
+   folder the owner opened where `folderProblem` lets the other agent work there, the pin) and the
+   outside-content mark, never less. What does not go along is whatever was the first agent's or
+   given to it there: what the owner allowed in the conversation, the yes to change that agent's own
+   files (`keep:`), its frozen instruction files (`prefix:`: the other agent begins with its own), its
+   group, and what was set up for the conversation alone, which `removeSession` removes. The other
+   agent then reads what the first one's tools returned: that is the owner's decision, and every UI
+   says so in the question before it moves anything. An agent's own conversation, one of an outside
+   run (`~u`), one that works and one in a worktree stay where they are. `test/move.test.ts` fails
+   without the mark and with a permission carried over.
+
 ## pi behaviours pine depends on
 
 The baseline suite found these; each has a mitigation in the code. Re-check them when you

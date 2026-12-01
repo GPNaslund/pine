@@ -44,6 +44,7 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 | `GET /agents/<id>/groups` | Groups (`name`, `conversations`) and `order` (`recent` or `name`) ([agents.md](agents.md#groups-of-conversations)) |
 | `POST /agents/<id>/group` `{ session, group }` | Moves a conversation and its branches into a group; `null` takes it out; 409 for a branch alone |
 | `POST /agents/<id>/groups` `{ action, name?, to? }` | `add`, `rename` (`to`), `remove` (with its conversations but `main`; 409 while one works), `order` (`to`: `recent` or `name`) |
+| `POST /agents/<id>/move` `{ session, to }` | Hands the conversation to the agent `to`: a copy for that agent, and the original removed. Answers `agent`, `session` (its name there), `outside`, and what was removed with the original (`unsubscribed`, `sources`, `servers`). Not an agent's own conversation, not while it works or in a worktree ([agents.md](agents.md#moving-a-conversation-to-another-agent)) |
 | `POST /agents/<id>/branch` `{ session, at?, to?, worktree? }` | Branches after your message `at` (a task number; default all) into `to`. Answers `session`, `tasks`, `outside`, `worktree`. Not while it works ([agents.md](agents.md#branching-a-conversation)) |
 | `POST /agents/<id>/compact` `{ session? }` | Summarises the earlier part; queued like a message, answers the task id |
 | `POST /agents/<id>/reset` `{ session? }` | Starts over; the conversation's own subscriptions end |

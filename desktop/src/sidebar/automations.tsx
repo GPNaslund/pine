@@ -50,9 +50,9 @@ export function automationsEmpty() {
 function AutomationItems() {
 	return (
 		<>
-			<ForAgent action="source" icon={RadarIcon} label="New source for" asks every onPick={(agent) => openThing({ kind: "source", agent })} />
-			<ForAgent action="schedule" icon={ClockIcon} label="New schedule for" asks every onPick={(agent) => openThing({ kind: "schedule", agent })} />
-			<ForAgent action="route" icon={WaypointsIcon} label="New route for" asks onPick={(agent) => openThing({ kind: "route", agent })} />
+			<ForAgent action="source" icon={RadarIcon} label="New source" asks every onPick={(agent) => openThing({ kind: "source", agent })} />
+			<ForAgent action="schedule" icon={ClockIcon} label="New schedule" asks every onPick={(agent) => openThing({ kind: "schedule", agent })} />
+			<ForAgent action="route" icon={WaypointsIcon} label="New route" asks onPick={(agent) => openThing({ kind: "route", agent })} />
 		</>
 	);
 }
@@ -74,9 +74,9 @@ function NewAutomationButton() {
 	);
 }
 
-export function AutomationsAdd() {
+export function AutomationsNew() {
 	return (
-		<AddMenu label="New source, schedule or route">
+		<AddMenu label="New automation">
 			<AutomationItems />
 		</AddMenu>
 	);

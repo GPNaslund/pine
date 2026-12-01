@@ -619,9 +619,10 @@ export function standingBefore(file: string | undefined, prompt: string): string
  * nothing after it, nor any branch that was taken back. The source is only read. Returns the
  * new file, or undefined when there is nothing to copy.
  */
-export function branchFile(file: string | undefined, leaf: string | null | undefined, dir: string): string | undefined {
+export function branchFile(file: string | undefined, leaf: string | null | undefined, dir: string, cwd?: string): string | undefined {
 	if (!file || !fs.existsSync(file)) return undefined;
-	const sm = SessionManager.open(file, dir);
+	// pi finds a conversation's file by the folder it works in: a copy for another agent (`cwd`) is written for that agent's folder.
+	const sm = SessionManager.open(file, dir, cwd);
 	const at = leaf === undefined ? sm.getLeafId() : leaf;
 	if (!at || !sm.getEntry(at)) return undefined;
 	fs.mkdirSync(dir, { recursive: true });

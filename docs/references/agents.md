@@ -261,7 +261,7 @@ by name, main and pinned first.
 
 | Where | Groups |
 |---|---|
-| Pine app | Drag onto a group (Conversations grouped by Agent), or Move to Group…; New Group… in the lens's `+`; Rename… and Remove Group… in the group's ([desktop.md](desktop.md)) |
+| Pine app | Drag onto a group (the side bar grouped by Agent), or Move to Group…; New Group… in the agent's menu (right click, or `⋯` on its line); Rename… and Remove Group… in the group's ([desktop.md](desktop.md)) |
 | Terminal UI | `/group <name>` (made if new), `/group -` takes it out ([tui.md](tui.md)) |
 | Main agent | `set_conversation` with `group`, `rename_group`, `remove_group` ([setup.md](setup.md#conversations-and-tabs)) |
 | Control API | `GET /agents/<id>/groups`, `POST /agents/<id>/group`, `POST /agents/<id>/groups` ([api.md](api.md)) |
@@ -282,6 +282,25 @@ original's folder, or works on branch `pine/<name>` in a worktree ([coding.md](c
 worktree for a conversation"). It takes the history, folder and outside-content mark, not your
 allowances, its own setup, goal or pin. `/undo` there restores files only for its own messages.
 Agents cannot branch.
+
+## Moving a conversation to another agent
+
+You can hand a whole conversation to another agent, which goes on with it from where it stands.
+Only you can: no agent has a tool for it.
+
+| Where | How |
+|---|---|
+| Pine app | Drag it onto the other agent in the side bar, or Move to Agent in its menu; several at once when selected. The app asks first ([desktop.md](desktop.md)) |
+| Control API | `POST /agents/<id>/move` `{ session, to }` ([api.md](api.md)) |
+
+The other agent gets what was said, the folder you opened for it (where it may work there), the pin
+and the outside-content mark. It reads everything, also what the first agent's tools returned. It
+does not get what you allowed the first agent in that conversation (it asks again), the group, or
+what was set up only for that conversation (event sources, MCP servers, skills, schedules, a goal):
+those are removed with the original, as when you remove a conversation. If the other agent has a
+conversation of that name, the moved one is called `name-2`. An agent's own (main) conversation
+stays with it, and so does one that is working or works in a worktree: merge or discard the
+worktree first.
 
 ## Handing work to another agent
 

@@ -1757,10 +1757,18 @@ function wire(): void {
 		Menu.getApplicationMenu()?.popup({ window: w.win, x: Math.round((Number(x) || 0) * zoom), y: Math.round((Number(y) || 0) * zoom) });
 	});
 	// An item with `checked` is one of a set of choices (the side bar's "Sort by"), drawn with the system's mark.
-	handle("pine:context-menu", (w, items: Array<{ id: string; label: string; enabled?: boolean; separator?: boolean; danger?: boolean; checked?: boolean; keys?: string }>) => {
+	type Entry = { id: string; label: string; enabled?: boolean; separator?: boolean; danger?: boolean; checked?: boolean; keys?: string; items?: Entry[] };
+	handle("pine:context-menu", (w, items: Entry[]) => {
 		return new Promise<string | undefined>((resolve) => {
 			let picked: string | undefined;
-			const menu = Menu.buildFromTemplate(items.slice(0, 30).map((i) => (i.separator ? { type: "separator" as const } : { label: String(i.label).slice(0, 80), enabled: i.enabled !== false, ...accelerator(i.keys), ...(typeof i.checked === "boolean" ? { type: "radio" as const, checked: i.checked } : {}), click: () => (picked = String(i.id)) })));
+			// An entry with `items` opens a submenu of them, one level deep; what is picked there is the answer.
+			const entry = (i: Entry, nested: boolean): Electron.MenuItemConstructorOptions =>
+				i.separator
+					? { type: "separator" as const }
+					: !nested && Array.isArray(i.items)
+						? { label: String(i.label).slice(0, 80), enabled: i.enabled !== false, submenu: i.items.slice(0, 100).map((x) => entry(x, true)) }
+						: { label: String(i.label).slice(0, 80), enabled: i.enabled !== false, ...accelerator(i.keys), ...(typeof i.checked === "boolean" ? { type: "radio" as const, checked: i.checked } : {}), click: () => (picked = String(i.id)) };
+			const menu = Menu.buildFromTemplate(items.slice(0, 30).map((i) => entry(i, false)));
 			menu.popup({ window: w.win, callback: () => resolve(picked) });
 		});
 	});

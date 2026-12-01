@@ -497,10 +497,15 @@ export class HttpServer {
 				}
 				throw new HttpError(400, 'action: "add" or "remove"');
 			}
-			if (parts[0] === "agents" && ["remove", "rename", "pin"].includes(parts[2]) && parts.length === 3) {
+			if (parts[0] === "agents" && ["remove", "rename", "pin", "move"].includes(parts[2]) && parts.length === 3) {
 				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
 				if (typeof body.session !== "string" || !body.session) throw new HttpError(400, "session: the conversation's name");
 				try {
+					// The owner hands a conversation to another agent (`to`): no agent has a tool for it.
+					if (parts[2] === "move") {
+						if (typeof body.to !== "string" || !this.cfg.agents[body.to]) throw new HttpError(400, "to: the agent the conversation goes to");
+						return send(200, await this.manager.moveSession(parts[1], body.session, body.to));
+					}
 					if (parts[2] === "pin") return send(200, { pinned: this.manager.pinSession(parts[1], body.session, body.pinned !== false) });
 					if (parts[2] === "rename") return send(200, await this.manager.renameSession(parts[1], body.session, String(body.to ?? "")));
 					return send(200, await this.manager.removeSession(parts[1], body.session));
