@@ -109,7 +109,9 @@ test("modbus: types, scale and word order are read as the device means them; a v
 
 	// Less than a step: quiet. A step from what was last reported, not from what was last read: reported once.
 	holding.set(10, 0x10000 - 1450);
-	await sleep(150);
+	// A look that read it: the device answers from what is set at the moment it is asked.
+	const asked = dev.state.asked.filter((a) => a.address === 10).length;
+	await until(() => dev.state.asked.filter((a) => a.address === 10).length > asked, 4000, "a look at the smaller change");
 	holding.set(10, 0x10000 - 1380);
 	input.set(20, 216);
 	coil.set(5, false);
@@ -164,14 +166,14 @@ test("modbus: a list of values that cannot work is refused with what to give ins
 
 // ---- serial ---------------------------------------------------------------------------------------
 
-test("serial: only a serial port is read; lines come out of bytes clean and whole", () => {
+test("serial: only a serial port is read; lines come out of bytes clean and whole", { skip: process.platform === "win32" && "a serial port cannot be read on Windows yet" }, () => {
 	const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pine-serial-")), "ttyUSB0");
 	fs.writeFileSync(file, "x");
 	assert.throws(() => portOf(file), /is not a device: a serial port lies under \/dev/);
 	assert.throws(() => portOf("ttyUSB0"), /"port" is the device's path/);
 	assert.throws(() => portOf("/dev/ttyUSB-pine-none"), /is not there\. Is the device plugged in\?/);
 	// Devices of the same kind that are not serial ports: nothing to read lines from, or somebody's keyboard.
-	assert.throws(() => portOf("/dev/null"), /is not a serial port by its name[\s\S]*A terminal is never read/);
+	assert.throws(() => portOf("/dev/null"), /is not a serial port by name[\s\S]*A terminal is never read/);
 	if (fs.existsSync("/dev/tty")) assert.throws(() => portOf("/dev/tty"), /is not a serial port/);
 	assert.throws(() => portOf("/dev/../etc/hosts"), /is not a device|is not there/);
 	fs.rmSync(path.dirname(file), { recursive: true, force: true });
@@ -227,12 +229,12 @@ test("serial: what a device prints arrives line by line; a device that is gone i
 	assert.deepEqual([...new Set(gone)], ["waiting"]);
 });
 
-test("serial: a source whose device is unplugged says so and stays", async () => {
+test("serial: a source whose device is unplugged says so and stays", { skip: process.platform === "win32" && "a serial port cannot be read on Windows yet" }, async () => {
 	portTiming.retryMs = 40;
 	const h = await harness({ pine: { sources: { meter: { type: "serial", port: "/dev/cu.pine-test-none", baud: 115200, start: "always" }, odd: { type: "serial", port: "/dev/null", start: "always" } } }, agents: { main: {} } });
 	await until(() => /waiting for cu\.pine-test-none: it is not there \(unplugged\?\)/.test(infoOf(h, "meter").status ?? ""), 4000, "the status");
 	assert.equal(infoOf(h, "meter").running, true);
-	assert.match(infoOf(h, "odd").error ?? "", /is not a serial port by its name/);
+	assert.match(infoOf(h, "odd").error ?? "", /is not a serial port by name/);
 	assert.equal(h.pine.bus.query({ topic: "source/#" }).length, 0);
 	await h.close();
 });
@@ -343,6 +345,7 @@ test("onvif: the state at the start is the starting point, a change is reported 
 	assert.deepEqual(events()[0], { topic: "RuleEngine/CellMotionDetector/Motion", source: WHERE, data: { IsMotion: true }, time: "2026-11-16T10:00:00Z", active: true });
 	assert.equal(eventsOf(h, "cam")[0].trust, "untrusted");
 	cam.state.queue.push(note(TOPIC, WHERE, { IsMotion: "true" }, "Changed"), note("tns1:RuleEngine/TamperDetector/Tamper", WHERE, { IsTamper: "true" }, "Changed"));
+	await until(() => cam.state.queue.length === 0, 4000, "the camera to be asked for them");
 	await sleep(150);
 	assert.equal(events().length, 1);
 	// Something that happens rather than is: reported every time it does.
@@ -354,6 +357,7 @@ test("onvif: the state at the start is the starting point, a change is reported 
 	// The camera forgets the subscription (a restart): a new one is made, and the state it repeats is not news.
 	cam.state.fault = true;
 	await until(() => cam.state.subs >= 2 && /subscribed to the camera/.test(info("cam").status ?? ""), 5000, "a new subscription");
+	await until(() => cam.state.queue.length === 0, 4000, "the camera to be asked for what it repeats");
 	await sleep(120);
 	assert.equal(events().length, 3);
 	cam.state.motion = false;
@@ -464,7 +468,8 @@ test("presence: who is there at the start is not reported; a device that came an
 	// The loopback is asked for real; an address that should lead nowhere may still be answered for by
 	// the network the test runs on (a router that takes every connection to port 80), so it answers nothing.
 	netStandIn.answers = (ip) => (ip === "127.0.0.1" ? answers(ip) : Promise.resolve(false));
-	const net2 = { type: "presence", hosts: { here: "127.0.0.1", nobody: "192.0.2.1" }, every: "50ms", away: "200ms" };
+	// (Gone after five silent seconds: far longer than a busy computer may pause between two looks.)
+	const net2 = { type: "presence", hosts: { here: "127.0.0.1", nobody: "192.0.2.1" }, every: "50ms", away: "5s" };
 	const h = await harness({ pine: { sources: { lan: { ...net2, start: "always" }, known: net2 } }, agents: { main: {} } });
 	await until(() => /1 of 2 there$/.test(infoOf(h, "lan").status ?? ""), 6000, "the first look");
 	await sleep(150);
@@ -533,8 +538,8 @@ test("devices by asking: each type says what it will do, refuses what cannot wor
 		/counted from 0, up to 65535/,
 		/"http:\/\/192\.168\.1\.60" is not an address\. A Modbus device's looks like 192\.168\.1\.60/,
 		/"every" must be at least "2s"/,
-		/is not a device: a serial port lies under \/dev/,
-		/is not a serial port by its name/,
+		process.platform === "win32" ? /cannot be read on Windows yet/ : /is not a device: a serial port lies under \/dev/,
+		process.platform === "win32" ? /cannot be read on Windows yet/ : /is not a serial port by name/,
 		/is not an address\. A camera's looks like 192\.168\.1\.40/,
 		/"8\.8\.8\.8" is not an address on your owner's own network/,
 		/needs "hosts" \(devices by address[\s\S]*or "services"/,
@@ -548,7 +553,7 @@ test("devices by asking: each type says what it will do, refuses what cannot wor
 	assert.deepEqual(asked[1].inputs.map((i: any) => i.name), ["password"]);
 	assert.match(asked[2].summary, /It will: look every 30s whether phone \(192\.168\.1\.23\), tv \(tv\.local\) are on your network, with one ping each; ask your network every 30s which devices offer _airplay\._tcp; report a device when it joins, and when it has not answered for 15m\./);
 	const done = h.toolResults().slice(-3);
-	assert.match(done[0], /Added the event source "inverter" \(modbus\)\. Its first look is the starting point/);
+	assert.match(done[0], /Added the event source "inverter" \(modbus\)\. The first look is the starting point/);
 	assert.match(done[1], /Added the event source "door" \(onvif\)/);
 	assert.match(done[2], /Added the event source "home" \(presence\)\. Who is there now is the starting point/);
 	const entry = JSON.parse(fs.readFileSync(path.join(h.home, "agents", "main", "agent.json"), "utf8")).sources;

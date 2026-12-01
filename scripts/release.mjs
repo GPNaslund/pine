@@ -60,6 +60,8 @@ if (process.env.GITHUB_ACTIONS) {
 	const since = !preview && published && attempt("git", ["rev-parse", "--verify", "--quiet", `refs/tags/v${published}`]) ? ["--notes-start-tag", `v${published}`] : [];
 	// A release's notes begin with where iPhone and iPad owners install it, when the repository
 	// variable TESTFLIGHT_LINK names TestFlight's public link. A preview reaches the internal group only.
+	// That the Windows app is signed, with the link to the code signing policy, is added to the notes by
+	// the job app-windows-sign of the workflow, once it has signed the installers: this runs before it.
 	const link = process.env.TESTFLIGHT_LINK?.trim();
 	const testflight = !preview && link && /^https:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9]+$/.test(link) ? ["--notes", `On iPhone and iPad, install Pine with TestFlight: ${link}\n`] : [];
 	if (!preview && link && testflight.length === 0) console.log(`TESTFLIGHT_LINK is not a TestFlight public link (https://testflight.apple.com/join/<code>); the notes leave it out.`);

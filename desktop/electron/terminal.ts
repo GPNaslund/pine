@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import type { IPty } from "node-pty";
+import { withoutFds } from "./fds.ts";
 import { type Mark, MarkReader, withHooks } from "./shell-hooks.ts";
 
 /** How much of what a shell printed is kept for a page that opens it again. */
@@ -42,10 +43,10 @@ export interface RunReport {
 }
 
 export interface TerminalEvents {
-	data: (id: string, data: string) => void;
-	exit: (id: string, code: number) => void;
+	data: (id: string, data: string, windowId: string) => void;
+	exit: (id: string, code: number, windowId: string) => void;
 	/** A block run with a Run button is still running (once), or has ended. */
-	run?: (id: string, report: RunReport) => void;
+	run?: (id: string, report: RunReport, windowId: string) => void;
 }
 
 /** A block that was run with a Run button, followed from when it was typed until it has ended. */
@@ -60,6 +61,7 @@ interface Run {
 }
 
 interface Shell {
+	windowId: string;
 	pty: IPty;
 	/** The end of what it printed. */
 	kept: string;
@@ -127,6 +129,50 @@ export function shellEnv(base: NodeJS.ProcessEnv): Record<string, string> {
 	return env;
 }
 
+/** A variable of an environment by its name, which Windows does not tell apart by case (Path, PATH). */
+const named = (env: NodeJS.ProcessEnv, name: string) => env[name] ?? Object.entries(env).find(([k]) => k.toUpperCase() === name)?.[1];
+
+/** A program on the PATH of `env`, by its file name (Windows: with its extension). */
+function onPath(file: string, env: NodeJS.ProcessEnv): string | undefined {
+	for (const dir of String(named(env, "PATH") ?? "").split(path.delimiter)) {
+		if (dir && fs.existsSync(path.join(dir, file))) return path.join(dir, file);
+	}
+	return undefined;
+}
+
+/**
+ * The owner's own shell and its arguments, as a terminal app of theirs would start it: $SHELL as a
+ * login shell; where there is none, the account's shell (Linux), zsh (a Mac), and on Windows
+ * PowerShell, the newer one where it is installed.
+ */
+export function ownShell(env: NodeJS.ProcessEnv, platform: string = process.platform): string[] {
+	const exists = (f: string | undefined): f is string => Boolean(f && path.isAbsolute(f) && fs.existsSync(f));
+	const shell = named(env, "SHELL");
+	if (platform === "win32") return [exists(shell) ? shell : (onPath("pwsh.exe", env) ?? "powershell.exe")];
+	let account: string | undefined;
+	try {
+		account = os.userInfo().shell ?? undefined;
+	} catch {
+		// no entry for this user
+	}
+	return [exists(shell) ? shell : platform === "darwin" ? "/bin/zsh" : exists(account) ? account : "/bin/bash", "-l"];
+}
+
+/**
+ * Whether a key pressed while the terminal has the keyboard is the shell's and not a shortcut of the
+ * app's menu. Off a Mac the app's shortcuts are Ctrl chords, and so are the shell's own keys (Ctrl-W
+ * deletes a word, Ctrl-K the rest of the line, Ctrl-R searches): Ctrl and a letter, or one of the
+ * few other keys a terminal sends as a control character, is the shell's, and so are Ctrl+Shift+C
+ * and Ctrl+Shift+V, which copy and paste in a terminal there. Ctrl+Shift and a letter, Ctrl and a
+ * digit, Ctrl+Tab, Ctrl+, and Ctrl+` stay the app's. On a Mac the app's key is ⌘: nothing changes.
+ */
+export function shellKeeps(input: { control?: boolean; shift?: boolean; alt?: boolean; meta?: boolean; code?: string }, platform: string = process.platform): boolean {
+	if (platform === "darwin" || !input.control || input.alt || input.meta) return false;
+	const code = String(input.code ?? "");
+	if (input.shift) return code === "KeyC" || code === "KeyV";
+	return /^Key[A-Z]$/.test(code) || ["BracketLeft", "BracketRight", "Backslash", "Space", "Slash"].includes(code);
+}
+
 const size = (n: unknown, least: number, most: number) => Math.max(least, Math.min(most, Math.floor(Number(n)) || least));
 
 export interface TerminalOptions {
@@ -134,14 +180,14 @@ export interface TerminalOptions {
 	env: () => Promise<NodeJS.ProcessEnv>;
 	/** Where the files of the shell hooks are written (the app's own data). */
 	hooks: string;
-	/** The shell to run; the owner's own ($SHELL, as a login shell) when not given. A shell named here (tests) reads none of the owner's startup files. */
+	/** The shell to run; the owner's own (`ownShell`) when not given. A shell named here (tests) reads none of the owner's startup files. */
 	shell?: string[];
 	/** After how long a block that runs on is said to be running (tests make it short). */
 	stillRunningMs?: number;
 }
 
 export class Terminals {
-	private shells = new Map<string, Shell>();
+	private shells = new Map<string, Map<string, Shell>>();
 	private events: TerminalEvents;
 	private opts: TerminalOptions;
 	constructor(events: TerminalEvents, opts: TerminalOptions) {
@@ -149,40 +195,59 @@ export class Terminals {
 		this.opts = opts;
 	}
 
+	private getShell(windowId: string, id: string): Shell | undefined {
+		return this.shells.get(windowId)?.get(id);
+	}
+
+	private setShell(windowId: string, id: string, shell: Shell): void {
+		let bucket = this.shells.get(windowId);
+		if (!bucket) this.shells.set(windowId, (bucket = new Map()));
+		bucket.set(id, shell);
+	}
+
+	private deleteShell(windowId: string, id: string): void {
+		const bucket = this.shells.get(windowId);
+		if (!bucket) return;
+		bucket.delete(id);
+		if (bucket.size === 0) this.shells.delete(windowId);
+	}
+
 	/**
-	 * The terminal of a conversation: the one that runs, or a new one in `cwd`. What it printed so far
+	 * The terminal of a conversation in a window: the one that runs, or a new one in `cwd`. What it printed so far
 	 * comes back, for the page to draw before what follows.
 	 */
-	async open(id: string, cwd: unknown, cols: unknown, rows: unknown): Promise<{ kept: string; cwd: string; fresh: boolean }> {
+	async open(id: string, cwd: unknown, cols: unknown, rows: unknown, windowId = ""): Promise<{ kept: string; cwd: string; fresh: boolean }> {
 		if (!ID.test(id)) throw new Error("not a terminal's name");
-		const have = this.shells.get(id);
+		const have = this.getShell(windowId, id);
 		if (have) {
-			this.resize(id, cols, rows);
+			this.resize(id, cols, rows, windowId);
 			return { kept: have.kept, cwd: have.cwd, fresh: false };
 		}
 		const pty = ptyModule();
 		const env = shellEnv(await this.opts.env());
-		const [file, ...args] = this.opts.shell ?? [env.SHELL && fs.existsSync(env.SHELL) ? env.SHELL : process.platform === "win32" ? "powershell.exe" : "/bin/zsh", ...(process.platform === "win32" ? [] : ["-l"])];
+		const [file, ...args] = this.opts.shell ?? ownShell(env);
 		const launch = withHooks(file, args, env, this.opts.hooks, Boolean(this.opts.shell));
 		const dir = startIn(cwd);
 		// Another call may have opened it while the environment was being asked for.
-		const raced = this.shells.get(id);
+		const raced = this.getShell(windowId, id);
 		if (raced) return { kept: raced.kept, cwd: raced.cwd, fresh: false };
-		const proc = pty.spawn(launch.file, launch.args, { name: "xterm-256color", cols: size(cols, 2, 1000), rows: size(rows, 1, 500), cwd: dir, env: launch.env });
-		const shell: Shell = { pty: proc, kept: "", cwd: dir, marks: launch.marks, reader: new MarkReader(), prompted: false, busy: false, bracketed: false, waiting: [] };
-		this.shells.set(id, shell);
+		// Without the app's open files (fds.ts): node-pty's fork on Linux keeps them, and so would whatever the owner starts in it.
+		const [program, ...argv] = withoutFds([launch.file, ...launch.args]);
+		const proc = pty.spawn(program, argv, { name: "xterm-256color", cols: size(cols, 2, 1000), rows: size(rows, 1, 500), cwd: dir, env: launch.env });
+		const shell: Shell = { windowId, pty: proc, kept: "", cwd: dir, marks: launch.marks, reader: new MarkReader(), prompted: false, busy: false, bracketed: false, waiting: [] };
+		this.setShell(windowId, id, shell);
 		proc.onData((data) => {
 			shell.kept = (shell.kept + data).slice(-KEEP);
-			this.events.data(id, data);
+			this.events.data(id, data, shell.windowId);
 			if (shell.marks) this.follow(id, shell, data);
 		});
 		// Said only of a shell that ended by itself: one that was closed has a successor, or nobody, to tell.
 		proc.onExit(({ exitCode }) => {
-			if (this.shells.get(id) !== shell) return;
-			this.shells.delete(id);
+			if (this.getShell(shell.windowId, id) !== shell) return;
+			this.deleteShell(shell.windowId, id);
 			if (shell.run?.started) this.ended(id, shell, exitCode);
 			this.forget(shell);
-			this.events.exit(id, exitCode);
+			this.events.exit(id, exitCode, shell.windowId);
 		});
 		return { kept: "", cwd: dir, fresh: true };
 	}
@@ -193,12 +258,12 @@ export class Terminals {
 	 * it went (a shell without the hooks says nothing). A shell busy with another command gets
 	 * nothing: what was typed would go to that command.
 	 */
-	async run(id: string, code: unknown): Promise<{ reports: boolean }> {
-		const shell = this.shells.get(id);
+	async run(id: string, code: unknown, windowId = ""): Promise<{ reports: boolean }> {
+		const shell = this.getShell(windowId, id);
 		if (!shell) throw new Error("This conversation's terminal is not open.");
 		if (typeof code !== "string" || !code.trim()) throw new Error("There is nothing to run.");
 		if (shell.marks && !shell.prompted) await new Promise<void>((resolve) => (shell.waiting.push(resolve), setTimeout(resolve, FIRST_PROMPT_MS)));
-		if (this.shells.get(id) !== shell) throw new Error("The terminal ended before the block could run.");
+		if (this.getShell(shell.windowId, id) !== shell) throw new Error("The terminal ended before the block could run.");
 		if (shell.marks && (shell.busy || shell.run)) throw new Error("The terminal is busy with another command. Wait for it, or stop it with Ctrl-C, and run the block again.");
 		const text = code.replace(/\r\n/g, "\n").replace(/\n+$/, "");
 		if (shell.marks) {
@@ -236,6 +301,8 @@ export class Terminals {
 			for (const wake of shell.waiting.splice(0)) wake();
 			return;
 		}
+		// Where a prompt ends (PowerShell's hooks say it): nothing to do.
+		if (mark.kind === "B") return;
 		if (mark.kind === "C") {
 			shell.busy = true;
 			if (!run) return;
@@ -247,7 +314,7 @@ export class Terminals {
 				run.timers.still = setTimeout(() => {
 					if (shell.run !== run || run.saidRunning) return;
 					run.saidRunning = true;
-					this.events.run?.(id, { command: run.command, state: "running", seconds: (Date.now() - run.started!) / 1000, output: run.out });
+					this.events.run?.(id, { command: run.command, state: "running", seconds: (Date.now() - run.started!) / 1000, output: run.out }, shell.windowId);
 				}, this.opts.stillRunningMs ?? STILL_RUNNING_MS);
 			}
 			return;
@@ -255,7 +322,8 @@ export class Terminals {
 		// D: a command has ended.
 		shell.busy = false;
 		if (!run?.started) return;
-		run.code = mark.code;
+		// Another integration may mark after pine's hooks, and one that says no code (a bare D) does not wipe the one known.
+		if (mark.code !== undefined || run.code === undefined) run.code = mark.code;
 		clearTimeout(run.timers.settle);
 		run.timers.settle = setTimeout(() => shell.run === run && this.ended(id, shell, run.code), SETTLE_MS);
 	}
@@ -264,16 +332,16 @@ export class Terminals {
 		const run = shell.run;
 		if (!run?.started) return;
 		this.forget(shell);
-		this.events.run?.(id, { command: run.command, state: "ended", code, seconds: (Date.now() - run.started) / 1000, output: run.out });
+		this.events.run?.(id, { command: run.command, state: "ended", code, seconds: (Date.now() - run.started) / 1000, output: run.out }, shell.windowId);
 	}
 
 	/** What was typed, or pasted, into a terminal. */
-	write(id: string, data: unknown): void {
-		if (typeof data === "string" && data) this.shells.get(id)?.pty.write(data);
+	write(id: string, data: unknown, windowId = ""): void {
+		if (typeof data === "string" && data) this.getShell(windowId, id)?.pty.write(data);
 	}
 
-	resize(id: string, cols: unknown, rows: unknown): void {
-		const shell = this.shells.get(id);
+	resize(id: string, cols: unknown, rows: unknown, windowId = ""): void {
+		const shell = this.getShell(windowId, id);
 		if (!shell) return;
 		try {
 			shell.pty.resize(size(cols, 2, 1000), size(rows, 1, 500));
@@ -282,15 +350,27 @@ export class Terminals {
 		}
 	}
 
-	has(id: string): boolean {
-		return this.shells.has(id);
+	has(id: string, windowId = ""): boolean {
+		return this.getShell(windowId, id) !== undefined;
+	}
+
+	/** Moves a running shell from one window to another without ending it (Move to New Window). */
+	transfer(fromWindowId: string, toWindowId: string, id: string): boolean {
+		if (fromWindowId === toWindowId) return this.has(id, fromWindowId);
+		const shell = this.getShell(fromWindowId, id);
+		if (!shell) return false;
+		this.close(id, toWindowId);
+		this.deleteShell(fromWindowId, id);
+		shell.windowId = toWindowId;
+		this.setShell(toWindowId, id, shell);
+		return true;
 	}
 
 	/** The shell ends, and with it what it started in the foreground. */
-	close(id: string): void {
-		const shell = this.shells.get(id);
+	close(id: string, windowId = ""): void {
+		const shell = this.getShell(windowId, id);
 		if (!shell) return;
-		this.shells.delete(id);
+		this.deleteShell(windowId, id);
 		this.forget(shell);
 		try {
 			shell.pty.kill();
@@ -299,7 +379,14 @@ export class Terminals {
 		}
 	}
 
+	/** Ends every shell owned by `windowId` without affecting any other window. */
+	closeWindow(windowId: string): void {
+		const bucket = this.shells.get(windowId);
+		if (!bucket) return;
+		for (const id of [...bucket.keys()]) this.close(id, windowId);
+	}
+
 	closeAll(): void {
-		for (const id of [...this.shells.keys()]) this.close(id);
+		for (const windowId of [...this.shells.keys()]) this.closeWindow(windowId);
 	}
 }

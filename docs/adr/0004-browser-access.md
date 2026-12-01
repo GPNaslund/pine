@@ -2,7 +2,8 @@
 
 Status: accepted. Amends what ADR 0001 says about a network of the app's own, and ADR 0003 on
 how a host key is trusted and what the Worker carries. Amended since: the mobile app pairs too
-(see the end).
+(see the end), and a device on the same network pairs without a code
+([0005](0005-pairing-from-nearby-devices.md)).
 
 ## Context
 
@@ -38,7 +39,9 @@ both values are in the fragment, which no server sees. The machine id is the fin
 computer's host key, so the link is how the browser trusts that key: a second way, beside the owner's
 press on "Trust this key", for that machine alone, and never over a key kept already. The
 browser shows four digits and the app asks the owner with the device's name and the same digits:
-only Allow stores the key. Pairing happens at that computer and nowhere else.
+only Allow stores the key. Pairing happens at that computer and nowhere else. *(Amended by
+[0005](0005-pairing-from-nearby-devices.md): a device on the same network may start a pairing
+without a code; the owner still allows it at that computer and nowhere else.)*
 
 **Named as the browser knows it.** The browser cannot tell what kind of computer it pairs with.
 It keeps a paired computer among its machines as `paired:<machine id>`, and names it by the name
@@ -79,15 +82,24 @@ browser is given nothing, and neither the web client nor the service changes. IC
 direct path. The relay's password is kept like the host key, in the file the keychain encrypts, and
 never reaches the page; a TURN entry from the service's list is still dropped.
 
-**One official service.** The project runs the Worker `pine` (`--env official`) at
-`https://pine.drcmda.workers.dev`: the web client, the meeting service and the SSH relay. It
-is the app's default (`OFFICIAL_SERVICE`); an owner who runs their own deployment (the same
-`--env official` under a name of their own) names it in the settings. The default configuration, which pull request previews
-upload, declares no Durable Object: Cloudflare does not let a Worker that holds one be uploaded as
-a preview version.
+**One official service.** The project runs the Worker `pine-main` at
+`https://pine-main.drcmda.workers.dev`: the web client, the meeting service and the SSH relay,
+deployed from every push to `main`. It is the app's default (`OFFICIAL_SERVICE`); an owner who
+runs their own deployment (the same configuration under a name of their own, `--name`) names it
+in the settings.
+
+*Amended:* the official service was first the Worker `pine` (`--env official`, deployed by hand),
+and pull request previews were versions of another Worker, `pine-relay`, uploaded under preview
+aliases from a configuration with no Durable Object: Cloudflare gives a Worker that holds one no
+version preview addresses. So a preview had no meeting service, and pairing could not be tried
+before a merge. Now `wrangler.jsonc` has one configuration, a whole deployment, and every channel
+is a Worker of its own made from it: `pine-main` from `main`, `pine-next` from `next`, and
+`pine-pr-<number>` for a pull request, deleted when it is closed
+(`.github/workflows/web-preview.yml`). The old addresses were dropped without a transition: pine
+is below 1.0, and each device paired with the old service pairs once again.
 
 *Amended:* the official service first had the SSH relay off, and offered pairing only. It has
-the relay on now, for three reasons. The preview addresses already run the relay in public, on
+the relay on now, for three reasons. The previews already ran the relay in public, on
 the same account, so leaving it off on one address shut nothing that was not open beside it. It
 costs one request a session: the WebSocket that carries SSH is one request however long it lasts.
 And an owner whose pine runs where there is no Pine app (a server, a VPS) had no other way in from

@@ -1,32 +1,37 @@
-// The browser of a conversation, in an aside of its own at the right of the window. It is the browser the agent works in:
+// The browser of a conversation, a part of the side panel (CodePanel.tsx). It is the browser the agent works in:
 // another process, behind pine's guard, without a window. What is shown here is a picture of its
 // page that the daemon hands over again and again, and what is done in the picture (a click, the
 // wheel, keys, an address) goes back to it through the daemon. Nothing of a web page is loaded
 // into this window: the picture is drawn, and its address and title are text.
-import { ChevronLeftIcon, ChevronRightIcon, EyeIcon, GlobeIcon, PlusIcon, RotateCwIcon, ShieldIcon, XIcon } from "lucide-react";
-import { useMediaQuery } from "usehooks-ts";
+import { ChevronLeftIcon, ChevronRightIcon, EyeIcon, PlusIcon, RotateCwIcon, ShieldIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/kbd";
-import { SideSheet } from "@/components/side-sheet";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useEffect, useRef, useState } from "react";
 import { api, type BrowserState, media } from "./api.ts";
-import { ROOM, store, type Tab, useModel } from "./model.ts";
-import { errText } from "./text.ts";
+import { bridge } from "./bridge.ts";
+import { store, type Tab, useModel } from "./model.ts";
+import { errText, macKeys, shortcut } from "./text.ts";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Pulse } from "@/components/pulse";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
 type Op = Record<string, unknown> & { do: string };
 
-/** A key as the browser's own keyboard names it, with what is held down with it; nothing for a key that only types its letter. */
+/**
+ * A key as the browser's own keyboard names it, with what is held down with it; nothing for a key that only types its letter.
+ * The key of shortcuts here (⌘ on a Mac, Ctrl elsewhere) goes as the shortcut key of the system the agent's browser runs
+ * on (`ControlOrMeta`, which that browser's Playwright resolves), so that select all or undo mean the same with a pine on
+ * another machine. The other of the two goes as itself.
+ */
 function keyOf(e: React.KeyboardEvent): string | undefined {
-	const held = `${e.metaKey ? "Meta+" : ""}${e.ctrlKey ? "Control+" : ""}${e.altKey ? "Alt+" : ""}`;
+	const mac = macKeys();
+	const held = `${(mac ? e.metaKey : e.ctrlKey) ? "ControlOrMeta+" : ""}${mac && e.ctrlKey ? "Control+" : ""}${!mac && e.metaKey ? "Meta+" : ""}${e.altKey ? "Alt+" : ""}`;
 	const named = ["Enter", "Backspace", "Tab", "Escape", "Delete", "Home", "End", "PageUp", "PageDown", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "F5"].includes(e.key);
 	if (named) return `${held}${e.shiftKey ? "Shift+" : ""}${e.key}`;
 	// A letter or a digit with Cmd or Ctrl: select all, copy inside the page, undo.
@@ -39,11 +44,37 @@ export function BrowserView({ tab }: { tab: Tab }) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const line = useRef<HTMLInputElement>(null);
 	const [state, setState] = useState<BrowserState>();
+	const [lookError, setLookError] = useState<string>();
 	const [address, setAddress] = useState<string>();
 	const [busy, setBusy] = useState(false);
 	const [drawn, setDrawn] = useState(false);
 	/** What was done and is not sent yet: typing and the wheel come in bursts, and go as one. */
 	const pending = useRef<{ ops: Op[]; timer?: number; sending: boolean }>({ ops: [], sending: false });
+	/** When the owner last did something in the page: pictures come one right after another for a while after it. */
+	const lastAct = useRef(0);
+	/** Asks where the browser is now (the look below). */
+	const lookNow = useRef<() => void>(undefined);
+	/** How many pixels of the picture make one point of the page (2: as sharp as a Retina display draws). */
+	const scale = useRef(1);
+	scale.current = state?.scale ?? 1;
+	/** The app could not lay its own browser over the panel (another machine's pine, or another window owns the tab): pictures, then. */
+	const [noPage, setNoPage] = useState(false);
+	/** The browser is the app's own, and this bridge lays its page over the panel: the page itself is there, not pictures. */
+	const inApp = state?.open && state.room && bridge?.browserShow && !noPage ? state.room : undefined;
+	const hosted = Boolean(state?.room);
+
+	// Reset canvas fallback when switching conversation, browser room, or browser tab.
+	useEffect(() => {
+		setNoPage(false);
+	}, [tab.agent, tab.session, state?.room, state?.current]);
+
+	// Re-claim the native browser view when this window regains focus after being preempted.
+	useEffect(() => {
+		if (!noPage || !state?.room) return;
+		return bridge?.onFocus?.((focused: boolean) => {
+			if (focused) setNoPage(false);
+		});
+	}, [noPage, state?.room]);
 	const front = state?.tabs[state.current];
 	/** What the empty view offers: the ports of the conversation's running programs, and what the agent opened that is not one of those. */
 	const running = tab.programs.flatMap((p) => p.ports.map((port) => ({ port, command: p.command })));
@@ -58,19 +89,31 @@ export function BrowserView({ tab }: { tab: Tab }) {
 	// Where the browser is: asked while this view is open, and again after the agent used it.
 	useEffect(() => {
 		let over = false;
-		const look = () => void api.browser(tab.agent, tab.session).then((s) => !over && setState(s), () => {});
+		const look = () => void api.browser(tab.agent, tab.session).then(
+			(s) => {
+				if (over) return;
+				setState(s);
+				setLookError(undefined);
+			},
+			(e) => !over && setLookError(errText(e)),
+		);
 		look();
-		const timer = window.setInterval(look, 1500);
+		lookNow.current = look;
+		// (The page in the app's own browser goes elsewhere without a word to this view: its address is asked for more often.)
+		const timer = window.setInterval(look, hosted ? 700 : 1500);
 		return () => {
 			over = true;
 			window.clearInterval(timer);
 		};
-	}, [tab.agent, tab.session, tab.codeTick]);
+	}, [tab.agent, tab.session, tab.codeTick, hosted]);
 
 	// The picture: one after another while a page is open, each drawn when it is whole.
-	const open = state?.open === true;
+	// In the owner's own browser the page is a tab there, which they look at and use themselves: nothing of it is drawn
+	// or driven from here. (A picture asked for again and again made that tab flash in front of them.)
+	const own = state?.own === true;
+	const open = state?.open === true && !own;
 	useEffect(() => {
-		if (!open) return void setDrawn(false);
+		if (!open || inApp) return void setDrawn(false);
 		let over = false;
 		let n = 0;
 		let timer: number | undefined;
@@ -88,7 +131,8 @@ export function BrowserView({ tab }: { tab: Tab }) {
 					c.getContext("2d")?.drawImage(picture, 0, 0);
 					setDrawn(true);
 				}
-				next(120);
+				// Right after the owner's hand, one picture after another, so that the page is seen answering it.
+				next(performance.now() - lastAct.current < 2000 ? 0 : 120);
 			};
 			// No picture this time (the page is busy, or it was closed): the last one stays, and it is asked again.
 			picture.onerror = () => next(700);
@@ -99,25 +143,26 @@ export function BrowserView({ tab }: { tab: Tab }) {
 			over = true;
 			window.clearTimeout(timer);
 		};
-	}, [open, tab.agent, tab.session]);
+	}, [open, tab.agent, tab.session, inApp]);
 
 	// The page is laid out for the room it has here, so that it is shown point for point: said when the
 	// view opens and when the panel is made wider or narrower.
 	const room = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		const el = room.current;
-		if (!open || !el) return;
+		if (!open || inApp || !el) return;
 		const fit = () => {
 			const box = el.getBoundingClientRect();
 			const [w, h] = [Math.round(box.width), Math.round(box.height)];
 			const c = canvas.current;
-			if (w >= 320 && h >= 240 && (c?.width !== w || c?.height !== h)) act({ do: "size", w, h }, 250);
+			// (The picture has scale pixels for a point of the room.)
+			if (w >= 320 && h >= 240 && c && (Math.round(c.width / scale.current) !== w || Math.round(c.height / scale.current) !== h)) act({ do: "size", w, h }, 250);
 		};
 		fit();
 		const watch = new ResizeObserver(fit);
 		watch.observe(el);
 		return () => watch.disconnect();
-	}, [open]);
+	}, [open, inApp]);
 
 	const flush = async () => {
 		const p = pending.current;
@@ -128,6 +173,8 @@ export function BrowserView({ tab }: { tab: Tab }) {
 		const ops = p.ops.splice(0);
 		try {
 			took(await api.browserInput(tab.agent, tab.session, ops));
+			// A click or a key may take the page somewhere else after the answer came: the address is asked again then.
+			if (ops.some((op) => !["move", "wheel", "text", "size"].includes(op.do))) window.setTimeout(() => lookNow.current?.(), 700);
 		} catch (e) {
 			store.flash(errText(e), "bad");
 		}
@@ -137,6 +184,8 @@ export function BrowserView({ tab }: { tab: Tab }) {
 	/** Queue something that was done. `wait`: how long more of the same may still join it. */
 	const act = (op: Op, wait = 0) => {
 		const p = pending.current;
+		// (Not the pointer passing over the page: a picture after another would be taken all the while it rests there.)
+		if (op.do !== "size" && op.do !== "move") lastAct.current = performance.now();
 		const last = p.ops.at(-1);
 		// Letters join the letters before them, the wheel adds up, and of the pointer's way only the end counts.
 		if (op.do === "text" && last?.do === "text") last.text = `${last.text}${op.text}`;
@@ -149,11 +198,12 @@ export function BrowserView({ tab }: { tab: Tab }) {
 		else void flush();
 	};
 
-	/** A place in the window as a place in the page: the picture is the page, point for point, drawn smaller or larger. */
+	/** A place in the window as a place in the page: the picture is the page, scale pixels for a point, drawn smaller or larger. */
 	const at = (e: { clientX: number; clientY: number }) => {
 		const c = canvas.current!;
 		const box = c.getBoundingClientRect();
-		return { x: Math.round(((e.clientX - box.left) * c.width) / box.width), y: Math.round(((e.clientY - box.top) * c.height) / box.height) };
+		const [w, h] = [c.width / scale.current, c.height / scale.current];
+		return { x: Math.round(((e.clientX - box.left) * w) / box.width), y: Math.round(((e.clientY - box.top) * h) / box.height) };
 	};
 	const down = useRef<{ x: number; y: number }>(undefined);
 
@@ -171,7 +221,7 @@ export function BrowserView({ tab }: { tab: Tab }) {
 	};
 
 	return (
-		<div data-slot="browser" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+		<div data-slot="browser" className="flex min-h-0 flex-1 flex-col overflow-hidden text-sm">
 			{open && state.tabs.length ? (
 				<div className="flex flex-none items-center gap-0.5 border-b border-line-soft px-2 pt-1">
 					{/* The row scrolls sideways only. The padding is the room for the line under the tab in front, which stock draws
@@ -186,7 +236,7 @@ export function BrowserView({ tab }: { tab: Tab }) {
 								<span className="min-w-0 flex-1 truncate text-left">{t.title || (t.url === "about:blank" ? "New tab" : t.url)}</span>
 							</TabsTrigger>
 							{/* (Closing the last tab leaves the browser up without a page: the view is empty again.) */}
-							<Button variant="ghost" size="icon-xs" aria-label={state.tabs.length > 1 ? "Close this tab" : "Close the page"} className={cn(i !== state.current && "invisible group-hover/tab:visible")} onClick={() => act({ do: "closetab", index: i })}><XIcon /></Button>
+							<Button variant="ghost" size="icon-xs" data-action="closetab" aria-label={state.tabs.length > 1 ? "Close this tab" : "Close the page"} className={cn(i !== state.current && "invisible group-hover/tab:visible")} onClick={() => act({ do: "closetab", index: i })}><XIcon /></Button>
 						</div>
 					))}
 							</TabsList>
@@ -194,15 +244,15 @@ export function BrowserView({ tab }: { tab: Tab }) {
 						</div>
 					</ScrollArea>
 					<HoverTooltip>
-						<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="A new tab" onClick={() => (act({ do: "newtab" }), line.current?.focus())} />}><PlusIcon /></TooltipTrigger>
-						<TooltipContent>A new tab</TooltipContent>
+						<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="newtab" aria-label="New tab" onClick={() => (act({ do: "newtab" }), line.current?.focus())} />}><PlusIcon /></TooltipTrigger>
+						<TooltipContent>New tab</TooltipContent>
 					</HoverTooltip>
 				</div>
 			) : null}
 			<div className="flex flex-none items-center gap-0.5 border-b border-line-soft px-2 py-1.5">
 				<ButtonGroup>
 					<HoverTooltip>
-						<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Back" disabled={!open} onClick={() => act({ do: "back" })} />}><ChevronLeftIcon /></TooltipTrigger>
+						<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="back" aria-label="Back" disabled={!open} onClick={() => act({ do: "back" })} />}><ChevronLeftIcon /></TooltipTrigger>
 						<TooltipContent>Back</TooltipContent>
 					</HoverTooltip>
 					<HoverTooltip>
@@ -210,16 +260,17 @@ export function BrowserView({ tab }: { tab: Tab }) {
 						<TooltipContent>Forward</TooltipContent>
 					</HoverTooltip>
 					<HoverTooltip>
-						<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Load the page again" disabled={!open} onClick={() => act({ do: "reload" })} />}><RotateCwIcon /></TooltipTrigger>
-						<TooltipContent>Load the page again</TooltipContent>
+						<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Reload the page" disabled={!open} onClick={() => act({ do: "reload" })} />}><RotateCwIcon /></TooltipTrigger>
+						<TooltipContent>Reload the page</TooltipContent>
 					</HoverTooltip>
 				</ButtonGroup>
 				<InputGroup className="ml-1 min-w-0 flex-1">
 					<InputGroupInput
 						aria-label="Address"
+						data-field="address"
 						className="min-w-0"
 						spellCheck={false}
-						placeholder="An address: example.com, or localhost:3000"
+						placeholder="Enter an address, like example.com or localhost:3000"
 						ref={line}
 						value={address ?? (front?.url === "about:blank" ? "" : (front?.url ?? ""))}
 						onChange={(e) => setAddress(e.target.value)}
@@ -233,14 +284,17 @@ export function BrowserView({ tab }: { tab: Tab }) {
 					{busy ? <InputGroupAddon align="inline-end"><Pulse label="Loading" /></InputGroupAddon> : null}
 				</InputGroup>
 			</div>
-			{open ? (
-				<ScrollArea ref={room} className="flex min-h-0 flex-1 flex-col bg-press *:data-[slot=scroll-area-viewport]:scroll-fade">
-					{/* The page keeps its shape: as wide as the panel, and scrolled down to when it is taller than the room. */}
+			{inApp ? (
+				<HostedPage room={inApp} index={state?.current ?? 0} title={front?.title} refused={() => setNoPage(true)} />
+			) : open ? (
+				<ScrollArea ref={room} className="flex min-h-0 flex-1 flex-col bg-accent *:data-[slot=scroll-area-viewport]:scroll-fade">
+					{/* The page keeps its shape: as wide as the panel, and scrolled down to when it is taller than the room. White under
+					    it, as a web page is where it says no color of its own. Reached by the keyboard, it shows the stock focus ring. */}
 					<canvas
 						ref={canvas}
 						tabIndex={0}
 						data-drawn={drawn || undefined}
-						className={cn("block h-auto w-full cursor-default bg-white outline-none", !drawn && "invisible")}
+						className={cn("block h-auto w-full cursor-default bg-white ring-ring/50 ring-inset outline-none focus-visible:ring-3", !drawn && "invisible")}
 						title={front?.title}
 						onMouseDown={(e) => {
 							e.currentTarget.focus();
@@ -271,24 +325,36 @@ export function BrowserView({ tab }: { tab: Tab }) {
 							else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) (e.preventDefault(), act({ do: "text", text: e.key }, 90));
 						}}
 					/>
-					{drawn ? null : <div className="absolute inset-0 grid place-items-center"><Pulse label="Loading" /></div>}
+					{drawn ? null : <BrowserSkeleton className="absolute inset-0" />}
 				</ScrollArea>
-			) : (
-				<Empty>
+			) : !state ? (
+				lookError ? <Empty><EmptyHeader><EmptyMedia variant="icon"><EyeIcon /></EmptyMedia><EmptyTitle>Could not reach the browser</EmptyTitle><EmptyDescription>{lookError}</EmptyDescription></EmptyHeader></Empty> : <BrowserSkeleton className="min-h-0 flex-1" />
+			) : own ? (
+				<Empty data-state="own-browser">
 					<EmptyHeader>
 						<EmptyMedia variant="icon">
 							<EyeIcon />
 						</EmptyMedia>
-						<EmptyTitle>{state ? "No page is open" : "Looking for the browser…"}</EmptyTitle>
-						{state ? <EmptyDescription>This is the browser the agent of this conversation works in. A page it opens is shown here as it is, and you can use it too: click, type, log in. Type an address above to open one yourself.</EmptyDescription> : null}
+						<EmptyTitle>This conversation works in your own browser</EmptyTitle>
+						<EmptyDescription>Its pages are tabs in your browser, in the tab group named pine. Look at them there and use them yourself. To have the agent work in pine's own browser again, tell it so.</EmptyDescription>
+					</EmptyHeader>
+				</Empty>
+			) : (
+				<Empty data-state="no-page">
+					<EmptyHeader>
+						<EmptyMedia variant="icon">
+							<EyeIcon />
+						</EmptyMedia>
+						<EmptyTitle>No page is open</EmptyTitle>
+						<EmptyDescription>This is the browser this conversation's agent uses. Pages the agent opens appear here, and you can click, type and log in on them yourself. To open a page, type an address above.</EmptyDescription>
 					</EmptyHeader>
 					{/* What the conversation's own programs listen on (the code pane's Running): a server the agent started is one click away. */}
-					{state && running.length ? (
+					{running.length ? (
 						<EmptyContent data-offer="running">
 							<EmptyDescription>Running in this conversation</EmptyDescription>
 							{running.map((r) => (
 								<HoverTooltip key={r.port}>
-									<TooltipTrigger render={<Button variant="link" size="xs" className="max-w-full font-mono" disabled={busy} onClick={() => void go(`http://localhost:${r.port}`)} />}><span className="truncate">localhost:{r.port}</span></TooltipTrigger>
+									<TooltipTrigger render={<Button variant="link" size="xs" className="max-w-full" disabled={busy} onClick={() => void go(`http://localhost:${r.port}`)} />}><span className="truncate font-mono">localhost:{r.port}</span></TooltipTrigger>
 									<TooltipContent>{r.command}</TooltipContent>
 								</HoverTooltip>
 							))}
@@ -296,11 +362,11 @@ export function BrowserView({ tab }: { tab: Tab }) {
 					) : null}
 					{visited.length ? (
 						<EmptyContent data-offer="visited">
-							<EmptyDescription>Opened by the agent before</EmptyDescription>
+							<EmptyDescription>Opened earlier by the agent</EmptyDescription>
 							{/* (An address is text an agent chose: drawn as text, whole in the tooltip, and opened only by this click.) */}
 							{visited.map((url) => (
 								<HoverTooltip key={url}>
-									<TooltipTrigger render={<Button variant="link" size="xs" className="max-w-full font-mono" disabled={busy} onClick={() => void go(url)} />}><span className="truncate">{url.replace(/^https?:\/\//, "").replace(/\/$/, "")}</span></TooltipTrigger>
+									<TooltipTrigger render={<Button variant="link" size="xs" className="max-w-full" disabled={busy} onClick={() => void go(url)} />}><span className="truncate font-mono">{url.replace(/^https?:\/\//, "").replace(/\/$/, "")}</span></TooltipTrigger>
 									<TooltipContent>{url}</TooltipContent>
 								</HoverTooltip>
 							))}
@@ -308,39 +374,114 @@ export function BrowserView({ tab }: { tab: Tab }) {
 					) : null}
 				</Empty>
 			)}
-			{open ? <div className="flex flex-none items-center gap-1.5 border-t border-line-soft px-2.5 py-1 text-xs text-faint"><ShieldIcon size={11} /><span className="truncate">The agent's browser, behind pine's guard. What you do here, the agent sees when it next looks.</span></div> : null}
+			{open ? <div className="flex flex-none items-center gap-1.5 border-t border-line-soft px-2.5 py-1 text-xs text-faint"><ShieldIcon className="size-3 shrink-0" /><span className="truncate">The agent's browser, behind pine's guard. The agent sees what you do here the next time it looks.</span></div> : null}
 		</div>
 	);
 }
 
-export const ASIDE_KEY = "pine.aside.width";
+/** What the app draws itself and lays over everything, the page in its panel among it: a dialog, a sheet, wherever it lies. */
+const COVERS = "[data-slot=dialog-content],[data-slot=alert-dialog-content],[data-slot=sheet-content]";
+/** What the app draws over a part of the window: a menu, a popover, a tooltip, a toast. */
+const OVER = ["popover-content", "dropdown-menu-content", "dropdown-menu-sub-content", "context-menu-content", "context-menu-sub-content", "select-content", "combobox-content", "hover-card-content", "tooltip-content", "toast-content"].map((s) => `[data-slot=${s}]`).join(",");
+
+/** Whether something of the app's own lies over the place of the page: the page, a window of its own above the app's, would hide it. */
+function covered(el: HTMLElement, r: DOMRect): boolean {
+	// A tab dragged over the window: where it would land is drawn over the groups, the page's among them (App.tsx).
+	if (document.querySelector("[data-slot=dock][data-dropping]")) return true;
+	for (const o of document.querySelectorAll(COVERS)) if (!o.contains(el) && o.getClientRects().length) return true;
+	for (const o of document.querySelectorAll(OVER)) {
+		const b = o.getBoundingClientRect();
+		if (b.width && b.height && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top) return true;
+	}
+	return false;
+}
 
 /**
- * The browser's aside, at the right of the window after the side panel: a bar with its name and
- * its close button, and the browser under it. Where the window has no room for columns it is a
- * sheet over the conversation, like the side panel, and putting the sheet away closes it.
+ * The agent's browser as the app's own (electron/browser-host.ts): its page is laid over this place by the main
+ * process, the page itself with its cursor, its scrolling and its keys. Followed every frame while the panel moves or
+ * changes size. While something of the app's own lies over it (a dialog, a menu), the page is taken away and a still
+ * picture of it stands in its place, so that what the app shows is seen and can be answered.
  */
-export function BrowserAside({ tab }: { tab: Tab }) {
-	const sheet = !useMediaQuery(ROOM);
-	return (
-		<SideSheet
-			id="browser-panel"
-			slot="browser-aside"
-			title="Browser"
-			sheet={sheet}
-			widthKey={ASIDE_KEY}
-			defaultWidth={560}
-			barClassName="pl-3 text-sm font-medium"
-			onClose={() => void store.command("browser")}
-			bar={
-				<>
-					<GlobeIcon className="size-3.5 text-muted-foreground" />
-					<span className="min-w-0 flex-1 truncate">Browser</span>
-					<HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={() => void store.command("browser")} aria-label="Close the browser"><XIcon /></Button>} /><TooltipContent>Close the browser<Kbd>⇧⌘B</Kbd></TooltipContent></HoverTooltip>
-				</>
+function HostedPage({ room, index, title, refused }: { room: string; index: number; title?: string; refused: () => void }) {
+	const place = useRef<HTMLDivElement>(null);
+	const [still, setStill] = useState<string>();
+	useEffect(() => {
+		const show = bridge!.browserShow!;
+		let over = false;
+		let preempted = false;
+		let last = "";
+		let misses = 0;
+		let frame = 0;
+		let timer: number | undefined;
+		const hide = () => void show(undefined, 0, undefined).catch(() => {});
+		const unsubPreempted = bridge?.onBrowserPreempted?.(() => {
+			if (over) return;
+			over = true;
+			preempted = true;
+			cancelAnimationFrame(frame);
+			window.clearTimeout(timer);
+			refused();
+		});
+		const tick = async () => {
+			const el = place.current;
+			let wait = 0;
+			if (el) {
+				const r = el.getBoundingClientRect();
+				const box = { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
+				const away = box.width < 1 || box.height < 1 || covered(el, r);
+				const now = away ? "away" : `${index} ${box.x} ${box.y} ${box.width} ${box.height}`;
+				if (now !== last) {
+					const was = last;
+					last = now;
+					if (away) {
+						if (was && was !== "away") {
+							const picture = await bridge!.browserPicture?.().catch(() => undefined);
+							if (!over) setStill(picture);
+						}
+						hide();
+					} else {
+						const shown = await show(room, index, box).catch(() => false);
+						if (over) return preempted ? undefined : hide();
+						if (shown) (setStill(undefined), (misses = 0));
+						else {
+							// The tab is not there yet (the browser is being moved into the app), or another focused window holds it.
+							last = "";
+							wait = 300;
+							if (++misses > 20) return refused();
+						}
+					}
+				}
 			}
-		>
-			<BrowserView tab={tab} />
-		</SideSheet>
+			if (over) return;
+			if (wait) timer = window.setTimeout(() => void tick(), wait);
+			else frame = requestAnimationFrame(() => void tick());
+		};
+		void tick();
+		return () => {
+			over = true;
+			unsubPreempted?.();
+			cancelAnimationFrame(frame);
+			window.clearTimeout(timer);
+			if (!preempted) hide();
+		};
+	}, [room, index]);
+	return (
+		<div ref={place} data-slot="browser-page" title={title} className="relative min-h-0 flex-1 bg-white">
+			{still ? <img src={still} alt="" className="absolute inset-0 size-full object-cover object-left-top" /> : null}
+		</div>
+	);
+}
+
+/** A page while it loads: a header bar, a title and lines of text, from stock Skeleton blocks. Shown while the browser is looked for and before the first picture. */
+export function BrowserSkeleton({ className }: { className?: string }) {
+	return (
+		<div data-slot="browser-skeleton" className={cn("flex flex-col gap-3 bg-background p-4", className)}>
+			<Skeleton className="h-8 w-full" />
+			<Skeleton className="mt-2 h-6 w-2/3" />
+			<Skeleton className="h-4 w-full" />
+			<Skeleton className="h-4 w-5/6" />
+			<Skeleton className="h-4 w-3/4" />
+			<Skeleton className="mt-2 h-32 w-full" />
+		</div>
 	);
 }

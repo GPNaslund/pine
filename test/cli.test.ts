@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { harness, until } from "./support/harness.ts";
+import { assertPrivate, harness, until } from "./support/harness.ts";
 
 const run = promisify(execFile);
 // "pine init" also fetches the browser, which a test must not do.
@@ -26,11 +26,12 @@ test("pine init creates a private home that passes pine check", async (t) => {
 	t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
 	const init = await run(process.execPath, [CLI, "init", dir]);
 	assert.match(init.stdout, /pine\.json/);
-	assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
-	for (const f of ["pine.json", "models.json", ".env", "USER.md", "AGENTS.md", "TOOLS.md", "agents/main/workspace/AGENTS.md", "agents/main/workspace/SOUL.md", "agents/main/workspace/TOOLS.md", "agents/main/workspace/MEMORY.md"]) assert.equal(fs.statSync(path.join(dir, f)).mode & 0o777, 0o600, f);
+	assertPrivate(dir, 0o700);
+	for (const f of ["pine.json", "models.json", ".env", "USER.md", "AGENTS.md", "TOOLS.md", "agents/main/workspace/AGENTS.md", "agents/main/workspace/SOUL.md", "agents/main/workspace/TOOLS.md", "agents/main/workspace/MEMORY.md"]) assertPrivate(path.join(dir, f), 0o600, f);
 	assert.ok(!fs.existsSync(path.join(dir, "agents", "main", "AGENTS.md")), "an agent's instructions are in its workspace, where it can change them");
 	const check = await run(process.execPath, [CLI, "check", "--home", dir]);
-	for (const part of ["agent main (main)", "mcp        web, browser", "model      dev/claude-haiku", "No security notes."]) assert.ok(check.stdout.includes(part), `${part}\n${check.stdout}`);
+	// (Windows has no sandbox of pine's yet, and pine check says so: the one note there.)
+	for (const part of ["agent main (main)", "mcp        web, browser", "model      none yet", process.platform === "win32" ? "no sandbox on this machine" : "No security notes."]) assert.ok(check.stdout.includes(part), `${part}\n${check.stdout}`);
 	assert.equal(fs.readdirSync(path.join(dir, "agents")).join(), "main", "the example starts with one agent");
 	const again = await run(process.execPath, [CLI, "init", dir]);
 	assert.match(again.stdout, /nothing changed/);
@@ -38,8 +39,17 @@ test("pine init creates a private home that passes pine check", async (t) => {
 	fs.renameSync(path.join(dir, "agents", "main", "workspace", "AGENTS.md"), path.join(dir, "agents", "main", "AGENTS.md"));
 	fs.rmSync(path.join(dir, "agents", "main", "workspace", "SOUL.md"));
 	const older = await run(process.execPath, [CLI, "init", dir]);
-	assert.ok(older.stdout.includes("agents/main/workspace/SOUL.md") && /agents\/main\/AGENTS\.md stays where it is.*move it to agents\/main\/workspace\/AGENTS\.md/s.test(older.stdout), older.stdout);
+	assert.ok(older.stdout.includes(path.join("agents", "main", "workspace", "SOUL.md")) && /agents[\\/]main[\\/]AGENTS\.md stays where it is.*move the file to agents[\\/]main[\\/]workspace[\\/]AGENTS\.md/s.test(older.stdout), older.stdout);
 	assert.ok(!fs.existsSync(path.join(dir, "agents", "main", "workspace", "AGENTS.md")));
+
+	// A home whose main agent has another name (a new home's was called prime for a while): what is missing is put into its own main agent, and no second one is made.
+	const old = path.join(path.dirname(dir), "old");
+	fs.mkdirSync(path.join(old, "agents", "prime", "workspace"), { recursive: true });
+	fs.writeFileSync(path.join(old, "pine.json"), JSON.stringify({ main: "prime", defaults: { model: "x/y" } }));
+	await run(process.execPath, [CLI, "init", old]);
+	assert.equal(fs.readdirSync(path.join(old, "agents")).join(), "prime");
+	assert.ok(fs.existsSync(path.join(old, "agents", "prime", "workspace", "SOUL.md")));
+	assert.equal(JSON.parse(fs.readFileSync(path.join(old, "pine.json"), "utf8")).main, "prime", "its pine.json is its own");
 });
 
 test("the command line drives a running daemon", async (t) => {
@@ -57,7 +67,7 @@ test("the command line drives a running daemon", async (t) => {
 	assert.match(await pine("emit", "test/topic", '{"n":1}'), /event #\d+/);
 	assert.match(await pine("events", "--topic", "test/#"), /test\/topic\s+owner\s+api\s+\{"n":1\}/);
 	assert.deepEqual(JSON.parse(await pine("agents")).map((a: any) => a.id), ["main"]);
-	assert.equal(JSON.parse(await pine("status")).limiter.max, 2);
+	assert.equal(JSON.parse(await pine("status")).limiter.max, 8);
 	await until(async () => /#2 .* done .* main\/side/.test(await pine("tasks")), 5000, "task 2 in the task list");
 	assert.equal(JSON.parse(await pine("task", "1")).result, "ECHO[hello from the shell]");
 	assert.equal(await pine("approvals"), "nothing waits for approval");
@@ -66,12 +76,14 @@ test("the command line drives a running daemon", async (t) => {
 
 	const stopped = new Promise((r) => daemon.once("exit", r));
 	daemon.kill("SIGTERM");
-	assert.equal(await stopped, 0, "SIGTERM shuts the daemon down cleanly");
+	// (Windows has no SIGTERM to catch: there it is the end of the process, and Ctrl+C is the clean way.)
+	if (process.platform !== "win32") assert.equal(await stopped, 0, "SIGTERM shuts the daemon down cleanly");
+	else await stopped;
 	await assert.rejects(() => pine("status"), /no daemon answers/);
 	await h.close();
 });
 
-test("pine agent list, add, update and remove: in the files when no daemon runs, through the daemon when one does; a removed agent leaves nothing", async (t) => {
+test("pine agent list, add, update and remove: in the files when no daemon runs, through the daemon when one does; a removed agent leaves nothing", { skip: process.platform === "win32" && "describes an agent in safe mode, which needs a sandbox Windows does not have (docs/adr/0004-three-systems.md)" }, async (t) => {
 	const port = await freePort();
 	const h = await harness({
 		pine: { http: { port }, logLevel: "warn", routes: [{ name: "wake-old", on: "test/old", agent: "old", prompt: "x" }, { name: "keep", on: "test/keep", set: { seen: "yes" } }] },
@@ -86,8 +98,8 @@ test("pine agent list, add, update and remove: in the files when no daemon runs,
 	// ---- no daemon: the files are changed, and checked the way pine checks them at a start
 	let list = await pine("agent", "list");
 	assert.match(list, /^main \(main\): /);
-	assert.match(list, /old: Kept the old books\n    model mock\/m \(the default\) · reasoning off · mode safe · reach its own folders \(sandbox\)\n    conversations: none · sources: none · MCP servers: none · schedules: none · skills: none · routes: wake-old · 1 file in /);
-	assert.match(await pine("agent", "add", "books", "--description", "Keeps the books", "--tools", "read,grep"), /^Created the agent books \(tools: read, grep\)\. Its workspace is .*agents\/books\/workspace\. It is there when pine is started\.$/);
+	assert.match(list, /old: Kept the old books\n    model mock\/m \(the default\) · reasoning off · mode safe · reach the agent's own folders \(sandbox\)\n    conversations: none · sources: none · MCP servers: none · schedules: none · skills: none · routes: wake-old · 1 file in /);
+	assert.match(await pine("agent", "add", "books", "--description", "Keeps the books", "--tools", "read,grep"), /^Created the agent books \(tools: read, grep\)\. The agent's workspace is .*agents[\\/]books[\\/]workspace\. It is there when pine is started\.$/);
 	assert.deepEqual(json(file("agents", "books", "agent.json")), { tools: ["read", "grep"] }, "what it is for is the first paragraph of its instructions, not a key of its own");
 	assert.equal(fs.readFileSync(file("agents", "books", "workspace", "AGENTS.md"), "utf8"), "You are books. Keeps the books.\n");
 	assert.match(await fails("agent", "add", "Bad Id", "--description", "x"), /is not a usable agent id/);
@@ -95,7 +107,7 @@ test("pine agent list, add, update and remove: in the files when no daemon runs,
 	assert.match(await fails("agent", "add", "nodesc"), /usage: pine agent add <id> \[--description/);
 
 	// Changing an agent in the files: only what is given changes, the rest stays.
-	assert.match(await fails("agent", "update", "books", "--description", "Does the books now"), /the first paragraph of its instructions/);
+	assert.match(await fails("agent", "update", "books", "--description", "Does the books now"), /the first paragraph of the agent's instructions/);
 	assert.match(await pine("agent", "update", "books", "--tools", "read,bash,grep"), /^Updated the agent books \(it is there when pine is started\):\n  built-in tools: read, grep -> read, bash, grep$/);
 	assert.deepEqual(json(file("agents", "books", "agent.json")), { tools: ["read", "bash", "grep"] });
 	assert.match(await pine("agent", "list"), /books: You are books\. Keeps the books\.\n/);
@@ -117,7 +129,7 @@ test("pine agent list, add, update and remove: in the files when no daemon runs,
 	new Kv(db).set("taint:old:main", "something from outside");
 	db.close();
 	const refused = await fails("agent", "remove", "old");
-	assert.match(refused, /old: Kept the old books\nWith it go: conversations: none; event sources: none; MCP servers: none; schedules: none; skills: none; routes that wake it: wake-old\nIts folder .*agents\/old is deleted, with 1 file in its workspace and everything said to it\. This cannot be undone\./);
+	assert.match(refused, /old: Kept the old books\nWith it go: conversations: none; event sources: none; MCP servers: none; schedules: none; skills: none; routes that wake it: wake-old\nIts folder .*agents\/old is deleted, with 1 file in the agent's workspace and everything said to the agent\. This cannot be undone\./);
 	assert.match(refused, /not removed: this asks before it deletes\. Run it in a terminal, or add --yes/);
 	assert.ok(fs.existsSync(file("agents", "old")));
 	assert.match(await fails("agent", "remove", "main", "--yes"), /main is the main agent: it administers pine and cannot be removed/);
@@ -141,12 +153,12 @@ test("pine agent list, add, update and remove: in the files when no daemon runs,
 	assert.match(await pine("agent", "add", "scout", "--description", "Looks things up", "--instructions", "You are SCOUT."), /^Created the agent scout .* Talk to it with: pine send scout "\.\.\."$/);
 	assert.equal(await pine("send", "scout", "are you there"), "ECHO[are you there]", "it exists without a restart");
 	assert.deepEqual(JSON.parse(await pine("agents")).map((a: any) => a.id).sort(), ["aide", "books", "main", "scout"]);
-	// The daemon changes a running agent at once; it holds from its next message on.
-	assert.match(await pine("agent", "update", "scout", "--thinking", "high", "--mode", "manual"), /^Updated the agent scout; it holds from its next message on:\n  reasoning: off -> high\n  mode: safe -> manual$/);
+	// The daemon changes a running agent at once; the change applies from the next message on.
+	assert.match(await pine("agent", "update", "scout", "--thinking", "high", "--mode", "manual"), /^Updated the agent scout; the change applies from the next message on:\n  reasoning: off -> high\n  mode: safe -> manual$/);
 	assert.match(await pine("agent", "list"), /scout: Looks things up\n    model .* · reasoning high · mode manual/);
 	const out = await pine("agent", "remove", "scout", "--yes", "--keep-files");
 	assert.match(out, /Its folder is kept: moved to .*removed/);
-	assert.match(out, /Removed the agent scout\. Its folder is kept at .*removed\/scout-/);
+	assert.match(out, /Removed the agent scout\. The agent's folder is kept at .*removed\/scout-/);
 	assert.equal(fs.readdirSync(file("removed")).length, 1);
 	const walk = (d: string): string[] => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)])) : []);
 	assert.deepEqual([...walk(file("agents", "scout")), ...walk(file("sandbox", "scout"))].map((f) => path.relative(h.home, f)), [], "neither its folder nor its private home is there again");
@@ -179,7 +191,7 @@ test("pine login stores a provider key privately and makes its models available"
 		open: () => {},
 	});
 	const file = path.join(h.home, "auth.json");
-	assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+	assertPrivate(file, 0o600);
 	assert.ok(JSON.stringify(JSON.parse(fs.readFileSync(file, "utf8"))["opencode-go"]).includes("sk-test-not-a-real-key-123456"));
 	assert.ok(models.includes("opencode-go/deepseek-v4.1-flash"), models.slice(0, 5).join(","));
 	assert.ok(said.join("\n").includes("Stored the key for opencode-go") && !said.join("\n").includes("sk-test"), "the key is never echoed");
@@ -223,6 +235,12 @@ test("pine update knows how pine was installed and which version is newer; pine 
 	fs.mkdirSync(carried, { recursive: true });
 	assert.equal(installKind(carried, global), "app");
 	assert.equal(installKind(carried), "app");
+	// On Linux and Windows the app's resources folder holds it beside the app's own archive.
+	const resources = path.join(global, "Pine", "resources");
+	fs.mkdirSync(path.join(resources, "pine"), { recursive: true });
+	assert.equal(installKind(path.join(resources, "pine")), "local", "a folder called resources alone is not the app");
+	fs.writeFileSync(path.join(resources, "app.asar"), "");
+	assert.equal(installKind(path.join(resources, "pine"), global), "app");
 	assert.match(appNews("0.14.0", "0.13.0"), /pine 0\.14\.0 is available \(this is 0\.13\.0\)\. This pine came with the Pine app.*downloads the new release itself and installs it when you press "Restart to update" or quit it.*\n\n  https:\/\/github\.com\/pmndre\/pine\/releases\/latest$/s);
 	fs.rmSync(global, { recursive: true, force: true });
 
@@ -290,6 +308,90 @@ test("pine update knows how pine was installed and which version is newer; pine 
 
 	const version = await run(process.execPath, [CLI, "version"]);
 	assert.match(version.stdout, /^pine \d+\.\d+\.\d+ \(checkout in /);
+});
+
+// npm is faked as a shell script on the PATH here, which Windows does not run: npm.cmd is another thing to fake.
+const posix = { skip: process.platform === "win32" && "npm is faked with a shell script on the PATH" };
+
+/** A folder for one test, and the PATH pieces a faked command needs, put back afterwards. */
+function sandbox(t: { after(fn: () => void): void }) {
+	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-update-")));
+	const path_ = process.env.PATH;
+	const env = { GIT_CONFIG_GLOBAL: path.join(dir, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
+	fs.writeFileSync(env.GIT_CONFIG_GLOBAL, "");
+	const kept = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+	Object.assign(process.env, env);
+	const npm = (script: string) => {
+		const bin = path.join(dir, "bin");
+		fs.mkdirSync(bin, { recursive: true });
+		fs.writeFileSync(path.join(bin, "npm"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+		process.env.PATH = [bin, path_].join(path.delimiter);
+	};
+	t.after(() => {
+		process.env.PATH = path_;
+		for (const [k, v] of Object.entries(kept)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+	const git = async (...args: string[]) => (await run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args])).stdout.trim();
+	return { dir, npm, git };
+}
+
+test("pine update on a checkout: a pull that lands and an install that does not says how to get back, and fails", posix, async (t) => {
+	const s = sandbox(t);
+	const origin = path.join(s.dir, "origin.git");
+	const root = path.join(s.dir, "pine");
+	const seed = path.join(s.dir, "seed");
+	fs.mkdirSync(path.join(seed, "src"), { recursive: true });
+	fs.writeFileSync(path.join(seed, "package.json"), JSON.stringify({ name: "@pmndre/pine", version: "1.0.0" }));
+	fs.writeFileSync(path.join(seed, "src", "cli.ts"), "export const answer = 1;\n");
+	await s.git("init", "-q", "-b", "main", seed);
+	await s.git("-C", seed, "add", ".");
+	await s.git("-C", seed, "commit", "-q", "-m", "one");
+	// A checkout whose branch follows a server with one commit it does not have yet.
+	await s.git("clone", "-q", "--bare", seed, origin);
+	await s.git("clone", "-q", origin, root);
+	const was = await s.git("-C", root, "rev-parse", "HEAD");
+	const other = path.join(s.dir, "other");
+	await s.git("clone", "-q", origin, other);
+	fs.writeFileSync(path.join(other, "src", "cli.ts"), "export const answer = 2;\n");
+	await s.git("-C", other, "commit", "-qam", "two");
+	await s.git("-C", other, "push", "-q", "origin", "main");
+	// npm cannot install what the new commit depends on.
+	s.npm("exit 1");
+
+	const { update } = await import("../src/update.ts");
+	const said: string[] = [];
+	const code = await update({ check: false, out: (l) => void said.push(l), browser: false, root });
+	assert.equal(code, 1, "an install that failed is not a success");
+	const text = said.join("\n");
+	assert.match(text, /npm could not install what the new version depends on\. This checkout has the new code and the dependencies of the version before it/);
+	assert.ok(text.includes(`git reset --keep ${was}`), `the way back to where it was, which keeps the owner's changes: ${text}`);
+	assert.ok(text.includes(`In ${root}`), `where to run it: ${text}`);
+	// The message is about what happened: the pull moved the checkout, and no install followed it.
+	assert.notEqual(await s.git("-C", root, "rev-parse", "HEAD"), was);
+	assert.equal(fs.existsSync(path.join(root, "node_modules")), false);
+});
+
+test("pine update: a version from npm that is not one is refused before a command is built from it", posix, async (t) => {
+	const s = sandbox(t);
+	// A pine installed with npm, in a folder npm calls its own.
+	const pkg = path.join(s.dir, "node_modules", "@pmndre", "pine");
+	fs.mkdirSync(path.join(pkg, "src"), { recursive: true });
+	fs.writeFileSync(path.join(pkg, "src", "cli.js"), "");
+	fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "@pmndre/pine", version: "1.0.0" }));
+	const log = path.join(s.dir, "npm.log");
+	const pwned = path.join(s.dir, "pwned");
+	// npm answers with something that would be a second command where the arguments are one line.
+	s.npm(`echo "$*" >> '${log}'\ncase "$1" in\n  root) echo '${s.dir}' ;;\n  view) echo '1.2.3; touch ${pwned}' ;;\nesac\nexit 0`);
+
+	const { update } = await import("../src/update.ts");
+	const said: string[] = [];
+	const code = await update({ check: false, out: (l) => void said.push(l), browser: false, root: pkg });
+	assert.equal(code, 1);
+	const text = said.join("\n");
+	assert.match(text, /npm gave "1\.2\.3; touch .*" as the latest version of @pmndre\/pine, which is not a version/);
+	assert.ok(!/install/.test(fs.readFileSync(log, "utf8")), `no command was built from it: ${fs.readFileSync(log, "utf8")}`);
+	assert.equal(fs.existsSync(pwned), false);
 });
 
 test("pine <folder>: a first word that is a folder opens the UI there; a path that is no folder says so", async (t) => {
@@ -382,7 +484,8 @@ test("pine service finds this home's daemon or starts one, says where it answers
 	await new Promise((r) => setTimeout(r, 300));
 	assert.ok(await up());
 	kept.child.kill("SIGTERM");
-	assert.equal(await kept.exit, 0);
+	if (process.platform !== "win32") assert.equal(await kept.exit, 0);
+	else await kept.exit;
 	assert.ok(!(await up()));
 	await h.close();
 });

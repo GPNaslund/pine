@@ -1,49 +1,58 @@
 // The window: the list of agents and conversations at the side, the tabs along the top, one
 // conversation in the middle with its panel, and whatever lies over them for a moment (a list
 // to pick from, a question, the palette).
-import { ArrowUpIcon, AudioLinesIcon, DownloadIcon, HourglassIcon, RotateCwIcon, CheckIcon, RadarIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, LaptopIcon, ServerIcon, ExternalLinkIcon, FolderClosedIcon, FolderIcon, FolderOpenIcon, GitBranchIcon, GlobeIcon, ListIcon, MessageSquareIcon, PanelRightIcon, PlusIcon, SearchIcon, SettingsIcon, StarIcon, Trash2Icon, TriangleAlertIcon, UnplugIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, AudioLinesIcon, BookOpenIcon, DownloadIcon, HourglassIcon, RotateCwIcon, CheckIcon, RadarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronsUpDownIcon, LaptopIcon, ServerIcon, ExternalLinkIcon, FolderIcon, ListIcon, MenuIcon, MessageSquareIcon, PanelRightIcon, PlusIcon, SearchIcon, SettingsIcon, StarIcon, TerminalSquareIcon, TriangleAlertIcon, UnplugIcon, XIcon } from "lucide-react";
 import { useMediaQuery } from "usehooks-ts";
 import { Toggle } from "@/components/ui/toggle";
-import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
+import { Field, FieldGroup } from "@/components/ui/field";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { type Layout, usePanelRef } from "react-resizable-panels";
-import { Field } from "@/components/ui/field";
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, Component, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { type AgentInfo, api, type Conversation as Conv } from "./api.ts";
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
+import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
+import { type AgentInfo, api, type Conversation as Conv, type Notice } from "./api.ts";
 import { bridge } from "./bridge.ts";
-import { CODE_KEY, CodePanel } from "./CodePanel.tsx";
+import { CodePanel } from "./CodePanel.tsx";
 import { COMMANDS } from "./commands.ts";
 import { TabMenu, type TabMenuAction } from "@/components/tab-menu";
+import { contextMenu } from "@/components/page-menu";
 import { Conversation } from "./Conversation.tsx";
 import { Events } from "./Events.tsx";
-import { type Beside, ROOM, store, type Tab, type UpdatePhase, useModel, useSignal } from "./model.ts";
-import { ASIDE_KEY, BrowserAside } from "./Browser.tsx";
-import { VIEW_KEY, ViewAside } from "./View.tsx";
-import { Breakable, MachineList, Settings } from "./Settings.tsx";
+import { type Beside, isPlain, PANE, paneOf, ROOM, store, type Tab, type UpdatePhase, useModel, useSignal } from "./model.ts";
+import * as dock from "./dock.ts";
+import { ViewAside } from "./View.tsx";
+import { Breakable, MachineList, NewAgent, Settings, ThingDialog } from "./Settings.tsx";
+import { Manual } from "./Manual.tsx";
 import { computerWord, firstScreen, isPaired, noMachineSaid } from "./machines.ts";
-import { ApprovalDialog } from "./ApprovalDialog.tsx";
+import { ApprovalDialog, ApprovalsDialog } from "./ApprovalDialog.tsx";
 import { Palette } from "./Palette.tsx";
 import { PairConfirm } from "./Pairing.tsx";
 import { PickDialog } from "./PickDialog.tsx";
 import { PublishDialog } from "./PublishDialog.tsx";
-import { QuestionDialog } from "./QuestionDialog.tsx";
-import { ago, until } from "./text.ts";
+import { ago, newApp, shortcut, until } from "./text.ts";
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
 import { LISTBOX, onPick } from "./lists.tsx";
 import { Logo } from "@/components/logo";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AgentAvatar } from "@/components/agent-avatar";
-import { AgentColorPicker, AgentNameInput } from "@/components/agent-identity";
+import { LensBar } from "@/components/lens-bar";
+import { LensHeader } from "./sidebar/header.tsx";
+import { LENS_VIEW, Title } from "./sidebar/index.tsx";
+import { StatusMark } from "@/components/status-mark";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Kbd } from "@/components/ui/kbd";
-import { Sidebar as SidebarRoot, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
+import { Sidebar as SidebarRoot, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Pulse } from "@/components/pulse";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -54,28 +63,90 @@ const DOT = "size-2 flex-none rounded-full";
 
 // ---- before pine answers -----------------------------------------------------------------------------
 
+/** The first screen's frame: stock Empty in a ScrollArea that moves the window. */
+function GateFrame({ children, ...props }: { children: React.ReactNode; "data-slot"?: string }) {
+	return (
+		<ScrollArea className="m-1.5 min-h-0 min-w-0 flex-1 rounded-xl border bg-background text-sm [-webkit-app-region:drag] *:data-[slot=scroll-area-viewport]:scroll-fade">
+			<Empty className="min-h-full [-webkit-app-region:no-drag]" {...props}>
+				{children}
+			</Empty>
+		</ScrollArea>
+	);
+}
+
+/**
+ * Before the bridge has said what it is (`stateRead`), the screen to come is not known yet: the logo every screen has,
+ * then skeletons where that screen's parts come, so that it takes their place without a jump. A bridge with no machine
+ * of its own (the web client's, the mobile app's) is known by a function only it has (`trustHostKey`): its first screen
+ * is how to pair, a column of blocks, drawn as stock Skeletons in a stock Card like the pairing view's. The app on a
+ * computer comes to its own pine's wait ("Starting pine", "Loading your agents…"): a title, nothing under it.
+ */
+function GateSkeleton() {
+	const elsewhere = typeof bridge.trustHostKey === "function";
+	return (
+		<GateFrame data-slot="gate-skeleton">
+			<EmptyHeader className="w-full">
+				<EmptyMedia>
+					<Logo className="size-9" />
+				</EmptyMedia>
+				<Skeleton className="h-5 w-64 max-w-full" />
+			</EmptyHeader>
+			{elsewhere ? (
+				<EmptyContent>
+					{/* The pairing view's column, as a browser on a computer draws it: the app's button and its line, the card, the way to SSH. */}
+					<FieldGroup>
+						<Field>
+							<Skeleton className="h-8 w-full" />
+							<Skeleton className="h-4 w-full" />
+							<Skeleton className="h-4 w-2/3" />
+						</Field>
+						<Card size="sm">
+							<CardHeader>
+								<Skeleton className="h-5 w-1/2" />
+								<Skeleton className="h-4 w-full" />
+								<Skeleton className="h-4 w-full" />
+								<Skeleton className="h-4 w-1/3" />
+							</CardHeader>
+							<CardContent className="flex flex-col gap-2">
+								<Skeleton className="h-4 w-3/4" />
+								<Skeleton className="h-4 w-full" />
+								<Skeleton className="h-4 w-1/2" />
+							</CardContent>
+							<CardFooter>
+								<Skeleton className="h-7 w-36" />
+							</CardFooter>
+						</Card>
+						<Skeleton className="h-7 w-56 self-center" />
+					</FieldGroup>
+				</EmptyContent>
+			) : null}
+		</GateFrame>
+	);
+}
+
 export function Gate() {
 	const s = useModel(store);
+	if (!s.stateRead) return <GateSkeleton />;
 	const state = s.service;
-	const init = async () => {
-		s.initRunning = true;
-		s.initLines = [];
-		s.touch();
-		const code = await bridge.init().catch(() => 1);
-		s.initRunning = false;
-		s.touch();
-		if (code === 0) await bridge.retry();
-		else s.flash("pine init did not finish. What it said is shown above.", "bad");
-	};
 	const host = state.host;
 	const key = s.keyToTrust;
 	// With no local machine the machines are the only way to a pine: added, chosen or forgotten here,
 	// also while one is being reached (that can take a minute), to switch to another.
+	// One column of blocks (a list, a card, a section), the stock FieldGroup's gap between any two, as on a Settings page;
+	// its text wraps as text does, not balanced like the centred header's.
 	const machines = s.local ? null : (
-		<div className="flex w-full flex-col gap-4 text-start" data-slot="gate-machines">
+		<FieldGroup className="text-start text-pretty" data-slot="gate-machines">
 			<MachineList />
-		</div>
+		</FieldGroup>
 	);
+	// The way back from the SSH view to pairing, above the header it changes, as a Settings page has its way back above its title:
+	// at the start of the column, on the edge the cards below start on.
+	const back = !s.local && s.machinesShown.back ? (
+		<Button variant="ghost" size="sm" className="self-start" data-slot="back-to-pairing" onClick={() => s.showMachines("pair")}>
+			<ChevronLeftIcon data-icon="inline-start" />
+			Back to pairing
+		</Button>
+	) : null;
 	type Screen = [React.ReactNode, React.ReactNode, React.ReactNode];
 	// A machine by the name the owner sees: a paired computer by its name, never its id; user@host as written, in mono.
 	const paired = host ? isPaired(host) : false;
@@ -109,41 +180,44 @@ export function Gate() {
 			]
 		: state.status === "starting"
 			? host
-				? connecting(paired ? `Reaching ${s.nameOf(host)}, then its pine…` : "Reaching its pine over SSH, or starting one there…")
+				? connecting(paired ? `Reaching ${s.nameOf(host)}, then the pine there…` : "Reaching pine on that machine over SSH, or starting it there…")
 				: ["Starting pine", "Looking for a running pine, or starting one…", <Pulse label="Loading" key="s" />]
 			: state.status === "error" && state.kind === "no-home"
 				? [
-						"Welcome to pine",
-						`pine keeps its agents, their workspaces and its settings in a home folder (${s.prefs.home ?? s.home ?? "~/.pine"}). There is none yet. Setting it up copies the example home and fetches the browser its web tools drive (about 600 MB, once).`,
+						// No home yet: this computer's is made without a question (setUp in model.ts), and what pine init says is shown as it comes.
+						s.initRunning ? "Setting up pine" : "pine is not ready yet",
+						s.local
+							? `pine keeps your agents, their workspaces and your settings in a home folder (${s.prefs.home ?? s.home ?? "~/.pine"}). Setup copies the example home and downloads the browser that the web tools use (about 600 MB, one time).`
+							: "There is no pine home on that machine yet. Run pine init there, then try again.",
 						<>
-							{s.initLines.length ? <Printed sm className="w-full text-start" text={s.initLines.slice(-40).join("\n")} /> : null}
-							<div className="flex items-center gap-2">
-								{s.local ? <Button disabled={s.initRunning} onClick={() => void init()}>{s.initRunning ? <><Pulse label="Loading" data-icon="inline-start" />Setting up…</> : "Set up pine"}</Button> : null}
-								<Button variant="outline" disabled={s.initRunning} onClick={() => void bridge.retry()}>Try again</Button>
-							</div>
+							{s.initLines.length ? <Printed sm className="w-full text-start text-wrap" text={s.initLines.slice(-40).join("\n")} /> : null}
+							{s.initRunning ? <Pulse label="Loading" data-gate="setting-up" /> : <Button variant="outline" data-action="retry" onClick={() => void bridge.retry()}>Try again</Button>}
 						</>,
 					]
 				: state.status === "error"
 					? [
-							state.kind === "no-node" ? "pine needs Node" : state.kind === "no-pine" ? "pine is not installed" : state.kind === "ssh" ? (host ? paired ? <>{named} is not reached</> : <>{named} is not reached over SSH</> : s.pairFailed ? "The pairing did not go through" : pairFirst ? `Pair this ${s.device} with your computer` : "Choose a machine") : host ? <>pine on {named} did not start</> : "pine did not start",
+							state.kind === "no-node" ? "pine needs Node" : state.kind === "no-pine" ? "pine is not installed" : state.kind === "ssh" ? (host ? paired ? <>Could not reach {named}</> : <>Could not reach {named} over SSH</> : s.pairFailed ? "Pairing failed" : pairFirst ? `Pair this ${s.device} with your computer` : "Choose a machine") : host ? <>pine on {named} did not start</> : "pine did not start",
 							// No machine in use in the pairing view: the list's three lines say how, once.
 							said ?? "",
 							<div key="b" className="flex w-full flex-col items-center gap-4">
 								{/* A host key met for the first time: its fingerprint, and the owner's yes to exactly that one. */}
 								{key ? <span className="font-mono text-xs break-all select-text" data-slot="host-key-fingerprint">{key.fingerprint}</span> : null}
-								<div className="flex items-center gap-2">
-									{key ? <Button data-slot="trust-host-key" onClick={() => void s.trustHostKey(key)}>Trust this key</Button> : null}
-									{host || s.local ? <Button variant={key ? "outline" : "default"} onClick={() => void bridge.retry()}>Try again</Button> : null}
-									{state.kind === "no-node" ? <Button variant="outline" onClick={() => void bridge.open("https://nodejs.org")}>nodejs.org</Button> : null}
-									{host && s.local ? <Button variant="outline" onClick={() => void s.useMachine()}>{useHere}</Button> : null}
-								</div>
+								{/* Only a row with a button in it: an empty one would still take a gap above the machines. */}
+								{key || host || s.local || state.kind === "no-node" ? (
+									<div className="flex items-center gap-2">
+										{key ? <Button data-slot="trust-host-key" onClick={() => void s.trustHostKey(key)}>Trust this key</Button> : null}
+										{host || s.local ? <Button variant={key ? "outline" : "default"} onClick={() => void bridge.retry()}>Try again</Button> : null}
+										{state.kind === "no-node" ? <Button variant="outline" onClick={() => void bridge.open("https://nodejs.org")}>nodejs.org</Button> : null}
+										{host && s.local ? <Button variant="outline" onClick={() => void s.useMachine()}>{useHere}</Button> : null}
+									</div>
+								) : null}
 								{machines}
 							</div>,
 						]
 					: s.loadError
 						? // The pine answered and its agents could not be loaded: said, with a way to ask again, never a wait that does not end.
 							[
-								host ? <>Could not load the agents of {named}</> : "Could not load your agents",
+								host ? <>Could not load the agents on {named}</> : "Could not load your agents",
 								s.loadError,
 								<div key="l" className="flex w-full flex-col items-center gap-4">
 									<div className="flex items-center gap-2">
@@ -155,360 +229,72 @@ export function Gate() {
 							]
 						: host
 							? // Another machine's pine answered and its agents are being asked for over SSH.
-								connecting("Loading its agents…")
+								connecting("Loading the agents…")
 							: ["Loading your agents…", "", <Pulse label="Loading" key="s" />];
 	// Before pine answers there is nothing to show yet: stock Empty, in a frame that moves the window.
 	return (
-		<div className="m-1.5 flex flex-1 overflow-y-auto rounded-xl border bg-background app-drag">
-			<Empty className="app-no-drag">
-				<EmptyHeader>
-					<EmptyMedia>
-						<Logo className="size-9" />
-					</EmptyMedia>
-					{/* A long host (a Tailscale Funnel name and its port) wraps instead of spilling past the card. */}
-					<EmptyTitle className="max-w-full wrap-anywhere">{title}</EmptyTitle>
-					{/* A host key's fingerprint is one long word: it breaks anywhere, or it overflows its centered line on a phone. */}
-					{about ? <EmptyDescription className="wrap-anywhere select-text">{about}</EmptyDescription> : null}
-				</EmptyHeader>
-				<EmptyContent>{actions}</EmptyContent>
-			</Empty>
-		</div>
+		<GateFrame>
+			{/* As wide as the column under it (both stop at the stock max-w-sm), so that its way back starts where the cards do. */}
+			<EmptyHeader className="w-full">
+				{back}
+				<EmptyMedia>
+					<Logo className="size-9" />
+				</EmptyMedia>
+				{/* A long host (a Tailscale Funnel name and its port) wraps instead of spilling past the card. */}
+				<EmptyTitle className="max-w-full wrap-anywhere">{title}</EmptyTitle>
+				{/* A host key's fingerprint is one long word: it breaks anywhere, or it overflows its centered line on a phone. */}
+				{about ? <EmptyDescription className="wrap-anywhere select-text">{about}</EmptyDescription> : null}
+			</EmptyHeader>
+			<EmptyContent>{actions}</EmptyContent>
+		</GateFrame>
 	);
 }
 
 // ---- the side ----------------------------------------------------------------------------------------
-// The side bar is the agents. Each is a group of its own: who it is, whether it is at work, and
-// under it its conversations. What starts something new stands on the agent's own line, so it
-// is never a question whom a new conversation or a folder is for.
+export { AgentConversations, ConversationRow } from "./sidebar/index.tsx";
 
-/** How far a conversation's row stands in: a branch under the one it was made from, four steps at most. */
-// A conversation's icon lies in a slot as wide as the agent's avatar, where the avatar lies (the button's padding, the chevron, the gap):
-// the icons are on one line with the avatars, and the titles begin where the agents' names do. A branch or a group goes one step further in.
-const INDENT = ["pl-8", "pl-12", "pl-16", "pl-20", "pl-24"];
-
-/** The conversation being dragged in the side bar. One window, one drag: nothing of it rides on the event, which other pages could read. */
-let dragging: { agent: string; session: string; group?: string } | undefined;
-
-/**
- * A place in the side bar that a conversation of the agent's is dropped on: a group, or with null the
- * agent's own line and the conversations in no group. Shown as a target while one is held over it.
- */
-function useDrop(agent: string, group: string | null) {
-	const [over, setOver] = useState(false);
-	const fits = () => dragging?.agent === agent && (dragging.group ?? null) !== group;
-	return {
-		"data-drop": over ? "" : undefined,
-		onDragOver: (e: React.DragEvent) => {
-			if (!fits()) return;
-			e.preventDefault();
-			e.stopPropagation();
-			e.dataTransfer.dropEffect = "move";
-			setOver(true);
-		},
-		onDragLeave: (e: React.DragEvent) => {
-			if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
-		},
-		onDrop: (e: React.DragEvent) => {
-			setOver(false);
-			if (!fits()) return;
-			e.preventDefault();
-			e.stopPropagation();
-			const held = dragging!;
-			dragging = undefined;
-			void store.moveToGroup(agent, held.session, group);
-		},
-	};
-}
-
-function ConversationRow({ agent, c, depth = 0, inset = 0 }: { agent: string; c: Conv; depth?: number; inset?: number }) {
-	const s = store;
-	// A conversation is moved with its branches: a branch shown under its original is not moved by itself.
-	const movable = depth === 0 && !c.session.endsWith("~u");
-	const tab = s.tabs.find((t) => t.kind === "chat" && t.agent === agent && t.session === c.session);
-	const main = c.session === "main";
-	const { setOpenMobile } = useSidebar();
-	const menu = async () => {
-		const picked = await bridge.contextMenu([
-			{ id: "open", label: "Open" },
-			...(c.tasks ? [{ id: "branch", label: "Branch" }] : []),
-			...(c.tasks && c.folder ? [{ id: "branch-worktree", label: "Branch into a Worktree" }] : []),
-			...(c.worktree ? [{ id: "worktree", label: "Worktree…" }] : []),
-			...(main ? [] : [{ id: "pin", label: c.pinned ? "Unpin" : "Pin" }, { id: "rename", label: "Rename…" }]),
-			...(movable ? [{ id: "move", label: "Move to Group…" }] : []),
-			{ id: "sep", label: "", separator: true },
-			main ? { id: "reset", label: "Start over…" } : { id: "remove", label: "Remove…" },
-		]);
-		if (picked === "open") await s.openTab(agent, c.session);
-		if (picked === "move") await s.askMoveToGroup(agent, c.session, c.group);
-		if (picked === "branch" || picked === "branch-worktree") await s.branch(agent, c.session, undefined, picked === "branch-worktree");
-		if (picked === "worktree") {
-			await s.openTab(agent, c.session);
-			if (s.active?.kind === "chat") await s.worktreeMenu(s.active);
-		}
-		if (picked === "pin") await s.pin({ agent, session: c.session }, !c.pinned);
-		if (picked === "rename") {
-			const to = await s.pick({ title: `Another name for ${c.session}`, items: [], free: true, placeholder: "The new name" });
-			if (to?.trim()) await s.rename(agent, c.session, to.trim());
-		}
-		if (picked === "remove") {
-			const sure = await s.pick({ title: `Remove the conversation ${c.session} of ${agent}?`, items: [{ value: "yes", label: "Remove it for good", about: "Its history, what it may do without asking, what it listens to and whatever was set up for it alone all go.", tone: "bad" }, { value: "no", label: "Cancel" }] });
-			if (sure === "yes") await s.removeConversation(agent, c.session);
-		}
-		if (picked === "reset") {
-			await s.openTab(agent, c.session);
-			if (s.active) await s.reset(s.active);
-		}
-	};
-	const kept = main ? "the agent's own, always kept" : c.pinned ? "pinned" : c.group ? `kept in the group ${c.group}` : c.open ? "open in a tab" : c.expires ? `goes ${until(c.expires)}` : "kept";
-	const working = tab?.busy || s.isBusy(agent, c.session);
-	const on = Boolean(tab && tab === s.active);
-	return (
-		// The row is the stock menu button drawn as the list's option, so the list keeps its one tab stop and its arrows.
-		<SidebarMenuItem
-			role="none"
-			className="app-no-drag"
-			onContextMenu={(e) => (e.preventDefault(), void menu())}
-			draggable={movable}
-			onDragStart={movable ? (e) => ((dragging = { agent, session: c.session, group: c.group }), (e.dataTransfer.effectAllowed = "move"), e.dataTransfer.setData("text/plain", s.titleOf(agent, c.session))) : undefined}
-			onDragEnd={() => (dragging = undefined)}
-		>
-			<SidebarMenuButton isActive={on} onClick={() => setOpenMobile(false)} className={cn(INDENT[Math.min(depth + inset, INDENT.length - 1)], c.tasks && "pr-16 group-has-data-[sidebar=menu-action]/menu-item:pr-16")} render={<ListboxItem value={c.session} label={s.titleOf(agent, c.session)} title={`${agent} · ${c.session} · ${kept}${c.branch ? ` · a branch of ${c.branch.from}` : ""}${c.worktree ? ` · in the worktree ${c.worktree.branch} of ${c.worktree.repo}` : c.folder ? ` · works in ${c.folder}` : ""}`} />}>
-				<span className="grid h-4 w-6 flex-none place-items-center">{tab?.approvals.size ? <Badge variant="destructive" className="size-4 p-0">!</Badge> : working ? <Pulse /> : tab?.unread ? <Badge className="size-2 p-0" /> : main || c.pinned ? <StarIcon className="text-faint" /> : depth || c.worktree ? <GitBranchIcon className="text-faint" /> : c.folder ? <FolderIcon className="text-faint" /> : <MessageSquareIcon className="text-faint" />}</span>
-				<span className="min-w-0 flex-1">{s.titleOf(agent, c.session)}</span>
-			</SidebarMenuButton>
-			{/* The badge is drawn over the button, so the button keeps the room for the time (stock pr-8 fits an action alone; the same selector as stock, so it takes the place of its pr-8). */}
-			{c.tasks ? <SidebarMenuBadge className={cn(!main && "group-hover/menu-item:hidden")}>{ago(c.last).replace(" ago", "")}</SidebarMenuBadge> : null}
-			{main ? null : (
-				// Shown under the pointer only, so that it is no tab stop of its own; its keys are not the list's.
-				<AlertDialog>
-					<HoverTooltip>
-						<TooltipTrigger render={<AlertDialogTrigger render={<SidebarMenuAction className="hidden group-hover/menu-item:flex" onKeyDown={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} />} aria-label="Remove this conversation for good"><Trash2Icon /></AlertDialogTrigger>} />
-						<TooltipContent>Remove this conversation for good</TooltipContent>
-					</HoverTooltip>
-					<AlertDialogContent>
-						<AlertDialogHeader>
-							<AlertDialogTitle>Remove the conversation {s.titleOf(agent, c.session)} for good?</AlertDialogTitle>
-						</AlertDialogHeader>
-						<AlertDialogFooter>
-							<AlertDialogCancel>Cancel</AlertDialogCancel>
-							<AlertDialogCancel variant="destructive" onClick={() => void s.removeConversation(agent, c.session)}>Remove</AlertDialogCancel>
-						</AlertDialogFooter>
-					</AlertDialogContent>
-				</AlertDialog>
-			)}
-		</SidebarMenuItem>
-	);
-}
-
-/** The conversations in their order, with each branch right under the one it was made from, newest first. */
-function threaded(rows: Conv[]): Array<{ c: Conv; depth: number }> {
-	const names = new Set(rows.map((c) => c.session));
-	const kids = new Map<string, Conv[]>();
-	for (const c of rows) if (c.branch && names.has(c.branch.from) && c.branch.from !== c.session) kids.set(c.branch.from, [...(kids.get(c.branch.from) ?? []), c]);
-	const out: Array<{ c: Conv; depth: number }> = [];
-	const seen = new Set<string>();
-	const put = (c: Conv, depth: number) => {
-		if (seen.has(c.session)) return;
-		seen.add(c.session);
-		out.push({ c, depth });
-		for (const k of [...(kids.get(c.session) ?? [])].sort((x, y) => y.last - x.last)) put(k, depth + 1);
-	};
-	for (const c of rows) if (!(c.branch && names.has(c.branch.from))) put(c, 0);
-	// What is left was part of a circle of names (renames can make one): shown as it comes.
-	for (const c of rows) put(c, 0);
-	return out;
-}
-
-/**
- * A group of an agent's conversations: its line folds it (Enter or Space where the keyboard is on it)
- * and is where conversations are dropped, and under it its conversations, each with its branches.
- * The same as an agent's group one step in: its own line, then its own list with its one tab stop.
- */
-function ConversationGroup({ agent, name, rows }: { agent: string; name: string; rows: Conv[] }) {
-	const s = store;
-	const folded = s.folded.has(`${agent}:group:${name}`);
-	const drop = useDrop(agent, name);
-	const tabs = s.tabs.filter((t) => t.kind === "chat" && t.agent === agent && rows.some((c) => c.session === t.session));
-	const waits = tabs.some((t) => t.approvals.size > 0);
-	const working = rows.some((c) => s.isBusy(agent, c.session)) || tabs.some((t) => t.busy);
-	const unread = tabs.some((t) => t.unread);
-	const count = rows.filter((c) => c.session !== "main" || c.tasks).length;
-	const menu = async () => {
-		const picked = await bridge.contextMenu([
-			{ id: "new", label: `New Conversation in ${name}` },
-			{ id: "sep", label: "", separator: true },
-			{ id: "rename", label: "Rename…" },
-			{ id: "remove", label: "Remove Group…" },
-		]);
-		if (picked === "new") await s.newConversationIn(agent, name);
-		if (picked === "rename") await s.renameGroup(agent, name);
-		if (picked === "remove") await s.removeGroup(agent, name);
-	};
-	return (
-		<div data-slot="conversation-group" {...drop} className="rounded-md data-[drop]:bg-accent">
-			<Collapsible open={!folded} onOpenChange={() => s.toggleGroupFold(agent, name)}>
-				<SidebarMenu>
-					<SidebarMenuItem className="app-no-drag" onContextMenu={(e) => (e.preventDefault(), void menu())}>
-						<CollapsibleTrigger render={<SidebarMenuButton className="pl-8 group-hover/menu-item:pr-8" title={`${name}: ${count === 1 ? "1 conversation" : `${count} conversations`}, kept however long they are not used`} />}>
-							<span className="grid h-4 w-6 flex-none place-items-center">{waits ? <Badge variant="destructive" className="size-4 p-0">!</Badge> : working && folded ? <Pulse /> : unread && folded ? <Badge className="size-2 p-0" /> : folded ? <FolderClosedIcon className="text-faint" /> : <FolderOpenIcon className="text-faint" />}</span>
-							<span data-slot="group-label" className="min-w-0 flex-1 truncate">{name}</span>
-						</CollapsibleTrigger>
-						<SidebarMenuBadge className="group-hover/menu-item:hidden">{count}</SidebarMenuBadge>
-						<HoverTooltip><TooltipTrigger render={<SidebarMenuAction className="hidden group-hover/menu-item:flex" onClick={() => void s.newConversationIn(agent, name)} aria-label={`New conversation in ${name}`} />}><PlusIcon /></TooltipTrigger><TooltipContent>{`New conversation in ${name}`}</TooltipContent></HoverTooltip>
-					</SidebarMenuItem>
-				</SidebarMenu>
-				<CollapsibleContent>
-					<Listbox aria-label={`Conversations in ${name}`} className="outline-none" {...LISTBOX} value={s.active?.kind === "chat" && s.active.agent === agent ? s.active.session : null} onValueChange={onPick((session) => void s.openTab(agent, session))} render={<SidebarMenu />}>
-						{threaded(rows).map(({ c, depth }) => <ConversationRow key={c.session} agent={agent} c={c} depth={depth} inset={1} />)}
-					</Listbox>
-				</CollapsibleContent>
-			</Collapsible>
-		</div>
-	);
-}
-
-function AgentGroup({ a }: { a: AgentInfo }) {
-	const s = store;
-	const folded = s.folded.has(a.id);
-	const list = s.conversations.get(a.id) ?? [];
-	const grouping = s.groups.get(a.id) ?? { order: "recent" as const, groups: [] };
-	const rows: Conv[] = list.some((c) => c.session === "main") ? [...list] : [{ session: "main", tasks: 0, last: 0, pinned: false, open: false }, ...list];
-	// A conversation that is open in a tab and has not been said anything in yet is not in the daemon's list.
-	for (const t of s.tabs) if (t.kind === "chat" && t.agent === a.id && !rows.some((c) => c.session === t.session)) rows.push({ session: t.session, tasks: 0, last: Date.now(), pinned: s.pins.has(t.key), open: true, group: s.placed.get(`${a.id}:${t.session}`) });
-	const names = grouping.groups.map((g) => g.name);
-	const groupOf = (c: Conv) => (c.group && names.includes(c.group) ? c.group : undefined);
-	// In every list the agent's own conversation first, then what is pinned, then by the agent's order.
-	const byName = grouping.order === "name";
-	const sort = (cs: Conv[]) => [...cs].sort((x, y) => Number(y.session === "main") - Number(x.session === "main") || Number(y.pinned) - Number(x.pinned) || (byName ? s.titleOf(a.id, x.session).localeCompare(s.titleOf(a.id, y.session)) : y.last - x.last));
-	const members = (n: string) => sort(rows.filter((c) => groupOf(c) === n));
-	const newest = (n: string) => Math.max(-1, ...rows.filter((c) => groupOf(c) === n).map((c) => c.last));
-	const groups = byName ? [...names].sort((x, y) => x.localeCompare(y)) : [...names].sort((x, y) => newest(y) - newest(x));
-	const loose = sort(rows.filter((c) => !groupOf(c)));
-	const lineDrop = useDrop(a.id, null);
-	const looseDrop = useDrop(a.id, null);
-	const tabs = s.tabs.filter((t) => t.agent === a.id && t.kind === "chat");
-	const waits = tabs.some((t) => t.approvals.size > 0);
-	const working = s.isBusy(a.id) || tabs.some((t) => t.busy);
-	const unread = tabs.some((t) => t.unread);
-	const pickFolder = async () => {
-		const dir = await s.chooseFolder(`A folder for a conversation with ${a.id}`);
-		if (dir) await s.openFolder(dir, a.id);
-	};
-	// Its name and its color are changed where they are shown: the name turns into a field, the color opens over the avatar.
-	const [renaming, setRenaming] = useState(false);
-	const [coloring, setColoring] = useState(false);
-	const menu = async () => {
-		const picked = await bridge.contextMenu([
-			{ id: "new", label: `New conversation with ${a.id}` },
-			{ id: "folder", label: `Open a folder with ${a.id}…` },
-			{ id: "group", label: "New Group…" },
-			{ id: "sep0", label: "", separator: true },
-			{ id: "recent", label: "Sort by Last Used", checked: !byName },
-			{ id: "name", label: "Sort by Name", checked: byName },
-			{ id: "sep", label: "", separator: true },
-			{ id: "rename", label: "Rename…" },
-			{ id: "color", label: "Color…" },
-			{ id: "settings", label: "Agent settings…" },
-			// The main agent administers pine and stays.
-			...(a.main ? [] : [{ id: "sep2", label: "", separator: true }, { id: "remove", label: `Remove ${a.id}…` }]),
-		]);
-		if (picked === "new") await s.newConversation(a.id);
-		if (picked === "folder") await pickFolder();
-		if (picked === "group") await s.newGroup(a.id);
-		if ((picked === "recent" && byName) || (picked === "name" && !byName)) await s.sortConversations(a.id, picked);
-		if (picked === "rename") setRenaming(true);
-		if (picked === "color") setColoring(true);
-		if (picked === "settings") s.openSettings("agents", a.id);
-		if (picked === "remove") await s.removeAgent(a.id);
-	};
-	return (
-		<Collapsible open={!folded} onOpenChange={() => s.toggleFold(a.id)}>
-			<SidebarMenu>
-				{/* Dropped on the agent's line, a conversation leaves its group. */}
-				<SidebarMenuItem {...lineDrop} className="app-no-drag rounded-md data-[drop]:bg-accent" title={`${a.id}: ${a.description || "no description"}\n${a.model} · ${a.mode}`} onContextMenu={(e) => (e.preventDefault(), void menu())}>
-					<AgentColorPicker agent={a} open={coloring} onOpenChange={setColoring} onChange={(c) => void s.colorAgent(a.id, c)} nativeButton={false} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-1 left-8 size-6" />} />
-					{renaming ? (
-						<div className="flex h-8 items-center gap-2 px-2">
-							<AgentAvatar agent={a} size="sm" />
-							<AgentNameInput id={a.id} className="h-7" onDone={(to) => (setRenaming(false), to && void s.renameAgent(a.id, to))} />
-						</div>
-					) : (
-						<>
-							{/* What folds the group is the agent's line but its buttons. Under the pointer the line makes room for all three. */}
-							<CollapsibleTrigger render={<SidebarMenuButton className="group-hover/menu-item:pr-20" />}>
-								{folded ? <ChevronRightIcon className="text-faint" /> : <ChevronDownIcon className="text-faint" />}
-								<AgentAvatar agent={a} size="sm" />
-								{/* An agent's name and, beside it on the same line, what it is for. The name is whole; what it is for takes the room that is left
-								    and is cut off where that ends. With the pointer on the line, what was cut off slides through to its end and back. */}
-								<span data-slot="agent-label" className="flex min-w-0 flex-1 items-baseline gap-2 font-semibold text-foreground">
-									<span className="min-w-0 flex-initial truncate">{a.id}</span>
-									<span className="@container min-w-0 flex-1 truncate text-xs font-normal text-faint group-hover/menu-item:text-clip"><span className="group-hover/menu-item:inline-block group-hover/menu-item:animate-slide-end motion-reduce:animate-none">{a.description || a.model}</span></span>
-								</span>
-								{waits ? <Badge variant="destructive" className="size-4 p-0">!</Badge> : working ? <Pulse /> : unread && folded ? <Badge className="size-2 p-0" /> : null}
-							</CollapsibleTrigger>
-							<HoverTooltip><TooltipTrigger render={<SidebarMenuAction className="right-13 hidden group-hover/menu-item:flex" onClick={() => s.openSettings("agents", a.id)} aria-label={`Settings of ${a.id}`} />}><SettingsIcon /></TooltipTrigger><TooltipContent>{`Settings of ${a.id}`}</TooltipContent></HoverTooltip>
-							<HoverTooltip><TooltipTrigger render={<SidebarMenuAction className="right-7 hidden group-hover/menu-item:flex" onClick={() => void pickFolder()} aria-label={`Open a folder for a conversation with ${a.id}`} />}><FolderIcon /></TooltipTrigger><TooltipContent>{`Open a folder for a conversation with ${a.id}`}</TooltipContent></HoverTooltip>
-							<HoverTooltip><TooltipTrigger render={<SidebarMenuAction onClick={() => void s.newConversation(a.id)} aria-label={`New conversation with ${a.id}`} />}><PlusIcon /></TooltipTrigger><TooltipContent>{`New conversation with ${a.id}`}</TooltipContent></HoverTooltip>
-						</>
-					)}
-				</SidebarMenuItem>
-			</SidebarMenu>
-			<CollapsibleContent>
-				{groups.map((n) => <ConversationGroup key={n} agent={a.id} name={n} rows={members(n)} />)}
-				<div {...looseDrop} className="rounded-md data-[drop]:bg-accent">
-					<Listbox aria-label={`Conversations with ${a.id}`} className="outline-none" {...LISTBOX} value={s.active?.kind === "chat" && s.active.agent === a.id ? s.active.session : null} onValueChange={onPick((session) => void s.openTab(a.id, session))} render={<SidebarMenu />}>
-						{threaded(loose).map(({ c, depth }) => <ConversationRow key={c.session} agent={a.id} c={c} depth={depth} />)}
-					</Listbox>
-				</div>
-			</CollapsibleContent>
-		</Collapsible>
-	);
-}
-
-function Sidebar() {
+export function Sidebar() {
 	const s = useModel(store);
 	const front = s.active;
 	const update = s.updatePhase;
 	const older = s.service.status === "ready" && s.service.olderThan ? s.service : undefined;
 	const { isMobile } = useSidebar();
+	const { Body } = LENS_VIEW[s.lens];
 	// shadcn's stock Sidebar. In a wide window it is fixed in its place (the panel around it sets its width),
 	// its background left to the window behind it, which is the system's material on a Mac, and where nothing
 	// is to click it moves the window, like the bar along the top. In a narrow one it is stock's own sheet over
 	// the page (`offcanvas` on a phone-wide window), opened by the same button and key.
 	return (
-		<SidebarRoot collapsible={isMobile ? "offcanvas" : "none"} className="w-full min-w-0 bg-transparent app-drag">
-			<SidebarHeader className="h-11 flex-none flex-row items-center justify-end gap-0.5 py-0 pr-2 pl-window-buttons app-drag">
-				<HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="app-no-drag" aria-label="Hide the sidebar" />} /><TooltipContent>Hide the sidebar<Kbd>⌘B</Kbd></TooltipContent></HoverTooltip>
+		<SidebarRoot collapsible={isMobile ? "offcanvas" : "none"} className="w-full min-w-0 bg-transparent text-sm [-webkit-app-region:drag]">
+			<SidebarHeader className="h-11 flex-none flex-row items-center gap-1 py-0 pr-2 pl-window-buttons [-webkit-app-region:drag]">
+				<HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="ml-1.5 flex-none [-webkit-app-region:no-drag]" aria-label="Hide the sidebar" />} /><TooltipContent>Hide the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>
+				<HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon" data-slot="sidebar-search" className="flex-none [-webkit-app-region:no-drag]" aria-label="Search" onClick={() => void s.command("palette")} />}><SearchIcon /></TooltipTrigger><TooltipContent>{`Search ${shortcut("⌘K")}`}</TooltipContent></HoverTooltip>
+				<LensBar lens={s.lens} onChange={(lens) => s.setLens(lens)} />
+			</SidebarHeader>
+			<SidebarHeader className="pt-0">
+				<LensHeader />
 			</SidebarHeader>
 			<SidebarContent>
-				<ScrollArea className="flex min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade flex-1">
-					<SidebarGroup className="pt-1 pb-0">
-						<SidebarMenu>
-							<SidebarMenuItem className="app-no-drag">
-								<HoverTooltip><TooltipTrigger render={<SidebarMenuButton onClick={() => void s.command("palette")} />}><SearchIcon /><span className="grow min-w-0 flex-1">Search</span><Kbd>⌘K</Kbd></TooltipTrigger><TooltipContent>Find a conversation by its name or by what was said in it, or a command, an agent, a settings page</TooltipContent></HoverTooltip>
-							</SidebarMenuItem>
-						</SidebarMenu>
-					</SidebarGroup>
-					<SidebarGroup>
-						<SidebarGroupLabel>Agents</SidebarGroupLabel>
-						<HoverTooltip><TooltipTrigger render={<SidebarGroupAction className="app-no-drag" onClick={() => s.openSettings("agents", "+")} aria-label="New agent" />}><PlusIcon /></TooltipTrigger><TooltipContent>New agent</TooltipContent></HoverTooltip>
-						<SidebarGroupContent className="flex flex-col gap-1">{s.agents.map((a) => <AgentGroup key={a.id} a={a} />)}</SidebarGroupContent>
-					</SidebarGroup>
+				<ScrollArea className="flex min-h-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade *:data-[slot=scroll-area-scrollbar]:opacity-0 *:data-[slot=scroll-area-scrollbar]:transition-opacity *:data-[slot=scroll-area-scrollbar]:data-hovering:opacity-100 *:data-[slot=scroll-area-scrollbar]:data-scrolling:opacity-100">
+					<Body />
 				</ScrollArea>
 			</SidebarContent>
 			<SidebarFooter className="gap-0">
 				<SidebarMenu>
-					{update ? <SidebarMenuItem className="app-no-drag"><UpdateButton update={update} /></SidebarMenuItem> : null}
+					{update ? <SidebarMenuItem className="[-webkit-app-region:no-drag]"><UpdateButton update={update} /></SidebarMenuItem> : null}
 					{older ? (
-						<SidebarMenuItem className="app-no-drag" data-notice="older-pine">
-							<HoverTooltip><TooltipTrigger render={<SidebarMenuButton onClick={() => s.openSettings("app")} />}><TriangleAlertIcon /><span className="grow min-w-0 flex-1 truncate">An older pine runs</span></TooltipTrigger><TooltipContent>{`The pine this app attached to is ${older.version}, older than the app's own (${older.olderThan}). Restart it on the newer one: Settings › App says how.`}</TooltipContent></HoverTooltip>
+						<SidebarMenuItem className="[-webkit-app-region:no-drag]" data-notice="older-pine">
+							<HoverTooltip><TooltipTrigger render={<SidebarMenuButton onClick={() => s.openSettings("general")} />}><TriangleAlertIcon /><span className="min-w-0 flex-1 truncate">An older pine is running</span></TooltipTrigger><TooltipContent>{`This app is attached to pine ${older.version}, which is older than the pine it ships with (${older.olderThan}). Restart pine on the newer version. Settings › General explains how.`}</TooltipContent></HoverTooltip>
 						</SidebarMenuItem>
 					) : null}
-					<SidebarMenuItem className="app-no-drag">
-						<SidebarMenuButton isActive={front?.kind === "events"} onClick={() => void s.openEvents()}><AudioLinesIcon /><span className="grow min-w-0 flex-1">Events</span></SidebarMenuButton>
+					<SidebarMenuItem className="[-webkit-app-region:no-drag]">
+						<SidebarMenuButton isActive={front?.kind === "events"} onClick={() => void s.openEvents()}><AudioLinesIcon /><span className="min-w-0 flex-1">Events</span></SidebarMenuButton>
 					</SidebarMenuItem>
-					<SidebarMenuItem className="app-no-drag">
-						<SidebarMenuButton isActive={front?.kind === "settings"} onClick={() => s.openSettings()}><SettingsIcon /><span className="grow min-w-0 flex-1">Settings</span><Kbd>⌘,</Kbd></SidebarMenuButton>
+					<SidebarMenuItem className="[-webkit-app-region:no-drag]">
+						<SidebarMenuButton isActive={front?.kind === "settings"} onClick={() => s.openSettings()}><SettingsIcon /><span className="min-w-0 flex-1">Settings</span><Kbd>{shortcut("⌘,")}</Kbd></SidebarMenuButton>
+					</SidebarMenuItem>
+					<SidebarMenuItem className="[-webkit-app-region:no-drag]">
+						<SidebarMenuButton isActive={front?.kind === "manual"} onClick={() => s.openManual()}><BookOpenIcon /><span className="min-w-0 flex-1">Manual</span></SidebarMenuButton>
 					</SidebarMenuItem>
 					<Machines />
 				</SidebarMenu>
@@ -518,15 +304,94 @@ function Sidebar() {
 }
 
 /**
- * The pine the app uses, at the foot of the side bar, as large as the rows above it: its state and
- * version, and on which machine it runs. A click lists the machines (this one, and those added in
- * Settings > Environments) to use another, and leads to those settings. Under a bridge with no
- * local machine (`store.local`), only the machines added.
+ * The side bar foot's list of machines (`Machines`): switch this window's environment, or open any
+ * environment in a new window (CmdOrCtrl-click or the row's own button).
  */
-export function Machines() {
+function MachineMenuContent({ side, align, close }: { side: "top" | "bottom"; align?: "start" | "end"; close: () => void }) {
 	const s = useModel(store);
 	const state = s.service;
 	const here = `This ${computerWord(s.platform)}`;
+	const openNewRef = useRef(false);
+	const iconFor = (host?: string) => (host?.startsWith("wsl:") ? <TerminalSquareIcon /> : host && !isPaired(host) ? <ServerIcon /> : <LaptopIcon />);
+	const renderRow = (host: string | undefined, label: string) => (
+		<div key={host ?? ""} className="flex items-center gap-0.5">
+			<DropdownMenuRadioItem
+				value={host ?? ""}
+				closeOnClick
+				data-host={host}
+				className="min-w-0 flex-1"
+				onClick={(e) => {
+					if (s.canOpenWindow && (e.metaKey || e.ctrlKey)) {
+						openNewRef.current = true;
+						queueMicrotask(() => {
+							openNewRef.current = false;
+						});
+						void s.openMachineWindow(host);
+					}
+				}}
+			>
+				{iconFor(host)}
+				<span className="truncate">{label}</span>
+			</DropdownMenuRadioItem>
+			{s.canOpenWindow ? (
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					data-slot="open-in-new-window"
+					data-host={host ?? "local"}
+					className="flex-none"
+					aria-label={`Open ${label} in new window`}
+					title="Open in new window"
+					onClick={(e) => {
+						e.preventDefault();
+						e.stopPropagation();
+						close();
+						void s.openMachineWindow(host);
+					}}
+				>
+					<ExternalLinkIcon />
+				</Button>
+			) : null}
+		</div>
+	);
+	return (
+		<DropdownMenuContent side={side} align={align} className="min-w-56">
+			<DropdownMenuGroup>
+				<DropdownMenuLabel>Use the pine on</DropdownMenuLabel>
+				<DropdownMenuRadioGroup
+					value={state.host ?? ""}
+					onValueChange={(host: string) => {
+						if (openNewRef.current) {
+							openNewRef.current = false;
+							return;
+						}
+						void s.useMachine(host || undefined);
+					}}
+				>
+					{s.local ? renderRow(undefined, here) : null}
+					{s.prefs.hosts.map((host) => renderRow(host, s.nameOf(host)))}
+				</DropdownMenuRadioGroup>
+			</DropdownMenuGroup>
+			<DropdownMenuSeparator />
+			{/* Back to the list of machines, the one in use kept: only a bridge with no local machine offers it (the web client's). */}
+			<DropdownMenuGroup>
+				{s.canDisconnect ? <DropdownMenuItem data-slot="disconnect" onClick={() => void s.disconnect()}><UnplugIcon />Disconnect</DropdownMenuItem> : null}
+				<DropdownMenuItem onClick={() => s.openSettings("environments")}><SettingsIcon />Environments…</DropdownMenuItem>
+			</DropdownMenuGroup>
+		</DropdownMenuContent>
+	);
+}
+
+/**
+ * The pine the app uses, at the foot of the side bar, as large as the rows above it: its state and
+ * version, and on which machine it runs. A click lists the machines (this one, and those added in
+ * Settings > Environments) to use another or open one in a new window, and leads to those settings.
+ * Under a bridge with no local machine (`store.local`), only the machines added.
+ */
+export function Machines() {
+	const s = useModel(store);
+	const [open, setOpen] = useState(false);
+	const state = s.service;
 	const on = state.status === "ready" ? state.label : state.host;
 	// A paired computer by its name, never its id.
 	const reached = state.host && s.nameOf(state.host);
@@ -534,37 +399,23 @@ export function Machines() {
 		state.status !== "ready"
 			? reached
 				? state.status === "error"
-					? `${reached} not reached`
+					? `cannot reach ${reached}`
 					: `connecting to ${reached}`
 				: "starting"
 			: !s.connected
-				? "pine does not answer"
+				? "pine is not responding"
 				: `pine${state.version ? ` ${state.version}` : ""} · ${on ?? (state.started ? "started here" : "attached")}`;
-	const about = state.status === "ready" ? `${state.home} · ${state.host ? (isPaired(state.host) ? `paired with this ${s.device}` : `over SSH (${state.host})`) : state.started ? "started by this app" : "a pine that was already running"}` : "";
+	const about = state.status === "ready" ? `${state.home} · ${state.host ? (isPaired(state.host) ? `paired with this ${s.device}` : `over SSH (${state.host})`) : state.started ? "started by this app" : "already running when the app started"}` : "";
 	return (
-		<SidebarMenuItem className="app-no-drag">
-			<DropdownMenu>
-				<DropdownMenuTrigger render={<SidebarMenuButton data-slot="service-status" title={about} aria-label={`The pine the app uses: ${text}. Use another one`} />}>
+		<SidebarMenuItem className="[-webkit-app-region:no-drag]">
+			<DropdownMenu open={open} onOpenChange={setOpen}>
+				<DropdownMenuTrigger render={<SidebarMenuButton data-slot="service-status" data-origin={state.status !== "ready" ? undefined : state.host ? "remote" : state.started ? "started" : "attached"} title={about} aria-label={`The pine this app uses: ${text}. Switch to another`} />}>
 					{/* The dot stands in the place of the icons in the rows above it: its middle under theirs, and what is written beside it under their names. */}
 					<span className="grid size-4 flex-none place-items-center"><span className={cn(DOT, state.status === "error" ? "bg-destructive" : state.status !== "ready" ? "bg-warn" : s.connected ? "bg-primary" : "bg-destructive")} /></span>
 					<span className="min-w-0 flex-1 truncate">{text}</span>
 					<ChevronsUpDownIcon className="text-faint" />
 				</DropdownMenuTrigger>
-				<DropdownMenuContent side="top" className="min-w-56">
-					<DropdownMenuGroup>
-						<DropdownMenuLabel>Use the pine on</DropdownMenuLabel>
-						<DropdownMenuRadioGroup value={state.host ?? ""} onValueChange={(host: string) => void s.useMachine(host || undefined)}>
-							{s.local ? <DropdownMenuRadioItem value="" closeOnClick><LaptopIcon />{here}</DropdownMenuRadioItem> : null}
-							{s.prefs.hosts.map((host) => (
-								<DropdownMenuRadioItem key={host} value={host} closeOnClick data-host={host}>{isPaired(host) ? <LaptopIcon /> : <ServerIcon />}<span className="truncate">{s.nameOf(host)}</span></DropdownMenuRadioItem>
-							))}
-						</DropdownMenuRadioGroup>
-					</DropdownMenuGroup>
-					<DropdownMenuSeparator />
-					{/* Back to the list of machines, the one in use kept: only a bridge with no local machine offers it (the web client's). */}
-					{s.canDisconnect ? <DropdownMenuItem data-slot="disconnect" onClick={() => void s.disconnect()}><UnplugIcon />Disconnect</DropdownMenuItem> : null}
-					<DropdownMenuItem onClick={() => s.openSettings("environments")}><SettingsIcon />Environments…</DropdownMenuItem>
-				</DropdownMenuContent>
+				<MachineMenuContent side="top" close={() => setOpen(false)} />
 			</DropdownMenu>
 		</SidebarMenuItem>
 	);
@@ -572,134 +423,652 @@ export function Machines() {
 
 // ---- the tabs ------------------------------------------------------------------------------------------
 
-function TabButton({ tab, index }: { tab: Tab; index: number }) {
-	useModel(tab);
+const TAB_DRAG_NONCE = Math.random().toString(36).slice(2);
+const tabDragOrigin = () => (store.windowId || TAB_DRAG_NONCE).toLowerCase();
+/** What a drag of this window's own carries: the item (a tab's id, a pane's name) under a type only this window knows. */
+const ownType = () => `application/x-pine-item-${tabDragOrigin()}`;
+/**
+ * What a drag over a part of the layout would bring: an item of this window ("own"), a tab of another window on this
+ * machine's pine that the main process holds ("other"), or nothing it takes. Of another window's drag only that it is a
+ * tab can be read here.
+ */
+const tabDragKind = (e: React.DragEvent): "own" | "other" | undefined =>
+	e.dataTransfer.types.includes(ownType()) ? "own" : store.tabDragIn && e.dataTransfer.types.includes("application/x-pine-tab") ? "other" : undefined;
+/** Which half of a tab the pointer is over: a tab let go there lands before it or after it. */
+const halfOf = (e: React.DragEvent): "before" | "after" => {
+	const r = e.currentTarget.getBoundingClientRect();
+	return e.clientX < r.left + r.width / 2 ? "before" : "after";
+};
+
+/**
+ * Something let go on the layout, to go into `group` (before `before`, at its end without one) or into a new group at
+ * one of its edges: an item of this window moves there, a tab of another window is asked for and opened there.
+ */
+function landed(e: React.DragEvent, to: { group: string; before?: string; edge?: dock.Edge; window?: boolean }): void {
+	const kind = tabDragKind(e);
+	if (!kind) return;
+	e.preventDefault();
+	store.tookTheDrop();
+	if (kind === "other") return void store.dropTab(to);
+	const item = e.dataTransfer.getData(ownType());
+	if (!item) return;
+	if (to.edge && to.window) store.splitWindow(item, to.edge);
+	else if (to.edge) store.splitGroup(item, to.group, to.edge);
+	else store.putInGroup(item, to.group, to.before);
+}
+
+/** What a tab of a pane says: the side panel names the conversation it follows, the view the view in force. */
+function PaneLabel({ which }: { which: Beside }) {
+	const s = useModel(store);
+	const tab = s.codeTab;
+	if (which === "view") return <>View{s.view ? ` · ${s.view}` : null}</>;
+	return <>Side panel{tab ? <> · {tab.session === "main" ? tab.agent : <>{tab.agent} · <Title agent={tab.agent} session={tab.session} /></>}</> : null}</>;
+}
+
+/**
+ * What a tab shows of itself: its icon (or what calls for the owner: a question, work, something unread) and its name.
+ * Drawn on the tab and on its line in the tab list.
+ */
+function TabFace({ item }: { item: string }) {
 	const s = store;
-	const [drop, setDrop] = useState(false);
-	const on = s.active === tab;
-	const kept = tab.kind === "chat" && (tab.session === "main" || s.pins.has(tab.key));
+	const tab = s.tabOf(item);
+	useModel(tab ?? s);
+	const pane = paneOf(item);
+	if (!tab && !pane) return null;
+	return (
+		<>
+			<span className="grid size-5 flex-none place-items-center">
+				{!tab ? (pane === "code" ? <PanelRightIcon /> : <RadarIcon />) : s.waits(tab) ? <StatusMark standing="waits" data-waiting="" /> : tab.busy ? <StatusMark standing="working" /> : tab.unread ? <StatusMark standing="unread" /> : tab.kind === "events" ? <AudioLinesIcon /> : tab.kind === "settings" ? <SettingsIcon /> : tab.kind === "manual" ? <BookOpenIcon /> : tab.kind === "task" ? <ListIcon /> : <AgentAvatar agent={{ id: tab.agent, color: s.agent(tab.agent)?.color, main: s.agent(tab.agent)?.main }} size="sm" className="data-[size=sm]:size-5" />}
+			</span>
+			<span data-slot="tab-name" className="flex-1 truncate">
+				{pane ? <PaneLabel which={pane} /> : tab!.kind === "events" ? "Events" : tab!.kind === "settings" ? "Settings" : tab!.kind === "manual" ? "Manual" : tab!.kind === "task" ? <>{tab!.agent} #{tab!.task}</> : tab!.session === "main" ? tab!.agent : <>{tab!.agent} · <Title agent={tab!.agent} session={tab!.session} /></>}
+			</span>
+		</>
+	);
+}
+
+/**
+ * A tab in a group's row: a tab of the window (a conversation, a task, the events, the settings) or one of the two
+ * panes. Clicked, it comes to the front; dragged, it goes before or after another tab, into another group, or to an
+ * edge of one, where it gets a group of its own. A conversation's tab can also go to another window, or out of every
+ * window into one of its own.
+ */
+/** `end`: a tab is dragged over the end of the row, and the last tab draws the line where it would land. */
+function DockTab({ item, row, index, end }: { item: string; row: string[]; index: number; end?: boolean }) {
+	const s = store;
+	const tab = s.tabOf(item);
+	useModel(tab ?? s);
+	const pane = paneOf(item);
+	const holder = dock.groupHolding(s.dock, item);
+	// Where a dragged tab would land: before this one or after it, by the half of it the pointer is over.
+	const [over, setDrop] = useState<"before" | "after" | false>(false);
+	const drop = over || (end ? "after" : false);
+	const on = tab ? s.active === tab : false;
+	const front = !s.sheets && holder?.front === item;
+	const kept = tab?.kind === "chat" && (tab.session === "main" || s.pins.has(tab.key));
 	// The tab brought to the front is scrolled into view when there are more tabs than the row shows.
-	const ref = useRef<HTMLDivElement>(null);
+	const ref = useRef<HTMLButtonElement>(null);
 	useEffect(() => {
-		if (on) ref.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-	}, [on]);
+		if (on || front) ref.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+	}, [on, front]);
+	if (!tab && !pane) return null;
+	const close = () => s.closeItem(item);
 	const act = (action: TabMenuAction) => {
-		if (action === "close") return s.closeTab(tab);
+		if (action === "close") return close();
+		if (action === "split-right" || action === "split-down") return holder && s.splitGroup(item, holder.id, action === "split-right" ? "right" : "bottom");
+		if (!tab) return;
 		if (action === "pin" || action === "unpin") return void s.pin(tab, action === "pin");
+		if (action === "move-to-window") return void s.moveTabToNewWindow(tab);
 		s.closeTabs(action, tab);
 	};
+	const splits = !s.sheets && (holder?.items.length ?? 0) > 1;
 	// The least width is what the tab holds besides its name (the avatar, the gaps, the close button) and a few letters of the
 	// name: narrower, what does not shrink spills over the next tab. Past that, the row scrolls.
+	// The stock tab, drawn as a div: it holds a button of its own (close), which a button cannot.
 	return (
 		<TabMenu
-			pin={tab.kind !== "chat" ? undefined : tab.session === "main" ? "main" : kept ? "unpin" : "pin"}
-			others={s.tabs.length > 1}
-			right={index < s.tabs.length - 1}
+			pin={tab?.kind !== "chat" ? undefined : tab.session === "main" ? "main" : kept ? "unpin" : "pin"}
+			moveToWindow={tab?.kind === "chat" && typeof bridge.newWindow === "function"}
+			others={Boolean(tab) && s.siblings(tab).length > 1}
+			right={Boolean(tab) && index < row.length - 1}
+			closeMany={Boolean(tab)}
+			split={splits}
 			onAction={act}
 			trigger={
-				<div
+				<TabsTrigger
 					ref={ref}
-					data-slot="tab"
-					data-active={on || undefined}
-					className={cn("group/tab relative flex h-8 max-w-55 min-w-28 flex-initial items-center gap-2 rounded-md pr-1.5 pl-2.5 app-no-drag", on ? "bg-background text-foreground ring-1 ring-border" : "text-muted-foreground hover:bg-accent hover:text-foreground", drop && "before:absolute before:inset-y-1 before:-left-0.5 before:w-0.5 before:rounded-full before:bg-primary")}
+					value={item}
+					nativeButton={false}
+					render={<div />}
+					data-slot={pane ? "pane-tab" : "tab"}
+					data-pane={pane}
+					data-for={pane === "code" && s.codeTab ? `${s.codeTab.agent}:${s.codeTab.session}` : undefined}
+					data-agent={tab?.kind === "chat" ? tab.agent : undefined}
+					data-session={tab?.kind === "chat" ? tab.session : undefined}
+					data-kind={tab?.kind}
+					data-pinned={(kept && tab?.session !== "main") || undefined}
+					data-focus={on || undefined}
+					data-drop={drop || undefined}
+					className={cn("group/tab max-w-55 min-w-28 flex-initial justify-start gap-2 px-1 [-webkit-app-region:no-drag]", drop && "before:absolute before:inset-y-1 before:w-1 before:rounded-full before:bg-primary", drop && (drop === "after" ? "before:-right-1" : "before:-left-1"))}
 					draggable
-					onDragStart={(e) => (e.dataTransfer.setData("application/x-pine-tab", String(index)), (e.dataTransfer.effectAllowed = "move"))}
-					onDragOver={(e) => e.dataTransfer.types.includes("application/x-pine-tab") && (e.preventDefault(), setDrop(true))}
+					onDragStart={(e) => {
+						e.dataTransfer.setData(ownType(), item);
+						e.dataTransfer.effectAllowed = "move";
+						// A conversation's tab can go to another window too: the main process is told, and other windows take it.
+						if (tab?.kind === "chat") e.dataTransfer.setData("application/x-pine-tab", JSON.stringify({ window: tabDragOrigin() }));
+						if (tab) s.startTabDrag(tab);
+						else s.startDrag(item);
+					}}
+					// Let go where nothing took it, and outside every window, a conversation's tab is torn off into a window of its own.
+					onDragEnd={(e) => (tab ? void s.endTabDrag(tab, e.dataTransfer.dropEffect === "none", e.screenX, e.screenY) : s.endDrag())}
+					onDragOver={(e) => {
+						if (!tabDragKind(e)) return;
+						e.preventDefault();
+						e.stopPropagation();
+						e.dataTransfer.dropEffect = "move";
+						setDrop(halfOf(e));
+					}}
 					onDragLeave={() => setDrop(false)}
-					onDrop={(e) => (setDrop(false), s.moveTab(Number(e.dataTransfer.getData("application/x-pine-tab")), index))}
-					onClick={() => s.activate(tab)}
-					onAuxClick={(e) => e.button === 1 && s.closeTab(tab)}
-					title={tab.kind === "chat" ? `${tab.agent} · ${tab.session}${tab.folder ? ` · ${tab.folder}` : ""}` : tab.kind === "task" ? `task #${tab.task}` : tab.kind}
+					onDrop={(e) => {
+						const after = halfOf(e) === "after";
+						setDrop(false);
+						e.stopPropagation();
+						if (holder) landed(e, { group: holder.id, before: after ? row[index + 1] : item });
+					}}
+					onClick={() => s.front(item)}
+					onAuxClick={(e) => e.button === 1 && close()}
+					title={tab ? (tab.kind === "chat" ? `${tab.agent} · ${tab.session}${tab.folder ? ` · ${tab.folder}` : ""}` : tab.kind === "task" ? `task #${tab.task}` : tab.kind) : pane === "code" ? "Side panel: files, changes, output, terminal and browser for the most recent conversation" : "View: all of pine at a glance"}
 				>
-					<span className="grid min-w-3.5 flex-none place-items-center">
-						{tab.approvals.size ? <Badge variant="destructive" className="size-4 p-0">!</Badge> : tab.busy ? <Pulse /> : tab.unread ? <Badge className="size-2 p-0" /> : tab.kind === "events" ? <AudioLinesIcon size={12} /> : tab.kind === "settings" ? <SettingsIcon size={12} /> : tab.kind === "task" ? <ListIcon size={12} /> : <AgentAvatar agent={{ id: tab.agent, color: s.agent(tab.agent)?.color }} size="sm" />}
-					</span>
-					<span data-slot="tab-name" className="truncate">
-						{tab.kind === "events" ? "Events" : tab.kind === "settings" ? "Settings" : tab.kind === "task" ? <><b className="font-medium">{tab.agent}</b> #{tab.task}</> : tab.session === "main" ? <b className="font-medium">{tab.agent}</b> : <><b className="font-medium">{tab.agent}</b> · {s.titleOf(tab.agent, tab.session)}</>}
-					</span>
-					{kept && tab.session !== "main" ? <StarIcon size={10} className="flex-none text-warn" /> : null}
-					<Button variant="ghost" size="icon-xs" aria-label="Close this tab" className={cn(!on && "opacity-0 group-hover/tab:opacity-100")} onClick={(e) => (e.stopPropagation(), s.closeTab(tab))}><XIcon /></Button>
-				</div>
+					<TabFace item={item} />
+					{kept && tab?.session !== "main" ? <StarIcon className="text-warn" /> : null}
+					{/* No stop of its own: a row of tabs is one stop, and ⌘W closes the tab in front. */}
+					<Button variant="ghost" size="icon-xs" tabIndex={-1} data-action="close" aria-label={pane ? `Close the ${pane === "code" ? "side panel" : "view"}` : "Close this tab"} className={cn("size-5", !on && !front && "opacity-0 group-hover/tab:opacity-100")} onClick={(e) => (e.stopPropagation(), close())}><XIcon className="size-3" /></Button>
+				</TabsTrigger>
 			}
 		/>
 	);
 }
 
 /**
- * The icon of the side panel, the browser's aside or the view, at the top right of the title bar. Pressed while
- * it is open; open but behind the others (a window with too little room) it is pressed more lightly, and a click brings it
- * to the front. The side panel and the browser belong to a conversation: on another tab they stay in their place and
- * cannot be pressed. The view can be opened beside any tab, where there is one (`store.hasView`).
+ * The icon of the side panel or the view, at the top right of the window. Pressed while it is in front of its group;
+ * open but behind another tab of its group it is drawn with an outline as well, and a click brings it to the front. The side
+ * panel shows the conversation last in front, so it can be opened while any tab is; the view, where there is one
+ * (`store.hasView`).
  */
 function BesideToggle({ which, label, keys, icon }: { which: Beside; label: string; keys: string; icon: React.ReactNode }) {
 	const s = store;
 	const behind = s.behind(which);
 	return (
 		<HoverTooltip>
-			<TooltipTrigger render={<Toggle size="sm" data-toggle={which === "aside" ? "browser" : which} data-behind={behind || undefined} className="app-no-drag aria-pressed:bg-background aria-pressed:ring-1 aria-pressed:ring-border data-behind:bg-transparent data-behind:text-muted-foreground" disabled={which !== "view" && s.active?.kind !== "chat"} pressed={s.isOpen(which)} onPressedChange={() => s.toggle(which)} aria-label={label} />}>{icon}</TooltipTrigger>
-			<TooltipContent>{label}<Kbd>{keys}</Kbd></TooltipContent>
+			<TooltipTrigger render={<Toggle size="sm" data-toggle={which} data-behind={behind || undefined} className="shrink-0 [-webkit-app-region:no-drag]" variant={behind ? "outline" : "default"} disabled={which === "code" && !s.codeTab} pressed={s.isOpen(which)} onPressedChange={() => s.toggle(which)} aria-label={label} />}>{icon}</TooltipTrigger>
+			<TooltipContent>{label}<Kbd>{shortcut(keys)}</Kbd></TooltipContent>
 		</HoverTooltip>
 	);
 }
 
-/**
- * Follows the width of the room beside the side bar, where the conversation, the side panel and the aside lie: with less
- * than `BOTH` or `THREE`, not all the panels beside it are drawn (`store.fits`). A ref of a callback, because the room is
- * there only once the app is ready.
- */
-function measureRoom(el: HTMLDivElement | null): (() => void) | undefined {
-	if (!el) return;
-	const observer = new ResizeObserver(([entry]) => store.measure(entry.contentRect.width));
-	observer.observe(el);
-	return () => observer.disconnect();
+/** What lies at the right end of the window's top row: the panes' icons, and the menu off a Mac. */
+function WindowControls() {
+	const s = useModel(store);
+	return (
+		<>
+			<BesideToggle which="code" label="Side panel: files, changes, output, terminal and browser for the current conversation" keys="⌥⌘B" icon={<PanelRightIcon />} />
+			{s.hasView ? <BesideToggle which="view" label={`View: all of pine at a glance, drawn by ${s.view}`} keys="⇧⌘O" icon={<RadarIcon />} /> : null}
+			{/* Off a Mac the window shows no menu bar (electron/main.ts): its menus open from here, beside the system's window controls. */}
+			{s.platform !== "darwin" && bridge.appMenu ? (
+				<HoverTooltip>
+					<TooltipTrigger render={<Button variant="ghost" size="icon" className="shrink-0 [-webkit-app-region:no-drag]" data-slot="app-menu" aria-label="Menu" onClick={(e) => {
+						const at = e.currentTarget.getBoundingClientRect();
+						void bridge.appMenu?.(at.left, at.bottom);
+					}} />}><MenuIcon /></TooltipTrigger>
+					<TooltipContent>Menu</TooltipContent>
+				</HoverTooltip>
+			) : null}
+		</>
+	);
 }
 
-function TitleBar() {
-	const s = useModel(store);
-	// Drawn again when the window crosses the width where the panels become sheets: what the icons say depends on it.
-	useMediaQuery(ROOM);
+function NewConversationButton({ group }: { group?: string }) {
+	const s = store;
 	const with_ = s.agentInFront();
-	const { isMobile, setOpenMobile, toggleSidebar } = useSidebar();
+	const say = with_ ? `New conversation with ${with_}` : "New conversation: choose an agent";
+	return <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground [-webkit-app-region:no-drag]" onClick={() => (group && s.focusGroup(group), void s.newConversation())} aria-label={say} />}><PlusIcon /></TooltipTrigger><TooltipContent>{say}<Kbd>{shortcut("⌘T")}</Kbd></TooltipContent></HoverTooltip>;
+}
+
+/** A tab's name as text, for the tab list's search: what its face shows. */
+function tabLabel(item: string): string {
+	const s = store;
+	const pane = paneOf(item);
+	if (pane) return pane === "code" ? "Side panel" : "View";
+	const tab = s.tabOf(item);
+	if (!tab) return item;
+	if (tab.kind === "events") return "Events";
+	if (tab.kind === "manual") return "Manual";
+	if (tab.kind === "settings") return "Settings";
+	if (tab.kind === "task") return `${tab.agent} #${tab.task}`;
+	return tab.session === "main" ? tab.agent : `${tab.agent} · ${s.titleOf(tab.agent, tab.session)}`;
+}
+
+/**
+ * The list of a row's tabs, after its last tab, before the new conversation's button: stock's combobox in a popup, a
+ * search over the tabs' names above every tab, the one in front checked, so that a tab the row has scrolled out of
+ * sight is a few letters away. Beside the new conversation's button while the row has two tabs or more: after the
+ * tabs, it moves none of them when it comes or goes. No shortcut of its own: ⇧⌘A, the browsers' key for it, attaches
+ * files here, and the palette (⌘K) finds any tab by name.
+ */
+function TabListButton({ items, front }: { items: string[]; front?: string }) {
+	const say = "Search the tabs";
+	return (
+		<Combobox<string> items={items} autoHighlight value={front ?? null} onValueChange={(item) => void (item && store.front(item))} itemToStringLabel={tabLabel}>
+			<HoverTooltip>
+				<TooltipTrigger render={<ComboboxPrimitive.Trigger render={<Button variant="ghost" size="icon-xs" data-slot="tab-list" className="shrink-0 text-muted-foreground [-webkit-app-region:no-drag]" aria-label={say} />} />}><ChevronDownIcon /></TooltipTrigger>
+				<TooltipContent>{say}</TooltipContent>
+			</HoverTooltip>
+			<ComboboxContent align="end" className="w-72">
+				{/* Stock means no ring in a combobox's popup, where the search always has the keyboard, but its focus-visible ring wins. */}
+				<ComboboxInput showTrigger={false} placeholder="Search tabs" className="has-[[data-slot=input-group-control]:focus-visible]:border-input/30 has-[[data-slot=input-group-control]:focus-visible]:ring-0" />
+				<ComboboxEmpty>No tab by that name.</ComboboxEmpty>
+				<ComboboxList>{(item: string) => <ComboboxItem key={item} value={item} data-item={item}><TabFace item={item} /></ComboboxItem>}</ComboboxList>
+			</ComboboxContent>
+		</Combobox>
+	);
+}
+
+/**
+ * A row of tabs: a group's in a wide window, every tab of the window in a narrow one. Where nothing is to click, a
+ * tab let go there goes to its end, and on the window's top row the bar moves the window. The stock tabs, one stop
+ * for the keyboard: the arrows go from tab to tab, Enter brings one to the front. The row scrolls without a bar; the
+ * fade at a cut end says there is more. The padding below is the room for the line stock draws under a tab (hidden in
+ * this variant, but there): without it the row is taller than its room. The same above centres the tabs on the bar.
+ */
+function TabRow({ items, group, front }: { items: string[]; group?: string; front?: string }) {
+	const s = useModel(store);
+	const [end, setEnd] = useState(false);
+	const dragging = s.dragging !== undefined || s.tabDragIn;
+	// The row and its end are one box, so that the end, which takes no room, takes no gap of the bar either.
+	return (
+		<div data-slot="tab-row" className="flex min-w-0 items-center">
+			<ScrollArea className="flex min-h-0 min-w-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade-x">
+				<Tabs className="py-0.5" value={front ?? null} onValueChange={(item) => typeof item === "string" && store.front(item)}>
+					<TabsList aria-label="Tabs" className="gap-1">
+						{items.map((item, i) => <DockTab key={item} item={item} row={items} index={i} end={end && i === items.length - 1} />)}
+					</TabsList>
+				</Tabs>
+			</ScrollArea>
+			{/* The end of the row takes no room: while a tab is dragged it reaches over the gap and the new conversation's
+			button, and the last tab draws its own line after itself, so that one place shows one line. An empty row draws it here. */}
+			{group ? <span data-slot="row-end" className="relative h-8 w-0 flex-none">{dragging ? <span
+				className={cn("absolute inset-y-0 left-0 z-10 w-10 [-webkit-app-region:no-drag]", end && !items.length && "before:absolute before:inset-y-1 before:left-1 before:w-1 before:rounded-full before:bg-primary")}
+				onDragOver={(e) => {
+					if (!tabDragKind(e)) return;
+					e.preventDefault();
+					e.dataTransfer.dropEffect = "move";
+					setEnd(true);
+				}}
+				onDragLeave={() => setEnd(false)}
+				onDrop={(e) => (setEnd(false), landed(e, { group }))}
+			/> : null}</span> : null}
+		</div>
+	);
+}
+
+/**
+ * A group's bar: its tabs, and its button for a new conversation. A group along the top of the window is the
+ * window's title bar there too: it moves the window, the one at the left carries the side bar's button (or makes room
+ * for a Mac's window buttons), the one at the right the window's controls.
+ */
+function GroupBar({ g, sides, column }: { g: dock.Group; sides: dock.Sides; column: boolean }) {
+	const s = useModel(store);
+	const items = g.items.filter((i) => !paneOf(i) || (paneOf(i) === "view" ? s.hasView : true));
+	const lead = sides.top && sides.left && !column;
+	const tail = sides.top && sides.right;
+	// The tab list's button and the new conversation's go together, side by side without the bar's gap, on a row that
+	// holds a conversation: a row of the panes alone (two tabs at most) has neither, an empty row only the new conversation's.
+	const talks = items.some((i) => !paneOf(i));
+	// The bar has no padding: the last control ends on the edge of the pane's frame below, and the first tab starts the
+	// tab list's own 3px inside the other, room for its focus ring.
+	return (
+		<header
+			data-slot="group-bar"
+			data-group={g.id}
+			className={cn("flex flex-none items-center gap-1 text-sm", sides.top ? "h-11 [-webkit-app-region:drag]" : "h-9", lead && "pl-window-buttons", tail && s.platform !== "darwin" && "pr-window-controls")}
+		>
+			{lead ? <HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="shrink-0 [-webkit-app-region:no-drag]" aria-label="Show the sidebar" />} /><TooltipContent>Show the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip> : null}
+			<TabRow items={items} group={g.id} front={g.front} />
+			{talks || !items.length ? (
+				<div className="flex shrink-0 items-center">
+					{talks && items.length > 1 ? <TabListButton items={items} front={g.front} /> : null}
+					<NewConversationButton group={g.id} />
+				</div>
+			) : null}
+			{/* Only before the window's controls: at the end of the bar an empty span would still take a gap. */}
+			{tail ? <><span className="min-w-0 flex-1" /><WindowControls /></> : null}
+		</header>
+	);
+}
+
+/** A narrow window's one row: the side bar's button, every tab of the window, and the window's controls. */
+export function TitleBar() {
+	const s = useModel(store);
+	// Drawn again when the window crosses the width where the panes become sheets: what the icons say depends on it.
+	useMediaQuery(ROOM);
+	const { isMobile } = useSidebar();
 	const column = s.sidebar && !isMobile;
+	// This row runs to the window's edge, the pane's frame below stops `pr-1.5` short of it: the last control ends on that
+	// frame's edge, and the first tab starts the tab list's own 3px inside its other, as in a group's bar.
+	return (
+		<header className={cn("flex h-11 flex-none items-center gap-1 text-sm [-webkit-app-region:drag]", s.platform === "darwin" ? "pr-1.5" : "pr-window-controls", !column && "pl-window-buttons")}>
+			{column ? null : <HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="shrink-0 [-webkit-app-region:no-drag]" aria-label="Show the sidebar" />} /><TooltipContent>Show the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>}
+			<TabRow items={s.ordered.map((t) => t.item)} front={s.active?.item} />
+			<div className="flex shrink-0 items-center">
+				{s.ordered.length > 1 ? <TabListButton items={s.ordered.map((t) => t.item)} front={s.active?.item} /> : null}
+				<NewConversationButton />
+			</div>
+			<span className="min-w-0 flex-1" />
+			<WindowControls />
+		</header>
+	);
+}
+
+/**
+ * What a tab draws, and what happens when drawing it throws. Every payload the daemon sends is taken as it comes
+ * (api.ts declares shapes, it does not check them): one tone, field or answer that this page did not expect used to
+ * blank the whole window — the side bar, the tabs and every other conversation with it. Here only the tab that
+ * failed says so, the rest of the window goes on, and closing the tab is the way out of it.
+ */
+class TabBoundary extends Component<{ what: string; close: () => void; children: ReactNode }, { error?: Error }> {
+	state: { error?: Error } = {};
+	static getDerivedStateFromError(error: Error) {
+		return { error };
+	}
+	componentDidCatch(error: Error) {
+		console.error(`pine: ${this.props.what} could not be drawn`, error);
+	}
+	render() {
+		const error = this.state.error;
+		if (!error) return this.props.children;
+		return (
+			<PaneFrame>
+				<Empty>
+					<EmptyHeader>
+						<EmptyMedia variant="icon">
+							<TriangleAlertIcon />
+						</EmptyMedia>
+						<EmptyTitle>Could not show that tab</EmptyTitle>
+						<EmptyDescription>{error.message || String(error)}</EmptyDescription>
+					</EmptyHeader>
+					<EmptyContent>
+						<Button variant="outline" size="sm" onClick={this.props.close}>
+							Close it
+						</Button>
+					</EmptyContent>
+				</Empty>
+			</PaneFrame>
+		);
+	}
+}
+
+/** What a tab or a pane shows, in its group's body or alone in a narrow window. */
+function Body({ item }: { item: string }) {
+	const s = useModel(store);
+	const pane = paneOf(item);
+	if (pane === "code") return s.codeTab ? <CodePanel key={`code:${s.codeTab.id}`} tab={s.codeTab} /> : <PaneFrame><Empty><EmptyHeader><EmptyMedia variant="icon"><PanelRightIcon /></EmptyMedia><EmptyTitle>No conversation is open</EmptyTitle><EmptyDescription>The side panel shows the files, changes, terminal and browser for the most recent conversation. Open a conversation to use it.</EmptyDescription></EmptyHeader></Empty></PaneFrame>;
+	if (pane === "view") return <ViewAside />;
+	const tab = s.tabOf(item);
+	if (!tab) return <NoTab />;
+	return (
+		<TabBoundary key={tab.id} what={tab.kind === "chat" ? `conversation` : tab.kind} close={() => s.closeTab(tab)}>
+			{tab.kind === "settings" ? <Settings /> : tab.kind === "manual" ? <Manual /> : tab.kind === "events" ? <Events tab={tab} /> : <Conversation key={tab.id} tab={tab} />}
+		</TabBoundary>
+	);
+}
+
+/** The frame of a pane in a group: the card every tab's content is drawn on. */
+function PaneFrame({ children }: { children: React.ReactNode }) {
+	return <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background text-sm">{children}</div>;
+}
+
+/** How near an edge of the window a dragged tab has to be for that edge, not the edge of the group under it. */
+const WINDOW_BAND = 48;
+
+/**
+ * Where a dragged tab would go when let go over a group: the group itself, a new group at one of its edges, or, in
+ * the band along an edge of the window, a new group along that whole edge. Lies over the group's body only while a
+ * tab is dragged, so that what is drawn there (a view's frame, the app's own browser page) cannot take the drag for
+ * itself. `rect` and `area` (the whole window's room) are in the same coordinates.
+ */
+function DropZones({ group, rect, sides, area }: { group: string; rect: dock.Rect; sides: dock.Sides; area: dock.Rect }) {
+	const [zone, setZone] = useState<{ zone: dock.Zone; window: boolean }>();
+	const at = (e: React.DragEvent) => {
+		const r = e.currentTarget.getBoundingClientRect();
+		const x = rect.x + e.clientX - r.left;
+		const y = rect.y + e.clientY - r.top;
+		const edge = dock.windowEdgeOf(sides, rect, area, x, y, WINDOW_BAND);
+		return edge ? { zone: edge, window: true } : { zone: dock.zoneOf(rect, x, y), window: false };
+	};
+	const whole = zone ? (zone.window ? dock.windowRect(area, zone.zone as dock.Edge) : dock.zoneRect(rect, zone.zone)) : undefined;
+	// Drawn from this body's corner: a mark along the window's edge reaches over the groups beside it.
+	const mark = whole ? { x: whole.x - rect.x, y: whole.y - rect.y, width: whole.width, height: whole.height } : undefined;
+	const tag = zone ? `${zone.window ? "window-" : ""}${zone.zone}` : undefined;
+	return (
+		<div
+			data-slot="drop-zones"
+			data-group={group}
+			data-zone={tag}
+			className="absolute z-20"
+			style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
+			onDragOver={(e) => {
+				if (!tabDragKind(e)) return;
+				e.preventDefault();
+				e.dataTransfer.dropEffect = "move";
+				const z = at(e);
+				if (z.zone !== zone?.zone || z.window !== zone?.window) setZone(z);
+			}}
+			onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setZone(undefined)}
+			onDrop={(e) => {
+				const z = at(e);
+				setZone(undefined);
+				landed(e, z.zone === "center" ? { group } : { group, edge: z.zone, window: z.window });
+			}}
+		>
+			{mark ? <div className="pointer-events-none absolute rounded-xl bg-primary/15 ring-2 ring-primary/60 ring-inset transition-all duration-100" style={{ left: mark.x, top: mark.y, width: mark.width, height: mark.height }} /> : null}
+		</div>
+	);
+}
+
+/** The one empty group a window with no tab shows. */
+const NONE: dock.Group = { kind: "group", id: "g-none", items: [] };
+
+/** The room between two groups: the edge that is dragged. */
+const GAP = 6;
+/** The page's root font size in pixels, which rem are of. */
+const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+/**
+ * The least a group is wide or tall, in pixels, however its edges are dragged or its tabs are moved: room for a
+ * conversation's input and its buttons on one row. A window too small for every group at that size makes them all
+ * smaller alike: what a group shows then fits itself to the group, and nothing is drawn past its edge.
+ */
+const least = (): dock.Least => ({ row: 21.25 * rem(), column: 10 * rem() });
+/** How tall a group's bar is (h-11 along the top of the window, h-9 elsewhere), in pixels at the page's root font size. */
+const barHeight = (top: boolean) => (top ? 2.75 : 2.25) * rem();
+
+/**
+ * The edge between two groups: dragged, it moves the room from one to the other; double-clicked, it shares it
+ * equally; focused (with the stock handle's focus ring), the arrow keys move it. `next` names the panes of the group after it (the side panel, the view),
+ * for whoever looks for the edge before one.
+ */
+function Edge({ h, next }: { h: dock.Handle; next?: string }) {
+	const row = h.dir === "row";
+	// From the shares as drawn, which keep each group at its least whatever the tree says: the edge moves from where it is seen.
+	const by = (px: number) => store.resizeSplit(h.split, dock.dragEdge(h.sizes, h.index, px, h.length, h.least), true);
+	return (
+		<div
+			data-slot="dock-edge"
+			data-split={h.split}
+			data-next={next}
+			role="separator"
+			tabIndex={0}
+			aria-orientation={row ? "vertical" : "horizontal"}
+			onKeyDown={(e) => {
+				const step = e.shiftKey ? 100 : 20;
+				const keys: Record<string, number> = row ? { ArrowLeft: -step, ArrowRight: step } : { ArrowUp: -step, ArrowDown: step };
+				if (!(e.key in keys)) return;
+				e.preventDefault();
+				by(keys[e.key]);
+			}}
+			title="Drag to resize the groups"
+			className={cn("absolute z-10 touch-none rounded-full after:absolute after:rounded-full after:bg-ring/0 after:transition-colors hover:after:bg-ring/50 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden", row ? "cursor-col-resize after:inset-y-2 after:left-1/2 after:w-0.5 after:-translate-x-1/2" : "cursor-row-resize after:inset-x-2 after:top-1/2 after:h-0.5 after:-translate-y-1/2")}
+			style={{ left: h.rect.x, top: h.rect.y, width: h.rect.width, height: h.rect.height }}
+			onPointerDown={(e) => {
+				e.preventDefault();
+				e.currentTarget.setPointerCapture(e.pointerId);
+				const from = row ? e.clientX : e.clientY;
+				const { sizes, length, least } = h;
+				const move = (ev: PointerEvent, done: boolean) => store.resizeSplit(h.split, dock.dragEdge(sizes, h.index, (row ? ev.clientX : ev.clientY) - from, length, least), done);
+				const el = e.currentTarget;
+				const onMove = (ev: PointerEvent) => move(ev, false);
+				const onUp = (ev: PointerEvent) => {
+					move(ev, true);
+					el.removeEventListener("pointermove", onMove);
+					el.removeEventListener("pointerup", onUp);
+					el.removeEventListener("pointercancel", onUp);
+				};
+				el.addEventListener("pointermove", onMove);
+				el.addEventListener("pointerup", onUp);
+				el.addEventListener("pointercancel", onUp);
+			}}
+			onDoubleClick={() => {
+				const split = dock.findNode(store.dock, h.split);
+				if (split?.kind === "split") store.resizeSplit(h.split, split.sizes.map(() => 1), true);
+			}}
+		/>
+	);
+}
+
+/**
+ * The window's tabs arranged in groups, as the layout says (dock.ts): each group a bar of tabs over the content of the
+ * one in front. Everything is laid out here and drawn in one flat layer each (bars, bodies, edges), keyed by what it
+ * is and never by where it lies: a tab moved to another group, or a group split in two, moves on the screen without
+ * being drawn anew, so that a conversation keeps its place, the terminal its shell and the view its frame.
+ */
+function DockArea({ column }: { column: boolean }) {
+	const s = useModel(store);
+	const [room, setRoom] = useState<{ width: number; height: number }>();
+	// A ref of a callback that stays the same, so that the room is observed once, from when it is there.
+	const measure = useCallback((el: HTMLDivElement | null) => {
+		if (!el) return;
+		const observer = new ResizeObserver(([entry]) => {
+			const { width, height } = entry.contentRect;
+			setRoom((was) => (was && was.width === width && was.height === height ? was : { width, height }));
+		});
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
+	const dragging = s.dragging !== undefined || s.tabDragIn;
+	// With no tab open the window says so, whatever panes were open: they come back with the next tab.
+	const tree = s.tabs.length ? s.dock : NONE;
+	const groups = dock.groupsOf(tree);
+	const area = room ? { x: column ? 0 : GAP, y: 0, width: room.width - GAP - (column ? 0 : GAP), height: room.height - GAP } : undefined;
+	const at = area ? dock.layout(tree, area, GAP, least()) : undefined;
+	/** Where a group's body lies: under its bar. */
+	const bodyOf = (id: string): dock.Rect | undefined => {
+		const r = at?.groups.get(id);
+		if (!r) return undefined;
+		const bar = barHeight(at!.sides.get(id)?.top === true);
+		return { x: r.x, y: r.y + bar, width: r.width, height: Math.max(0, r.height - bar) };
+	};
+	// Each group's tab in front, drawn in its body; sorted by what it is, so that the order of the layer never changes.
+	const shown = groups.map((g) => ({ g, item: g.front && (paneOf(g.front) !== "view" || s.hasView) ? g.front : undefined })).sort((a, b) => (a.item ?? a.g.id).localeCompare(b.item ?? b.g.id));
+	const byId = [...groups].sort((a, b) => a.id.localeCompare(b.id));
+	return (
+		<div ref={measure} data-slot="dock" data-dropping={dragging || undefined} className="relative min-h-0 min-w-0 flex-1">
+			{at ? (
+				<>
+					{byId.map((g) => {
+						const r = at.groups.get(g.id)!;
+						return (
+							<div key={g.id} className="absolute flex flex-col" style={{ left: r.x, top: r.y, width: r.width }}>
+								<GroupBar g={g} sides={at.sides.get(g.id)!} column={column} />
+							</div>
+						);
+					})}
+					{shown.map(({ g, item }) => {
+						const r = bodyOf(g.id)!;
+						return (
+							<div
+								key={item ?? g.id}
+								id={item === PANE.code ? "code-panel" : item === PANE.view ? "view-panel" : undefined}
+								data-slot="group-body"
+								data-group={g.id}
+								data-index={groups.indexOf(g)}
+								data-edges={(["top", "left", "right", "bottom"] as const).filter((e) => at.sides.get(g.id)?.[e]).join(" ")}
+								data-focus={s.focus === g.id || undefined}
+								// Clipped: in a window too small for every group's least, a group's content is cut at its edge and never drawn over its neighbour.
+								className="absolute flex overflow-hidden"
+								style={{ left: r.x, top: r.y, width: r.width, height: r.height }}
+								// A click into a group brings its tab to the front of the window. Not a focus: a conversation that comes
+								// into view focuses its input by itself, which would take the window from the tab just moved.
+								onPointerDownCapture={() => s.focus !== g.id && s.focusGroup(g.id)}
+							>
+								{item ? <Body item={item} /> : <NoTab />}
+							</div>
+						);
+					})}
+					{at.handles.map((h) => {
+						const after = dock.findNode(tree, h.split);
+						const panes = after?.kind === "split" ? dock.itemsOf(after.children[h.index + 1]).map(paneOf).filter(Boolean).join(" ") : "";
+						return <Edge key={`${h.split}:${h.index}`} h={h} next={panes || undefined} />;
+					})}
+					{dragging ? byId.map((g) => <DropZones key={g.id} group={g.id} rect={bodyOf(g.id)!} sides={at.sides.get(g.id)!} area={area!} />) : null}
+				</>
+			) : null}
+		</div>
+	);
+}
+
+/** What the side bar's stock parts are told, whichever way the window is laid out. */
+function SidebarSignals() {
+	const s = useModel(store);
+	const { isMobile, setOpenMobile, toggleSidebar } = useSidebar();
 	// The menu's Toggle Sidebar goes to the stock toggle, which knows whether the side bar is a column or a sheet.
 	useSignal("sidebar", toggleSidebar);
 	// The sheet of a narrow window is put away once another tab comes to the front (from the sheet, the palette,
 	// a menu), and when the window gets wide. A click on the conversation already in front puts it away too (ConversationRow).
 	useEffect(() => setOpenMobile(false), [s.active?.id, isMobile, setOpenMobile]);
-	return (
-		<header className={cn("flex h-11 flex-none items-center gap-1 pr-2 app-drag", column ? "pl-0.5" : "pl-window-buttons")}>
-			{column ? null : <HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="app-no-drag" aria-label="Show the sidebar" />} /><TooltipContent>Show the sidebar<Kbd>⌘B</Kbd></TooltipContent></HoverTooltip>}
-			{/* A row that scrolls cuts off what a tab draws outside itself (the line around the tab in front, the mark where a dragged tab
-			    would land): the padding is the room for both, and the margin keeps the tabs where they were. It scrolls without a bar;
-			    the fade at a cut end says there is more. */}
-			<ScrollArea className="-mx-0.5 flex min-h-0 min-w-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade-x">
-				<div className="flex items-center gap-0.5 px-0.5 py-px">
-					{s.tabs.map((t, i) => <TabButton key={t.id} tab={t} index={i} />)}
-				</div>
-			</ScrollArea>
-			<HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon" className="app-no-drag" onClick={() => void s.newConversation()} aria-label={with_ ? `New conversation with ${with_}` : "New conversation: you are asked with which agent"} />}><PlusIcon /></TooltipTrigger><TooltipContent>{with_ ? `New conversation with ${with_}` : "New conversation: you are asked with which agent"}<Kbd>⌘T</Kbd></TooltipContent></HoverTooltip>
-			<span className="min-w-0 flex-1" />
-			<BesideToggle which="code" label="Side panel: the agent, its files, changes, output and what is running" keys="⌥⌘B" icon={<PanelRightIcon />} />
-			<BesideToggle which="aside" label="Browser: the page the agent works in" keys="⇧⌘B" icon={<GlobeIcon />} />
-			{s.hasView ? <BesideToggle which="view" label={`View: all of pine at a glance, drawn by ${s.view}`} keys="⇧⌘O" icon={<RadarIcon />} /> : null}
-		</header>
-	);
+	return null;
 }
 
-/** What the window shows when every tab is closed: the conversations are all still in the side bar. */
 function NoTab() {
 	const s = store;
 	const main = s.agents.find((a) => a.main) ?? s.agents[0];
+	const [drop, setDrop] = useState(false);
+	// A window with no tab has no row to drop a tab on: the whole of it takes a tab of another window.
 	return (
-		<Empty data-slot="no-tab">
+		<Empty
+			data-slot="no-tab"
+			data-drop={drop || undefined}
+			className="data-[drop]:bg-accent"
+			onDragOver={(e) => {
+				if (tabDragKind(e) !== "other") return;
+				e.preventDefault();
+				e.dataTransfer.dropEffect = "move";
+				setDrop(true);
+			}}
+			onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDrop(false)}
+			onDrop={(e) => {
+				setDrop(false);
+				if (tabDragKind(e) !== "other") return;
+				e.preventDefault();
+				void s.dropTab({ group: dock.groupsOf(s.dock)[0].id });
+			}}
+		>
 			<EmptyHeader>
 				<EmptyMedia variant="icon"><MessageSquareIcon /></EmptyMedia>
 				<EmptyTitle>No tab is open</EmptyTitle>
-				<EmptyDescription>Every conversation is still in the side bar. Open one there, or start a new one.</EmptyDescription>
+				<EmptyDescription>Your conversations are still in the sidebar. Open one there, or start a new one.</EmptyDescription>
 			</EmptyHeader>
 			<EmptyContent className="flex-row justify-center">
-				<Button onClick={() => void s.newConversation()}>New conversation<Kbd>⌘T</Kbd></Button>
-				{main ? <Button variant="outline" onClick={() => void s.openTab(main.id, "main")}>Open {main.id}</Button> : null}
+				<Button onClick={() => void s.newConversation()}>New conversation<Kbd>{shortcut("⌘T")}</Kbd></Button>
+				{main ? <Button variant="outline" data-action="open-main" onClick={() => void s.openTab(main.id, "main")}>Open {main.id}</Button> : null}
 			</EmptyContent>
 		</Empty>
 	);
@@ -709,23 +1078,27 @@ function NoTab() {
 
 function Asking() {
 	const s = useModel(store);
-	if (!s.asking) return null;
-	const req = s.tabs.map((t) => t.approvals.get(s.asking!)).find(Boolean)?.req;
-	if (!req) return null;
-	return req.tool === "question" ? <QuestionDialog key={req.id} req={req} /> : <ApprovalDialog key={req.id} req={req} />;
+	// A sign-in's choice is in none of these: its card is above the composer of its conversation.
+	const reqs = s.together();
+	// A list stays a list while it is open, down to its last row.
+	const list = useRef(false);
+	if (reqs.length > 1) list.current = true;
+	else if (!reqs.length || !isPlain(reqs[0])) list.current = false;
+	if (!reqs.length) return null;
+	return list.current ? <ApprovalsDialog reqs={reqs} /> : <ApprovalDialog key={reqs[0].id} req={reqs[0]} />;
 }
 
 function Help({ close }: { close: () => void }) {
 	const keys: Array<[string, string]> = [
-		["↩", "Send. While the agent works, the message is given to that work and read at its next step"],
-		["⌥↩", "Send, but let the message wait its turn"],
+		["↩", "Send. If the agent is working, it reads the message at the next step"],
+		["⌥↩", "Send, but hold the message until the agent is done"],
 		["⇧↩", "New line"],
-		["↑ ↓", "Earlier inputs, while the input is empty"],
+		["↑ ↓", "Earlier messages, while the message box is empty"],
 		["esc", "Stop what the agent is doing"],
-		["⇧⇥", "Next mode for this agent, while the input is empty"],
-		["@", "Point at a file of the conversation's folder"],
+		["⇧⇥", "Next mode for this agent, while the message box is empty"],
+		["@", "Mention a file in the conversation's folder"],
 		["/", "Commands, as in the terminal UI"],
-		["⌘K", "Everything by name"],
+		["⌘K", "Search everything by name"],
 		["⌘1 … ⌘9", "Go to that tab"],
 		["⌃⇥", "Next tab"],
 	];
@@ -735,21 +1108,21 @@ function Help({ close }: { close: () => void }) {
 				<DialogHeader>
 					<DialogTitle>Keys and commands</DialogTitle>
 				</DialogHeader>
-				<ScrollArea className="-mx-4 max-h-(--dialog-scroll) min-w-0 wrap-break-word flex min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
-				<div className="flex flex-col gap-1.5 px-4 text-xs select-text">
-					{keys.map(([k, about]) => (
-						<Field key={k} orientation="horizontal" className="items-baseline">
-							<span className="w-24 flex-none"><Kbd>{k}</Kbd></span>
-							<span className="text-muted-foreground">{about}</span>
-						</Field>
-					))}
-					{COMMANDS.map((c) => (
-						<Field key={c.name} orientation="horizontal" className="items-baseline">
-							<span className="w-24 flex-none font-mono">/{c.name}</span>
-							<span className="text-muted-foreground">{c.about}{c.keys ? <> <Kbd>{c.keys}</Kbd></> : null}</span>
-						</Field>
-					))}
-				</div>
+				<ScrollArea className="-mx-4 max-h-[50vh] min-w-0 wrap-break-word flex min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
+					<dl className="flex flex-col gap-1.5 px-4 text-xs select-text">
+						{keys.map(([k, about]) => (
+							<div key={k} className="flex items-baseline gap-3">
+								<dt className="w-24 flex-none"><Kbd>{shortcut(k)}</Kbd></dt>
+								<dd className="text-muted-foreground">{about}</dd>
+							</div>
+						))}
+						{COMMANDS.map((c) => (
+							<div key={c.name} className="flex items-baseline gap-3">
+								<dt className="w-24 flex-none font-mono">/{c.name}</dt>
+								<dd className="text-muted-foreground">{c.about}{c.keys ? <> <Kbd>{shortcut(c.keys)}</Kbd></> : null}</dd>
+							</div>
+						))}
+					</dl>
 				</ScrollArea>
 				<DialogFooter>
 					<Button variant="outline" onClick={close}>Close</Button>
@@ -764,13 +1137,13 @@ function UpdateButton({ update: u }: { update: UpdatePhase }) {
 	const s = useModel(store);
 	switch (u.phase) {
 		case "waiting":
-			return <HoverTooltip><TooltipTrigger render={<SidebarMenuButton onClick={() => s.cancelUpdateWait()} />}><HourglassIcon /><span className="grow min-w-0 flex-1 truncate">Restarts when the work is done</span><XIcon /></TooltipTrigger><TooltipContent>{`Pine ${u.version} is installed once no conversation is at work. Click to call it off: the update stays ready for a restart or a quit.`}</TooltipContent></HoverTooltip>;
+			return <HoverTooltip><TooltipTrigger render={<SidebarMenuButton data-update={u.phase} data-version={u.version} onClick={() => s.cancelUpdateWait()} />}><HourglassIcon /><span className="min-w-0 flex-1 truncate">Restarts when the work is done</span><XIcon /></TooltipTrigger><TooltipContent>{`Pine ${u.version} will be installed once no conversation is working. Click to cancel the wait. The update stays ready for the next restart or quit.`}</TooltipContent></HoverTooltip>;
 		case "ready":
-			return <HoverTooltip><TooltipTrigger render={<SidebarMenuButton className="text-primary hover:text-primary" onClick={() => void s.restartToUpdate()} />}><RotateCwIcon /><span className="grow min-w-0 flex-1 truncate">Restart to update</span></TooltipTrigger><TooltipContent>{`Pine ${u.version} is downloaded. Pine quits, puts the new app in place of this one (${u.mine}) and opens again, with the pine it started.`}</TooltipContent></HoverTooltip>;
+			return <HoverTooltip><TooltipTrigger render={<SidebarMenuButton variant="outline" data-update={u.phase} data-version={u.version} onClick={() => void s.restartToUpdate()} />}><RotateCwIcon /><span className="min-w-0 flex-1 truncate">Restart to update</span></TooltipTrigger><TooltipContent>{`Pine ${u.version} is downloaded. Pine will quit, replace this app (${u.mine}) with the new one and reopen, along with the pine it started.`}</TooltipContent></HoverTooltip>;
 		case "downloading":
-			return <SidebarMenuButton disabled><DownloadIcon /><span className="grow min-w-0 flex-1 truncate">Downloading Pine {u.version}…</span></SidebarMenuButton>;
+			return <SidebarMenuButton disabled data-update={u.phase} data-version={u.version}><DownloadIcon /><span className="min-w-0 flex-1 truncate">Downloading Pine {u.version}…</span></SidebarMenuButton>;
 		case "link":
-			return <HoverTooltip><TooltipTrigger render={<SidebarMenuButton className="text-primary hover:text-primary" onClick={() => void bridge.open(u.url)} />}><ArrowUpIcon /><span className="grow min-w-0 flex-1 truncate">Pine {u.version} is available</span><ExternalLinkIcon /></TooltipTrigger><TooltipContent>{`${u.reason ? `${u.reason} ` : ""}This is Pine ${u.mine}. Opens the release's page on GitHub in your browser: download the disk image there and put the app in place of this one.`}</TooltipContent></HoverTooltip>;
+			return <HoverTooltip><TooltipTrigger render={<SidebarMenuButton variant="outline" data-update={u.phase} data-version={u.version} onClick={() => void bridge.open(u.url)} />}><ArrowUpIcon /><span className="min-w-0 flex-1 truncate">Pine {u.version} is available</span><ExternalLinkIcon /></TooltipTrigger><TooltipContent>{`${u.reason ? `${u.reason} ` : ""}This is Pine ${u.mine}. Click to open the release page on GitHub in your browser. The new app is ${newApp().what} there: ${newApp().how}.`}</TooltipContent></HoverTooltip>;
 	}
 }
 
@@ -787,40 +1160,38 @@ function UpdateAsk() {
 	if (u.phase === "link") {
 		return (
 			<Dialog open onOpenChange={(open) => open || close()}>
-				<DialogContent showCloseButton={false} className="sm:max-w-lg">
+				<DialogContent showCloseButton={false} className="sm:max-w-lg" data-dialog="update" data-update={u.phase} data-version={u.version}>
 					<DialogHeader>
 						<DialogTitle>Pine {u.version} is available</DialogTitle>
+						{u.reason ? <DialogDescription className="select-text">{u.reason}</DialogDescription> : null}
+						<DialogDescription className="select-text">This is Pine {u.mine}. The new app is {newApp().what} on the release page on GitHub: {newApp().how}. Your pine home, with your agents, conversations and settings, stays as it is.</DialogDescription>
 					</DialogHeader>
-					<div className="select-text">
-						{u.reason ? <p className="mb-2.5 text-muted-foreground">{u.reason}</p> : null}
-						<p className="text-muted-foreground">This is Pine {u.mine}. The new app is a disk image on the release's page on GitHub: download it, quit Pine and put the new app in place of this one. Your pine home, with your agents, conversations and settings, stays as it is.</p>
-						<p className="mt-2.5 cursor-auto font-mono text-xs text-faint select-text">{u.url}</p>
-					</div>
+					<p className="cursor-auto font-mono text-xs text-faint select-text">{u.url}</p>
 					<DialogFooter>
-						<Button variant="outline" onClick={close}>Not now</Button>
-						<Button onClick={() => (void bridge.open(u.url), close())}><ExternalLinkIcon data-icon="inline-start" />Open the release page</Button>
+						<Button variant="outline" data-action="close" onClick={close}>Not now</Button>
+						<Button data-action="release-page" onClick={() => (void bridge.open(u.url), close())}><ExternalLinkIcon data-icon="inline-start" />Open the release page</Button>
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>
 		);
 	}
-	const title = { waiting: `Pine ${u.version} is ready`, ready: `Pine ${u.version} is ready`, downloading: `Pine ${u.version} is being downloaded` }[u.phase];
+	const title = { waiting: `Pine ${u.version} is ready`, ready: `Pine ${u.version} is ready`, downloading: `Downloading Pine ${u.version}` }[u.phase];
 	const text = {
-		waiting: `This is Pine ${u.mine}. Pine restarts to update once no conversation is at work. Call off the wait to keep working on this version: the update stays ready for a restart or a quit.`,
-		ready: `This is Pine ${u.mine}. Restart to update: Pine quits, puts the new app in place of this one and opens again, with the pine it started. Or quit when you like: the update is installed then.`,
-		downloading: `This is Pine ${u.mine}. The new app is downloaded in the background; "Restart to update" appears at the foot of the side bar when it is ready.`,
+		waiting: `This is Pine ${u.mine}. Pine will restart to update once no conversation is working. Cancel the wait to keep working on this version. The update stays ready for the next restart or quit.`,
+		ready: `This is Pine ${u.mine}. When you restart to update, Pine quits, replaces this app with the new one and reopens, along with the pine it started. You can also quit whenever you like, and the update is installed then.`,
+		downloading: `This is Pine ${u.mine}. The new app is downloading in the background. "Restart to update" appears at the bottom of the sidebar when it is ready.`,
 	}[u.phase];
 	return (
 		<Dialog open onOpenChange={(open) => open || close()}>
-			<DialogContent showCloseButton={false} className="sm:max-w-lg">
+			<DialogContent showCloseButton={false} className="sm:max-w-lg" data-dialog="update" data-update={u.phase} data-version={u.version}>
 				<DialogHeader>
 					<DialogTitle>{title}</DialogTitle>
+					<DialogDescription className="select-text">{text} Your pine home, with your agents, conversations and settings, stays as it is.</DialogDescription>
 				</DialogHeader>
-				<p className="text-muted-foreground select-text">{text} Your pine home, with your agents, conversations and settings, stays as it is.</p>
 				<DialogFooter>
-					<Button variant="outline" onClick={close}>{u.phase === "ready" ? "Not now" : "Close"}</Button>
-					{u.phase === "ready" ? <Button onClick={() => void s.restartToUpdate()}><RotateCwIcon data-icon="inline-start" />Restart to update</Button> : null}
-					{u.phase === "waiting" ? <Button variant="outline" onClick={() => s.cancelUpdateWait()}><XIcon data-icon="inline-start" />Call off the wait</Button> : null}
+					<Button variant="outline" data-action="close" onClick={close}>{u.phase === "ready" ? "Not now" : "Close"}</Button>
+					{u.phase === "ready" ? <Button data-action="restart" onClick={() => void s.restartToUpdate()}><RotateCwIcon data-icon="inline-start" />Restart to update</Button> : null}
+					{u.phase === "waiting" ? <Button variant="outline" data-action="cancel-wait" onClick={() => s.cancelUpdateWait()}><XIcon data-icon="inline-start" />Cancel the wait</Button> : null}
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>
@@ -839,8 +1210,8 @@ function HomeScreenTip() {
 			<DialogContent showCloseButton={false} className="sm:max-w-lg" data-slot="home-screen-tip">
 				<DialogHeader>
 					<DialogTitle>Add Pine to your home screen</DialogTitle>
+					<DialogDescription className="select-text">In your browser's menu, choose Add to Home screen. Pine then opens like an app and connects to {s.service.host ? s.nameOf(s.service.host) : "your computer"} automatically. It keeps this browser's key, so you do not have to pair again.</DialogDescription>
 				</DialogHeader>
-				<p className="text-muted-foreground select-text">In your browser's menu, choose Add to Home screen. Pine then opens like an app and connects to {s.service.host ? s.nameOf(s.service.host) : "your computer"} by itself: it keeps this browser's key, so there is nothing to pair again.</p>
 				<DialogFooter>
 					<Button onClick={close}>Got it</Button>
 				</DialogFooter>
@@ -850,26 +1221,30 @@ function HomeScreenTip() {
 }
 
 /**
- * The browser the web tools drive is not on this computer in the build this pine needs: asked at the
- * start, once for a version of pine. Settings > App offers the same at any time. While it is
- * fetched, the dialog stays.
+ * What pine has to tell or ask at a start, one notice at a time (src/notices.ts): the browser the web tools
+ * drive is not here in the build this pine needs, its extension for the owner's own browser can be had, a new
+ * view came. The words are pine's; what a yes does is the store's. While the browser is fetched, the notice
+ * stays with what the download prints.
  */
-function BrowserAsk() {
+function StartNotice({ notice }: { notice: Notice }) {
 	const s = useModel(store);
-	const later = () => void s.browserLater();
+	const busy = notice.action?.do === "fetch-browser" && s.browserFetching;
+	const later = () => void s.noticeLater(notice.id);
 	return (
-		<Dialog open onOpenChange={(open) => open || s.browserFetching || later()}>
-			<DialogContent showCloseButton={false} className="sm:max-w-xl">
+		<Dialog open onOpenChange={(open) => open || busy || later()}>
+			<DialogContent showCloseButton={false} className="sm:max-w-xl" data-dialog="notice" data-notice={notice.id} data-kind={notice.kind}>
 				<DialogHeader>
-					<DialogTitle>The browser for the web tools is not on this {computerWord(s.platform)}</DialogTitle>
+					<DialogTitle>{notice.title}</DialogTitle>
+					<DialogDescription className="select-text">{notice.text}</DialogDescription>
 				</DialogHeader>
-				<div className="flex flex-col gap-3 select-text">
-					<p className="text-muted-foreground">Your agents open pages that need a real browser with one that pine fetches for itself. Each version of pine drives a build of its own, and this one's is not here yet: it was never fetched, or it is the build of an older pine. It is about 600 MB and is fetched once. Until then the browser tools do not work; web search and reading a page do.</p>
-					{s.initLines.length ? <Printed sm text={s.initLines.slice(-12).join("\n")} /> : null}
-				</div>
+				{busy && s.initLines.length ? <Printed sm text={s.initLines.slice(-12).join("\n")} /> : null}
 				<DialogFooter>
-					<Button variant="outline" disabled={s.browserFetching} onClick={later}>Not now</Button>
-					<Button disabled={s.browserFetching} onClick={() => void s.fetchBrowser()}>{s.browserFetching ? <><Pulse label="Loading" data-icon="inline-start" />Fetching…</> : "Fetch it"}</Button>
+					<Button variant="outline" data-action="later" disabled={busy} onClick={later}>{notice.kind === "news" ? "Got it" : "Not now"}</Button>
+					{notice.action ? (
+						<Button data-action="act" disabled={busy} onClick={() => void s.noticeAct(notice.id)}>
+							{busy ? <><Pulse label="Loading" data-icon="inline-start" />Downloading…</> : <>{notice.action.url ? <ExternalLinkIcon data-icon="inline-start" /> : null}{notice.action.label}</>}
+						</Button>
+					) : null}
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>
@@ -877,17 +1252,24 @@ function BrowserAsk() {
 }
 
 const SIDE_KEY = "pine.sidebar.width";
-const SIDE_WIDTH = 248;
+const SIDE_WIDTH = 280;
+// What the sidebar's top bar needs: the Mac's window buttons (about 90 pixels), the sidebar and search buttons,
+// and the lens bar's three tabs at their least (LensBar). Narrower, the tabs' icons would lie over each other.
+const SIDE_MIN = 272;
+
+const PANEL_WIDTH_KEYS = { "sidebar-panel": "sidebar" } as const;
 
 /** Remembers how wide a panel is, in pixels, for the next start. Only what the owner did is kept: a narrow window squeezes a panel without changing what it is set to. */
-const keepWidth = (layout: Layout, panel: string, key: string) => {
+const keepWidth = (layout: Layout, panel: keyof typeof PANEL_WIDTH_KEYS, key: string) => {
 	// The layout is in shares of the room the panels have together, and is told before the panels are
 	// drawn at their new widths (after a key): the room is the same before and after.
 	const group = document.getElementById(panel)?.parentElement;
 	const share = layout[panel];
 	if (!group || share === undefined) return;
 	const room = [...group.children].filter((el) => el.hasAttribute("data-panel")).reduce((sum, el) => sum + el.getBoundingClientRect().width, 0);
-	localStorage.setItem(key, String(Math.round((share * room) / 100)));
+	const px = Math.round((share * room) / 100);
+	store.setPanelWidth(PANEL_WIDTH_KEYS[panel], px);
+	if (typeof bridge.windowLayout !== "function") localStorage.setItem(key, String(px));
 };
 
 export function App() {
@@ -904,17 +1286,21 @@ export function App() {
 	}, []);
 	const ready = s.service.status === "ready" && s.agents.length > 0 && s.opened;
 	const tab = s.active;
+	const tabLabel = !ready || !tab ? undefined : tab.kind === "events" ? "Events" : tab.kind === "settings" ? "Settings" : tab.kind === "manual" ? "Manual" : tab.kind === "task" ? `${tab.agent} #${tab.task}` : tab.session === "main" ? tab.agent : `${tab.agent} · ${s.titleKnown(tab.agent, tab.session) ? s.titleOf(tab.agent, tab.session) : tab.session}`;
+	const windowTitle = [tabLabel, s.remote, "Pine"].filter(Boolean).join(" — ");
+	useEffect(() => {
+		document.title = windowTitle;
+	}, [windowTitle]);
 	const side = usePanelRef();
 	// Narrower than stock's breakpoint (Tailwind's `md`), the side bar lies over the page instead of beside it, as stock's
 	// own sheet. (The panel beside a conversation does the same below `lg`: CodePanel.tsx.)
 	const narrow = useIsMobile();
 	const column = s.sidebar && !narrow;
-	// Drawn again when the window crosses the width where the side panel and the aside become sheets, one at a time (`store.shown`).
+	// Drawn again when the window crosses the width where the groups give way to one tab at a time and the panes to sheets (`store.sheets`).
 	useMediaQuery(ROOM);
-	const chat = tab?.kind === "chat";
 	// The window itself: what shows between and around the panels. On a Mac the system's material lies behind it.
 	return (
-		<div className={cn("flex h-full", s.platform === "darwin" ? "bg-sidebar" : "bg-sunk")}>
+		<div className={cn("flex h-full text-sm", s.platform === "darwin" ? "bg-sidebar" : "bg-muted")}>
 			{!ready ? (
 				<Gate />
 			) : (
@@ -926,39 +1312,40 @@ export function App() {
 					<ResizablePanelGroup orientation="horizontal" onLayoutChanged={(layout, meta) => meta.isUserInteraction && keepWidth(layout, "sidebar-panel", SIDE_KEY)}>
 						{column ? (
 							<>
-								<ResizablePanel id="sidebar-panel" className="flex" panelRef={side} defaultSize={Number(localStorage.getItem(SIDE_KEY)) || SIDE_WIDTH} minSize={190} maxSize={460} groupResizeBehavior="preserve-pixel-size">
+								<ResizablePanel id="sidebar-panel" className="flex" panelRef={side} defaultSize={store.widthOf("sidebar") ?? (Number(localStorage.getItem(SIDE_KEY)) || SIDE_WIDTH)} minSize={SIDE_MIN} maxSize={460} groupResizeBehavior="preserve-pixel-size">
 									<Sidebar />
 								</ResizablePanel>
-								<ResizableHandle className="bg-transparent" disableDoubleClick onDoubleClick={() => (side.current?.resize(SIDE_WIDTH), localStorage.setItem(SIDE_KEY, String(SIDE_WIDTH)))} title="Drag to make the side bar wider or narrower" />
+								<ResizableHandle className="bg-transparent" disableDoubleClick onDoubleClick={() => (side.current?.resize(SIDE_WIDTH), store.setPanelWidth("sidebar", SIDE_WIDTH), typeof bridge.windowLayout !== "function" && localStorage.setItem(SIDE_KEY, String(SIDE_WIDTH)))} title="Drag to resize the sidebar" />
 							</>
 						) : null}
 						<ResizablePanel id="main" className="flex">
-							<div className="flex min-w-0 flex-1 flex-col">
-								<TitleBar />
-								<div ref={measureRoom} data-slot="room" className={cn("flex min-h-0 flex-1 pr-1.5 pb-1.5", !column && "pl-1.5")}>
-									{/* The conversation, the side panel beside it, and the browser's aside at the far right. Each panel's width is
-									    its own: dragging the edge between the two changes both, and both are kept. */}
-									<ResizablePanelGroup orientation="horizontal" onLayoutChanged={(layout, meta) => meta.isUserInteraction && (keepWidth(layout, "code-panel", CODE_KEY), keepWidth(layout, "browser-panel", ASIDE_KEY), keepWidth(layout, "view-panel", VIEW_KEY))}>
-										<ResizablePanel id="view" className="flex" minSize={320}>
-											{!tab ? <NoTab /> : tab.kind === "settings" ? <Settings /> : tab.kind === "events" ? <Events tab={tab} /> : <Conversation key={tab.id} tab={tab} />}
-										</ResizablePanel>
-										{chat && s.shown("code") ? <CodePanel key={`code:${tab!.id}`} tab={tab!} /> : null}
-										{chat && s.shown("aside") ? <BrowserAside key={`aside:${tab!.id}`} tab={tab!} /> : null}
-										{/* The view of all of pine, beside any tab. */}
-										{s.shown("view") ? <ViewAside key="view" /> : null}
-									</ResizablePanelGroup>
+							<SidebarSignals />
+							{s.sheets ? (
+								// A narrow window: one row of all the tabs, the one in front under it, and a pane as a sheet over it.
+								<div className="flex min-w-0 flex-1 flex-col">
+									<TitleBar />
+									<div data-slot="room" className={cn("flex min-h-0 flex-1 pr-1.5 pb-1.5", !column && "pl-1.5")}>
+										{tab ? <Body item={tab.item} /> : <NoTab />}
+										{s.shown("code") ? <Body item={PANE.code} /> : null}
+										{s.shown("view") ? <ViewAside /> : null}
+									</div>
 								</div>
-							</div>
+							) : (
+								<DockArea column={column} />
+							)}
 						</ResizablePanel>
 					</ResizablePanelGroup>
 				</SidebarProvider>
 			)}
-			{s.browserAsk ? <BrowserAsk /> : null}
+			{s.notice ? <StartNotice key={s.notice.id} notice={s.notice} /> : null}
 			{s.updateAsk ? <UpdateAsk /> : null}
 			{s.homeScreen ? <HomeScreenTip /> : null}
 			{s.pairAsk ? <PairConfirm key={s.pairAsk.link} link={s.pairAsk} device={s.device} onPair={() => void s.confirmPair()} onCancel={() => s.dropPair()} /> : null}
 			{s.picker ? <PickDialog key={s.picker.title} p={s.picker} /> : null}
 			{s.publishing ? <PublishDialog /> : null}
+			{/* A new agent is met in its conversation: once made, that opens in a tab, wherever the dialog was opened from. */}
+			<ThingDialog />
+			{s.newAgent ? <NewAgent close={() => ((s.newAgent = false), s.touch())} made={(id) => ((s.newAgent = false), s.touch(), void s.openTab(id, "main"))} /> : null}
 			{s.palette ? <Palette /> : null}
 			<Asking />
 			{help ? <Help close={() => setHelp(false)} /> : null}

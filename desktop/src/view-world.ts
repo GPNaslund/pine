@@ -45,8 +45,18 @@ export interface Job {
 	/** When the daemon last said anything of it: its clock. */
 	heard: number;
 	tools: number;
+	/** Its last tool calls, the newest last: the tool, when it began (the daemon's clock), and once it ended how long it took and how it went. */
+	calls: Array<{ tool: string; at: number; ms?: number; ok?: boolean }>;
 	/** What the owner is asked on its behalf, while it waits for the answer. */
 	ask?: { id: string; tool: string; summary: string };
+	/** How many questions this turn asked the owner (its `question` calls): open until the conversation is written to again (`asksOpen`). */
+	questions?: number;
+	/** When it last asked (the daemon's clock), where its record says. */
+	askedAt?: number;
+	/** The owner wrote to this work after it asked: what it asked is answered. */
+	told?: boolean;
+	/** A message of the owner's given to work that was running: no turn of its own. */
+	steered?: boolean;
 	error?: string;
 }
 
@@ -104,6 +114,38 @@ export interface Talk {
 	last: number;
 }
 
+/** The states a task of a board has. */
+const STATES = ["open", "taken", "done", "failed", "blocked"];
+
+/** A board, as `/boards` lists it: whom it is for, how many tasks are in which state, and the runs that hold one. */
+/** How many of a piece of work's tool calls are kept. */
+const CALLS = 12;
+
+export interface BoardRow {
+	id: number;
+	scope: "local" | "agent" | "global";
+	agent: string;
+	session: string;
+	name: string;
+	counts: { open: number; taken: number; done: number; failed: number; blocked: number; notes: number };
+	runs: number[];
+	/** Where each task stands, what it comes after, and the run that has it. */
+	tasks: Array<{
+		id: number;
+		state: "open" | "waiting" | "taken" | "blocked" | "done" | "failed";
+		after: number[];
+		run?: number;
+		/** Who posted it (an agent's id, or "owner"), when (the daemon's clock), and since when it stands as it does. */
+		by: string;
+		created: number;
+		updated: number;
+		/** How many notes are about it, whether it asked something ("open") and was answered, and whether it carries outside content. */
+		notes: number;
+		asked?: "open" | "answered";
+		outside: boolean;
+	}>;
+}
+
 /** A schedule, as `/schedules` lists it. */
 export interface Sched {
 	name: string;
@@ -117,6 +159,8 @@ export interface Sched {
 
 export type GoalStatus = "active" | "paused" | "met" | "blocked" | "limit";
 const GOAL: GoalStatus[] = ["active", "paused", "met", "blocked", "limit"];
+export type SwarmStatus = "active" | "waiting" | "done" | "paused" | "limit";
+const SWARM: SwarmStatus[] = ["active", "waiting", "done", "paused", "limit"];
 
 /** What changed about conversations between two looks at them: for a view that animates. */
 export type TalkNews = { k: "branched"; agent: string; conversation: number; from?: number; worktree: boolean } | { k: "worktree"; agent: string; conversation: number; made: boolean };
@@ -163,7 +207,7 @@ export function fromText(from: From): string {
 		case "agent":
 			return from.id;
 		case "copy":
-			return `a copy of ${from.id}`;
+			return `a sub-agent of ${from.id}`;
 		case "pine":
 			return "pine";
 	}
@@ -193,8 +237,11 @@ export class World {
 	private talkIds = new Map<string, number>();
 	private talked = new Set<string>();
 	schedules: Sched[] = [];
+	boards: BoardRow[] = [];
 	/** The goal of a conversation, by "agent:session": where it stands and the round it is in. */
 	goals = new Map<string, { status: GoalStatus; round: number; task?: number }>();
+	/** The swarm of a conversation, by "agent:session": where it stands, the round of its lead, and the work that checks its answer right now. */
+	swarms = new Map<string, { status: SwarmStatus; round: number; until: number; checking?: number }>();
 	/** The sources that say they failed, and who listens to each. */
 	sourceInfo = new Map<string, { agents: string[]; failing: boolean }>();
 	pulses: Pulse[] = [];
@@ -229,7 +276,9 @@ export class World {
 		this.talked.clear();
 		this.roomed = false;
 		this.schedules = [];
+		this.boards = [];
 		this.goals.clear();
+		this.swarms.clear();
 		this.sourceInfo.clear();
 		this.causes.clear();
 		this.pulses = [];
@@ -253,8 +302,11 @@ export class World {
 		this.touch();
 	}
 
-	/** The event sources there are, also those that have reported nothing yet. */
+	/** The event sources there are, also those that have reported nothing yet; a source that is not in the list was removed. */
 	setSources(list: Array<{ name: string; type: string; last?: { ts: number }; events: number; subscribers?: string[]; running?: boolean; error?: string }>): void {
+		const there = new Set(list.map((s) => `source:${s.name}`));
+		for (const [id, st] of this.stations) if (st.kind === "source" && !there.has(id)) this.stations.delete(id);
+		for (const id of this.sourceInfo.keys()) if (!there.has(id)) this.sourceInfo.delete(id);
 		for (const s of list) {
 			const id = `source:${s.name}`;
 			// A subscriber is an agent, or one conversation of it ("agent:session"): the agent is what a view is told.
@@ -329,6 +381,39 @@ export class World {
 	}
 
 	/** Every schedule, as the daemon lists them. What the page saw fire is kept. */
+	/** The boards as the daemon lists them. Only what a number or one of three words can say is kept. */
+	setBoards(list: unknown): void {
+		const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+		this.boards = (Array.isArray(list) ? list : [])
+			.filter((b) => b && typeof b === "object" && typeof b.id === "number")
+			.slice(0, 200)
+			.map((b) => ({
+				id: b.id,
+				scope: b.scope === "global" || b.scope === "agent" ? b.scope : "local",
+				agent: String(b.agent ?? ""),
+				session: String(b.session ?? ""),
+				name: String(b.name ?? ""),
+				counts: { open: n(b.counts?.open), taken: n(b.counts?.taken), done: n(b.counts?.done), failed: n(b.counts?.failed), blocked: n(b.counts?.blocked), notes: n(b.counts?.notes) },
+				runs: (Array.isArray(b.runs) ? b.runs : []).filter((r: unknown): r is number => typeof r === "number").slice(0, 100),
+				tasks: (Array.isArray(b.tasks) ? b.tasks : [])
+					.filter((t: any) => t && typeof t === "object" && typeof t.id === "number" && STATES.includes(t.state))
+					.slice(-200)
+					.map((t: any) => ({
+						id: n(t.id),
+						state: t.state === "open" && t.waits === true ? ("waiting" as const) : (t.state as BoardRow["tasks"][number]["state"]),
+						after: (Array.isArray(t.after) ? t.after : []).filter((a: unknown): a is number => typeof a === "number").slice(0, 20),
+						...(typeof t.run === "number" ? { run: t.run } : {}),
+						by: typeof t.by === "string" ? t.by.slice(0, 80) : "",
+						created: n(t.created),
+						updated: n(t.updated),
+						notes: Math.min(999, n(t.notes)),
+						...(t.asked === "open" || t.asked === "answered" ? { asked: t.asked } : {}),
+						outside: t.outside === true,
+					})),
+			}));
+		this.touch();
+	}
+
 	setSchedules(list: Array<{ name: string; scope: string; when?: string; next?: number }>): void {
 		const last = new Map(this.schedules.map((s) => [`${s.name}@${s.scope}`, s.last]));
 		this.schedules = list.filter((s) => typeof s.name === "string").map((s) => ({ name: s.name, scope: String(s.scope ?? "global"), when: typeof s.when === "string" ? s.when : undefined, next: typeof s.next === "number" ? s.next : undefined, last: last.get(`${s.name}@${s.scope}`) }));
@@ -348,12 +433,13 @@ export class World {
 	 * Recent tasks, as `/tasks` lists them, newest first: the work that was there before the view
 	 * opened. What the live events already said about a task is kept.
 	 */
-	seed(tasks: Array<{ id: number; agent: string; session: string; kind: string; prompt: string; status: string; created: number; started?: number; finished?: number; parent?: number; depth: number; error?: string; event?: number; meta: { label?: string; chain?: string[]; root?: number; stats?: { tools: string[] } } }>): void {
+	seed(tasks: Array<{ id: number; agent: string; session: string; kind: string; prompt: string; status: string; created: number; started?: number; finished?: number; parent?: number; depth: number; error?: string; event?: number; meta: { label?: string; chain?: string[]; root?: number; stats?: { tools: string[] }; asked?: Array<{ when?: number }>; steered?: number } }>): void {
 		for (const t of [...tasks].sort((a, b) => a.id - b.id)) {
 			if (this.jobs.has(t.id) || t.status === "pending") continue;
 			const parent = t.parent !== undefined ? this.jobs.get(t.parent) : undefined;
 			const doing: Doing = t.status === "running" ? "thinking" : t.status === "failed" ? "failed" : t.status === "cancelled" ? "cancelled" : "done";
 			this.jobs.set(t.id, {
+				calls: [],
 				id: t.id,
 				agent: t.agent,
 				session: t.session,
@@ -369,9 +455,14 @@ export class World {
 				heard: Date.now() + this.skew,
 				finished: doing === "thinking" ? undefined : (t.finished ?? t.started ?? t.created),
 				tools: t.meta.stats?.tools.length ?? 0,
+				...(t.depth === 0 && t.meta.asked?.length ? { questions: t.meta.asked.length, askedAt: Math.max(0, ...t.meta.asked.map((q) => q?.when ?? 0)) } : {}),
+				...(t.meta.steered !== undefined ? { steered: true } : {}),
 				error: t.error,
 			});
 			this.now = Math.max(this.now, t.finished ?? t.started ?? t.created);
+			// A message steered into a turn answers what the turn had asked before it came, not what it asked after.
+			const into = t.meta.steered !== undefined ? this.jobs.get(t.meta.steered) : undefined;
+			if (into?.questions && t.created >= (into.askedAt ?? 0)) into.told = true;
 		}
 		for (const j of this.jobs.values()) {
 			const p = j.parent !== undefined ? this.jobs.get(j.parent) : undefined;
@@ -441,7 +532,7 @@ export class World {
 					j.doing = "asking";
 				}
 				this.pulse(`agent:${p.agent}`, "you", "ask", at, p.task);
-				this.say(at, `${p.agent} asks you: ${label(String(p.summary ?? p.tool ?? ""), 70)}`, { agent: p.agent, job: p.task, tone: "ask" });
+				this.say(at, `${p.agent} asked you: ${label(String(p.summary ?? p.tool ?? ""), 70)}`, { agent: p.agent, job: p.task, tone: "ask" });
 				return true;
 			}
 			if (e.topic === "approval/decided") {
@@ -482,6 +573,14 @@ export class World {
 			if (this.causes.size > 2000) this.causes.delete(this.causes.keys().next().value!);
 			return Boolean(from);
 		}
+		// A conversation's swarm: where it stands, in numbers. The job and pine's line about it are never kept.
+		if (ns === "agent" && kind === "swarm" && typeof p.session === "string") {
+			const status = SWARM.includes(p.status) ? (p.status as SwarmStatus) : undefined;
+			const key = `${String(p.agent ?? who)}:${p.session}`;
+			if (!status || p.event === "cleared") this.swarms.delete(key);
+			else this.swarms.set(key, { status, round: Number(p.round) || 0, until: Number(p.until) || 0, ...(typeof p.checking === "number" ? { checking: p.checking } : {}) });
+			return true;
+		}
 		// A conversation's goal (goal mode): where it stands. The objective is never kept.
 		if (ns === "agent" && kind === "goal" && typeof p.session === "string") {
 			const status = GOAL.includes(p.status) ? (p.status as GoalStatus) : undefined;
@@ -519,6 +618,7 @@ export class World {
 				started: at,
 				heard: at,
 				tools: 0,
+				calls: [],
 			};
 			this.jobs.set(job.id, job);
 			if (parent) {
@@ -528,13 +628,13 @@ export class World {
 			const to = `agent:${agent}`;
 			const kindOf: Pulse["kind"] = from.k === "agent" ? "hand" : from.k === "copy" ? "copy" : "event";
 			this.pulse(nodeOf(from, agent), to, kindOf, at, job.id);
-			if (from.k === "source" && e.cause !== undefined) this.say(at, `${from.name} woke ${agent}`, { agent, job: job.id });
-			else if (from.k === "agent" && job.kind === "delegate") this.say(at, `${from.id} handed ${agent} a task: ${job.label}`, { agent, job: job.id });
+			if (from.k === "source" && e.cause !== undefined) this.say(at, `${from.name} triggered ${agent}`, { agent, job: job.id });
+			else if (from.k === "agent" && job.kind === "delegate") this.say(at, `${from.id} delegated a task to ${agent}: ${job.label}`, { agent, job: job.id });
 			else if (from.k === "agent") this.say(at, `${from.id}'s answer reached ${agent}`, { agent, job: job.id, tone: "good" });
-			else if (from.k === "copy") this.say(at, `${agent} started a copy: ${job.label}`, { agent, job: job.id });
+			else if (from.k === "copy") this.say(at, `${agent} started a sub-agent: ${job.label}`, { agent, job: job.id });
 			else if (from.k === "you") this.say(at, `you asked ${agent}: ${job.label}`, { agent, job: job.id });
-			else if (from.k === "clock") this.say(at, `${from.name ? `the schedule ${from.name}` : "a schedule"} woke ${agent}`, { agent, job: job.id });
-			else this.say(at, `${fromText(from)} woke ${agent}`, { agent, job: job.id });
+			else if (from.k === "clock") this.say(at, `${from.name ? `the schedule ${from.name}` : "a schedule"} triggered ${agent}`, { agent, job: job.id });
+			else this.say(at, `${fromText(from)} triggered ${agent}`, { agent, job: job.id });
 			return true;
 		}
 
@@ -542,6 +642,7 @@ export class World {
 		if (!job) return false;
 		job.heard = at;
 		if (kind === "steered") {
+			job.told = true;
 			this.pulse("you", `agent:${agent}`, "said", at, job.id);
 			return true;
 		}
@@ -562,10 +663,26 @@ export class World {
 			if (p.phase === "start") {
 				job.tools++;
 				job.tool = String(p.tool ?? "");
+				job.calls.push({ tool: job.tool, at: job.heard });
+				if (job.calls.length > CALLS) job.calls.splice(0, job.calls.length - CALLS);
 				job.subject = p.subject ? label(String(p.subject), 80) : undefined;
 				job.skill = job.tool === "read" ? /\/([a-z0-9]+(?:-[a-z0-9]+)*)\/SKILL\.md$/.exec(String(p.subject ?? ""))?.[1] : undefined;
 				if (job.doing !== "asking") job.doing = /(^|_)(delegate|subagent)$/.test(job.tool) ? "waiting" : "tool";
-			} else if (job.doing !== "asking") {
+			} else {
+				const call = [...job.calls].reverse().find((c) => c.ms === undefined && c.tool === String(p.tool ?? c.tool));
+				if (call) Object.assign(call, { ms: Math.max(0, job.heard - call.at), ok: p.ok !== false });
+			}
+			// What a question asked comes with the call's start or its end, whichever the daemon says it on.
+			if (p.asked && job.depth === 0) {
+				job.questions = (job.questions ?? 0) + 1;
+				// Asked after what the owner wrote into the work: that does not answer it.
+				job.told = false;
+				if (job.questions === 1) {
+					this.pulse(`agent:${agent}`, "you", "ask", at, job.id);
+					this.say(at, `${agent} asks you something`, { agent, job: job.id, tone: "ask" });
+				}
+			}
+			if (p.phase !== "start" && job.doing !== "asking") {
 				job.doing = job.waitingOn.some((c) => !ENDED.includes(this.jobs.get(c)?.doing ?? "done")) ? "waiting" : "thinking";
 				job.tool = undefined;
 				job.subject = undefined;
@@ -654,6 +771,22 @@ export class World {
 	/** Everything the owner is asked right now. */
 	asks(): Job[] {
 		return this.working().filter((j) => j.ask);
+	}
+
+	/**
+	 * Whether the questions a turn asked are open, by the rule the daemon and the conversation go by: it
+	 * is the latest turn of its conversation, and the owner has not written to it since it asked (a
+	 * message steered into the turn before that leaves it open).
+	 */
+	asksOpen(job: Job): boolean {
+		if (!job.questions || job.depth !== 0 || job.told) return false;
+		for (const j of this.jobs.values()) if (j.depth === 0 && !j.steered && j.id > job.id && j.agent === job.agent && j.session === job.session) return false;
+		return true;
+	}
+
+	/** The turns whose questions are open, oldest first. */
+	questionsOpen(): Job[] {
+		return [...this.jobs.values()].filter((j) => this.asksOpen(j)).sort((a, b) => a.started - b.started);
 	}
 
 	/** The stations work came in from, the owner first, then the clock, then the sources. */

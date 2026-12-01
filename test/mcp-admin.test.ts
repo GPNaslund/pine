@@ -68,7 +68,7 @@ test("an agent proposes a remote server, the owner confirms, and it works withou
 	// server: it does not mark the conversation as having read outside content.
 	allow = true;
 	const yes = await h.pine.agents.run({ agent: "main", prompt: propose, ...owner });
-	assert.match(yes.text, /Your owner confirmed it\. Added "notes" for all agents.*the actions of a tool called "notes".*\/mcp login notes/);
+	assert.match(yes.text, /Your owner confirmed it\. Added "notes" for all agents.*the actions of a tool called "notes".*sign_in_mcp_server/);
 	assert.deepEqual(JSON.parse(fs.readFileSync(path.join(h.home, "pine.json"), "utf8")).mcp.notes, { url: stub.url, description: "the owner's notes", approve: "tainted" });
 	const used = await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("mcp__notes__lookup", { q: "grundbuch" })] }]), ...owner });
 	assert.equal(used.text, "FINAL:: looked up: grundbuch");
@@ -168,7 +168,7 @@ test("a server that only one conversation has: the agent is told where it is, an
 
 	// Where it is, the agent sees it with its state, without looking into a file.
 	await run("side", [{ tools: [call("mcp_servers", {})] }]);
-	assert.match(h.toolResults().at(-1)!, /^Your MCP servers in this conversation:\n- notes \(http[^)]*\): the owner's notes\n    only this conversation has it; connected: your tool "notes" has its \d+ tools? as actions/);
+	assert.match(h.toolResults().at(-1)!, /^Your MCP servers in this conversation:\n- notes \(http[^)]*\): the owner's notes\n    only this conversation has it; connected: your tool "notes" has the server's \d+ tools? as actions/);
 
 	// Another conversation is told that it exists, where, and how to get it. It is not a dead end.
 	await run("other", [{ tools: [call("mcp_servers", {}), call("add_mcp_server", { name: "notes", url: stub.url })] }]);
@@ -181,7 +181,7 @@ test("a server that only one conversation has: the agent is told where it is, an
 	// With scope agent the owner is asked, told what it replaces, and then every conversation has it.
 	const r = await run("other", [{ tools: [call("add_mcp_server", { name: "notes", url: stub.url, scope: "agent" })] }]);
 	assert.match(r.text, /Added "notes" for you, in all your conversations/);
-	assert.match(asked.at(-1).summary, /^add MCP server "notes" for agent main \(all its conversations\)\n[\s\S]*\nIt takes the place of the server of that name that only the conversation "side" had/);
+	assert.match(asked.at(-1).summary, /^add MCP server "notes" for agent main \(all of that agent's conversations\)\n[\s\S]*\nIt takes the place of the server of that name that only the conversation "side" had/);
 	assert.deepEqual(file().mcp.notes, { url: stub.url, approve: "tainted" });
 	await idle();
 	for (const session of ["other", "side", "third"]) assert.ok((await offered(session)).includes("mcp__notes__lookup"), session);
@@ -198,14 +198,14 @@ test("a server that only one conversation has: the agent is told where it is, an
 
 	// Having it already is said as that, with where its tools are.
 	await run("third", [{ tools: [call("add_mcp_server", { name: "notes", url: stub.url }), call("add_mcp_server", { name: "notes", url: stub.url, scope: "agent" })] }]);
-	for (const result of h.toolResults().slice(-2)) assert.match(result, /a server named "notes" exists already: you have it, in all your conversations\. Its tools are the actions of your tool "notes"/);
+	for (const result of h.toolResults().slice(-2)) assert.match(result, /a server named "notes" exists already: you have it, in all your conversations\. The server\'s tools are the actions of your tool "notes"/);
 	await h.close();
 });
 
 test("setup by tool call: for the conversation by default, for the agent when asked, for everyone only by the main agent; and it is taken away again", async (t) => {
 	const stub = await httpMcp();
 	t.after(() => stub.close());
-	const project = fs.mkdtempSync(path.join(fs.realpathSync(process.env.HOME!), ".pine-test-setup-"));
+	const project = fs.mkdtempSync(path.join(fs.realpathSync(os.homedir()), ".pine-test-setup-"));
 	t.after(() => fs.rmSync(project, { recursive: true, force: true }));
 	const h = await harness({ pine: { main: "main" }, agents: { main: {}, gonzo: {} } });
 	const asked: any[] = [];
@@ -213,7 +213,13 @@ test("setup by tool call: for the conversation by default, for the agent when as
 		asked.push(e.payload);
 		h.pine.approvals.decide((e.payload as any).id, true, "test");
 	});
-	const run = (agent: string, session: string, steps: any[]) => h.pine.agents.run({ agent, prompt: mockMsg(steps), session, ...owner });
+	// After a server was added the agent is called again by itself. That call is over before the next run, so that
+	// the last request to the model is that run's: on a busy machine the two can overlap.
+	const idle = () => until(() => !h.pine.tasks.list({}).some((x) => x.status === "pending" || x.status === "running"), 5000, "nothing to run");
+	const run = async (agent: string, session: string, steps: any[]) => {
+		await idle();
+		return h.pine.agents.run({ agent, prompt: mockMsg(steps), session, ...owner });
+	};
 	const file = (agent = "main") => JSON.parse(fs.readFileSync(path.join(h.home, "agents", agent, "agent.json"), "utf8"));
 	const pristine = file();
 	const offered = (agent: string, session: string) => run(agent, session, [{ text: "ok" }]).then(() => h.toolsOffered(h.mock.state.requests.at(-1)));
@@ -242,8 +248,8 @@ test("setup by tool call: for the conversation by default, for the agent when as
 	r = await run("main", "other", [{ tools: [call("sources", {}), call("subscribe", { source: "proj" })] }]);
 	assert.match(h.toolResults().at(-2)!, /No event sources exist yet/);
 	assert.match(h.toolResults().at(-1)!, /"proj" is not an event source main can use|set up for the conversation "side"/);
-	// After a server was added the agent is called again by itself; that has to be over first.
-	await until(() => !h.pine.tasks.list({}).some((x) => x.status === "pending" || x.status === "running"));
+	// The call after the server was added has to be over before the conversation is removed.
+	await idle();
 	assert.deepEqual(await h.pine.agents.removeSession("main", "side"), { removed: true, unsubscribed: ["proj"], sources: ["proj"], servers: ["notes"] });
 	assert.deepEqual(file(), pristine, "the conversation left nothing behind in the agent's file: no empty lists, no access that came with the folder");
 
@@ -263,7 +269,7 @@ test("setup by tool call: for the conversation by default, for the agent when as
 	assert.match(r.text, /Only the main agent \(main\) can add MCP servers for all agents\. Tell your owner/);
 	const gonzo = h.mock.state.requests.at(-1);
 	assert.ok(!h.toolsOffered(gonzo).includes("create_agent") && h.toolsOffered(gonzo).includes("add_mcp_server"));
-	assert.ok(h.system(gonzo).includes("Creating, changing and removing agents, pine's settings, and anything that is for all agents, is the main agent's job (its id is main): you have no tools for it."));
+	assert.ok(h.system(gonzo).includes("Creating, changing and removing agents, pine's settings, and anything that is for all agents, is the main agent's job (the main agent is main): you have no tools for it."));
 	r = await run("main", "main", [{ tools: [call("add_mcp_server", { name: "shared", url: stub.url, scope: "global" })] }]);
 	assert.match(r.text, /Added "shared" for all agents/);
 	assert.ok((await offered("gonzo", "main")).includes("mcp__shared__lookup"));
@@ -314,7 +320,7 @@ test("the main agent creates an agent by tool call: the owner confirms, it exist
 	assert.equal(answer.text, "here");
 	const research = h.requestsFor("RESEARCH-PERSONA")[0];
 	assert.deepEqual(h.toolsOffered(research).filter((x: string) => ["read", "bash", "edit", "write", "grep", "find", "ls"].includes(x)).sort(), ["find", "grep", "ls", "read"]);
-	assert.ok(!h.toolsOffered(research).includes("create_agent") && h.system(research).includes("is the main agent's job (its id is main)"));
+	assert.ok(!h.toolsOffered(research).includes("create_agent") && h.system(research).includes("is the main agent's job (the main agent is main)"));
 	h.mock.state.scripts.found = [{ text: "FOUND-IT" }];
 	r = await run("main", [{ tools: [call("delegate", { agent: "research", task: "look it up @@REF:found@@" })] }]);
 	assert.match(r.text, /\[research\] FOUND-IT/);
@@ -397,11 +403,13 @@ test("an agent proposes a local server by its command; the owner confirms the co
 	// A yes: the entry says the program is to be held, and its tools are there with the next message.
 	allow = true;
 	await main([{ tools: [call("add_mcp_server", { name: "cad", command, description: "builds parts" })] }]);
-	assert.match(h.toolResults().at(-1)!, /Your owner confirmed it\. Added "cad".*pine calls you again at once, in this same conversation.*Do not tell your owner to start a new chat.*its documentation names the command for it/);
+	assert.match(h.toolResults().at(-1)!, /Your owner confirmed it\. Added "cad".*pine calls you again at once, in this same conversation.*Do not tell your owner to start a new chat.*Do not sign in yet, and do not give your owner a command for it: many servers have a sign-in action of their own/);
+	assert.doesNotMatch(h.toolResults().at(-1)!, /a sign-in, if it needs one/, "a sign-in waits for the server's tools: its own action, not a command for the owner");
 	// It goes on by itself: called again in the same conversation, now with the server's tools.
 	const again = () => h.mock.state.requests.find((r: any) => JSON.stringify(r.body.messages.at(-1)).includes('the MCP server \\"cad\\" that you added is connected now'));
 	await until(() => again() && h.pine.tasks.list({ status: "done" }).some((x) => x.kind === "notify"), 5000, "the agent to be called again");
 	assert.deepEqual(mcpTools(h, again()).sort(), ["mcp__cad__home", "mcp__cad__peek"]);
+	assert.match(JSON.stringify(again().body.messages.at(-1)), /has an action for it \(login, sign_in\), use that action/);
 	assert.equal(h.pine.tasks.list({}).find((x) => x.kind === "notify")!.session, "main");
 	assert.deepEqual(agentJson().mcp.cad, { command: process.execPath, args: ["server.mjs"], sandboxed: true, description: "builds parts", approve: "tainted" });
 	await main([{ tools: [call("mcp__cad__peek", { path: "mine.txt" }), call("mcp__cad__peek", { path: path.join(dir, "notes.txt") }), call("mcp__cad__peek", { path: path.join(h.home, "pine.json") }), call("mcp__cad__home", {})] }]);
@@ -423,7 +431,7 @@ test("an agent proposes a local server by its command; the owner confirms the co
 	values = { PINE_TEST_LOCAL_TOKEN: "typed-by-the-owner" };
 	await main([{ tools: [call("add_mcp_server", { name: "keyed", command, secrets: ["PINE_TEST_LOCAL_TOKEN"] })] }]);
 	values = undefined;
-	assert.deepEqual(asked.at(-1).inputs, [{ name: "PINE_TEST_LOCAL_TOKEN", label: "PINE_TEST_LOCAL_TOKEN (the server reads it from its environment)", secret: true }]);
+	assert.deepEqual(asked.at(-1).inputs, [{ name: "PINE_TEST_LOCAL_TOKEN", label: "PINE_TEST_LOCAL_TOKEN (the server reads it from the environment)", secret: true }]);
 	assert.ok(asked.at(-1).summary.includes("It needs PINE_TEST_LOCAL_TOKEN, which you type here"), asked.at(-1).summary);
 	assert.deepEqual(agentJson().mcp.keyed.env, { PINE_TEST_LOCAL_TOKEN: "${PINE_MCP_KEYED_MAIN_PINE_TEST_LOCAL_TOKEN}" }, "the entry has the name, not the key");
 	const envFile = () => fs.readFileSync(path.join(h.home, ".env"), "utf8");

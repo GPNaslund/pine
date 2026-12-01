@@ -12,6 +12,7 @@
 import { MusicIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { useEffect, useId, useReducer, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { BANDS, heights, type Levels, Meter, STEP } from "../../../src/tui/levels.ts";
 
@@ -106,7 +107,27 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.fl
  * its sound again when it was off screen. `bytes`: the sound as bytes, for its bars; without it
  * the line has none. `auto`: see Heard.
  */
-export function Sound({ src, name, id, bytes, auto, className }: { src: string; name: string; id?: string; bytes?: () => Promise<ArrayBuffer>; auto?: Heard; className?: string }) {
+type SoundProps = { src: string; name: string; id?: string; bytes?: () => Promise<ArrayBuffer>; auto?: Heard; className?: string; skeleton?: false };
+
+export function Sound(props: SoundProps | { src?: undefined; name?: undefined; className?: string; /** While the sound is not known yet: its line's shape. */ skeleton: true }) {
+	// The line's hooks must not run for a skeleton, so the two are separate components.
+	if (props.skeleton || props.src === undefined) return <SoundSkeleton className={props.className} />;
+	return <SoundLine {...(props as SoundProps)} />;
+}
+
+/** The play button's square (icon-sm, size-7), a strip as tall as the bars, and a bar for the name. */
+function SoundSkeleton({ className }: { className?: string }) {
+	return (
+		<span data-slot="sound" data-sound="skeleton" className={cn("inline-flex max-w-full items-center gap-2.5 align-middle text-sm", className)}>
+			<Skeleton className="size-7 shrink-0" />
+			{/* BANDS bars of w-1 with gap-px: about w-30. */}
+			<Skeleton className="h-6 w-30 shrink-0" />
+			<Skeleton className="h-4 w-28" />
+		</span>
+	);
+}
+
+function SoundLine({ src, name, id, bytes, auto, className }: SoundProps) {
 	const own = useId();
 	const key = id ?? own;
 	const [, redraw] = useReducer((n: number) => n + 1, 0);
@@ -155,19 +176,19 @@ export function Sound({ src, name, id, bytes, auto, className }: { src: string; 
 	const bars = !bytes || failed || now?.levels === null ? undefined : heights(now?.levels ?? FLAT, state === "idle" ? -1 : at);
 
 	return (
-		<span data-slot="sound" data-sound={state} className={cn("inline-flex max-w-full items-center gap-2.5 align-middle text-sm", className)}>
-			<Button variant="outline" size="icon-sm" className="shrink-0" disabled={!audio || failed} aria-label={`${state === "playing" ? "Pause" : "Play"} ${name}`} onClick={() => audio && (state === "playing" ? audio.pause() : play(key, audio, bytes))}>
+		<span data-slot="sound" data-sound={state} data-at={Math.floor(at)} data-length={total ? Math.round(total) : undefined} className={cn("inline-flex max-w-full items-center gap-2.5 align-middle text-sm", className)}>
+			<Button variant="outline" size="icon-sm" className="shrink-0" disabled={!audio || failed} data-action={state === "playing" ? "pause" : "play"} aria-label={`${state === "playing" ? "Pause" : "Play"} ${name}`} onClick={() => audio && (state === "playing" ? audio.pause() : play(key, audio, bytes))}>
 				{state === "playing" ? <PauseIcon /> : <PlayIcon />}
 			</Button>
 			{bars ? (
 				// One bar for each range of pitch, low to high. The lowest a bar gets is an eighth, the flat row of the terminal.
 				<span data-slot="sound-bars" aria-hidden className={cn("flex h-6 shrink-0 items-end gap-px", state === "idle" ? "text-muted-foreground/40" : "text-primary")}>
 					{bars.map((level, i) => (
-						<span key={i} className="w-1 rounded-xs bg-current transition-[height] duration-100 ease-linear" style={{ height: `${((1 + (level / 255) * 7) / 8) * 100}%` }} />
+						<span key={i} data-level={level} className="w-1 rounded-xs bg-current transition-[height] duration-100 ease-linear" style={{ height: `${((1 + (level / 255) * 7) / 8) * 100}%` }} />
 					))}
 				</span>
 			) : null}
-			<span className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={failed ? "There is no such file, or it is of a kind that is not played here." : undefined}>
+			<span className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={failed ? "The file is missing, or it is in a format that cannot be played here." : undefined}>
 				<MusicIcon className="size-3.5 shrink-0" aria-hidden />
 				<span className="truncate">{name}</span>
 				{time ? <span data-slot="sound-time" className="shrink-0 text-faint tabular-nums">{time}</span> : null}

@@ -6,7 +6,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { type AccessControl, type AccessPrefs, type AccessState, createAccessControl, type Host, readAccessPrefs, relayAddress } from "../electron/access/control.ts";
+import { type AccessControl, type AccessPrefs, type AccessState, type Announcement, createAccessControl, type Host, readAccessPrefs, relayAddress } from "../electron/access/control.ts";
 import { OFFICIAL_SERVICE } from "../src/machines.ts";
 import type { AccessHostOptions, Cipher } from "../electron/access/host.ts";
 import { type RelayServer, type RelayTry, tryRelay } from "../electron/access/peer.ts";
@@ -35,12 +35,12 @@ const daemonLine = JSON.stringify({ base: "http://127.0.0.1:9", token: "t", mode
 
 /** `waitMs`: how long the stand-in phone waits before it uses a pairing link (its own default otherwise). */
 /** `tryRelay`: a stand-in for the try of a relay; the real one otherwise, with a short wait for a relay that does not answer. */
-function make(more: { prefs?: Partial<AccessPrefs>; cipher?: Cipher | undefined; folder?: string; official?: string; waitMs?: number; tryRelay?: (relay: RelayServer) => Promise<RelayTry> } = {}) {
+function make(more: { prefs?: Partial<AccessPrefs>; cipher?: Cipher | undefined; folder?: string; official?: string; waitMs?: number; nonceMs?: number; tryRelay?: (relay: RelayServer) => Promise<RelayTry> } = {}) {
 	const folder = more.folder ?? mkdtempSync(path.join(tmpdir(), "pine-access-control-"));
 	folders.push(folder);
 	let prefs: AccessPrefs = { enabled: false, openAtLogin: false, ...more.prefs };
 	const hosts: Host[] = [];
-	const calls = { starts: 0, daemon: 0, login: [] as boolean[], paired: [] as Device[], changes: [] as AccessState[], hostOptions: [] as AccessHostOptions[] };
+	const calls = { starts: 0, daemon: 0, login: [] as boolean[], paired: [] as Device[], changes: [] as AccessState[], hostOptions: [] as AccessHostOptions[], announced: [] as Array<Announcement | undefined>, asked: [] as Array<{ id: string; name: string; code: string }> };
 	const control = createAccessControl({
 		folder,
 		cipher: () => ("cipher" in more ? more.cipher : cipher),
@@ -59,6 +59,10 @@ function make(more: { prefs?: Partial<AccessPrefs>; cipher?: Cipher | undefined;
 			return host;
 		},
 		tryRelay: more.tryRelay ?? ((relay) => tryRelay(relay, 800)),
+		announce: (what) => void calls.announced.push(what),
+		nonceMs: more.nonceMs,
+		asked: (request) => void calls.asked.push(request),
+		testReturnMs: 20,
 	});
 	controls.push(control);
 	return { control, folder, calls, hosts, prefs: () => prefs };
@@ -88,7 +92,7 @@ test("access control: preferences are read off by default, with the official add
 	assert.deepEqual(readAccessPrefs({ enabled: true, service: "https://mine.example/some/path", openAtLogin: true }), { enabled: true, service: "https://mine.example", openAtLogin: true });
 	for (const service of ["file:///etc/passwd", "javascript:alert(1)", "https://user:pw@mine.example", "not an address", 42]) assert.equal(readAccessPrefs({ service }).service, undefined, String(service));
 	assert.equal(readAccessPrefs({ enabled: "yes" }).enabled, false);
-	assert.equal(OFFICIAL_SERVICE, "https://pine.drcmda.workers.dev", "the project's own service");
+	assert.equal(OFFICIAL_SERVICE, "https://pine-main.drcmda.workers.dev", "the project's own service");
 	assert.equal(readAccessPrefs({ service: OFFICIAL_SERVICE }).service, OFFICIAL_SERVICE, "an address the settings accept");
 });
 
@@ -159,7 +163,11 @@ test("access control: a pairing is opened, the owner is asked with the device's 
 	assert.equal(request?.name, "Stand-in phone");
 	assert.match(request!.code, /^\d{4}$/);
 	await until("the page was told", () => calls.changes.some((s) => s.request?.code === request!.code));
-	await control.answer(true);
+	await assert.rejects(control.answer(true, "another-question"), "an answer to another question allows nothing");
+	await assert.rejects(control.answer(true), "nor one that names none");
+	assert.equal((await control.state()).request?.id, request!.id, "the question stands");
+	assert.deepEqual((await control.state()).devices, [], "and nobody was let in");
+	await control.answer(true, request!.id);
 	await until("the device is connected", async () => (await control.state()).devices[0]?.connected !== undefined);
 	const after = await control.state();
 	assert.equal(after.request, undefined);
@@ -170,7 +178,8 @@ test("access control: a pairing is opened, the owner is asked with the device's 
 	assert.equal(calls.paired.length, 1);
 	assert.equal(calls.paired[0].name, "Stand-in phone");
 	await until("the paired phone was given this computer's daemon", () => calls.daemon >= 1);
-	await assert.rejects(control.answer(true), /No device is waiting/);
+	await assert.rejects(control.answer(true), "with nobody asking, an answer is refused");
+	assert.equal((await control.state()).devices.length, 1);
 });
 
 test("access control: a no, or a pairing cancelled, adds nothing and notifies nobody", async () => {
@@ -179,7 +188,7 @@ test("access control: a no, or a pairing cancelled, adds nothing and notifies no
 	await control.set({ enabled: true });
 	await control.openPairing();
 	await until("the owner is asked", async () => (await control.state()).request !== undefined);
-	await control.answer(false);
+	await control.answer(false, (await control.state()).request!.id);
 	await new Promise((r) => setTimeout(r, 200));
 	assert.deepEqual((await control.state()).devices, []);
 	await control.openPairing();
@@ -197,7 +206,7 @@ async function paired() {
 	await made.control.set({ enabled: true });
 	await made.control.openPairing();
 	await until("the owner is asked", async () => (await made.control.state()).request !== undefined);
-	await made.control.answer(true);
+	await made.control.answer(true, (await made.control.state()).request!.id);
 	await until("the device is connected", async () => (await made.control.state()).devices[0]?.connected !== undefined);
 	return made;
 }
@@ -258,7 +267,7 @@ test("access control: a relay's address is turn:, a host and a port, over UDP; n
 	assert.equal(relayAddress("turn:203.0.113.5").address, "turn:203.0.113.5:3478");
 	// The library pine connects with reaches a relay over UDP only: TCP and TLS are refused with what to write instead.
 	for (const tcp of ["turns:relay.example.com", "turns:relay.example.com:443?transport=tcp", "turns:relay.example.com:5349?transport=udp", "turn:relay.example.com:443?transport=tcp"]) {
-		assert.throws(() => relayAddress(tcp), /only use turn: over UDP.*turn:relay\.example\.com:3478/, tcp);
+		assert.throws(() => relayAddress(tcp), /turn:relay\.example\.com:3478/, tcp);
 	}
 	for (const bad of ["stun:relay.example.com:3478", "https://relay.example.com", "turn:user:pw@relay.example.com:3478", "turn:relay.example.com:99999", "turn:relay.example.com:3478?transport=sctp", "turn:", "turn:[nothing]:3478", "turn:relay.example.com:3478 extra"]) {
 		assert.throws(() => relayAddress(bad), /turn:host:port/, bad);
@@ -285,7 +294,8 @@ test("access control: a relay is kept with its address and user name in the pref
 		assert.ok(!JSON.stringify(calls.hostOptions[1].relay).includes(TURN_PASSWORD));
 		await until("the try is done", async () => (await control.state()).relay?.check?.result !== "trying");
 		const tried = await control.state();
-		assert.deepEqual(tried.relay?.check, { result: "usable", message: `This relay works: it gave this ${process.platform === "darwin" ? "Mac" : "computer"} an address.` });
+		assert.equal(tried.relay?.check?.result, "usable");
+		assert.equal(tried.relay?.check?.why, undefined, "a relay that works has no reason for a failure");
 		for (const told of [...calls.changes, tried, state]) assert.ok(!JSON.stringify(told).includes(TURN_PASSWORD), "no state the page reads has the password");
 		// Saved again with an empty password: the kept one stays.
 		await control.set({ relay: { address: `turn:127.0.0.1:${turn.port}`, username: TURN_USER, password: "" } });
@@ -318,11 +328,16 @@ test("access control: the try says why a relay cannot be used, and the relay is 
 			await until("the try is done", async () => (await control.state()).relay?.check?.result !== "trying");
 			return (await control.state()).relay!.check!;
 		};
-		assert.deepEqual(await result(`turn:127.0.0.1:${turn.port}`, "not-the-password"), { result: "failed", message: "Could not use this relay: it refused the user name or password. It is kept; check them and save again." });
+		// Why, as a word for a program (`why`); the sentence beside it is the owner's to read.
+		const refused = await result(`turn:127.0.0.1:${turn.port}`, "not-the-password");
+		assert.deepEqual({ result: refused.result, why: refused.why }, { result: "failed", why: "refused" });
+		assert.ok(refused.message && !refused.message.includes("not-the-password") && !refused.message.includes(TURN_USER), "said in a sentence that repeats neither the user name nor the password");
 		assert.equal(prefs().relay?.address, `turn:127.0.0.1:${turn.port}`, "kept");
-		assert.match((await result(`turn:127.0.0.1:${silent.port}`, TURN_PASSWORD)).message, /^Could not use this relay: it did not answer\. It is kept/);
+		const quiet = await result(`turn:127.0.0.1:${silent.port}`, TURN_PASSWORD);
+		assert.deepEqual({ result: quiet.result, why: quiet.why }, { result: "failed", why: "silent" });
 		assert.equal(prefs().relay?.address, `turn:127.0.0.1:${silent.port}`, "kept");
-		assert.match((await result("turn:relay.example.invalid:3478", TURN_PASSWORD)).message, /its name was not found/);
+		const nowhere = await result("turn:relay.example.invalid:3478", TURN_PASSWORD);
+		assert.deepEqual({ result: nowhere.result, why: nowhere.why }, { result: "failed", why: "unknown" });
 	} finally {
 		await silent.close();
 		await turn.close();
@@ -374,4 +389,173 @@ test("access control: where the keychain cannot be used, no relay is kept", asyn
 	const { control, prefs } = make({ cipher: undefined });
 	await assert.rejects(control.set({ relay: { address: "turn:relay.example.com:3478", username: "me", password: "pw" } }), /keychain/);
 	assert.equal(prefs().relay, undefined);
+});
+
+test("access control: visible on this network by default while browser access is on; the announcement carries the machine id and the service, and goes when visibility or access is turned off", async () => {
+	const { control, calls, hosts, prefs } = make();
+	await control.start();
+	assert.equal(calls.announced.length, 0, "nothing is announced while browser access is off");
+	await control.set({ enabled: true });
+	await until("announced", () => calls.announced.at(-1) !== undefined);
+	const id = hosts[0].store.machineId();
+	const first = calls.announced.at(-1)!;
+	assert.deepEqual({ id: first.id, service: first.service }, { id, service: SERVICE });
+	assert.match(first.nonce, /^[A-Za-z0-9_-]{22}$/);
+	assert.equal((await control.state()).visible, true);
+
+	await control.set({ visible: false });
+	await until("no longer announced", () => calls.announced.length === 2);
+	assert.equal(calls.announced.at(-1), undefined);
+	assert.equal(prefs().visible, false);
+	assert.equal((await control.state()).visible, false);
+	assert.equal(readAccessPrefs(prefs()).visible, false, "kept off");
+
+	await control.set({ visible: true });
+	await until("announced again", () => calls.announced.at(-1) !== undefined);
+	assert.equal(prefs().visible, undefined, "on is the default, and is not written");
+	await control.set({ enabled: false });
+	await until("gone with browser access", () => calls.announced.at(-1) === undefined);
+});
+
+test("access control: the owner is told each question, so that the app can say it while it is in the background", async () => {
+	const { control, calls } = make();
+	await control.set({ enabled: true });
+	await control.openPairing();
+	await until("asked", () => calls.asked.length === 1);
+	assert.match(calls.asked[0].code, /^\d{4}$/);
+	await control.answer(false, calls.asked[0].id);
+});
+
+test("access control: the announcement's nonce changes every few minutes, each change announced anew", async () => {
+	const { control, calls } = make({ nonceMs: 100 });
+	await control.set({ enabled: true });
+	await until("announced", () => calls.announced.at(-1) !== undefined);
+	const first = calls.announced.at(-1)!.nonce;
+	await until("announced with a new nonce", () => calls.announced.at(-1) !== undefined && calls.announced.at(-1)!.nonce !== first);
+	await control.set({ enabled: false });
+});
+
+// ---- Test services: pine://pair?service= from a preview of the web client (ADR 0005) ----
+
+const PREVIEW = "https://pine-pr-134.drcmda.workers.dev";
+
+test("access control: Test services off by default; with it off a preview's address is not used, and turning it on is kept in the preferences", async () => {
+	const { control, prefs, calls } = make();
+	assert.equal(readAccessPrefs({}).testServices, undefined);
+	assert.equal(readAccessPrefs({ testServices: "yes" }).testServices, undefined);
+	assert.equal(readAccessPrefs({ testServices: true }).testServices, true);
+	await control.set({ enabled: true });
+	await until("the host waits", async () => (await control.state()).status === "waiting");
+	assert.equal((await control.state()).testServices, undefined);
+	assert.equal(await control.testPairing(PREVIEW), undefined, "off: the address is not used");
+	const after = await control.state();
+	assert.equal(after.testService, undefined);
+	assert.equal(after.pairing, undefined, "nor any pairing opened");
+	assert.equal(calls.starts, 1, "the host stayed where it was");
+	await control.set({ testServices: true });
+	assert.equal(prefs().testServices, true);
+	assert.equal((await control.state()).testServices, true);
+	await control.set({ testServices: false });
+	assert.equal(prefs().testServices, undefined);
+});
+
+test("access control: with Test services on, only a test service's exact origin is used, and never the owner's own service", async () => {
+	const { control, calls } = make({ prefs: { enabled: true, openAtLogin: false, testServices: true } });
+	await control.start();
+	await until("the host waits", async () => (await control.state()).status === "waiting");
+	for (const no of [
+		"https://pine-pr-1.drcmda.workers.dev.evil.com",
+		"https://evil.com/?https://pine-pr-1.drcmda.workers.dev",
+		"https://user@pine-pr-1.drcmda.workers.dev",
+		"https://pine-pr-1.drcmda.workers.dev/path",
+		"https://pine-pr-1.drcmda.workers.dev/",
+		"http://pine-pr-1.drcmda.workers.dev",
+		"https://pine-pr-x.drcmda.workers.dev",
+		"https://pine-main.drcmda.workers.dev",
+		"https://localhost:8787",
+		"http://localhost",
+		"http://192.168.1.2:8787",
+		"javascript:alert(1)",
+		SERVICE,
+	]) {
+		assert.equal(await control.testPairing(no), undefined, no);
+		assert.equal((await control.state()).testService, undefined, no);
+	}
+	assert.equal(calls.starts, 1, "the host never moved");
+});
+
+test("access control: a preview's pairing is opened at the test service; the host waits there for it, then goes back to the owner's service, which never changed", async () => {
+	const { control, prefs, calls, hosts } = make({ waitMs: 60_000, prefs: { enabled: true, openAtLogin: false, testServices: true } });
+	await control.start();
+	await until("the host waits", async () => (await control.state()).status === "waiting");
+	const opened = await control.testPairing(PREVIEW);
+	assert.ok(opened?.link.startsWith(`${PREVIEW}/#pair=`), "the link is the test service's");
+	assert.equal(calls.hostOptions.at(-1)?.service, PREVIEW, "the host waits at the test service");
+	assert.equal(hosts.at(-1)?.service, PREVIEW);
+	const during = await control.state();
+	assert.equal(during.testService, PREVIEW);
+	assert.equal(during.pairing?.link, opened!.link);
+	assert.equal(during.service, SERVICE, "the owner's service is still the one shown");
+	assert.equal(prefs().service, undefined, "and the one kept");
+	assert.ok(!calls.announced.some((a) => a?.service === PREVIEW), "nothing announces the test service on the network");
+	assert.equal(await control.testPairing("https://pine-next.drcmda.workers.dev"), undefined, "one test pairing at a time");
+
+	await control.cancelPairing();
+	await until("the host is back at the owner's service", async () => calls.hostOptions.at(-1)?.service === SERVICE && (await control.state()).testService === undefined);
+	assert.equal(prefs().service, undefined, "the owner's preference never changed");
+	assert.equal(prefs().testServices, true);
+});
+
+test("access control: through a test service a yes needs the device's four digits typed; others, or none, allow nothing and the question stands", async () => {
+	const { control, calls } = make({ waitMs: 50, prefs: { enabled: true, openAtLogin: false, testServices: true } });
+	await control.start();
+	await until("the host waits", async () => (await control.state()).status === "waiting");
+	await control.testPairing(PREVIEW);
+	await until("the owner is asked", async () => (await control.state()).request !== undefined);
+	const { request } = await control.state();
+	const other = String((Number(request!.code) + 1) % 10_000).padStart(4, "0");
+	await assert.rejects(control.answer(true, request!.id), /digits/, "a yes without the digits");
+	await assert.rejects(control.answer(true, request!.id, other), /digits/, "a yes with other digits");
+	await assert.rejects(control.answer(true, request!.id, `${request!.code}0`), /digits/, "a yes with more digits");
+	assert.equal((await control.state()).request?.id, request!.id, "the question stands");
+	assert.deepEqual((await control.state()).devices, [], "and nobody was let in");
+	await control.answer(true, request!.id, request!.code);
+	await until("the device is added", async () => (await control.state()).devices.length === 1);
+	assert.equal(calls.paired.length, 1);
+	await until("back at the owner's service after the pairing", async () => calls.hostOptions.at(-1)?.service === SERVICE && (await control.state()).testService === undefined);
+
+	// At the owner's own service the digits are compared by eye, as before: Allow alone allows.
+	await control.openPairing();
+	await until("the owner is asked again", async () => (await control.state()).request !== undefined);
+	await control.answer(true, (await control.state()).request!.id);
+	await until("the second device is added", async () => (await control.state()).devices.length === 2);
+});
+
+test("access control: a test pairing that ends any other way (refused, Add a device, Test services turned off) leaves the owner's service as it was", async () => {
+	const { control, prefs, calls } = make({ waitMs: 50, prefs: { enabled: true, openAtLogin: false, testServices: true } });
+	await control.start();
+	await until("the host waits", async () => (await control.state()).status === "waiting");
+
+	// Refused.
+	await control.testPairing(PREVIEW);
+	await until("the owner is asked", async () => (await control.state()).request !== undefined);
+	await control.answer(false, (await control.state()).request!.id);
+	await until("back after a no", async () => calls.hostOptions.at(-1)?.service === SERVICE && (await control.state()).testService === undefined);
+	assert.deepEqual((await control.state()).devices, []);
+
+	// Add a device while a test pairing is open: it is the owner's own service's.
+	await control.testPairing("http://localhost:8787");
+	assert.equal(calls.hostOptions.at(-1)?.service, "http://localhost:8787");
+	const own = await control.openPairing();
+	assert.ok(own.link.startsWith(`${SERVICE}/#pair=`));
+	assert.equal(calls.hostOptions.at(-1)?.service, SERVICE);
+	await control.cancelPairing();
+
+	// Test services turned off while one is open: dropped, and the host is the owner's.
+	await control.testPairing("https://pine-next.drcmda.workers.dev");
+	assert.equal(calls.hostOptions.at(-1)?.service, "https://pine-next.drcmda.workers.dev");
+	await control.set({ testServices: false });
+	assert.equal(calls.hostOptions.at(-1)?.service, SERVICE);
+	assert.equal((await control.state()).testService, undefined);
+	assert.equal(prefs().service, undefined);
 });

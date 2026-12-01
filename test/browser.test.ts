@@ -7,12 +7,12 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { ALWAYS_BLOCKED, ASK_HINT, cleanOps, CORE_TOOLS, inlineFiles, relay, startGuardProxy, startViewDoor, toolAllowed, vet, webAddress } from "../mcp/browser.ts";
+import { ALWAYS_BLOCKED, NO_CHROME, ASK_HINT, cleanOps, CORE_TOOLS, inlineFiles, relay, startGuardProxy, startViewDoor, toolAllowed, vet, webAddress } from "../mcp/browser.ts";
 import { browserSession } from "../src/agents.ts";
 import { keptAddress, VISITED } from "../src/browser-view.ts";
 import { localTarget } from "../src/net.ts";
 import { effectiveMcp, loadConfig, mcpTaints, toPiMcp } from "../src/config.ts";
-import { harness, mockMsg, notesOf, until } from "./support/harness.ts";
+import { assertPrivate, harness, mockMsg, notesOf, until } from "./support/harness.ts";
 
 test("browser: tools that run code or read local files are never offered", () => {
 	for (const name of ALWAYS_BLOCKED) for (const tools of ["core", "all", [name]] as const) assert.equal(toolAllowed(name, { tools: tools as any }), false, `${name} with ${tools}`);
@@ -276,20 +276,25 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 	fs.appendFileSync(log + ".raw", m.params.name + (a.action ? " " + a.action : "") + "\\n");
 	// What pine's own server does for the owner's window: a picture into a file it names, the owner's hand as code.
 	if (m.params.name === "browser_run_code_unsafe") {
-		const dir = log.slice(0, log.lastIndexOf("/"));
+		const dir = log.slice(0, Math.max(log.lastIndexOf("/"), log.lastIndexOf("\\\\")));
 		if (!fs.existsSync(dir + "/first-code.txt")) fs.writeFileSync(dir + "/first-code.txt", a.code);
 		fs.writeFileSync(dir + "/last-code.txt", a.code);
 		const ops = JSON.parse(a.code.match(/const ops = (.*);\\n/)[1]);
 		note("hand " + JSON.stringify(ops));
 		if (ops.some((o) => o.do === "key" && o.key === "Enter")) tabs[at] = "https://moved.example/";
+		// Like the real server, which waits for the page to settle after the code: here only for a reload, and longer.
+		if (ops.some((o) => o.do === "reload")) return setTimeout(() => (note("reloaded"), reply("### Result\\ntrue")), 400);
 		return reply("### Result\\ntrue");
 	}
 	if (m.params.name === "browser_take_screenshot" && a.filename) {
-		note(m.params.name);
-		const file = log.slice(0, log.lastIndexOf("/")) + "/" + a.filename;
-		fs.writeFileSync(file, Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("picture of " + tabs[at])]));
-		return reply("### Result\\n- [Screenshot of viewport](" + file + ")");
+		note(m.params.name + " " + a.scale);
+		const file = log.slice(0, Math.max(log.lastIndexOf("/"), log.lastIndexOf("\\\\"))) + "/" + a.filename;
+		const url = tabs[at];
+		fs.writeFileSync(file, Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("picture of " + url)]));
+		return setTimeout(() => (url.includes("slow.") && note("picture taken"), reply("### Result\\n- [Screenshot of viewport](" + file + ")")), url.includes("slow.") ? 300 : 0);
 	}
+	if (m.params.name === "browser_mouse_down" || m.params.name === "browser_mouse_up") return note(m.params.name + " " + a.button), reply("ok");
+	if (m.params.name === "browser_press_key") return note(m.params.name + " " + a.key), reply("ok");
 	if (m.params.name === "browser_mouse_wheel") return note(m.params.name + " " + a.deltaX + "," + a.deltaY), reply("ok");
 	if (m.params.name === "browser_mouse_move_xy") return note(m.params.name + " " + a.x + "," + a.y), reply("ok");
 	if (m.params.name !== "browser_tabs" || a.action !== "list") note(m.params.name + (a.url ? " " + a.url : "") + (a.action ? " " + a.action + (a.index ?? "") : ""));
@@ -332,11 +337,16 @@ async function fakeBrowser(t: { after(fn: () => void): void }, o: Record<string,
 	let ended = false;
 	const refused: string[] = [];
 	const server = relay(o as any, {
-		launch: (headed) => spawn(process.execPath, [script, headed ? "headed" : "hidden", log, ...flags], { stdio: ["pipe", "pipe", "inherit"] }),
+		launch: (headed, host) => spawn(process.execPath, [script, host ? (host.includes("chrome") ? "chrome" : "hosted") : headed ? "headed" : "hidden", log, ...flags], { stdio: ["pipe", "pipe", "inherit"] }),
 		send: (msg: any) => void got.set(msg.id, msg),
 		scratch,
 		refused,
 		ended: () => void (ended = true),
+		// The Pine app's own browser, while a test says it is there (`app`).
+		host: o.app ? async () => (fs.existsSync(path.join(scratch, "app")) ? fs.readFileSync(path.join(scratch, "app"), "utf8") : undefined) : undefined,
+		// The owner's own browser with pine's extension, while a test says it is there (`chrome`), and what it is told when the agent is done there.
+		chrome: o.chromeFile ? async () => (fs.existsSync(path.join(scratch, "chrome")) ? fs.readFileSync(path.join(scratch, "chrome"), "utf8") : undefined) : undefined,
+		bye: async (host) => fs.appendFileSync(path.join(scratch, "bye"), `${host}\n`),
 	});
 	t.after(() => (server.child().kill(), fs.rmSync(scratch, { recursive: true, force: true })));
 	let id = 0;
@@ -351,7 +361,10 @@ async function fakeBrowser(t: { after(fn: () => void): void }, o: Record<string,
 		return { text: r.content.map((p: any) => p.text).join("\n") as string, failed: r.isError === true };
 	};
 	await rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0" } });
-	return { rpc, call, scratch, refused, view: server.view, log: () => fs.readFileSync(log, "utf8").trim().split("\n"), raw: () => fs.readFileSync(`${log}.raw`, "utf8").trim().split("\n"), ended: () => ended, owner: (...lines: string[]) => fs.writeFileSync(`${log}.owner`, lines.join("\n")) };
+	const app = (url?: string) => (url ? fs.writeFileSync(path.join(scratch, "app"), url) : fs.rmSync(path.join(scratch, "app"), { force: true }));
+	const chrome = (url?: string) => (url ? fs.writeFileSync(path.join(scratch, "chrome"), url) : fs.rmSync(path.join(scratch, "chrome"), { force: true }));
+	const byes = () => (fs.existsSync(path.join(scratch, "bye")) ? fs.readFileSync(path.join(scratch, "bye"), "utf8").trim().split("\n") : []);
+	return { rpc, call, app, chrome, byes, scratch, refused, view: server.view, log: () => fs.readFileSync(log, "utf8").trim().split("\n"), raw: () => fs.readFileSync(`${log}.raw`, "utf8").trim().split("\n"), ended: () => ended, owner: (...lines: string[]) => fs.writeFileSync(`${log}.owner`, lines.join("\n")) };
 }
 
 test("browser: with a window the owner uses it too: the agent is moved to the page they opened and does not leave a page it has not seen", async (t) => {
@@ -389,7 +402,7 @@ test("browser: with a window the owner uses it too: the agent is moved to the pa
 test("browser: in the owner's conversation the agent puts the browser on the screen and takes it off, on the same page with the same login", async (t) => {
 	const b = await fakeBrowser(t, { window: true, tools: [...CORE_TOOLS, "login"] });
 	const names = (await b.rpc("tools/list")).result.tools.map((x: any) => x.name);
-	assert.deepEqual(names, ["browser_navigate", "browser_take_screenshot", "browser_show", "browser_hide"], "the window tools are offered; what reads cookies or runs code is not");
+	assert.deepEqual(names, ["browser_navigate", "browser_take_screenshot", "browser_mouse_wheel", "browser_mouse_click_xy", "browser_show", "browser_hide"], "the window tools and the pointer at a free position are offered; what reads cookies or runs code is not");
 
 	// Nothing open yet: showing it still opens a window, on an empty page.
 	assert.match((await b.call("browser_hide")).text, /has no window/);
@@ -416,7 +429,7 @@ test("browser: in the owner's conversation the agent puts the browser on the scr
 test("browser: no window for a run started from outside; a machine without a screen says so and carries on; a screenshot that timed out is taken again", async (t) => {
 	// What pine passes for a run that the owner did not start.
 	const outside = await fakeBrowser(t, { window: false });
-	assert.deepEqual((await outside.rpc("tools/list")).result.tools.map((x: any) => x.name), ["browser_navigate", "browser_take_screenshot"]);
+	assert.deepEqual((await outside.rpc("tools/list")).result.tools.map((x: any) => x.name), ["browser_navigate", "browser_take_screenshot", "browser_mouse_wheel", "browser_mouse_click_xy"]);
 	assert.match((await outside.call("browser_show")).text, /browser_show is not available/);
 	assert.deepEqual(outside.log(), ["start hidden"], "nothing was started for it");
 	assert.ok(!toolAllowed("browser_show", {}) && !toolAllowed("browser_show", { tools: "all" }) && toolAllowed("browser_show", { window: true }) && !toolAllowed("browser_show", { window: true, block: ["browser_show"] }));
@@ -439,15 +452,27 @@ test("browser: the bundled server is configured like the others and marks sessio
 	const server = effectiveMcp(cfg, cfg.agents.main).browser;
 	assert.equal(mcpTaints(server), true);
 	const pi = toPiMcp("browser", server) as any;
-	assert.ok(pi.args[0].endsWith("mcp/browser.ts"));
+	assert.ok(pi.args[0].endsWith(path.join("mcp", "browser.ts")));
 	assert.deepEqual(JSON.parse(pi.env.PINE_MCP_OPTIONS), { headed: true });
 	// What pine adds for a conversation wins over the options: a run started from outside gets no window and no local addresses.
 	const set = { ...server, options: { window: true, localFile: "/tmp/anything" } };
-	assert.deepEqual(JSON.parse((toPiMcp("browser", set, browserSession(false, "/home/allowed.json")) as any).env.PINE_MCP_OPTIONS), { window: false, localFile: null, viewFile: null });
-	assert.deepEqual(JSON.parse((toPiMcp("browser", set, browserSession(true, "/home/allowed.json")) as any).env.PINE_MCP_OPTIONS), { window: true, localFile: "/home/allowed.json", viewFile: null });
+	assert.deepEqual(JSON.parse((toPiMcp("browser", set, browserSession(false, "/home/allowed.json")) as any).env.PINE_MCP_OPTIONS), { window: false, localFile: null, viewFile: null, hostFile: null, room: null, chromeFile: null, chrome: false });
+	assert.deepEqual(JSON.parse((toPiMcp("browser", set, browserSession(true, "/home/allowed.json")) as any).env.PINE_MCP_OPTIONS), { window: true, localFile: "/home/allowed.json", viewFile: null, hostFile: null, room: null, chromeFile: null, chrome: false });
 	// The door for the owner's own window: only in an owner's conversation, and a run from outside loses one that the options name.
 	assert.equal(JSON.parse((toPiMcp("browser", set, browserSession(true, "/home/allowed.json", "/home/view.json")) as any).env.PINE_MCP_OPTIONS).viewFile, "/home/view.json");
 	assert.equal(JSON.parse((toPiMcp("browser", { ...set, options: { ...(set as any).options, viewFile: "/tmp/mine.json", window: true } } as any, browserSession(false, "/home/allowed.json", "/home/view.json")) as any).env.PINE_MCP_OPTIONS).viewFile, null);
+	// The Pine app's own browser: only for a conversation with a door, and never for a run from outside, whatever the options name.
+	const hosted = (o: Record<string, unknown>) => ((x) => ({ hostFile: x.hostFile, room: x.room }))(JSON.parse((toPiMcp("browser", { ...set, options: { ...(set as any).options, hostFile: "/tmp/mine.json", room: "x:y" } } as any, o) as any).env.PINE_MCP_OPTIONS));
+	assert.deepEqual(hosted(browserSession(true, "/home/allowed.json", "/home/view.json", "/home/host.json", "main:main")), { hostFile: "/home/host.json", room: "main:main" });
+	assert.deepEqual(hosted(browserSession(true, "/home/allowed.json", undefined, "/home/host.json", "main:main")), { hostFile: null, room: null });
+	assert.deepEqual(hosted(browserSession(false, "/home/allowed.json", "/home/view.json", "/home/host.json", "main:main")), { hostFile: null, room: null });
+	// The owner's own browser (Chrome with pine's extension): where it says it is, and whether this conversation's browser is that
+	// one, only for an owner's conversation that is no sub-agent's. Whatever the options say, a run from outside has neither.
+	const chrome = (o: Record<string, unknown>) => ((x) => ({ chromeFile: x.chromeFile, chrome: x.chrome, room: x.room }))(JSON.parse((toPiMcp("browser", { ...set, options: { ...(set as any).options, chromeFile: "/tmp/mine.json", chrome: true, room: "x:y" } } as any, o) as any).env.PINE_MCP_OPTIONS));
+	assert.deepEqual(chrome(browserSession(true, "/home/allowed.json", "/home/view.json", undefined, "main:main", "/home/chrome.json", true)), { chromeFile: "/home/chrome.json", chrome: true, room: "main:main" });
+	assert.deepEqual(chrome(browserSession(true, "/home/allowed.json", "/home/view.json", undefined, "main:main", "/home/chrome.json", false)), { chromeFile: "/home/chrome.json", chrome: false, room: "main:main" });
+	assert.deepEqual(chrome(browserSession(true, "/home/allowed.json", undefined, undefined, "main:main", "/home/chrome.json", true)), { chromeFile: null, chrome: false, room: null });
+	assert.deepEqual(chrome(browserSession(false, "/home/allowed.json", "/home/view.json", undefined, "main:main", "/home/chrome.json", true)), { chromeFile: null, chrome: false, room: null });
 	await h.close();
 });
 
@@ -530,32 +555,35 @@ test("browser view: what the owner did is taken piece by piece, and an address i
 test("browser view: a picture only while a page is open, the owner's hand in order and as values, and the agent told that the browser moved", async (t) => {
 	const b = await fakeBrowser(t, { window: true });
 	// Nothing is open: no picture, and nobody asked the browser, which would have opened one.
-	assert.deepEqual(await b.view.state(), { open: false, tabs: [], current: 0, window: false });
+	assert.deepEqual(await b.view.state(), { open: false, tabs: [], current: 0, window: false, scale: 1 });
 	assert.equal(await b.view.frame(), undefined);
-	assert.deepEqual(await b.view.input([{ do: "click", x: 1, y: 1 }]), { open: false, tabs: [], current: 0, window: false });
+	assert.deepEqual(await b.view.input([{ do: "click", x: 1, y: 1 }]), { open: false, tabs: [], current: 0, window: false, scale: 1 });
 	assert.deepEqual(b.log(), ["start hidden"]);
 
 	await b.call("browser_navigate", { url: "https://shop.example/" });
-	assert.deepEqual(await b.view.state(), { open: true, tabs: [{ title: "Page 0", url: "https://shop.example/" }], current: 0, window: false });
+	assert.deepEqual(await b.view.state(), { open: true, tabs: [{ title: "Page 0", url: "https://shop.example/" }], current: 0, window: false, scale: 1 });
 	// The picture is the one this server asked for, read from where it asked for it.
 	const picture = await b.view.frame();
 	assert.ok(picture && picture[0] === 0xff && picture[1] === 0xd8 && picture.toString("latin1").includes("picture of https://shop.example/"));
 	// Two that are asked for at once are one question.
-	const before = b.log().filter((l) => l === "browser_take_screenshot").length;
+	const before = b.log().filter((l) => l === "browser_take_screenshot device").length;
 	const [one, two] = await Promise.all([b.view.frame(), b.view.frame()]);
 	assert.ok(one && one === two);
-	assert.equal(b.log().filter((l) => l === "browser_take_screenshot").length, before + 1);
+	assert.equal(b.log().filter((l) => l === "browser_take_screenshot device").length, before + 1);
 
 	// Looking leaves the agent's page where it was: the pointer, the wheel and the size of the room go the short way.
 	await b.view.input([{ do: "move", x: 5, y: 6 }, { do: "wheel", dx: 0, dy: 300 }, { do: "size", w: 600, h: 500 }]);
 	assert.deepEqual(b.log().slice(-3), ["browser_mouse_move_xy 5,6", "browser_mouse_wheel 0,300", 'hand [{"do":"size","w":600,"h":500}]']);
 	assert.ok(!(await b.call("browser_snapshot")).text.includes("has changed"), "nothing to tell the agent about");
 
-	// What is clicked and typed goes together, in the order it was done, as values in code that is this server's own.
+	// A click, a key and plain letters go the short way, one key at a time, in the order they were done; the rest
+	// goes together, as values in code that is this server's own.
+	await b.view.input([{ do: "text", text: "Hi +" }, { do: "key", key: "Shift+Tab" }, { do: "click", x: 3, y: 4, count: 2 }, { do: "drag", x: 1, y: 1, x2: 9, y2: 9 }]);
+	assert.deepEqual(b.log().slice(-6), ["browser_press_key H", "browser_press_key i", "browser_press_key  ", "browser_press_key +", "browser_press_key Shift+Tab", `hand ${JSON.stringify([{ do: "click", x: 3, y: 4, button: "left", count: 2 }, { do: "drag", x: 1, y: 1, x2: 9, y2: 9 }])}`]);
 	const nasty = `"); process.exit(1); ("\u2028 \\`;
 	await b.view.input([{ do: "click", x: 10, y: 20 }, { do: "text", text: nasty }, { do: "wheel", dx: 0, dy: 50 }, { do: "key", key: "Enter" }, { do: "eval", code: "x" }]);
 	const lines = b.log();
-	assert.deepEqual(lines.slice(-3), [`hand ${JSON.stringify([{ do: "click", x: 10, y: 20, button: "left", count: 1 }, { do: "text", text: nasty }])}`, "browser_mouse_wheel 0,50", 'hand [{"do":"key","key":"Enter"}]']);
+	assert.deepEqual(lines.slice(-6), ["browser_mouse_move_xy 10,20", "browser_mouse_down left", "browser_mouse_up left", `hand ${JSON.stringify([{ do: "text", text: nasty }])}`, "browser_mouse_wheel 0,50", 'hand [{"do":"key","key":"Enter"}]']);
 	// The fixed text, and nothing of the owner's outside the one value.
 	const code = fs.readFileSync(path.join(b.scratch, "last-code.txt"), "utf8");
 	assert.ok(code.startsWith("async (page) => {\n\tconst ops = [{") && code.includes("await page.keyboard.type(o.text)") && !/[\u2028\u2029]/.test(code) && !code.includes("__OPS__"), code.slice(0, 200));
@@ -573,7 +601,7 @@ test("browser view: a picture only while a page is open, the owner's hand in ord
 	assert.equal(b.raw().filter((l) => l === "browser_tabs list").length, tabsAsked, "a browser nobody else touched is not asked about its tabs");
 
 	// An address the owner types is opened like any other, and what is none is said.
-	assert.deepEqual(await b.view.open("shop.example/cart"), { open: true, tabs: [{ title: "Page 0", url: "https://shop.example/cart" }], current: 0, window: false });
+	assert.deepEqual(await b.view.open("shop.example/cart"), { open: true, tabs: [{ title: "Page 0", url: "https://shop.example/cart" }], current: 0, window: false, scale: 1 });
 	assert.equal((await b.view.open("file:///etc/passwd")).error, "That is no web address.");
 	assert.ok(!b.log().some((l) => l.includes("file:")));
 	const told = await b.call("browser_snapshot");
@@ -582,10 +610,10 @@ test("browser view: a picture only while a page is open, the owner's hand in ord
 	// Tabs are the owner's to open, choose and close, and the agent's next look says where the browser is then.
 	assert.deepEqual((await b.view.input([{ do: "newtab" }])).tabs.map((x) => x.url), ["https://shop.example/cart", "about:blank"]);
 	assert.equal((await b.view.state()).current, 1);
-	assert.deepEqual(await b.view.input([{ do: "tab", index: 0 }, { do: "closetab", index: 1 }]), { open: true, tabs: [{ title: "Page 0", url: "https://shop.example/cart" }], current: 0, window: false });
+	assert.deepEqual(await b.view.input([{ do: "tab", index: 0 }, { do: "closetab", index: 1 }]), { open: true, tabs: [{ title: "Page 0", url: "https://shop.example/cart" }], current: 0, window: false, scale: 1 });
 	assert.deepEqual(b.log().slice(-3), ["browser_tabs new", "browser_tabs select0", "browser_tabs close1"]);
 	// The last tab is emptied, not closed: the browser stays up, and there is no page to show any more.
-	assert.deepEqual(await b.view.input([{ do: "closetab", index: 0 }]), { open: false, tabs: [], current: 0, window: false });
+	assert.deepEqual(await b.view.input([{ do: "closetab", index: 0 }]), { open: false, tabs: [], current: 0, window: false, scale: 1 });
 	assert.equal(b.log().at(-1), "browser_navigate about:blank");
 	assert.ok(!b.log().includes("browser_tabs close0") && !b.log().includes("browser_close"));
 	assert.equal(await b.view.frame(), undefined);
@@ -600,13 +628,146 @@ test("browser view: a picture only while a page is open, the owner's hand in ord
 	assert.ok((await b.call("browser_snapshot")).text.includes("heading of https://sep.example/ with \u2028 inside"));
 });
 
+test("browser view: a picture is taken while the owner's hand waits for the page, and a call that closes the browser waits for the picture", async (t) => {
+	const b = await fakeBrowser(t, { window: true });
+	await b.call("browser_navigate", { url: "https://shop.example/" });
+	// The owner reloads; the page takes its time to settle. The picture does not wait for that.
+	const reloading = b.view.input([{ do: "reload" }]);
+	await until(() => b.log().includes('hand [{"do":"reload"}]'), 5000, "the reload");
+	assert.ok(await b.view.frame());
+	assert.ok(!b.log().includes("reloaded"), "the picture came before the page had settled");
+	await reloading;
+
+	// A picture of a slow page is being taken when the agent closes the browser: the close waits for it,
+	// since a picture asked of a closed browser would open it again.
+	await b.call("browser_navigate", { url: "https://slow.example/" });
+	const picture = b.view.frame();
+	await until(() => b.log().includes("browser_take_screenshot device"), 5000, "the picture");
+	const closed = b.call("browser_close");
+	await Promise.all([picture, closed]);
+	const log = b.log();
+	assert.ok(log.indexOf("picture taken") < log.indexOf("browser_close"), log.join("\n"));
+	// And while it closes, or after, no picture is asked for.
+	assert.equal(await b.view.frame(), undefined);
+});
+
+test("browser view: while the Pine app runs, the browser is the app's own, and when it is gone the one pine starts again, with the page that was open", async (t) => {
+	const b = await fakeBrowser(t, { window: true, app: true });
+	await b.call("browser_navigate", { url: "https://shop.example/" });
+	// The app comes: the browser moves into it, the logins go along, and the page is opened there again.
+	b.app("ws://127.0.0.1:9/word");
+	await until(() => b.log().includes("start hosted"), 5000, "the move into the app");
+	await until(() => b.log().filter((l) => l === "browser_navigate https://shop.example/").length === 2, 5000, "the page opened again");
+	const log = b.log();
+	assert.ok(log.indexOf("browser_storage_state") < log.indexOf("start hosted") && log.indexOf("start hosted") < log.indexOf("browser_set_storage_state"), log.join("\n"));
+	// The app shows it itself: in the page's points, and no room is laid out for a picture there.
+	assert.deepEqual(await b.view.state(), { open: true, tabs: [{ title: "Page 0", url: "https://shop.example/" }], current: 0, window: false, scale: 1, hosted: true });
+	await b.view.frame();
+	assert.ok(b.log().includes("browser_take_screenshot css"));
+	await b.view.input([{ do: "size", w: 600, h: 500 }]);
+	assert.ok(!b.log().some((l) => l.startsWith("hand")), "nothing laid out for a picture");
+	// The owner uses the page there at any time: the agent's next call that would act is not carried out on a page it has not seen.
+	b.owner("goto https://shop.example/cart");
+	const acted = await b.call("browser_navigate", { url: "https://elsewhere.example/" });
+	assert.ok(acted.text.startsWith("Not done: the browser is not where you left it") && acted.text.includes("https://shop.example/cart"), acted.text);
+	assert.match((await b.call("browser_show")).text, /^Your owner sees the browser in the Pine app/);
+	assert.ok(!b.log().includes("start headed"), "no window of its own");
+	// The app is gone: the browser pine starts itself again, on the page that was open.
+	b.app();
+	await until(() => b.log().filter((l) => l.startsWith("start")).at(-1) === "start hidden", 5000, "the move out of the app").catch((e) => assert.fail(`${e.message}\n${b.log().join("\n")}`));
+	await until(() => b.log().at(-1) === "browser_navigate https://shop.example/cart", 5000, "the page opened again");
+	assert.equal((await b.view.state()).hosted, undefined);
+});
+
+test("browser: the agent moves into the owner's own browser and back; no login is carried either way, and the tabs it opened there are closed when it leaves", async (t) => {
+	const b = await fakeBrowser(t, { window: true, chromeFile: "/home/chrome.json", tools: [...CORE_TOOLS, "login"] });
+	const names = (await b.rpc("tools/list")).result.tools.map((x: any) => x.name);
+	assert.ok(names.includes("browser_to_chrome") && names.includes("browser_to_pine"), names.join(" "));
+	// Only where pine says the owner's browser may be used, and only in the owner's own conversation.
+	assert.ok(toolAllowed("browser_to_chrome", { window: true, chromeFile: "/x" }) && !toolAllowed("browser_to_chrome", { window: true }) && !toolAllowed("browser_to_chrome", { chromeFile: "/x" }) && !toolAllowed("browser_to_pine", { tools: "all" }));
+
+	// The owner's browser is not there: the agent is told what it takes, and stays where it is.
+	const none = await b.call("browser_to_chrome");
+	assert.ok(none.failed && none.text === NO_CHROME, none.text);
+	assert.deepEqual(b.log().filter((l) => l.startsWith("start")), ["start hidden"]);
+
+	// A page and a login in pine's own browser. Then into the owner's: the page in a tab of its own, the login left behind.
+	await b.call("browser_navigate", { url: "https://shop.example/account" });
+	await b.call("login");
+	b.chrome("ws://chrome");
+	const moved = await b.call("browser_to_chrome");
+	assert.ok(!moved.failed && moved.text.includes("a tab group named pine in your owner's own browser") && moved.text.includes("You are on: https://shop.example/account"), moved.text);
+	assert.match((await b.call("browser_snapshot")).text, /Page URL: https:\/\/shop\.example\/account\n- window: chrome\n- cookies: none/);
+	assert.ok(!b.raw().some((l) => l.includes("storage_state")), "nothing of a login was read or written");
+	const log = b.log();
+	assert.ok(log.indexOf("start chrome") < log.indexOf("browser_tabs new") && log.indexOf("browser_tabs new") < log.lastIndexOf("browser_navigate https://shop.example/account"), log.join("\n"));
+	assert.match((await b.call("browser_to_chrome")).text, /a tab group named pine/);
+	assert.equal(b.log().filter((l) => l === "start chrome").length, 1, "already there: nothing started anew");
+
+	// The owner uses those tabs too, and drags one in: the agent is told before it acts.
+	b.owner("newtab https://mail.example/inbox");
+	const looked = await b.call("browser_snapshot");
+	assert.ok(looked.text.startsWith("The browser has changed since you last looked") && looked.text.includes("https://mail.example/inbox"), looked.text);
+	// A UI of pine's is told that the page is in the owner's own browser, and mirrors nothing of it: no picture is taken there
+	// (one after another made the page flash in front of the owner), and no hand reaches it through pine.
+	assert.deepEqual(((s) => ({ hosted: s.hosted, own: s.own, open: s.open }))(await b.view.state()), { hosted: undefined, own: true, open: true });
+	const before = b.log().length;
+	assert.equal(await b.view.frame(), undefined);
+	assert.equal((await b.view.input([{ do: "click", x: 10, y: 10, button: "left", count: 1 }])).own, true);
+	assert.deepEqual(b.log().slice(before).filter((l) => /screenshot|mouse|run_code/.test(l)), []);
+	assert.match((await b.call("browser_show")).text, /^Your owner sees the browser in their own browser/);
+	assert.ok(!b.log().includes("start headed"), "no window of pine's");
+
+	// Closing the browser there closes the tabs pine opened; so does moving back, where nothing of the owner's logins comes along.
+	await b.call("browser_close");
+	await until(() => b.byes().length === 1, 2000, "the owner's browser told that the agent is done");
+	await b.call("browser_navigate", { url: "https://shop.example/cart" });
+	const back = await b.call("browser_to_pine");
+	assert.ok(!back.failed && back.text.startsWith("The browser is pine's own again.") && back.text.includes("https://shop.example/cart"), back.text);
+	assert.deepEqual(b.byes(), ["ws://chrome", "ws://chrome"]);
+	assert.equal(b.log().filter((l) => l.startsWith("start")).at(-1), "start hidden");
+	assert.match((await b.call("browser_snapshot")).text, /window: hidden\n- cookies: none/);
+	assert.ok(!b.raw().some((l) => l.includes("storage_state")));
+	assert.match((await b.call("browser_to_pine")).text, /pine's own already/);
+	assert.equal(b.ended(), false);
+});
+
+test("browser: with the owner's setting the browser is the owner's own whenever that one is there, and pine's own when it is gone", async (t) => {
+	const b = await fakeBrowser(t, { window: true, chromeFile: "/home/chrome.json", chrome: true, app: true });
+	await b.call("browser_navigate", { url: "https://shop.example/" });
+	assert.match((await b.call("browser_snapshot")).text, /window: hidden/);
+	// Both are there: the owner's own browser comes before the app's.
+	b.app("ws://127.0.0.1:9/word");
+	b.chrome("ws://chrome");
+	await until(() => b.log().includes("start chrome"), 5000, "the move into the owner's browser");
+	await until(() => b.log().filter((l) => l === "browser_navigate https://shop.example/").length === 2, 5000, "the page opened again");
+	assert.ok(!b.log().includes("start hosted"));
+	// The owner's browser is closed: the app's own takes over.
+	b.chrome();
+	await until(() => b.log().filter((l) => l.startsWith("start")).at(-1) === "start hosted", 5000, "the move into the app");
+});
+
+test("browser: called with a web address and no action, the browser opens it; and the agent is told that \"my browser\" is the owner's own", async (t) => {
+	const h = await harness({ pine: { mcp: { browser: { pine: "browser", options: { executablePath: "/nonexistent/browser" } } } }, agents: { main: {} } });
+	t.after(() => h.close());
+	const seen: string[] = [];
+	h.pine.bus.subscribe("agent/main/tool", (e: any) => void (e.payload.phase === "start" && seen.push(e.payload.tool)));
+	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [{ name: "browser", args: { url: "https://example.com/" } }] }, { tools: [{ name: "browser", args: {} }] }, { text: "done" }]), trust: "owner" });
+	// A model that names no action and gives an address means one thing; with nothing given it is told what there is.
+	assert.deepEqual(seen.filter((x) => x.includes("browser_")), ["mcp__browser__browser_navigate"]);
+	assert.match(h.toolResults().at(-1) ?? "", /browser has no tool ""\. It has: .*browser_to_chrome, browser_to_pine/);
+	// What the model reads about the two tools, in the one declaration of the browser.
+	const declared = h.mock.state.requests.at(-1).body.tools.find((x: any) => x.function.name === "browser").function.description as string;
+	assert.match(declared, /- browser_to_chrome\(\): work in your owner's own browser from now on .*Call it first, before you open anything, when they say "my browser"/);
+});
+
 test("browser view: where the owner's own window shows the browser, showing it opens no other window", async (t) => {
 	const b = await fakeBrowser(t, { window: true });
 	await b.call("browser_navigate", { url: "https://shop.example/" });
 	b.view.embed(true);
 	const shown = await b.call("browser_show");
 	assert.ok(!shown.failed && shown.text.startsWith("Your owner sees the browser in the Pine app, in the browser at the right of this conversation's window"), shown.text);
-	assert.match((await b.call("browser_hide")).text, /no window of its own\. Your owner sees it in the Pine app/);
+	assert.match((await b.call("browser_hide")).text, /no separate window\. Your owner sees it in the Pine app/);
 	assert.deepEqual(b.log().filter((l) => l.startsWith("start")), ["start hidden"], "the browser was not started anew");
 	// From then on the owner uses it too: what they open is noticed.
 	await b.view.open("https://other.example/");
@@ -615,9 +776,11 @@ test("browser view: where the owner's own window shows the browser, showing it o
 	b.view.embed(false);
 	assert.match((await b.call("browser_show")).text, /now a window on your owner's screen/);
 	assert.deepEqual(b.log().filter((l) => l.startsWith("start")), ["start hidden", "start headed"]);
-	// The tools this server uses for the owner's hand stay closed to the agent.
-	for (const name of ["browser_mouse_wheel", "browser_mouse_move_xy", "browser_mouse_click_xy", "browser_run_code_unsafe"]) assert.match((await b.call(name, { x: 1, y: 1, code: "1" })).text, /is not available/);
-	assert.ok(!toolAllowed("browser_mouse_click_xy", { tools: "all" }) && toolAllowed("browser_mouse_click_xy", { tools: "all", caps: "vision" }), "tools that act at a place in the picture only where the owner asked for them");
+	// The pointer at a free position is the agent's too, unless the owner took it away. What runs code in this server never is.
+	assert.ok(!(await b.call("browser_mouse_move_xy", { x: 31, y: 41 })).failed);
+	assert.equal(b.log().at(-1), "browser_mouse_move_xy 31,41");
+	assert.match((await b.call("browser_run_code_unsafe", { code: "1" })).text, /is not available/);
+	assert.ok(toolAllowed("browser_mouse_click_xy", {}) && toolAllowed("browser_mouse_wheel", { tools: "all" }) && !toolAllowed("browser_mouse_click_xy", { block: ["browser_mouse_click_xy"] }) && !toolAllowed("browser_run_code_unsafe", { tools: "all", caps: "vision" }));
 });
 
 test("browser view: the door answers the daemon and nobody else", async (t) => {
@@ -625,7 +788,7 @@ test("browser view: the door answers the daemon and nobody else", async (t) => {
 	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 	const file = path.join(dir, "views", "main%3Amain.json");
 	const asked: string[] = [];
-	const state = { open: true, tabs: [{ title: "T", url: "https://a.example/" }], current: 0, window: false };
+	const state = { open: true, tabs: [{ title: "T", url: "https://a.example/" }], current: 0, window: false, scale: 1 };
 	const door = await startViewDoor(
 		{
 			state: async () => state,
@@ -640,7 +803,7 @@ test("browser view: the door answers the daemon and nobody else", async (t) => {
 	// It says where it is in the file pine named, for the owner's account alone, and listens on the loopback only.
 	const said = JSON.parse(fs.readFileSync(file, "utf8"));
 	assert.deepEqual({ port: said.port, pid: said.pid, token: /^[0-9a-f]{64}$/.test(said.token) }, { port: door.port, pid: process.pid, token: true });
-	if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+	if (process.platform !== "win32") assertPrivate(file, 0o600);
 	const base = `http://127.0.0.1:${door.port}`;
 	const word = { authorization: `Bearer ${said.token}` };
 	// Without the word, with a wrong one, or from a page in some browser: nothing.
@@ -676,7 +839,7 @@ test("browser view: the owner reaches a conversation's browser through the contr
 		const type = res.headers.get("content-type") ?? "";
 		return { status: res.status, type, body: type.startsWith("application/json") ? await res.json() : Buffer.from(await res.arrayBuffer()) } as { status: number; type: string; body: any };
 	};
-	const closed = { open: false, tabs: [], current: 0, window: false };
+	const closed = { open: false, tabs: [], current: 0, window: false, scale: 1 };
 	// A conversation without a browser: nothing to show, and nothing is started to show something.
 	assert.deepEqual((await api("GET", "/agents/main/browser?session=main")).body, closed);
 	assert.equal((await api("GET", "/agents/main/browser/frame?session=main")).status, 404);
@@ -691,7 +854,7 @@ test("browser view: the owner reaches a conversation's browser through the contr
 
 	// A stand-in for the browser's door, where the browser of main's conversation "talk" would have said it is.
 	const got: string[] = [];
-	const page = { open: true, tabs: [{ title: "A\u2028title\nof two lines", url: "https://shop.example/" }, { title: 7, url: "x".repeat(5000) }], current: 9, window: "yes", error: "", more: { deep: true } };
+	const page = { open: true, tabs: [{ title: "A\u2028title\nof two lines", url: "https://shop.example/" }, { title: 7, url: "x".repeat(5000) }], current: 9, window: "yes", scale: 9, error: "", more: { deep: true } };
 	const word = "ab".repeat(32);
 	const door = http.createServer(async (req, res) => {
 		if (req.headers.authorization !== `Bearer ${word}`) return void res.writeHead(401).end();
@@ -709,7 +872,7 @@ test("browser view: the owner reaches a conversation's browser through the contr
 
 	// What the door says is handed on as what it has to be and nothing more: lines of text, a place that exists.
 	const state = (await api("GET", "/agents/main/browser?session=talk")).body;
-	assert.deepEqual(state, { open: true, tabs: [{ title: "A title of two lines", url: "https://shop.example/" }, { title: "", url: "x".repeat(2000) }], current: 0, window: false });
+	assert.deepEqual(state, { open: true, tabs: [{ title: "A title of two lines", url: "https://shop.example/" }, { title: "", url: "x".repeat(2000) }], current: 0, window: false, scale: 1 });
 	const picture = await api("GET", "/agents/main/browser/frame?session=talk");
 	assert.deepEqual([picture.status, picture.type, picture.body.length], [200, "image/jpeg", 6]);
 	assert.equal((await api("GET", "/agents/main/browser/frame?session=talk")).status, 404, "what is no picture is not passed on as one");
@@ -772,7 +935,7 @@ test("browser view: the addresses an agent opened are kept for its owner, and op
 
 	// After a restart the conversation is not up and has no browser. What it opened is still said, and asking starts nothing.
 	await h.restart();
-	assert.deepEqual(await api("GET", "/agents/main/browser?session=talk"), { open: false, tabs: [], current: 0, window: false, visited: ["https://shop.example/", "http://127.0.0.1:4173/"] });
+	assert.deepEqual(await api("GET", "/agents/main/browser?session=talk"), { open: false, tabs: [], current: 0, window: false, scale: 1, visited: ["https://shop.example/", "http://127.0.0.1:4173/"] });
 	assert.ok(!fs.existsSync(door("talk")));
 	assert.equal(h.pine.agents.status().sessions.length, 0);
 
@@ -821,7 +984,8 @@ test("browser view: while a UI of the owner's shows the browser, the agent's bro
 	const file = path.join(h.home, "data", "browser-view", `${encodeURIComponent("main:watched")}.json`);
 	assert.ok(fs.existsSync(file));
 	const state = await (await fetch(`http://127.0.0.1:${h.pine.http!.port}/agents/main/browser?session=watched`, { headers: { authorization: `Bearer ${token}` } })).json();
-	assert.deepEqual(state, { open: false, tabs: [], current: 0, window: false });
+	// Without a window it draws two pixels for a point, for a picture as sharp as a Retina display draws.
+	assert.deepEqual(state, { open: false, tabs: [], current: 0, window: false, scale: 2 });
 	// A run started from outside has no door and no such tool.
 	await h.pine.agents.run({ agent: "main", session: "door", prompt: mockMsg([{ tools: [{ name: "mcp__browser__browser_show", args: {} }] }, { text: "ok" }]), trust: "untrusted" });
 	assert.ok(!fs.readdirSync(path.dirname(file)).some((f) => decodeURIComponent(f).includes("door")));

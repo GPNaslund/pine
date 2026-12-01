@@ -37,6 +37,55 @@ export interface WorktreeInfo {
 	gone?: boolean;
 }
 
+/** The swarm of a conversation, as the daemon keeps it (src/swarm.ts). */
+export interface SwarmInfo {
+	agent: string;
+	session: string;
+	objective: string;
+	status: "active" | "waiting" | "done" | "paused" | "limit";
+	round: number;
+	until: number;
+	/** The sub-agent that checks the answer right now. */
+	checking?: number;
+	note: string;
+}
+
+/** A board (docs/references/boards.md): whom it is for, and how many of its tasks are in which state. */
+export interface BoardBrief {
+	id: number;
+	scope: "local" | "agent" | "global";
+	agent: string;
+	session: string;
+	name: string;
+	counts: { open: number; taken: number; done: number; failed: number; blocked: number; notes: number };
+}
+/** A task or a note of a board. Its text is an agent's or the owner's: shown as plain text, never taken for anything else. */
+export interface BoardItem {
+	id: number;
+	kind: "task" | "note";
+	text: string;
+	data?: Record<string, unknown>;
+	state: "open" | "taken" | "done" | "failed" | "blocked" | "";
+	by: string;
+	holder?: string;
+	/** A sub-agent has it. */
+	sub: boolean;
+	result?: string;
+	after: number[];
+	/** The tasks an open task still waits for. */
+	waits: number[];
+	about?: number;
+	/** It was written by a run that had read outside content. */
+	outside: boolean;
+	created: number;
+	updated: number;
+}
+export interface BoardView {
+	board: BoardBrief;
+	tasks: BoardItem[];
+	notes: BoardItem[];
+}
+
 /** The goal of a conversation, as the daemon keeps it (src/goals.ts). `reason` is the judge's line: text to show, nothing more. */
 export interface GoalInfo {
 	agent: string;
@@ -58,6 +107,8 @@ export interface AgentInfo {
 	mode: "manual" | "safe" | "auto" | "bypass" | "plan";
 	thinking: string;
 	delegates: string[];
+	/** Why its model cannot answer, when it cannot. */
+	modelProblem?: string;
 }
 
 /** Talks to a pine daemon over its control API. */
@@ -109,6 +160,7 @@ export class Client {
 	post = <T>(url: string, body: unknown = {}) => this.call<T>("POST", url, body);
 
 	agents = () => this.get<AgentInfo[]>("/agents");
+	settings = () => this.get<Array<{ key: string; now: string }>>("/settings");
 	status = () => this.get<any>("/status");
 	models = () => this.get<string[]>("/models");
 	sessions = (agent: string) => this.get<Conversation[]>(`/agents/${agent}/sessions`);
@@ -121,6 +173,12 @@ export class Client {
 	folder = (agent: string, session: string) => this.get<{ folder?: string; workspace: string }>(`/agents/${agent}/folder?session=${encodeURIComponent(session)}`);
 	programs = (agent: string, session: string) => this.get<Array<{ id: number; command: string; processes: number; ports: number[]; seconds: number; background?: boolean; output?: string }>>(`/agents/${agent}/programs?session=${encodeURIComponent(session)}`);
 	goal = (agent: string, session: string) => this.get<{ goal?: GoalInfo }>(`/agents/${agent}/goal?session=${encodeURIComponent(session)}`);
+	/** The boards a conversation can use (its own first), and one board with everything on it. */
+	boards = (agent: string, session: string) => this.get<BoardBrief[]>(`/agents/${agent}/boards?session=${encodeURIComponent(session)}`);
+	board = (id: number) => this.get<BoardView>(`/boards/${id}`);
+	swarm = (agent: string, session: string) => this.get<{ swarm?: SwarmInfo }>(`/agents/${agent}/swarm?session=${encodeURIComponent(session)}`);
+	/** Start a swarm on a job (`objective`), or pause, resume or clear the one there is (`action`). */
+	setSwarm = (agent: string, session: string, what: { objective: string } | { action: "pause" | "resume" | "clear" }) => this.post<{ swarm?: SwarmInfo; cleared?: boolean }>(`/agents/${agent}/swarm`, { session, ...what });
 	/** Set a goal (`objective`), or pause, resume or clear the one there is (`action`). */
 	setGoal = (agent: string, session: string, what: { objective: string } | { action: "pause" | "resume" | "clear" }) => this.post<{ goal?: GoalInfo; cleared?: boolean }>(`/agents/${agent}/goal`, { session, ...what });
 	stopProgram = (agent: string, session: string, id: number) => this.post<{ stopped: boolean }>(`/agents/${agent}/programs/stop`, { session, id });
@@ -145,6 +203,9 @@ export class Client {
 	turn = (agent: string, session: string) => this.get<TurnView>(`/agents/${agent}/view/turn?session=${encodeURIComponent(session)}`);
 	turnDiff = (agent: string, session: string, file: string) => this.get<{ diff: string; truncated: boolean }>(`/agents/${agent}/view/turndiff?session=${encodeURIComponent(session)}&path=${encodeURIComponent(file)}`);
 	output = (task: number) => this.get<{ task: Task; entries: TranscriptEntry[] }>(`/tasks/${task}/transcript?full=1`);
+	/** What pine has to tell or ask at a start (src/notices.ts). An older pine has no such call. */
+	notices = () => this.get<{ notices: Array<{ id: string; kind: "needed" | "offer" | "news"; title: string; text: string; action?: { do: string }; terminal?: string; here?: boolean }> }>("/notices");
+	answerNotice = (id: string, answer: "later" | "seen") => this.post<{ notices: unknown[] }>(`/notices/${encodeURIComponent(id)}`, { answer });
 	tabs = () => this.get<{ tabs: Array<{ agent: string; session: string }>; active: number; code?: boolean; notify?: boolean }>("/ui/tabs");
 	saveTabs = (tabs: Array<{ agent: string; session: string }>, active: number, code = false, notify = true) => this.post<{ ok: boolean }>("/ui/tabs", { tabs, active, code, notify });
 	history = (agent: string, session: string, limit = 30) => this.get<Task[]>(`/tasks?agent=${encodeURIComponent(agent)}&session=${encodeURIComponent(session)}&limit=${limit}`);

@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { ConfigError, defaultHome, delegatesText, effectiveMcp, loadConfig, mainAgentId, PINE_ROOT, type PineConfig, purposeOf, unsandboxed } from "./config.ts";
 import { audit, levelOf } from "./security.ts";
 import { pineManual, showRead, showSearch } from "./manual.ts";
 import { modelKeys } from "./models.ts";
-import { allSkills, listSkills } from "./skills.ts";
+import { allSkills, allUnreadSkills, listSkills } from "./skills.ts";
 import { whenText } from "./timers.ts";
-import { expandHome } from "./util.ts";
+import { expandHome, since } from "./util.ts";
 
 const HELP = `pine - PI neural engine
 
@@ -16,26 +17,31 @@ Start here
   pine . | pine <folder>          the same, with a tab on that folder: a conversation of the main agent that
                                   works there (the one from last time, if there is one)
   pine <folder> --worktree [name] a new conversation in a worktree of that folder's git repository: a
-                                  checkout of its own on a branch pine/<name>, apart from other conversations
+                                  separate checkout on a branch pine/<name>, apart from other conversations
   pine tui                        chat with your agents; starts a daemon inside if none is running
   pine --ssh <host> [folder]      the same on the pine of another machine, over SSH: <host> as you would write
                                   it after ssh, signing in with a key. A folder is one on that machine
-  pine login <provider>           sign in to a model provider (OpenCode, Claude, ChatGPT, ...)
+  pine login <provider>           sign in to a model provider (OpenCode, Claude, ChatGPT, ...);
+                                  brave or keenable: a key for the agents' web search
   pine logout <provider>
   pine model add <name> <address> [--context tokens] [--reasoning | --no-reasoning]
                                   add a model server of your own (llama.cpp, vLLM, LM Studio, ...): pine asks
-                                  it for its models, and for its key if it wants one
+                                  the server which models it has, and for a key if it wants one
   pine model list | pine model remove <name>
 
 Daemon
   pine init [dir] [--yes]         set pine up: a home directory (default ~/.pine) from the example, the browser
-                                  its web tools use, and on Linux the sandbox (asks before it runs anything
+                                  the web tools use, and on Linux the sandbox (asks before it runs anything
                                   as administrator; --yes skips the question). Safe to run again
   pine check                      validate the configuration and list what it sets up
+  pine list [--json]              the pine daemons running on this computer: pine start, pine service (the
+                                  Pine app's), and the terminal UI with a daemon inside. --home: that home's only
+  pine killall                    stop all of them (one still there after 12 seconds is killed). --home: that home's only
+  pine kill <pid>                 stop one of them, by the number pine list shows
   pine start                      run the daemon in the foreground
-  pine service [--keep]           for a UI that is a program of its own: find the running daemon or start one,
+  pine service [--keep]           for a UI that is a separate program: find the running daemon or start one,
                                   and say on one line of JSON where it answers and with which token. A daemon
-                                  it started runs until this command is ended or its input closes (--keep:
+                                  it started runs until this command is ended or the command's input closes (--keep:
                                   only until it is ended)
   pine dev-model [--port 7464] [--model haiku]
                                   OpenAI-compatible model server backed by "claude -p" (development only)
@@ -44,11 +50,13 @@ Daemon
   pine update --next | --release  follow previews of the next release, or releases only; the choice is kept
   pine version                    which version this is and how it is installed
   pine browser-install            fetch the browser again (pine init and pine update do this)
+  pine chrome [install | remove]  your own browser (Chrome, Brave, Edge) as the agents' browser: whether pine's
+                                  extension is connected; install connects pine to the browsers here, remove takes it back
 
 Talking to a running daemon
   pine status                     running tasks, live sessions, queue
   pine agents                     configured agents, as the daemon has them (JSON)
-  pine send <agent> <text...>     give an agent a task and print its answer
+  pine send <agent> <text...>     give an agent a task and print the answer
        [--session <key>] [--no-wait]
   pine emit <topic> [json]        publish an event
   pine events [--topic <pattern>] [--limit n] [-f]
@@ -59,14 +67,14 @@ Talking to a running daemon
   pine state [key-pattern]        shared state
   pine approvals                  open approval requests
   pine approve <id> [--always] | pine deny <id>     --always: do not ask again in that conversation
-  pine reset <agent> [session]    forget a conversation (also clears its taint)
-  pine mode <agent> [auto|plan|manual|bypass]
+  pine reset <agent> [session]    forget a conversation (also clears the taint)
+  pine mode <agent> [auto|safe|manual|bypass|plan]
                                   show or change how much an agent may do without asking
 
 Event sources
   pine sources                    configured sources, whether they run, who is subscribed, last event
-  pine subscribe <agent> <source> [--session name | --fresh] [--note text] [--throttle 5m] [--when json] [--separate]
-                                  wake that agent whenever the source reports something: in its main
+  pine subscribe <agent> <source> [--session name | --fresh] [--note text] [--throttle 5m | --debounce 5s] [--when json] [--separate]
+                                  wake that agent whenever the source reports something: in the agent's main
                                   conversation, only the conversation named with --session, or with
                                   --fresh in a new conversation for every event
   pine subscribe --global <source> [--note text] ...
@@ -76,23 +84,24 @@ Event sources
 Schedules, skills, the manual
   pine schedules                  what is scheduled: for whom, when, and the task
   pine skills                     every skill: whom it is for and where it lies
+  pine extensions                 every installed extension: whom it is for and where it came from
   pine manual <words>             search pine's manual, as the agents do; --read <id> shows a part in full
 
 Agents (the main agent does the same when you ask it: create_agent, update_agent, rename_agent, remove_agent)
-  pine agent list                 the agents: what each is for, its model, its reach, what it has
+  pine agent list                 the agents: what each is for, the model, the reach, what it has
   pine agent add <id> [--description "what it is for"] [--instructions "who it is and how it works"]
        [--instructions-file <file>] [--model provider/model] [--tools read,bash,...]
-  pine agent update <id> [--instructions ... | --instructions-file <file>] [--color #rrggbb|none]
+  pine agent update <id> [--instructions ... | --instructions-file <file>] [--color #rrggbb|none] [--scroll top|follow]
        [--soul ... | --soul-file <file>] [--tooling ... | --tooling-file <file>]
        [--model provider/model|default] [--thinking off|low|...|max]
        [--mode auto|safe|manual|bypass|plan|default] [--tools read,bash,...] [--delegates id,id|*]
-       [--network | --no-network] [--read /path,/path] [--write /path] [--forget /path]
+       [--network | --no-network] [--read /path,/path] [--write /path] [--forget /path] [--listen topic,topic|none]
                                   change an agent's settings; give only what changes, the rest stays
   pine agent rename <id> <new-id>  give an agent another id; everything that names it follows:
-                                  its folder, conversations, routes, secrets, the others' lists
+                                  the agent's folder, conversations, routes, secrets, the others' lists
   pine agent remove <id> [--keep-files] [--yes]
                                   remove an agent with everything it has: conversations, sources,
-                                  schedules, servers, skills, routes that wake it, its folder and
+                                  schedules, servers, skills, routes that wake it, the agent's folder and
                                   private home. --keep-files moves the folder to removed/ instead
 
 MCP servers
@@ -173,7 +182,7 @@ async function agentCommand(cfg: PineConfig, argv: string[], out: (v: unknown) =
 	const daemon = async () => {
 		try {
 			const api = client(cfg);
-			if (!(await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(800) })).ok) return undefined;
+			if (!(await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(5000) })).ok) return undefined;
 			await api.get("/status");
 			return api;
 		} catch {
@@ -185,7 +194,7 @@ async function agentCommand(cfg: PineConfig, argv: string[], out: (v: unknown) =
 		case "list": {
 			for (const a of [cfg.agents[main], ...Object.values(cfg.agents).filter((x) => x.id !== main)]) {
 				const has = holdingsOf(cfg, a.id);
-				out(`${a.id}${a.id === main ? " (main)" : ""}: ${purposeOf(a) || "no purpose given"}\n    model ${a.model ?? `${cfg.defaults.model ?? "none"} (the default)`} · reasoning ${a.thinking} · mode ${a.mode} · reach ${unsandboxed(levelOf(a)) ? "your account + network (no sandbox)" : `its own folders (sandbox)${a.sandbox.network ? " + network" : ""}`}\n    conversations: ${some(has.conversations)} · sources: ${some(has.sources)} · MCP servers: ${some(has.servers)} · schedules: ${some(has.schedules)} · skills: ${some(has.skills)}${has.routes.length ? ` · routes: ${has.routes.join(", ")}` : ""} · ${has.files} file${has.files === 1 ? "" : "s"} in ${a.workspace}`);
+				out(`${a.id}${a.id === main ? " (main)" : ""}: ${purposeOf(a) || "no purpose given"}\n    model ${a.model ?? `${cfg.defaults.model ?? "none"} (the default)`} · reasoning ${a.thinking} · mode ${a.mode} · reach ${unsandboxed(levelOf(a)) ? "your account + network (no sandbox)" : `the agent's own folders (sandbox)${a.sandbox.network ? " + network" : ""}`}\n    conversations: ${some(has.conversations)} · sources: ${some(has.sources)} · MCP servers: ${some(has.servers)} · schedules: ${some(has.schedules)} · skills: ${some(has.skills)}${has.routes.length ? ` · routes: ${has.routes.join(", ")}` : ""} · ${has.files} file${has.files === 1 ? "" : "s"} in ${a.workspace}`);
 			}
 			return;
 		}
@@ -201,20 +210,21 @@ async function agentCommand(cfg: PineConfig, argv: string[], out: (v: unknown) =
 			checkNewAgent(cfg, spec);
 			const api = await daemon();
 			const workspace = api ? ((await api.post("/agents", spec)) as any).workspace : createAgent(cfg, spec).workspace;
-			return out(`Created the agent ${id} (tools: ${(tools ?? AGENT_TOOLS).join(", ")}). Its workspace is ${workspace}.${api ? ` Talk to it with: pine send ${id} "..."` : " It is there when pine is started."}`);
+			return out(`Created the agent ${id} (tools: ${(tools ?? AGENT_TOOLS).join(", ")}). The agent's workspace is ${workspace}.${api ? ` Talk to it with: pine send ${id} "..."` : " It is there when pine is started."}`);
 		}
 		case "update": {
 			const id = rest[0];
-			const usage = 'usage: pine agent update <id> [--color #rrggbb|none] [--instructions "..." | --instructions-file <file>] [--soul "..." | --soul-file <file>] [--tooling "..." | --tooling-file <file>] [--model provider/model|default] [--thinking off|minimal|low|medium|high|xhigh|max] [--mode auto|safe|manual|bypass|plan|default] [--tools read,bash,...] [--delegates id,id|*] [--network | --no-network] [--read /path,/path] [--write /path] [--forget /path]';
+			const usage = 'usage: pine agent update <id> [--color #rrggbb|none] [--scroll top|follow|default] [--instructions "..." | --instructions-file <file>] [--soul "..." | --soul-file <file>] [--tooling "..." | --tooling-file <file>] [--model provider/model|default] [--thinking off|minimal|low|medium|high|xhigh|max] [--mode auto|safe|manual|bypass|plan|default] [--tools read,bash,...] [--delegates id,id|*] [--network | --no-network] [--read /path,/path] [--write /path] [--forget /path] [--listen topic,topic|none] [--subagent-wait agent|always|never|default]';
 			if (!id) throw new Error(usage);
 			const agent = cfg.agents[id];
 			if (!agent) throw new Error(`there is no agent "${id}". Agents: ${Object.keys(cfg.agents).join(", ")}`);
 			const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 			const list = (v: unknown) => (typeof v === "string" ? v.split(",").map((x) => x.trim()).filter(Boolean) : undefined);
 			const fromFile = typeof flags["instructions-file"] === "string" ? fs.readFileSync(expandHome(flags["instructions-file"]), "utf8") : undefined;
-			if (flags.description !== undefined) throw new Error("what an agent is for is the first paragraph of its instructions (AGENTS.md in its workspace): change it with --instructions or --instructions-file");
+			if (flags.description !== undefined) throw new Error("what an agent is for is the first paragraph of the agent's instructions (AGENTS.md in the agent's workspace): change it with --instructions or --instructions-file");
 			const change = {
 				color: str(flags.color),
+				scroll: str(flags.scroll),
 				instructions: fromFile ?? str(flags.instructions),
 				soul: typeof flags["soul-file"] === "string" ? fs.readFileSync(expandHome(flags["soul-file"]), "utf8") : str(flags.soul),
 				tooling: typeof flags["tooling-file"] === "string" ? fs.readFileSync(expandHome(flags["tooling-file"]), "utf8") : str(flags.tooling),
@@ -227,11 +237,13 @@ async function agentCommand(cfg: PineConfig, argv: string[], out: (v: unknown) =
 				read: list(flags.read),
 				write: list(flags.write),
 				forget: list(flags.forget),
+				listen: flags.listen === "none" ? [] : list(flags.listen),
+				subagentWait: str(flags["subagent-wait"]),
 			};
 			const api = await daemon();
 			if (api) {
 				const r = (await api.post(`/agents/${encodeURIComponent(id)}/update`, change)) as { lines: string[]; warnings: string[] };
-				return out(`Updated the agent ${id}; it holds from its next message on:\n${r.lines.map((l) => `  ${l}`).join("\n")}${r.warnings.length ? `\nNote: ${r.warnings.join("; ")}` : ""}`);
+				return out(`Updated the agent ${id}; the change applies from the next message on:\n${r.lines.map((l) => `  ${l}`).join("\n")}${r.warnings.length ? `\nNote: ${r.warnings.join("; ")}` : ""}`);
 			}
 			// Without a daemon the files are changed; a model change is left to the running pine, which can check the model exists.
 			if (change.model !== undefined && change.model !== "default" && change.model !== "") throw new Error(`changing the model needs a running daemon, which checks that "${change.model}" exists. Start it with "pine start" and run this again, or set "model" in ${path.join(agent.dir, "agent.json")} by hand.`);
@@ -247,7 +259,7 @@ async function agentCommand(cfg: PineConfig, argv: string[], out: (v: unknown) =
 			if (id === main) throw new Error(`${id} is the main agent: it administers pine and cannot be removed`);
 			const has = holdingsOf(cfg, id);
 			const keep = flags["keep-files"] === true;
-			out(`${id}: ${purposeOf(agent) || "no purpose given"}\nWith it go: conversations: ${some(has.conversations)}; event sources: ${some(has.sources)}; MCP servers: ${some(has.servers)}; schedules: ${some(has.schedules)}; skills: ${some(has.skills)}; routes that wake it: ${some(has.routes)}\n${keep ? `Its folder is kept: moved to ${path.join(cfg.home, "removed")} (${has.files} file${has.files === 1 ? "" : "s"} in its workspace).` : `Its folder ${agent.dir} is deleted, with ${has.files} file${has.files === 1 ? "" : "s"} in its workspace and everything said to it. This cannot be undone.`}${has.outside ? `\nIts workspace ${agent.workspace} lies outside pine's home and is left as it is.` : ""}`);
+			out(`${id}: ${purposeOf(agent) || "no purpose given"}\nWith it go: conversations: ${some(has.conversations)}; event sources: ${some(has.sources)}; MCP servers: ${some(has.servers)}; schedules: ${some(has.schedules)}; skills: ${some(has.skills)}; routes that wake it: ${some(has.routes)}\n${keep ? `Its folder is kept: moved to ${path.join(cfg.home, "removed")} (${has.files} file${has.files === 1 ? "" : "s"} in the agent's workspace).` : `Its folder ${agent.dir} is deleted, with ${has.files} file${has.files === 1 ? "" : "s"} in the agent's workspace and everything said to the agent. This cannot be undone.`}${has.outside ? `\nIts workspace ${agent.workspace} lies outside pine's home and is left as it is.` : ""}`);
 			if (flags.yes !== true) {
 				if (!process.stdin.isTTY) throw new Error("not removed: this asks before it deletes. Run it in a terminal, or add --yes");
 				const readline = await import("node:readline");
@@ -261,15 +273,16 @@ async function agentCommand(cfg: PineConfig, argv: string[], out: (v: unknown) =
 			if (api) gone = (await api.post(`/agents/${encodeURIComponent(id)}/erase`, { agent: id, keepFiles: keep })) as any;
 			else {
 				const { Kv, openDb, TaskStore } = await import("./store.ts");
+				const { Boards } = await import("./boards.ts");
 				const db = openDb(cfg.dataDir);
 				try {
-					gone = eraseAgent(cfg, { kv: new Kv(db), tasks: new TaskStore(db) }, id, keep);
+					gone = eraseAgent(cfg, { kv: new Kv(db), tasks: new TaskStore(db), boards: new Boards(db) }, id, keep);
 				} finally {
 					db.close();
 				}
 			}
 			if (gone.problem) throw new Error(`the agent ${id} is taken out, but what is left of the configuration does not load: ${gone.problem}\nIts folder was kept at ${gone.kept}. Run "pine check".`);
-			return out(`Removed the agent ${id}.${gone.kept ? ` Its folder is kept at ${gone.kept}.` : ""}`);
+			return out(`Removed the agent ${id}.${gone.kept ? ` The agent's folder is kept at ${gone.kept}.` : ""}`);
 		}
 		case "rename": {
 			const [id, to] = rest;
@@ -280,15 +293,16 @@ async function agentCommand(cfg: PineConfig, argv: string[], out: (v: unknown) =
 			if (api) done = (await api.post(`/agents/${encodeURIComponent(id)}/id`, { agent: id, to })) as any;
 			else {
 				const { Kv, openDb, TaskStore } = await import("./store.ts");
+				const { Boards } = await import("./boards.ts");
 				const db = openDb(cfg.dataDir);
 				try {
-					done = renameAgent(cfg, { kv: new Kv(db), tasks: new TaskStore(db) }, id, to);
+					done = renameAgent(cfg, { kv: new Kv(db), tasks: new TaskStore(db), boards: new Boards(db) }, id, to);
 				} finally {
 					db.close();
 				}
 			}
 			if (done.problem) throw new Error(`the agent ${id} is called ${to} now, but the configuration does not load: ${done.problem}\nRun "pine check".`);
-			return out(`Renamed the agent ${id} to ${to}.${done.routes.length ? ` Routes that name it: ${done.routes.join(", ")}.` : ""}${done.addresses.length ? ` Its webhook address${done.addresses.length === 1 ? " is" : "es are"} now ${done.addresses.join(", ")}: give ${done.addresses.length === 1 ? "it" : "them"} to whoever calls ${done.addresses.length === 1 ? "it" : "them"}.` : ""}`);
+			return out(`Renamed the agent ${id} to ${to}.${done.routes.length ? ` Routes that name it: ${done.routes.join(", ")}.` : ""}${done.addresses.length ? ` The webhook address${done.addresses.length === 1 ? " is" : "es are"} now ${done.addresses.join(", ")}: give ${done.addresses.length === 1 ? "it" : "them"} to whoever calls ${done.addresses.length === 1 ? "it" : "them"}.` : ""}`);
 		}
 		default:
 			throw new Error("usage: pine agent list | add <id> --instructions ... | update <id> --model ... | rename <id> <new-id> | remove <id> [--keep-files] [--yes]");
@@ -308,7 +322,7 @@ async function mcpCommand(cfg: PineConfig, argv: string[], out: (v: unknown) => 
 	const live = async (body: unknown): Promise<boolean> => {
 		try {
 			const api = client(cfg);
-			if (!(await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(800) })).ok) return false;
+			if (!(await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(5000) })).ok) return false;
 			await api.post("/mcp", body);
 			return true;
 		} catch (e) {
@@ -380,7 +394,7 @@ async function installBrowser(): Promise<number> {
 	return spawnSync(process.execPath, [cli, "install", "chromium"], { stdio: "inherit" }).status ?? 1;
 }
 
-const COMMANDS = new Set(["agent", "agents", "approvals", "approve", "browser-install", "cancel", "check", "deny", "dev-model", "emit", "events", "help", "init", "login", "logout", "manual", "mcp", "mode", "model", "reset", "schedules", "send", "service", "skills", "sources", "start", "state", "status", "subscribe", "task", "tasks", "tui", "unsubscribe", "update", "version"]);
+const COMMANDS = new Set(["agent", "agents", "approvals", "approve", "browser-install", "cancel", "check", "chrome", "deny", "dev-model", "emit", "events", "extensions", "help", "init", "kill", "killall", "list", "login", "logout", "manual", "mcp", "mode", "model", "reset", "schedules", "send", "service", "skills", "sources", "start", "state", "status", "subscribe", "task", "tasks", "tui", "unsubscribe", "update", "version"]);
 
 /** Whether a first argument means a folder to open: something written as a path, or the name of a folder here that is not a command. */
 function folderArgument(word: string | undefined, cwd = process.cwd()): string | undefined {
@@ -408,7 +422,7 @@ async function main(): Promise<void> {
 		if (typeof flags.ssh !== "string") throw new Error("--ssh takes the machine, as you would write it after ssh: pine --ssh <host>");
 		const words = cmd === "tui" ? rest : cmd === undefined ? [] : [cmd, ...rest];
 		if (words.length > 1 || (words[0] !== undefined && COMMANDS.has(words[0]))) throw new Error(`--ssh opens the terminal UI on that machine's pine. A command is run there: ssh ${flags.ssh} pine ${words.join(" ")}`);
-		if (typeof flags.home === "string") throw new Error("--home names a pine home on this computer; the other machine's pine uses its own");
+		if (typeof flags.home === "string") throw new Error("--home names a pine home on this computer; the other machine's pine uses the home there");
 		if (flags.worktree !== undefined && flags.worktree !== false && !words[0]) throw new Error("--worktree goes with a folder: pine --ssh <host> <folder> --worktree [name]");
 		const { runRemoteTui } = await import("./tui/run.ts");
 		return runRemoteTui(flags.ssh, { folder: words[0], worktree: typeof flags.worktree === "string" ? flags.worktree : flags.worktree === true ? true : undefined });
@@ -438,14 +452,40 @@ async function main(): Promise<void> {
 		// A home from before instructions moved into the workspace keeps them where they are: with
 		// a second AGENTS.md in the workspace the agent would have both.
 		const kept: string[] = [];
-		const created = copyDir(path.join(PINE_ROOT, "examples", "home"), target, (dst) => {
+		const skip = (dst: string) => {
 			const old = path.join(path.dirname(path.dirname(dst)), "AGENTS.md");
 			const twice = path.basename(dst) === "AGENTS.md" && path.basename(path.dirname(dst)) === "workspace" && fs.existsSync(old);
 			if (twice) kept.push(old);
 			return twice;
-		});
+		};
+		// The example's main agent goes to the main agent of the home: a home whose main agent has another
+		// name (a new one was called prime for a while) keeps that name for it, and is not given a second one.
+		const example = path.join(PINE_ROOT, "examples", "home");
+		const created: string[] = [];
+		const top = (name: string) => path.join(target, name === ".env.example" ? ".env" : name);
+		for (const entry of fs.readdirSync(example, { withFileTypes: true }).filter((e) => e.name !== "agents")) {
+			if (entry.isDirectory()) {
+				fs.mkdirSync(top(entry.name), { recursive: true });
+				created.push(...copyDir(path.join(example, entry.name), top(entry.name), skip));
+			} else if (!fs.existsSync(top(entry.name))) {
+				fs.copyFileSync(path.join(example, entry.name), top(entry.name));
+				fs.chmodSync(top(entry.name), 0o600);
+				created.push(top(entry.name));
+			}
+		}
+		const main = (() => {
+			try {
+				const named = JSON.parse(fs.readFileSync(path.join(target, "pine.json"), "utf8")).main;
+				return typeof named === "string" && /^[\w-]+$/.test(named) ? named : "main";
+			} catch {
+				return "main";
+			}
+		})();
+		const own = path.join(target, "agents", main);
+		fs.mkdirSync(own, { recursive: true });
+		created.push(...copyDir(path.join(example, "agents", "main"), own, skip));
 		out(created.length ? `Created in ${target}:\n${created.map((f) => `  ${path.relative(target, f)}`).join("\n")}` : `${target} already has every example file; nothing changed.`);
-		for (const old of kept) out(`\n${path.relative(target, old)} stays where it is: there the agent reads it but cannot change it. To let the agent keep its own instructions, move it to ${path.relative(target, path.join(path.dirname(old), "workspace", "AGENTS.md"))}.`);
+		for (const old of kept) out(`\n${path.relative(target, old)} stays where it is: there the agent reads it but cannot change it. To let the agent keep up the instructions itself, move the file to ${path.relative(target, path.join(path.dirname(old), "workspace", "AGENTS.md"))}.`);
 		// Everything the built-in tools need comes with it, so that what is set up also works. The
 		// browser is the one large piece; a second run finds it there and takes a moment.
 		// (PINE_SKIP_DOWNLOADS is for pine's own tests, which must not fetch 600 MB.)
@@ -478,7 +518,7 @@ async function main(): Promise<void> {
 			process.exitCode = 1;
 			return;
 		}
-		out(`\nReady. Start with: pine${target === defaultHome() ? "" : ` --home ${target}`}\nThe example uses Claude through "claude -p". For another model: pine login <provider>, then /model in the UI.${noSandbox ? "\nThe sandbox is not set up (see above): until it is, agents get no shell. pine check says where it stands." : ""}`);
+		out(`\nReady. Start with: pine${target === defaultHome() ? "" : ` --home ${target}`}\nIt has no model yet: pine login <provider> for a subscription or an API key, or pine model add <name> <address> for a server of your own.${noSandbox ? "\nThe sandbox is not set up (see above): until it is, agents get no shell. pine check says where it stands." : ""}`);
 		return;
 	}
 
@@ -505,6 +545,39 @@ async function main(): Promise<void> {
 		const server = await startClaudeModel({ port: Number(flags.port ?? 7464), model: typeof flags.model === "string" ? flags.model : "haiku", log: (l) => console.error(`${new Date().toISOString()} ${l}`) });
 		out(`claude -p model server on ${server.baseUrl} (model ids: claude-haiku, claude-sonnet, claude-opus). Ctrl-C to stop.`);
 		process.on("SIGINT", () => void server.close().then(() => process.exit(0)));
+		return;
+	}
+
+	if (cmd === "list" || cmd === "killall" || cmd === "kill") {
+		// Every pine daemon on this computer, whatever started it, found in the system's list of processes.
+		const { findDaemons, stopDaemons } = await import("./daemons.ts");
+		const only = typeof flags.home === "string" ? home : undefined;
+		// pine kill <pid> stops a daemon pine found, never whatever process a number names.
+		const pid = cmd === "kill" ? Number(rest[0]) : undefined;
+		if (cmd === "kill" && !(Number.isInteger(pid) && pid! > 0)) throw new Error("usage: pine kill <pid>   (pine list shows the numbers)");
+		// macOS and Windows ignore case in a path, so --home does too there.
+		const same = (a: string, b: string) => (process.platform === "darwin" || process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
+		const daemons = (await findDaemons(COMMANDS)).filter((d) => (!only || same(d.home, only)) && (pid === undefined || d.pid === pid));
+		const tilde = (p: string) => (p === os.homedir() || p.startsWith(`${os.homedir()}${path.sep}`) ? `~${p.slice(os.homedir().length)}` : p);
+		const line = (d: (typeof daemons)[number]) =>
+			`${d.pid}  ${d.command}${d.app ? " (the Pine app)" : ""}  home ${tilde(d.home)}  ${d.base ?? (d.portsKnown ? "control API not answering" : "control API not known")}  up ${since(d.age)}`;
+		const none = only ? `No pine daemon runs for ${tilde(only)}.` : "No pine daemon runs on this computer.";
+		if (cmd === "list") {
+			if (flags.json === true) return out(daemons);
+			if (!daemons.length) return out(none);
+			for (const d of daemons) out(line(d));
+			return;
+		}
+		if (!daemons.length) {
+			if (cmd === "kill") throw new Error(`${pid} is not a pine daemon${only ? ` of ${tilde(only)}` : ""}, so it is left alone. pine list shows the ones there are.`);
+			return out(none);
+		}
+		let failed = false;
+		for (const r of await stopDaemons(daemons)) {
+			if (r.how === "failed") failed = true;
+			out(`${r.how === "stopped" ? "Stopped" : r.how === "killed" ? "Killed (it did not stop within 12 seconds)" : `Could not stop (${r.error})`}  ${line(r.daemon)}`);
+		}
+		if (failed) process.exitCode = 1;
 		return;
 	}
 
@@ -557,11 +630,80 @@ async function main(): Promise<void> {
 		return runTui(cfg, { folder, worktree: typeof flags.worktree === "string" ? flags.worktree : flags.worktree === true ? true : undefined });
 	}
 
+	if ((cmd === "login" || cmd === "logout") && (rest[0] === "brave" || rest[0] === "keenable")) {
+		// A key for web search (src/search.ts), not a model provider.
+		const { readSecret } = await import("./login.ts");
+		const { SEARCH, signInSearch, signOutSearch } = await import("./search.ts");
+		const engine = rest[0];
+		const s = SEARCH[engine];
+		const daemon = async (pathname: string, body: unknown) => {
+			try {
+				const api = client(cfg);
+				if (!(await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(800) })).ok) return false;
+				await api.post(pathname, body);
+				return true;
+			} catch (e) {
+				if (e instanceof Error && !/fetch failed|ECONNREFUSED|aborted|timeout/i.test(e.message)) throw e;
+				return false;
+			}
+		};
+		if (cmd === "login") {
+			const key = (await readSecret(`${s.name} API key (from ${s.console})`)).trim();
+			// A running daemon takes it at once; without one it is written here and read at the next start.
+			if (!(await daemon("/search/key", { engine, key }))) await signInSearch(cfg, engine, key);
+			out(`Web search can use ${s.name} now, for all agents.`);
+		} else {
+			if (!(await daemon("/search/key/remove", { engine }))) signOutSearch(cfg, engine);
+			out(`pine's ${s.name} key is gone; web search goes on without it.`);
+		}
+		return;
+	}
+
+	if ((cmd === "login" || cmd === "logout") && rest[0] === "typesafe") {
+		// TypeSafe is no model provider of pi's: its key is for decision models (src/decisions.ts).
+		const { readSecret } = await import("./login.ts");
+		const { signInTypesafe, signOutTypesafe, TYPESAFE } = await import("./decisions.ts");
+		const daemon = async (pathname: string, body: unknown) => {
+			try {
+				const api = client(cfg);
+				if (!(await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(800) })).ok) return false;
+				await api.post(pathname, body);
+				return true;
+			} catch (e) {
+				if (e instanceof Error && !/fetch failed|ECONNREFUSED|aborted|timeout/i.test(e.message)) throw e;
+				return false;
+			}
+		};
+		if (cmd === "login") {
+			const key = (await readSecret(`TypeSafe API key (from ${TYPESAFE.console})`)).trim();
+			// A running daemon takes it at once; without one it is written here and read at the next start.
+			if (!(await daemon("/decisions/typesafe", { key }))) await signInTypesafe(cfg, key);
+			out("Signed in to TypeSafe. Add Jev as a decision model in Settings > Models, or ask the main agent.");
+		} else {
+			if (!(await daemon("/decisions/typesafe/remove", {}))) signOutTypesafe(cfg);
+			out("Signed out of TypeSafe.");
+		}
+		return;
+	}
+
 	if (cmd === "login" || cmd === "logout") {
 		const { login, logout } = await import("./login.ts");
 		if (!rest[0]) throw new Error(`usage: pine ${cmd} <provider>   (for example opencode-go, opencode, anthropic, openai-codex)`);
-		if (cmd === "login") await login(cfg, rest[0], flags["api-key"] === true ? "api_key" : flags.oauth === true ? "oauth" : undefined);
-		else await logout(cfg, rest[0]);
+		if (cmd === "login") {
+			await login(cfg, rest[0], flags["api-key"] === true ? "api_key" : flags.oauth === true ? "oauth" : undefined);
+			// A running daemon reads the sign-in at once, and runs on its models if the model before could not answer.
+			const told = await (async () => {
+				try {
+					const api = client(cfg);
+					if (!(await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(800) })).ok) return undefined;
+					return (await api.post("/models/refresh", { provider: rest[0] })) as { chosen?: string };
+				} catch {
+					return undefined;
+				}
+			})();
+			if (told?.chosen) out(`Your agents run on ${told.chosen} now: the model before could not answer.`);
+			else if (!told) out("If your agents' model cannot answer, pine chooses one of these the next time it starts.");
+		} else await logout(cfg, rest[0]);
 		return;
 	}
 
@@ -576,7 +718,7 @@ async function main(): Promise<void> {
 		const refreshed = async (): Promise<boolean> => {
 			try {
 				const api = client(cfg);
-				if (!(await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(800) })).ok) return false;
+				if (!(await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(5000) })).ok) return false;
 				await api.post("/models/refresh");
 				return true;
 			} catch {
@@ -612,7 +754,7 @@ async function main(): Promise<void> {
 			const live = await refreshed();
 			out(`Added "${name}" at ${baseUrl}`);
 			for (const m of listModelServers(cfg.home).find((s) => s.name === name)?.models ?? []) out(`    ${name}/${m.id}  ${sized(m)}`);
-			if (key) out(`Its key is in ${path.join(cfg.home, ".env")} as ${modelKeyName(name)}.`);
+			if (key) out(`The server's key is in ${path.join(cfg.home, ".env")} as ${modelKeyName(name)}.`);
 			return out(`${live ? "The running pine has it now." : "pine has it when it next starts."} Choose a model with /model ${models[0]} in the terminal UI.`);
 		}
 		if (sub === "remove") {
@@ -636,12 +778,48 @@ async function main(): Promise<void> {
 
 	if (cmd === "skills") {
 		const list = allSkills(cfg);
+		const unread = allUnreadSkills(cfg);
+		const cannot = () => {
+			if (!unread.length) return;
+			out(`\nNot loaded (${unread.length}):`);
+			for (const s of unread) out(`  ! ${s.file}${s.agent ? `  (agent ${s.agent})` : ""}\n    ${s.why}`);
+		};
+		if (!list.length && unread.length) return cannot();
 		if (!list.length) return out("no skills yet. An agent writes one when you ask it to (\"make a skill for this\"), or put a folder with a SKILL.md into the skills folder of pine's home or of an agent; see docs/references/agents.md");
 		for (const s of list) {
-			out(`${s.name}  ${s.scope === "global" ? "all agents" : s.scope === "agent" ? `agent ${s.agent}` : `conversation ${s.session} of ${s.agent}`}${s.managed ? "" : "  [yours, from the configuration]"}`);
+			out(`${s.name}  ${s.scope === "global" ? "all agents" : s.scope === "agent" ? `agent ${s.agent}` : `conversation ${s.session} of ${s.agent}`}${s.managed ? "" : s.own ? "  [in a skill folder of the agent, which it edits itself]" : "  [yours, from the configuration]"}`);
 			out(`    ${s.description}`);
 			out(`    ${s.dir}`);
 		}
+		cannot();
+		return;
+	}
+
+	if (cmd === "extensions") {
+		const { listExtensions } = await import("./extensions.ts");
+		const list = await listExtensions(cfg);
+		if (!list.length) return out("no extensions. Install one in the Pine app (Settings > Extensions) or ask the main agent (\"install the extension npm:name\"); see docs/references/extensions.md");
+		for (const x of list) {
+			out(`${x.name}${x.version ? ` ${x.version}` : ""}  ${x.scope === "global" ? "all agents" : `agent ${x.agent}`}${x.managed ? "" : "  [yours, put there by hand]"}${x.problem ? `  [${x.problem}]` : ""}`);
+			if (x.description) out(`    ${x.description}`);
+			out(`    ${x.source}`);
+		}
+		return;
+	}
+
+	if (cmd === "chrome") {
+		const { chromeState, connectChrome, disconnectChrome } = await import("./chrome.ts");
+		if (rest[0] !== undefined && rest[0] !== "install" && rest[0] !== "remove") throw new Error("usage: pine chrome [install | remove]");
+		if (rest[0] === "remove") return disconnectChrome(cfg), out("pine is no longer connected to your browsers. The extension itself you remove in the browser (chrome://extensions).");
+		if (rest[0] === "install") connectChrome(cfg);
+		const state = chromeState(cfg);
+		if (!state.set) return out("Your own browser is not connected to pine. Connect it with: pine chrome install\nThen agents can work in Chrome, Brave or Edge, in a tab group of their own, with your logins; see docs/references/mcp.md, \"Your own browser\"");
+		const known = state.browsers.filter((b) => b.registered).map((b) => b.name);
+		out(known.length ? `pine is connected to: ${known.join(", ")}` : "pine found no browser of Chrome's kind on this account (Chrome, Brave, Edge, Chromium, Vivaldi, Arc).");
+		if (state.connected) return out(`The extension is running in ${state.connected.browser}${state.connected.version ? ` ${state.connected.version}` : ""}. Tell an agent to use your browser, or set it for all conversations: Settings > General > Browser in the Pine app (the setting defaults.browser).`);
+		out("The extension does not answer yet. It needs:");
+		out(state.store ? `  1. the extension, from ${state.store}` : `  1. the extension: open chrome://extensions in the browser, switch on "Developer mode", press "Load unpacked" and pick\n     ${state.folder}`);
+		out("  2. the browser restarted once, if it ran before pine was connected");
 		return;
 	}
 
@@ -655,19 +833,19 @@ async function main(): Promise<void> {
 		for (const a of Object.values(cfg.agents)) {
 			out(`\nagent ${a.id}${a.id === mainAgentId(cfg) ? " (main)" : ""}: ${purposeOf(a) || "no purpose given"}`);
 			out(`  workspace  ${a.workspace}`);
-			out(`  model      ${a.model ?? cfg.defaults.model}`);
+			out(`  model      ${a.model ?? cfg.defaults.model ?? "none yet"}`);
 			out(`  tools      ${(a.tools ?? ["read", "bash", "edit", "write"]).join(", ")}`);
 			out(`  mcp        ${Object.keys(effectiveMcp(cfg, a)).join(", ") || "none"}`);
 			// App control is given by where pine runs and how far the agent reaches, not by the list above alone.
 			if (Object.values(effectiveMcp(cfg, a)).some((s) => s.pine === "computer")) {
-				out(`  apps       ${process.platform !== "darwin" ? "not on this system: app control works on macOS only" : !unsandboxed(levelOf(a)) ? "no: app control is for an agent in auto or bypass mode, which works with your whole account" : "it can operate the apps on this Mac in your own conversations; you are asked once per app"}`);
+				out(`  apps       ${!(await import("./computer.ts")).hasDesktop() ? (process.platform === "linux" ? "not here: app control works on Linux with an X11 desktop (DISPLAY set, not Wayland)" : "not on this system: app control works on macOS, Windows and Linux with X11") : !unsandboxed(levelOf(a)) ? "no: app control is for an agent in auto or bypass mode, which works with your whole account" : `it can operate the apps on this ${process.platform === "darwin" ? "Mac" : "computer"} in your own conversations; you are asked once per app`}`);
 			}
 			out(`  skills     ${listSkills(cfg, a, "main").map((s) => s.name).join(", ") || "none"}`);
 			out(`  delegates  ${delegatesText(cfg, a)}; sub-agents ${a.subagents.enabled ? `up to ${a.subagents.maxParallel}` : "off"}`);
 			out(`  mode       ${a.mode}`);
 			// What that means for this agent, so that nobody has to read code to know.
 			const open = unsandboxed(levelOf(a));
-			const reach = open ? "your whole account and the network" : `its own folder${a.sandbox.network ? " and the network" : ""}`;
+			const reach = open ? "your whole account and the network" : `the agent's own folder${a.sandbox.network ? " and the network" : ""}`;
 			const after = cfg.security.taint === "off" ? "nothing changes" : "it keeps that; you are asked before it sends something out";
 			out(`  reaches    ${reach}`);
 			out(`  after outside content: ${a.mode === "bypass" && cfg.security.bypassWhenTainted ? "nothing changes (bypass)" : after}`);
@@ -675,6 +853,8 @@ async function main(): Promise<void> {
 		}
 		const keys = modelKeys(cfg.home).problems;
 		if (keys.length) out(`\nModel notes:\n${keys.map((k) => `  ! ${k}`).join("\n")}`);
+		const unread = allUnreadSkills(cfg);
+		if (unread.length) out(`\nSkill files that are not loaded:\n${unread.map((s) => `  ! ${s.file}: ${s.why}`).join("\n")}`);
 		const warnings = audit(cfg);
 		out(warnings.length ? `\nSecurity notes:\n${warnings.map((w) => `  ! ${w}`).join("\n")}` : "\nNo security notes.");
 		// Which conversations hold a worktree is the daemon's to say; without one running, check says nothing about them.
@@ -766,21 +946,21 @@ async function main(): Promise<void> {
 		}
 		case "subscribe":
 		case "unsubscribe": {
-			const details = { note: flags.note, throttle: flags.throttle, separate: flags.separate === true, when: typeof flags.when === "string" ? JSON.parse(flags.when) : undefined };
+			const details = { note: flags.note, throttle: flags.throttle, debounce: flags.debounce, separate: flags.separate === true, when: typeof flags.when === "string" ? JSON.parse(flags.when) : undefined };
 			if (flags.global === true) {
 				if (!rest[0]) throw new Error(`usage: pine ${cmd} --global <source>`);
 				if (cmd === "unsubscribe") return out(((await api.post("/unsubscribe", { source: rest[0] })) as any).unsubscribed ? `all agents: no longer subscribed to ${rest[0]}` : `there was no subscription of all agents to ${rest[0]}`);
 				const all: any = await api.post("/subscribe", { source: rest[0], ...details });
-				return out(`all agents are subscribed to ${rest[0]} (${all.running ? "running" : "not running"}); it wakes ${all.agents.join(", ") || "nobody yet"}, each in its main conversation`);
+				return out(`all agents are subscribed to ${rest[0]} (${all.running ? "running" : "not running"}); it wakes ${all.agents.join(", ") || "nobody yet"}, each in their main conversation`);
 			}
-			if (!rest[0] || !rest[1]) throw new Error(`usage: pine ${cmd} <agent> <source>${cmd === "subscribe" ? " [--session name] [--note text] [--throttle 5m] [--when json]" : " [--session name]"}\n       pine ${cmd} --global <source>`);
+			if (!rest[0] || !rest[1]) throw new Error(`usage: pine ${cmd} <agent> <source>${cmd === "subscribe" ? " [--session name] [--note text] [--throttle 5m | --debounce 5s] [--when json]" : " [--session name]"}\n       pine ${cmd} --global <source>`);
 			if (cmd === "unsubscribe") {
 				const r: any = await api.post(`/agents/${rest[0]}/unsubscribe`, { source: rest[1], session: typeof flags.session === "string" ? flags.session : undefined });
 				return out(r.unsubscribed ? `${rest[0]} is no longer subscribed to ${rest[1]}${r.sessions.some((x: string) => x !== "main") ? ` (conversations: ${r.sessions.join(", ")})` : ""}` : `${rest[0]} was not subscribed to ${rest[1]}`);
 			}
 			// --fresh: a conversation of its own for every event, instead of the agent's main one.
 			const info: any = await api.post(`/agents/${rest[0]}/subscribe`, { source: rest[1], session: flags.fresh === true ? "new" : flags.session, ...details });
-			return out(`${rest[0]} is subscribed to ${rest[1]} (${info.running ? "running" : "not running"}); each event wakes it in ${info.session === "new" ? "a fresh conversation of its own" : `its conversation "${info.session}"`}`);
+			return out(`${rest[0]} is subscribed to ${rest[1]} (${info.running ? "running" : "not running"}); each event wakes it in ${info.session === "new" ? "a fresh conversation" : `the conversation "${info.session}"`}`);
 		}
 		case "approvals": {
 			const list: any[] = await api.get("/approvals");

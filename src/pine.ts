@@ -2,18 +2,22 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Agent, Pool, setGlobalDispatcher } from "undici";
-import { AgentManager } from "./agents.ts";
+import { AgentManager, NO_MODEL } from "./agents.ts";
+import { Boards } from "./boards.ts";
 import { loadConfig, PINE_ROOT, type PineConfig, sharedFiles } from "./config.ts";
 import { modelOrigins } from "./models.ts";
 import { HttpServer } from "./http.ts";
+import { settleModel } from "./owner.ts";
 import type { CompleteOptions } from "./router.ts";
 import { Router } from "./router.ts";
 import { SourceHost } from "./sources.ts";
-import { Approvals, audit, Redactor } from "./security.ts";
+import { Approvals, audit, findTools, Redactor } from "./security.ts";
 import { Bus, Kv, openDb, State, TaskStore } from "./store.ts";
 import { Scheduler } from "./timers.ts";
+import { refreshChrome } from "./chrome.ts";
+import { Notices } from "./notices.ts";
 import { seedThemes, themesDir } from "./themes.ts";
-import { seedViews, viewsDir } from "./views.ts";
+import { seedViews, type ViewNews, viewsDir } from "./views.ts";
 import { createLogger, errText, type Logger } from "./util.ts";
 
 export interface Pine {
@@ -25,6 +29,8 @@ export interface Pine {
 	approvals: Approvals;
 	sources: SourceHost;
 	schedules: Scheduler;
+	/** What pine has to tell or ask its owner at a start. */
+	notices: Notices;
 	http?: HttpServer;
 	/** Bearer token of the control API. */
 	token: string;
@@ -57,6 +63,8 @@ function controlToken(cfg: PineConfig): string {
 
 export async function startPine(opts: { home?: string; config?: PineConfig; log?: Logger; http?: boolean; logFile?: string } = {}): Promise<Pine> {
 	const cfg = opts.config ?? loadConfig(opts.home);
+	// On a Mac: where git and the like are is looked up once, outside the sandbox, so that no sandboxed call has to (`findTools`). Not waited for.
+	void findTools();
 	const redactor = new Redactor();
 	redactor.add(cfg.secrets);
 	// With a log file (the terminal UI owns the screen) nothing is written to stderr.
@@ -89,10 +97,17 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 		log.warn(`could not put pine's themes into ${themesDir(cfg.home)}: ${errText(e)}`);
 	}
 	// The views of the app's panel, likewise; and the module views import, brought up to date for the owner's editor.
+	let viewNews: ViewNews | undefined;
 	try {
-		seedViews(cfg.home);
+		viewNews = seedViews(cfg.home);
 	} catch (e) {
 		log.warn(`could not put pine's views into ${viewsDir(cfg.home)}: ${errText(e)}`);
+	}
+	// Where the owner connected pine to their own browser, the browser finds this pine: its Node, its code, its extension.
+	try {
+		refreshChrome(cfg);
+	} catch (e) {
+		log.warn(`could not bring pine's connection to your browser up to date: ${errText(e)}`);
 	}
 	installModelTimeouts(cfg);
 
@@ -103,14 +118,26 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 	bus.redact = (p) => redactor.deep(p);
 	const state = new State(db, bus);
 	const kv = new Kv(db);
+	// What this start has to tell the owner, beside what is told at every start until it is settled (src/notices.ts).
+	const notices = new Notices(cfg, kv);
+	if (viewNews) notices.views(viewNews);
 	const tasks = new TaskStore(db);
+	const boards = new Boards(db);
+	// A secret that was typed into a conversation is taken out of the boards too.
+	const scrubEvents = bus.scrub.bind(bus);
+	bus.scrub = (secret) => {
+		scrubEvents(secret);
+		boards.scrub(secret);
+	};
 	const approvals = new Approvals(bus, log.child("approvals"), cfg.security.approvalTimeoutMs);
-	const agents = new AgentManager({ cfg, bus, state, kv, tasks, approvals, log: log.child("agents") });
+	const agents = new AgentManager({ cfg, bus, state, kv, tasks, boards, approvals, log: log.child("agents") });
 
 	const complete = async (o: CompleteOptions): Promise<string> => {
-		const model = agents.resolveModel(o.model ?? cfg.defaults.model ?? Object.values(cfg.agents)[0].model!);
+		const ref = o.model ?? cfg.defaults.model ?? Object.values(cfg.agents)[0].model;
+		if (!ref) throw new Error(NO_MODEL);
+		const model = agents.resolveModel(ref);
 		const content: any[] = [{ type: "text", text: o.prompt }, ...(o.images ?? []).map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType }))];
-		const slot = await agents.limiter.acquire(5);
+		const slot = await agents.limiterOf(ref).acquire(5);
 		try {
 			const msg: any = await agents.models.completeSimple(model, { systemPrompt: o.system, messages: [{ role: "user", content, timestamp: Date.now() }] } as any, { signal: o.signal, sessionId: "pine-call" } as any);
 			if (msg.stopReason === "error" || msg.stopReason === "aborted") throw new Error(msg.errorMessage ?? `model call ${msg.stopReason}`);
@@ -124,7 +151,7 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 	// eslint-disable-next-line prefer-const
 	let sources: SourceHost;
 	const router = new Router({ cfg, bus, state, manager: agents, complete, log: log.child("router"), mediaRoots: () => sources.mediaRoots });
-	sources = new SourceHost({ cfg, bus, kv, redactor, router, log: log.child("sources"), http: Boolean(cfg.http && opts.http !== false), approvals });
+	sources = new SourceHost({ cfg, bus, kv, redactor, router, log: log.child("sources"), http: Boolean(cfg.http && opts.http !== false), approvals, questions: agents });
 	agents.sources = sources;
 	agents.router = router;
 	router.start();
@@ -150,19 +177,25 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 
 	let http: HttpServer | undefined;
 	if (cfg.http && opts.http !== false) {
-		http = new HttpServer({ cfg, bus, state, tasks, manager: agents, approvals, sources, schedules: timers, router, log: log.child("http"), token });
+		http = new HttpServer({ cfg, bus, state, tasks, manager: agents, approvals, sources, schedules: timers, router, log: log.child("http"), token, notices });
 		await http.start();
 	}
+
+	// A home whose model cannot answer while another one can (a sign-in with `pine login`, or a new home with no model yet):
+	// it runs on that one. That does not hold up the start: asking for the models can take a moment.
+	void settleModel(cfg, agents, log.child("agents"));
 
 	const warnings = audit(cfg);
 	for (const w of warnings) log.warn(`security: ${w}`);
 	bus.publish("pine/started", { agents: Object.keys(cfg.agents) }, { source: "pine" });
+	// What was scheduled for the start (a schedule with `start`) fires now that everything is up.
+	timers.started();
 	const src = sources.list();
 	log.info(`pine is up: ${Object.keys(cfg.agents).length} agents, ${cfg.routes.length} routes, ${src.length} event sources (${src.filter((s) => s.running).length} running)`);
 
 	let stopped = false;
 	return {
-		cfg, bus, state, tasks, agents, approvals, sources, schedules: timers, http, token, warnings, complete,
+		cfg, bus, state, tasks, agents, approvals, sources, schedules: timers, notices, http, token, warnings, complete,
 		async stop() {
 			if (stopped) return;
 			stopped = true;

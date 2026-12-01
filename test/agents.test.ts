@@ -8,14 +8,16 @@ import { sandboxAvailable } from "../src/security.ts";
 const users = (req: any) => req.body.messages.filter((m: any) => m.role === "user").map((m: any) => textOf(m.content));
 const owner = { trust: "owner" as const };
 
-test("each agent has its own workspace, instructions and tools in one process", async () => {
+test("each agent has its own workspace, instructions and tools in one process", { skip: process.platform === "win32" && "describes an agent in safe mode, which needs a sandbox Windows does not have (docs/adr/0004-three-systems.md)" }, async () => {
 	const h = await harness({
 		agents: {
 			main: { files: { "AGENTS.md": "WORKSPACE-RULES-MAIN\n" } },
 			gonzo: { agent: { description: "law", tools: ["read", "bash", "grep"] }, persona: "PERSONA-GONZO you know German law\n", files: { "AGENTS.md": "WORKSPACE-RULES-GONZO\n" } },
 		},
 	});
-	const cmd = mockMsg([{ delayMs: 80, tools: [{ name: "bash", args: { command: "pwd" } }] }]);
+	// Each answers once both are at the model: they are, when they run side by side.
+	h.mock.state.scripts.pwd = [{ until: () => h.mock.state.maxInflight >= 2, tools: [{ name: "bash", args: { command: "pwd" } }] }];
+	const cmd = "@@REF:pwd@@";
 	const [a, b] = await Promise.all([h.pine.agents.run({ agent: "main", prompt: cmd, ...owner }), h.pine.agents.run({ agent: "gonzo", prompt: cmd, ...owner })]);
 	assert.ok(a.text.includes(h.workspace("main")), a.text);
 	assert.ok(b.text.includes(h.workspace("gonzo")), b.text);
@@ -104,10 +106,30 @@ test("the main agent hands a task to a specialist and gets the answer back", asy
 	await h.close();
 });
 
+test("tasks handed to several agents in one message are worked on side by side, and every answer comes back", async () => {
+	const h = await harness({ pine: { limits: { maxConcurrentRuns: 4 } }, agents: { main: {}, a: {}, b: {} } });
+	// Each answers once both are at the model: they are, when they are worked on side by side.
+	const asked = () => h.mock.state.requests.filter((q: any) => users(q).at(-1)?.startsWith("[task from agent main]")).length;
+	h.mock.state.scripts.slow = [{ until: () => asked() >= 2, text: "took my time" }];
+	const r = await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [{ name: "delegate", args: { agent: "a", task: "@@REF:slow@@ one" } }, { name: "delegate", args: { agent: "b", task: "@@REF:slow@@ two" } }] }]), ...owner });
+	const runs = h.pine.tasks.list({ limit: 10 }).filter((x: any) => x.kind === "delegate");
+	assert.deepEqual(runs.map((x: any) => x.agent).sort(), ["a", "b"]);
+	// Each began before the other ended.
+	assert.ok(runs.every((x: any) => runs.every((y: any) => x.started < y.finished)), JSON.stringify(runs.map((x: any) => [x.agent, x.started, x.finished])));
+	assert.deepEqual(h.toolResults().slice(-2).map((t: string) => t.slice(0, 4)).sort(), ["[a] ", "[b] "]);
+	assert.equal(r.status, "done");
+	// And the tool says so, in both of its wordings: a model that is not told sends them one by one.
+	assert.match(JSON.stringify(h.mock.state.requests[0].body.tools), /call delegate for each of them in the same message/);
+	await h.close();
+});
+
 test("delegation without waiting delivers the answer later as a message", async () => {
 	const h = await harness({ pine: { main: "main" }, agents: { main: {}, gonzo: {} } });
-	h.mock.state.scripts.slow = [{ delayMs: 60, text: "GONZO-ANSWER" }];
+	// Gonzo answers once main's turn is over, so that the answer comes as a message of its own.
+	let handed = false;
+	h.mock.state.scripts.slow = [{ until: () => handed, text: "GONZO-ANSWER" }];
 	const r = await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [{ name: "delegate", args: { agent: "gonzo", task: "@@REF:slow@@", wait: false } }] }]), ...owner });
+	handed = true;
 	assert.ok(/handed to gonzo/.test(r.text), r.text);
 	await until(() => h.pine.tasks.list({ agent: "main" }).some((t) => t.kind === "notify" && t.status === "done"), 5000, "the notify task");
 	const last = h.requestsFor("PERSONA-MAIN").at(-1);
@@ -166,7 +188,8 @@ test("sub-agents run on the model and at the reasoning level their conversation 
 
 	// What there is to choose from, the agent is told by a tool.
 	let r = await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("models")] }]), ...owner });
-	assert.match(h.toolResults()[0], /^3 models:\n- mock\/eyes: text only, reasons\n- mock\/m \(yours\): sees pictures\n- mock\/quick: text only\n/);
+	assert.match(h.toolResults()[0], /^3 models:\n- mock\/eyes: text only, reasons, 128000 tokens of context, answers up to 4096, server of your owner's own\n- mock\/m \(yours\): sees pictures, 128000 tokens of context, answers up to 4096, server of your owner's own\n- mock\/quick: text only, 128000 tokens of context, answers up to 4096, server of your owner's own\n/);
+	assert.match(h.toolResults()[0], /As the main agent you set models up: add_model_server and add_model add, configure_model changes/, "the main agent is told where a model is set up");
 
 	// The id alone is enough where one model has it. The copy has the agent's files, tools and instructions: only the model differs.
 	r = await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("subagent", { tasks: ["@@REF:look@@"], model: "eyes", thinking: "high" })] }, { tools: [call("subagent", { tasks: ["@@REF:plain@@"] })] }]), session: "chooses", ...owner });
@@ -202,25 +225,22 @@ test("sub-agents run on the model and at the reasoning level their conversation 
 test("sub-agents run in parallel with fresh contexts, even when only one model slot exists", async () => {
 	for (const maxConcurrentRuns of [1, 3]) {
 		const h = await harness({ pine: { limits: { maxConcurrentRuns } }, agents: { main: { files: { "AGENTS.md": "WS-MAIN\n" } } } });
-		for (const n of [1, 2, 3]) h.mock.state.scripts[`s${n}`] = [{ delayMs: 150, text: `answer ${n}` }];
-		const t0 = Date.now();
+		const children = () => h.mock.state.requests.filter((q: any) => users(q)[0]?.includes("@@REF:s") && !users(q)[0].includes("<<MOCK"));
+		// With one slot each takes its time, one after the other; with three, each answers once all three are at the model.
+		for (const n of [1, 2, 3]) h.mock.state.scripts[`s${n}`] = [maxConcurrentRuns === 1 ? { delayMs: 300, text: `answer ${n}` } : { until: () => children().length >= 3, text: `answer ${n}` }];
 		const r = await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [{ name: "subagent", args: { tasks: ["@@REF:s1@@", "@@REF:s2@@", "@@REF:s3@@"] } }] }], "PARENT-CONTEXT "), ...owner });
-		const ms = Date.now() - t0;
 		assert.equal(r.status, "done");
 		for (const n of [1, 2, 3]) assert.ok(r.text.includes(`## Sub-task ${n}: done\nanswer ${n}`), r.text);
-		const children = h.mock.state.requests.filter((q: any) => users(q)[0]?.includes("@@REF:s") && !users(q)[0].includes("<<MOCK"));
-		assert.equal(children.length, 3);
-		for (const c of children) {
+		assert.equal(children().length, 3);
+		for (const c of children()) {
 			assert.ok(!JSON.stringify(c.body.messages).includes("PARENT-CONTEXT"));
 			assert.ok(h.system(c).includes("WS-MAIN"), "a sub-agent is the same agent");
 			// (A sub-agent is declared what its conversation is declared, and refused when it calls what is not its to do: test/catalogue.test.ts.)
 		}
 		// Counted at the model server, not timed: the turn's own work around the sub-agents (the
 		// folder recorded for undo before its first tool call and after it) is no part of this.
-		if (maxConcurrentRuns === 1) {
-			assert.equal(h.mock.state.maxInflight, 1, "one slot: one request at a time");
-			assert.ok(ms >= 450, `one slot: sequential (${ms} ms)`);
-		} else assert.equal(h.mock.state.maxInflight, 3, `three slots: the three sub-agents at once (${ms} ms)`);
+		if (maxConcurrentRuns === 1) assert.equal(h.mock.state.maxInflight, 1, "one slot: one request at a time");
+		else assert.equal(h.mock.state.maxInflight, 3, "three slots: the three sub-agents at once");
 		assert.equal(h.pine.agents.limiter.stats.active, 0);
 		await h.close();
 	}
@@ -248,6 +268,16 @@ test("tasks for one session run in order; a model failure fails the task and is 
 	await h.pine.bus.drain();
 	assert.equal(silent.text, "NO_REPLY");
 	assert.ok(replies.every((r) => r.text !== "NO_REPLY"), "NO_REPLY is not delivered");
+	// Nor is it shown: a UI is not streamed it, and the conversation's transcript leaves it out. An answer that begins
+	// like it is streamed all the same.
+	const deltas: string[] = [];
+	h.pine.bus.subscribe("agent/main/delta", (e) => void deltas.push(String((e.payload as { text?: string }).text)));
+	const quiet = await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ text: "NO_REPLY" }]), ...owner });
+	const said = await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ text: "NO wait, here it is" }]), ...owner });
+	await h.pine.bus.drain();
+	assert.equal(deltas.join(""), "NO wait, here it is");
+	assert.ok(!h.pine.agents.transcript(quiet.id)!.entries.some((e) => e.kind === "text"), "the transcript shows no NO_REPLY");
+	assert.ok(h.pine.agents.transcript(said.id)!.entries.some((e) => e.kind === "text" && e.text === "NO wait, here it is"));
 	await h.close();
 });
 
@@ -255,25 +285,60 @@ test("a message for a busy session can be queued or steered into the running tas
 	const h = await harness({ agents: { main: {} } });
 	const first = h.pine.agents.submit({ agent: "main", prompt: mockMsg([{ tools: [{ name: "bash", args: { command: "sleep 0.3; echo slept" } }] }, { text: "first done" }]), ...owner });
 	await until(() => h.pine.agents.status().running.length === 1);
-	await sleep(80);
-	const steered = h.pine.agents.submit({ agent: "main", prompt: "STEERED-IN", whenBusy: "steer", ...owner });
+	// A message goes into the work once the model has been asked, not before.
+	await until(() => h.mock.state.requests.length >= 1, 5000, "the work to be at the model");
+	const steered = h.pine.agents.submit({ agent: "main", prompt: "STEERED-IN", kind: "prompt", whenBusy: "steer", ...owner });
 	assert.equal(steered.status, "done");
 	await h.pine.agents.wait(first.id);
 	assert.ok(h.mock.state.requests.some((q: any) => users(q).includes("STEERED-IN")), "the running task saw the steered message");
+	assert.ok(h.mock.state.requests.some((q: any) => /Your owner wrote this while you work\. Answer it first[\s\S]*STEERED-IN/.test(JSON.stringify(q.body.messages))), "it is told to answer the owner's message");
+	assert.equal(typeof h.pine.tasks.get(steered.id)!.meta.read, "number", "it is noted as read");
 	assert.equal(h.pine.tasks.list({ status: "pending" }).length, 0);
 	await h.close();
 });
 
+/** A path for the shell, quoted: on Windows it is Git's bash, where a backslash in a path given as it is is no separator. */
+const shPath = (p: string) => `'${p.replace(/\\/g, "/")}'`;
+
+test("a steered message can be sent now: the step under way stops, the work reads it and goes on", async () => {
+	const h = await harness({ agents: { main: {} } });
+	const started = Date.now();
+	const began = path.join(h.workspace("main"), "began");
+	const first = h.pine.agents.submit({ agent: "main", prompt: mockMsg([{ tools: [{ name: "bash", args: { command: `touch ${shPath(began)}; sleep 20; echo slept` } }] }, { text: "first done" }]), ...owner });
+	await until(() => h.pine.bus.query({ topic: "agent/main/started" }).length === 1 && h.mock.state.requests.length >= 1);
+	// The command is under way: it says so itself.
+	await until(() => fs.existsSync(began), 5000, "the command to begin");
+	const steered = h.pine.agents.submit({ agent: "main", prompt: "STATUS?", whenBusy: "steer", ...owner });
+	assert.equal(steered.meta.steered, first.id);
+	assert.equal(h.pine.tasks.get(steered.id)!.meta.read, undefined, "the command still runs: not read yet");
+	const sent = Date.now();
+	assert.equal(h.pine.agents.sendNow(steered.id), true);
+	const r = await h.pine.agents.wait(first.id);
+	assert.equal(r.status, "done", String(r.error));
+	// Counted from the press, not from the start, which a busy computer makes long: a command that was
+	// waited for would end some twenty seconds after it began.
+	assert.ok(Date.now() - sent < 10_000, `the command was stopped, not waited for (${Date.now() - sent} ms after the press, ${Date.now() - started} ms in all)`);
+	// pi may hand the message over itself as the step is cut off; either way it comes before pine's words.
+	const said = JSON.stringify(h.mock.state.requests.at(-1).body.messages.slice(-3));
+	assert.ok(said.includes("STATUS?") && said.includes("Your owner stopped your work") && said.indexOf("STATUS?") > said.indexOf("Command aborted"), `the work went on with the message: ${said}`);
+	assert.equal(typeof h.pine.tasks.get(steered.id)!.meta.read, "number", "it is noted as read");
+	assert.equal(h.pine.agents.sendNow(steered.id), false, "a message that was read is not sent again");
+	assert.equal(h.pine.tasks.list({ status: "pending" }).length, 0, "it did not become work of its own");
+	await h.close();
+});
+
 test("a cancelled or timed-out task stops its shell command", async () => {
-	const h = await harness({ agents: { main: { agent: { taskTimeoutSec: 0.25 } } } });
+	// (The cancelled task is the other agent's, which has no time limit: on a busy computer the limit could come first.)
+	const h = await harness({ agents: { main: { agent: { taskTimeoutSec: 0.25 } }, other: {} } });
 	const marker = path.join(h.workspace("main"), "still-running");
-	const r = await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [{ name: "bash", args: { command: `sleep 0.6; touch ${marker}` } }] }]), ...owner });
+	const r = await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [{ name: "bash", args: { command: `sleep 0.6; touch ${shPath(marker)}` } }] }]), ...owner });
 	assert.equal(r.status, "failed");
 	assert.ok(/timed out after 0.25 s/.test(r.error ?? ""), String(r.error));
-	const marker2 = path.join(h.workspace("main"), "still-running-2");
-	const t = h.pine.agents.submit({ agent: "main", prompt: mockMsg([{ tools: [{ name: "bash", args: { command: `sleep 0.5; touch ${marker2}` } }] }]), session: "new", ...owner });
-	await until(() => h.pine.bus.query({ topic: "agent/main/started" }).length === 2 && h.mock.state.requests.length >= 2);
-	await sleep(60);
+	const marker2 = path.join(h.workspace("other"), "still-running-2");
+	const began = path.join(h.workspace("other"), "began");
+	const t = h.pine.agents.submit({ agent: "other", prompt: mockMsg([{ tools: [{ name: "bash", args: { command: `touch ${shPath(began)}; sleep 0.5; touch ${shPath(marker2)}` } }] }]), session: "new", ...owner });
+	// Cancelled while its command runs: the command says when it has begun.
+	await until(() => fs.existsSync(began), 5000, "the command to begin");
 	assert.equal(h.pine.agents.cancel(t.id), true);
 	assert.equal((await h.pine.agents.wait(t.id)).status, "cancelled");
 	await sleep(500);
@@ -313,7 +378,7 @@ test("agents are told how pine works and can read its manual, but not pi's or pi
 	assert.equal(r.status, "done");
 	const system = h.system(h.mock.state.requests[0]);
 	assert.ok(system.startsWith("You are an agent in pine"), system.slice(0, 80));
-	assert.ok(system.includes("pine's setup is changed through tools, never by writing its files") && /look it up in (pine's|the) manual/.test(system) && /you search with the manual tool|\(the manual tool\)/.test(system));
+	assert.ok(system.includes("pine's setup is changed through tools, never by writing pine's files") && /look it up in (pine's|the) manual/.test(system) && /you search with the manual tool|\(the manual tool\)/.test(system));
 	assert.ok(system.includes("You are the main agent, and pine's administrator:") && system.includes("you change with your tools, and you never tell them to edit pine's files") && !system.includes("{{ROLE}}"));
 	assert.ok(!system.includes("<name>pine</name>") && h.toolsOffered(h.mock.state.requests[0]).includes("manual"), "the manual is searched with a tool, not carried in the prompt as a skill");
 	assert.ok(!system.includes("pi-coding-agent") && !system.includes("running inside pi,"), "nothing points at pi's manuals, which agents cannot read");
@@ -322,16 +387,17 @@ test("agents are told how pine works and can read its manual, but not pi's or pi
 	assert.ok(out[0].includes("If you are an agent running inside pine"), out[0].slice(0, 200));
 	assert.ok(out[1].includes("configuration.md") && out[1].includes("globalMcp"), out[1].slice(0, 200));
 	if (sandboxAvailable()) assert.ok(out[2].includes("# MCP servers"), out[2]);
-	assert.match(out[3], /outside the paths this agent may read/);
+	// (Without a sandbox, as on Windows, pine's code is read as any file of the owner's; pine's home stays closed.)
+	if (sandboxAvailable()) assert.match(out[3], /outside the paths this agent may read/);
 	assert.match(out[4], /not accessible to agents/);
 	await h.close();
 });
 
-test("an agent is told its MCP servers and the exact prefix of their tools", async () => {
+test("an agent is told the MCP servers and the exact prefix of their tools", async () => {
 	const h = await harness({ agents: { main: { agent: { mcp: { "my-notes": { command: process.execPath, args: [path.resolve(import.meta.dirname, "../baseline/tests/mcp-stdio-server.mjs")] } } } } } });
 	await h.pine.agents.run({ agent: "main", prompt: "hi", trust: "owner" });
 	const system = h.system(h.mock.state.requests[0]);
-	assert.ok(system.includes('my-notes (one tool, "my_notes", with an action for each of its tools)'), system.slice(-600));
+	assert.ok(system.includes('my-notes (one tool, "my_notes", with an action for each of the server\'s tools)'), system.slice(-600));
 	assert.ok(h.toolsOffered(h.mock.state.requests[0]).includes("mcp__my_notes__echo"));
 	await h.close();
 });
@@ -344,7 +410,7 @@ test("an agent is told which servers are reached over the network, and that thei
 	const h = await harness({ agents: { main: { agent: { mcp: { near: { url: near.url }, studio: { url: "https://studio.invalid:8443/mcp" } } } } } });
 	await h.pine.agents.run({ agent: "main", prompt: "hi", trust: "owner" });
 	const system = h.system(h.mock.state.requests[0]);
-	assert.ok(system.includes("Reached over the network: studio. Such a server can run on another computer, and a file path in its answer is then a path there, not on yours. When a file from it is needed on your computer, fetch the link from its answer with the download tool; do not copy the path."), system.slice(-900));
+	assert.ok(system.includes("Reached over the network: studio. Such a server can run on another computer, and a file path in the server's answer is then a path there, not on yours. When a file from it is needed on your computer, fetch the link from the server's answer with the download tool; do not copy the path."), system.slice(-900));
 	assert.ok(system.includes("A picture that came with a tool's answer is already on your owner's screen: do not show it again."));
 	assert.ok(system.includes("pine shows or plays it: never play a sound yourself with a command."));
 	assert.ok(!/Reached over the network: [^.]*near/.test(system), "a server on this computer is not one of them");
@@ -392,7 +458,7 @@ test("a model chosen for an agent is saved and still set after a restart", async
 	await h.close();
 });
 
-test("what a model server has already read never changes: later requests only add to the end", async () => {
+test("what a model server has already read never changes: later requests only add to the end", { skip: process.platform === "win32" && "describes an agent in safe mode, which needs a sandbox Windows does not have (docs/adr/0004-three-systems.md)" }, async () => {
 	const stub = path.resolve(import.meta.dirname, "../baseline/tests/mcp-stdio-server.mjs");
 	const h = await harness({ agents: { main: { agent: { state: { inject: ["house/#"] }, mcp: { notes: { command: process.execPath, args: [stub] } } } } } });
 	h.pine.state.set("house/mode", "home");
@@ -473,7 +539,7 @@ test("conversations stay until they are removed or unused for too long; pinned, 
 	assert.deepEqual(users(h.mock.state.requests.at(-1)), ["the code word is OKAPI", "and now"]);
 	assert.deepEqual(names(), ["ears", "keep", "main", "old", "tabbed", "tax_2026"]);
 	assert.equal(h.pine.tasks.list({ agent: "main", session: "tax_2026" }).length, 2);
-	await assert.rejects(h.pine.agents.renameSession("main", "main", "x"), /keeps its name/);
+	await assert.rejects(h.pine.agents.renameSession("main", "main", "x"), /cannot be renamed/);
 	await assert.rejects(h.pine.agents.renameSession("main", "old", "keep"), /already has a conversation called keep/);
 
 	// Nothing said for eight days. One is pinned, one is open in a tab, one listens to a source.
@@ -529,4 +595,53 @@ test("steps: a list that stands still over the work is brought back in a tool's 
 	await run("d", Array.from({ length: 8 }, (_, n) => look(n)));
 	assert.equal(h.toolResults().filter((r) => /\[pine:/.test(r)).length, 0);
 	await h.close();
+});
+
+test("a run that cannot be marked as started gives its place at the model server back and leaves no task running", async () => {
+	const h = await harness({ pine: { limits: { maxConcurrentRuns: 1 } }, agents: { main: {} } });
+	const tasks = h.pine.tasks;
+	const update = tasks.update.bind(tasks);
+	let broken = true;
+	// The store fails right after the place was taken, before the run's own try.
+	tasks.update = ((id: number, patch: any) => {
+		if (broken && patch.status === "running") {
+			broken = false;
+			throw new Error("the store is full");
+		}
+		return update(id, patch);
+	}) as typeof tasks.update;
+	const r = await Promise.race([h.pine.agents.run({ agent: "main", prompt: "hello", ...owner }), sleep(3000).then(() => undefined)]);
+	assert.ok(r, "the run did not hang");
+	assert.equal(r!.status, "failed");
+	assert.match(r!.error ?? "", /the store is full/);
+	assert.equal(h.pine.agents.limiter.stats.active, 0, "the place at the model server was given back");
+	assert.equal(h.pine.tasks.get(r!.id)?.status, "failed");
+	// The next run gets the one place there is.
+	assert.equal((await h.pine.agents.run({ agent: "main", prompt: "hello again", ...owner })).status, "done");
+	await h.close();
+});
+
+test("how full the context is, as a turn's own events say it, is what the model server said of that request, not of the one before", async () => {
+	const WINDOW = 100_000;
+	// A message that says "the context at N%" is counted by the model server as filling that much of the window.
+	const at = (body: any): number => {
+		const last = [...(body.messages ?? [])].reverse().find((m: any) => m.role === "user");
+		const n = /the context at (\d+)%/.exec(textOf(last?.content))?.[1];
+		return n ? Math.round((WINDOW * Number(n)) / 100) : 1000;
+	};
+	const h = await harness({ agents: { main: {} }, model: { contextWindow: WINDOW }, mockOptions: { promptTokens: at } });
+	try {
+		const said: Array<[string, number | undefined]> = [];
+		h.pine.bus.subscribe("agent/main/message", (e) => void said.push(["message", (e.payload as any).context?.percent]));
+		h.pine.bus.subscribe("agent/main/done", (e) => void said.push(["done", (e.payload as any).stats?.context?.percent]));
+		for (const percent of [70, 30]) {
+			said.length = 0;
+			const task = await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ text: `full to ${percent}` }], `the context at ${percent}% `), ...owner });
+			await until(() => said.some(([kind]) => kind === "done"), 2000, "the end of the turn to be told");
+			assert.deepEqual(said, [["message", percent], ["done", percent]]);
+			assert.equal(h.pine.tasks.get(task.id)?.meta.stats?.context?.percent, percent, "and the turn's record keeps it");
+		}
+	} finally {
+		await h.close();
+	}
 });

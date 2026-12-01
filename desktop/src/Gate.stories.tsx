@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, within } from "storybook/test";
+import { expect, fn, waitFor, within } from "storybook/test";
 import type { ServiceState } from "./bridge.ts";
+import type { NearbyFound } from "./machines.ts";
 import { Gate } from "./App.tsx";
 import { store } from "./model.ts";
 
@@ -10,7 +11,16 @@ import { store } from "./model.ts";
 
 window.pine.deviceKey = async () => ({ key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq3lYcVb0mXkJ2yq8rV6tZsP4dW1nE9fKcH7uR2aB3m pine-android", copy: async () => {}, share: async () => {} });
 
-function Before({ state, hosts, loadError, names, canAddHost = true, canPair = false, serviceHost, pairFailed = false, phone = false }: { state: ServiceState; hosts: string[]; loadError?: string; names?: Record<string, string>; canAddHost?: boolean; canPair?: boolean; serviceHost?: string; pairFailed?: boolean; phone?: boolean }) {
+function Before({ state, hosts, loadError, names, canAddHost = true, canPair = false, serviceHost, pairFailed = false, phone = false, nearby, openApp = false, read = true }: { state: ServiceState; hosts: string[]; loadError?: string; names?: Record<string, string>; canAddHost?: boolean; canPair?: boolean; serviceHost?: string; pairFailed?: boolean; phone?: boolean; nearby?: NearbyFound; openApp?: boolean; read?: boolean }) {
+	// `nearby`: what a phone whose app looks on the network finds (the bridge tells it at once); none: a bridge that does not look.
+	// (False, not undefined: the stand-in bridge answers a name it does not have with a function.)
+	Object.assign(window.pine, {
+		nearby: nearby ? (fn: (found: NearbyFound) => void) => (fn(nearby), () => {}) : false,
+		pairNearby: nearby ? fn(async () => {}) : false,
+	});
+	store.canOpenApp = openApp;
+	// `read`: whether the bridge has answered `state()`; until it has, the first screen is a skeleton.
+	store.stateRead = read;
 	// `phone`: the mobile app's bridge, which pairs from a link in the owner's hand (`pair`) where it says `canPair`.
 	store.platform = phone ? "android" : "darwin";
 	store.pairsFromHand = phone;
@@ -23,7 +33,7 @@ function Before({ state, hosts, loadError, names, canAddHost = true, canPair = f
 	store.serviceHost = serviceHost;
 	store.pairFailed = pairFailed;
 	return (
-		<div className="flex h-200 w-full">
+		<div className="flex h-dvh w-full">
 			<Gate />
 		</div>
 	);
@@ -34,14 +44,14 @@ const meta = {
 	parameters: { layout: "fullscreen" },
 	// What a story sets on the store is put back after it: the next story starts from the store as it was.
 	beforeEach: () => {
-		const { local, service, prefs, loadError, canAddHost, canPair, serviceHost, machinesChosen, pairFailed, platform, pairsFromHand } = store;
-		return () => void Object.assign(store, { local, service, prefs, loadError, canAddHost, canPair, serviceHost, machinesChosen, pairFailed, platform, pairsFromHand });
+		const { stateRead, local, service, prefs, loadError, canAddHost, canPair, serviceHost, machinesChosen, pairFailed, platform, pairsFromHand, canOpenApp } = store;
+		return () => void Object.assign(store, { stateRead, local, service, prefs, loadError, canAddHost, canPair, serviceHost, machinesChosen, pairFailed, platform, pairsFromHand, canOpenApp });
 	},
 	// Nothing of a local machine, and the machines listed: they are the only way to a pine.
 	play: async ({ canvasElement }) => {
 		await expect(canvasElement.querySelector('[data-slot="gate-machines"]')).not.toBeNull();
 		await expect(canvasElement.querySelector('[data-environment="local"]')).toBeNull();
-		await expect(within(canvasElement).queryAllByText(/This (Mac|computer)|Use this (Mac|computer)|Set up pine/)).toHaveLength(0);
+		await expect(within(canvasElement).queryAllByText(/This (Mac|computer)|Use this (Mac|computer)|Setting up pine/)).toHaveLength(0);
 	},
 } satisfies Meta<typeof Before>;
 export default meta;
@@ -135,8 +145,8 @@ export const NotReached: Story = {
 	play: async (context) => {
 		await meta.play(context);
 		const { canvasElement, userEvent } = context;
-		await expect(within(canvasElement).getByText(/is not reached over SSH/)).toHaveTextContent("me@build-box is not reached over SSH");
-		await expect(canvasElement.querySelector('[data-environment="me@build-box"] [data-slot="badge"]')).toHaveTextContent("not reached");
+		await expect(within(canvasElement).getByText(/Could not reach/)).toHaveTextContent("Could not reach me@build-box over SSH");
+		await expect(canvasElement.querySelector('[data-environment="me@build-box"] [data-slot="badge"]')).toHaveTextContent("unreachable");
 		await userEvent.click(canvasElement.querySelector<HTMLElement>('[data-environment="me@build-box"] [data-slot="disconnect"]')!);
 		await expect(disconnected).toHaveBeenCalledTimes(1);
 	},
@@ -170,7 +180,7 @@ export const LoadingAgents: Story = {
 		const { canvasElement, userEvent } = context;
 		const canvas = within(canvasElement);
 		await expect(canvas.getByText(/Connecting to/)).toHaveTextContent("Connecting to me@build-box");
-		await expect(canvas.getByText("Loading its agents…")).toBeInTheDocument();
+		await expect(canvas.getByText("Loading the agents…")).toBeInTheDocument();
 		await expect(canvasElement.querySelector('[data-environment="me@build-box"] [data-slot="badge"]')).toHaveTextContent("connecting");
 		await userEvent.click(canvasElement.querySelector<HTMLElement>('[data-environment="me@build-box"] [data-slot="disconnect"]')!);
 		await expect(disconnected).toHaveBeenCalledTimes(1);
@@ -191,7 +201,7 @@ export const LoadFailed: Story = {
 		await meta.play(context);
 		const { canvasElement, userEvent } = context;
 		const canvas = within(canvasElement);
-		await expect(canvas.getByText(/Could not load the agents of/)).toHaveTextContent("me@build-box");
+		await expect(canvas.getByText(/Could not load the agents on/)).toHaveTextContent("me@build-box");
 		await expect(canvas.getByText("The channel to the daemon was closed.")).toBeInTheDocument();
 		await expect(canvasElement.querySelector('[data-environment="me@build-box"] [data-slot="disconnect"]')).not.toBeNull();
 		// No wait shown on the row: it answered, and did not load.
@@ -223,16 +233,16 @@ export const PairingExpired: Story = {
 	play: async (context) => {
 		await meta.play(context);
 		const canvas = within(context.canvasElement);
-		await expect(canvas.getByText("The pairing did not go through")).toBeInTheDocument();
+		await expect(canvas.getByText("Pairing failed")).toBeInTheDocument();
 		await expect(canvas.getByText(/expired or was used already/)).toBeInTheDocument();
 	},
 };
 
 const opened = fn(async () => {});
 
-/** A deployment whose relay is off, nothing paired yet: how to pair in three lines and where the app is; no user@host field, no key for one, no link to SSH. */
+/** A deployment whose relay is off, nothing paired yet: how to pair in two lines (Pine > Add a device, then the code) and where the app is; no user@host field, no key for one, no link to SSH. */
 export const PairFirst: Story = {
-	args: { hosts: [], canAddHost: false, state: { status: "error", kind: "ssh", message: "Pair this browser with the Pine app on your computer: open Pine on your computer, go to Settings > Browser access, and scan the code it shows." } },
+	args: { hosts: [], canAddHost: false, state: { status: "error", kind: "ssh", message: "Pair this browser with the Pine app on your computer: on your computer, choose Pine > Add a device, and scan the code it shows." } },
 	beforeEach: () => {
 		opened.mockClear();
 		const was = window.pine.open;
@@ -244,7 +254,8 @@ export const PairFirst: Story = {
 		const { canvasElement, userEvent } = context;
 		await expect(within(canvasElement).getByText("Pair this browser with your computer")).toBeInTheDocument();
 		await expect(canvasElement).not.toHaveTextContent(/\bMac\b/);
-		await expect(canvasElement.querySelectorAll('[data-slot="pair-how-to"] li')).toHaveLength(3);
+		await expect(canvasElement.querySelectorAll('[data-slot="pair-how-to"] li')).toHaveLength(2);
+		await expect(canvasElement.querySelector('[data-slot="pair-how-to"]')).toHaveTextContent("On your computer: Pine > Add a device.");
 		await expect(canvasElement.querySelector("input")).toBeNull();
 		await expect(canvasElement.querySelector('[data-slot="device-key"]')).toBeNull();
 		await expect(within(canvasElement).queryAllByText(/user@host/)).toHaveLength(0);
@@ -273,7 +284,7 @@ export const PairedComputerNotReached: Story = {
 	play: async (context) => {
 		await meta.play(context);
 		const { canvasElement, userEvent } = context;
-		await expect(within(canvasElement).getByText(/is not reached$/)).toHaveTextContent("Studio Mac is not reached");
+		await expect(within(canvasElement).getByText(/^Could not reach/)).toHaveTextContent("Could not reach Studio Mac");
 		await expect(within(canvasElement).queryAllByText(/q1w2e3r4/)).toHaveLength(0);
 		const row = canvasElement.querySelector<HTMLElement>(`[data-environment="${PAIRED}"]`)!;
 		await expect(row).toHaveTextContent("Studio Mac");
@@ -286,38 +297,80 @@ export const PairedComputerNotReached: Story = {
 
 // ---- A service with both: pairing first, SSH behind a link ----
 
-const SERVICE = "pine.drcmda.workers.dev";
+const SERVICE = "pine-main.drcmda.workers.dev";
 
-/**
- * The official service, nothing added yet: how to pair, and a discreet link to SSH. The link shows the SSH
- * view (the back control at its top, the field, the key, and the relay named), and the back control returns.
- */
+/** A browser on a computer: "Open Pine on this computer" first (`pine://pair`), the code below. */
+export const BrowserOnAComputer: Story = {
+	args: { hosts: [], canPair: true, openApp: true, serviceHost: SERVICE, state: { status: "error", kind: "ssh", message: "Add the machine whose pine this browser is to use, as user@host or user@host:port. Put this browser's key into ~/.ssh/authorized_keys there first." } },
+	play: async ({ canvasElement }) => {
+		await expect(within(canvasElement).getByRole("button", { name: "Open Pine on this computer" })).toBeInTheDocument();
+		await expect(canvasElement.querySelector('[data-slot="pair-how-to"]')).toHaveTextContent("On your computer: Pine > Add a device.");
+		await expect(canvasElement.querySelector('[data-slot="pair-nearby"]')).toBeNull();
+		// The project's own service is no preview: nothing about Test services.
+		await expect(canvasElement.querySelector('[data-slot="open-app-preview"]')).toBeNull();
+	},
+};
+
+/** The same in a preview of the web client (a pull request's): a line says to turn on Test services in Pine first. */
+export const BrowserOnAComputerPreview: Story = {
+	args: { hosts: [], canPair: true, openApp: true, serviceHost: "pine-pr-134.drcmda.workers.dev", state: { status: "error", kind: "ssh", message: "Add the machine whose pine this browser is to use, as user@host or user@host:port. Put this browser's key into ~/.ssh/authorized_keys there first." } },
+	play: async ({ canvasElement }) => {
+		await expect(canvasElement.querySelector('[data-slot="open-app"] [data-slot="open-app-preview"]')).not.toBeNull();
+	},
+};
+
+/** The official service, nothing added yet: how to pair, and a discreet link to SSH. Drawn still: nothing is clicked. */
 export const PairOrSsh: Story = {
 	args: { hosts: [], canPair: true, serviceHost: SERVICE, state: { status: "error", kind: "ssh", message: "Add the machine whose pine this browser is to use, as user@host or user@host:port. Put this browser's key into ~/.ssh/authorized_keys there first." } },
 	play: async (context) => {
 		await meta.play(context);
-		const { canvasElement, userEvent } = context;
+		const { canvasElement } = context;
 		const canvas = within(canvasElement);
 		// The pairing view: never the SSH view beside it.
 		await expect(canvas.getByText("Pair this browser with your computer")).toBeInTheDocument();
 		await expect(canvasElement).not.toHaveTextContent(/\bMac\b/);
 		await expect(canvasElement.querySelector('[data-slot="pair-how-to"]')).not.toBeNull();
-		await expect(canvasElement.querySelector('[data-slot="meeting-line"]')).toHaveTextContent(`Found through ${SERVICE}. The connection is then made between the two devices, directly or through a relay server the computer's owner named.`);
+		await expect(canvasElement.querySelector('[data-slot="meeting-line"]')).toHaveTextContent(`Found through ${SERVICE}. The two devices then connect directly, or through a relay server that the computer's owner chose.`);
 		await expect(canvasElement.querySelector("input")).toBeNull();
 		await expect(canvasElement.querySelector('[data-slot="device-key"]')).toBeNull();
 		await expect(canvasElement.querySelector('[data-slot="back-to-pairing"]')).toBeNull();
+		await expect(canvas.getByRole("button", { name: "Or connect to a server over SSH" })).toBeInTheDocument();
+	},
+};
+
+/** From Pair Or Ssh, the link to SSH shows the SSH view (the back control at its top, the field, the key, and the relay named), and the back control returns. */
+export const PairToSshAndBack: Story = {
+	args: PairOrSsh.args,
+	play: async (context) => {
+		await meta.play(context);
+		const { canvasElement, userEvent } = context;
+		const canvas = within(canvasElement);
 		await userEvent.click(canvas.getByRole("button", { name: "Or connect to a server over SSH" }));
 		// The SSH view: the back control, the field, the key, the relay named; no pairing.
 		await expect(canvas.getByText("Choose a machine")).toBeInTheDocument();
 		await expect(canvas.getByRole("button", { name: "Back to pairing" })).toBeInTheDocument();
 		await expect(canvasElement.querySelector("input")).not.toBeNull();
 		await expect(canvasElement.querySelector('[data-slot="device-key"]')).not.toBeNull();
-		await expect(canvasElement.querySelector('[data-slot="relay-line"]')).toHaveTextContent(`Connections go through the relay at ${SERVICE}. It carries SSH only and cannot read it.`);
+		await expect(canvasElement.querySelector('[data-slot="relay-line"]')).toHaveTextContent(`Connections go through the relay at ${SERVICE}. The relay carries only SSH and cannot read it.`);
 		await expect(canvasElement.querySelector('[data-slot="pair-how-to"]')).toBeNull();
 		await expect(canvasElement.querySelector('[data-slot="ssh-instead"]')).toBeNull();
 		await userEvent.click(canvas.getByRole("button", { name: "Back to pairing" }));
 		await expect(canvasElement.querySelector('[data-slot="pair-how-to"]')).not.toBeNull();
 		await expect(canvasElement.querySelector("input")).toBeNull();
+	},
+};
+
+/**
+ * Before the bridge has answered (`bridge.state()`): the logo, a skeleton for the title and one for the column's card,
+ * where the first screen comes a frame later. No screen it would leave: not "Starting pine", not the machines.
+ */
+export const BeforeTheBridgeAnswers: Story = {
+	args: { ...PairOrSsh.args, read: false },
+	play: async ({ canvasElement }) => {
+		await expect(canvasElement.querySelector('[data-slot="gate-skeleton"]')).not.toBeNull();
+		await expect(canvasElement.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+		await expect(canvasElement.querySelector('[data-slot="gate-machines"]')).toBeNull();
+		await expect(canvasElement).not.toHaveTextContent(/Starting pine|Pair this|Choose a machine/);
 	},
 };
 
@@ -329,7 +382,7 @@ export const ThroughTheService: Story = {
 		const { canvasElement } = context;
 		await expect(canvasElement.querySelector('[data-slot="back-to-pairing"]')).not.toBeNull();
 		await expect(canvasElement.querySelector('[data-environment="me@build-box"] [data-slot="reached-through"]')).toHaveTextContent(`Through the relay at ${SERVICE}.`);
-		await expect(canvasElement.querySelector(`[data-environment="${PAIRED}"] [data-slot="reached-through"]`)).toHaveTextContent(`Found through ${SERVICE}. The connection is then made between the two devices, directly or through a relay server the computer's owner named.`);
+		await expect(canvasElement.querySelector(`[data-environment="${PAIRED}"] [data-slot="reached-through"]`)).toHaveTextContent(`Found through ${SERVICE}. The two devices then connect directly, or through a relay server that the computer's owner chose.`);
 	},
 };
 
@@ -378,6 +431,51 @@ export const PhonePairing: Story = {
 		await expect(canvasElement.querySelector('[data-slot="pairing-code"]')).toHaveTextContent("4821");
 		await expect(within(canvasElement).getByText(/Pine on Pixel 9/)).toBeInTheDocument();
 		await expect(canvasElement.querySelector('[data-slot="cancel-pairing"]')).not.toBeNull();
+	},
+};
+
+// ---- The mobile app, pairing with a computer found on the network ----
+
+const ID = "x8Qk2vJp1mZl3nRt5yWb7cDf9gHs0aEu4iOq6eTr2wA";
+const NONCE = "Zm9vYmFyYmF6cXV4cXV1eA";
+
+/** Two computers found on this network, each "Pine" and the start of its id; one through a service of its owner's own. Below, the code as before. */
+export const PhoneNearbyFound: Story = {
+	args: { hosts: [], canPair: true, phone: true, state: { status: "error", kind: "ssh", message: NO_MACHINE }, nearby: { computers: [{ id: ID, service: "https://pine-main.drcmda.workers.dev", nonce: NONCE }, { id: `Zq${ID.slice(2)}`, service: "https://pine.example.org", nonce: NONCE }] } },
+	play: async ({ canvasElement }) => {
+		// What the bridge found arrives once the list listens (an effect), after the first drawing.
+		await waitFor(() => expect(canvasElement.querySelectorAll('[data-slot="pair-nearby-computer"]')).toHaveLength(2));
+		const found = canvasElement.querySelectorAll('[data-slot="pair-nearby-computer"]');
+		await expect(found[0]).toHaveTextContent("Pine x8Qk2v");
+		await expect(found[1]).toHaveTextContent(/Through pine\.example\.org/);
+		await expect(within(canvasElement).getByText("Or pair with a code")).toBeInTheDocument();
+		await expect(canvasElement.querySelector('[data-slot="pair-link-field"]')).not.toBeNull();
+	},
+};
+
+/** Looking, nothing found yet: a spinner, and what the computer needs. */
+export const PhoneNearbyEmpty: Story = {
+	args: { hosts: [], canPair: true, phone: true, state: { status: "error", kind: "ssh", message: NO_MACHINE }, nearby: { computers: [] } },
+	play: async ({ canvasElement }) => {
+		await expect(canvasElement.querySelector('[data-slot="pair-nearby-empty"]')).toHaveTextContent("No computer found on this network yet. Pine must be open there, with Browser access turned on.");
+	},
+};
+
+/** iOS refused the app the local network: how to allow it, and the code below still works. */
+export const PhoneNearbyRefused: Story = {
+	args: { hosts: [], canPair: true, phone: true, state: { status: "error", kind: "ssh", message: NO_MACHINE }, nearby: { computers: [], denied: true } },
+	play: async ({ canvasElement }) => {
+		await waitFor(() => expect(canvasElement.querySelector('[data-slot="pair-nearby-denied"]')).toHaveTextContent(/Settings > Pine/));
+		await expect(canvasElement.querySelector('[data-slot="pair-link-field"]')).not.toBeNull();
+	},
+};
+
+/** A computer found on the network answered: its own name now, with the four digits. */
+export const PhoneNearbyConfirm: Story = {
+	args: { hosts: [], canPair: true, phone: true, state: { status: "starting", pairing: { code: "4821", name: "Pine on iPhone", computer: "Studio Mac" } }, nearby: { computers: [] } },
+	play: async ({ canvasElement }) => {
+		await expect(within(canvasElement).getByText("Confirm on Studio Mac")).toBeInTheDocument();
+		await expect(canvasElement.querySelector('[data-slot="pairing-code"]')).toHaveTextContent("4821");
 	},
 };
 

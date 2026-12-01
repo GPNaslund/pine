@@ -4,7 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { test } from "node:test";
 import { pace, type as slackType } from "../src/sources/slack.ts";
-import { type Harness, harness, mockMsg, sleep, until } from "./support/harness.ts";
+import { assertPrivate, type Harness, harness, mockMsg, sleep, until } from "./support/harness.ts";
 import { ANNA, ANNAS, APP, APP_ID, BOSS, BOT, BOT_ID, deafSocket, DEV, DM, ME, OPS, PINE, RANDOM, slackSite, USER } from "./support/slack.ts";
 import { type WsConn, wsServer } from "./support/ws.ts";
 
@@ -225,7 +225,7 @@ test("slack, read: an answer in a thread comes with what it answers, and an agen
 	assert.match(thread, new RegExp(`^The thread ${T.replace(".", "\\.")} in the direct conversation ${DM}, oldest first\\.\n\n\\[\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d\\] Paul Owner \\(ts ${T.replace(".", "\\.")}\\): I hooked the gripper camera up to the PDM through an MCP server\n`));
 	assert.equal(thread.split("\n").filter((x) => x.startsWith("[")).length, 5);
 	const dm = await read({ channel: DM, limit: 1 });
-	assert.match(dm, /^The last 1 message in the direct conversation D00000000DM, oldest first\. There is more before these: the same call with "before": "1700000100\.000100"\. To read a thread: the same call with "thread" set to its ts\.\n\n\[.*\] Paul Owner \(ts 1700000100\.000100, a thread with 3 answers\): I hooked/);
+	assert.match(dm, /^The last 1 message in the direct conversation D00000000DM, oldest first\. There is more before these: the same call with "before": "1700000100\.000100"\. To read a thread: the same call with "thread" set to the message's ts\.\n\n\[.*\] Paul Owner \(ts 1700000100\.000100, a thread with 3 answers\): I hooked/);
 	assert.match(await read({ channel: DM, before: T }), /\] Anna \(ts 1700000050\.000100\): morning$/);
 	const ops = await read({ channel: OPS });
 	assert.match(ops, /^The last 2 messages in the channel ops C0000000OPS, oldest first\.[\s\S]*\] Anna \(ts 1700000300\.000100\): deploy at five\n\[.*\] GitHub \(ts 1700000320\.000100\): Build failed$/);
@@ -407,7 +407,7 @@ test("slack: what apps post counts with \"bots\", never the app's own; \"me\" is
 	assert.deepEqual(lists.slice(0, 3).map((c) => [c.body.types, c.body.cursor]), [["public_channel,private_channel", undefined], ["public_channel", undefined], ["public_channel", "page-two"]]);
 	// What cannot work is why a source does not start, said so that it can be put right.
 	assert.match(sourceInfo(h, "lost").error!, /^there is no channel named "nope" that the app can see\. Check the spelling, invite the app to a private channel \(\/invite\), or give the channel's id$/);
-	assert.match(sourceInfo(h, "nameless").error!, /a channel given by its name \(ops\) has to be looked up, and this source has no token for that/);
+	assert.match(sourceInfo(h, "nameless").error!, /a channel given by name \(ops\) has to be looked up, and this source has no token for that/);
 	assert.match(sourceInfo(h, "meless").error!, /"me" is the account the token belongs to, and this source has no token/);
 	assert.match(sourceInfo(h, "keyless").error!, /^Slack does not take the token \(invalid_auth\)\. A bot token/);
 	for (const name of ["lost", "nameless", "meless", "keyless"]) assert.equal(sourceInfo(h, name).running, false);
@@ -527,7 +527,7 @@ test("slack: the files of a message are fetched from Slack's file host into the 
 	assert.match(path.basename(files[1].path), /^[a-z0-9]+-cat\.png$/);
 	assert.equal(fs.readFileSync(files[0].path, "utf8"), "%PDF-1.4 the plan");
 	assert.deepEqual(fs.readFileSync(files[1].path), picture);
-	assert.equal(fs.statSync(files[0].path).mode & 0o777, 0o600);
+	assertPrivate(files[0].path, 0o600);
 	assert.deepEqual(fs.readdirSync(dir).sort(), [path.basename(files[0].path), path.basename(files[1].path)].sort());
 	// A picture is handed on to be looked at, as mail's and ftp's are.
 	assert.deepEqual(got.images, [{ path: files[1].path, mimeType: "image/png" }]);
@@ -625,7 +625,7 @@ test("slack: a cap on reports, Slack's \"slow down\" is waited out, and an agent
 	await assert.rejects(send({ channel: OPS, text: " " }), /there is nothing to send: give "text"/);
 	await assert.rejects(send({ text: "where to?" }), /say where to: \{"channel": "\.\.\.", "text": "\.\.\."\}/);
 	// What Slack refuses is said in its word, with what to do about it.
-	await assert.rejects(send({ channel: DEV, text: "x" }), /^Error: Slack refused chat\.postMessage: not_in_channel\. The app is not in that channel: somebody there writes \/invite and its name$/);
+	await assert.rejects(send({ channel: DEV, text: "x" }), /^Error: Slack refused chat\.postMessage: not_in_channel\. The app is not in that channel: somebody there writes \/invite and the app's name$/);
 	await assert.rejects(send({ channel: OPS, text: "x" }, "mute"), /this source has no bot or user token, so it cannot send/);
 	// Slack names where a file is uploaded to. The token goes along with that request, so an address that is not Slack's gets none.
 	slack.state.upload = elsewhere.site.base;
@@ -668,7 +668,8 @@ test("slack: a socket that never answers is not waited for, neither with its gre
 	// A connection that Slack does not greet is not one: said so, and made again.
 	await until(() => /^cannot connect since \d\d:\d\d:\d\d \(\d+ attempts?\): Slack did not greet the connection in time\. listening to/.test(sourceInfo(h, "ungreeted").status ?? "") && silent.taken() >= 2, 5000, "the connection that is not greeted to be given up and tried again");
 	// The sockets of the attempts that were given up are closed, though nothing ever answered the goodbye.
-	assert.ok(silent.open() <= 1, `${silent.open()} sockets are open`);
+	// (Closing one takes a moment of its own: waited for. Were they left open, there would be more with every attempt.)
+	await until(() => silent.open() <= 1, 2000, `the given-up sockets to be closed (${silent.open()} are open)`);
 	await connected(h, "unanswered");
 	assert.equal(deaf.open(), 1);
 	// Stopped means stopped, also when the other side never says goodbye: no socket is left open, and nothing connects again.
@@ -1180,7 +1181,7 @@ test("slack, matrix and discord by asking: ids are checked, tokens are typed int
 	const expected = [
 		// Where an agent may write is said by id: a name can be given to another channel tomorrow.
 		/"sendTo" takes ids, not names: general is not one\. It says where the agent may write, and a name can come to mean another place\. A channel's id starts with C/,
-		/a server of your own in its place must be reached over https, or run on this machine/,
+		/a server of your own in that place must be reached over https, or run on this machine/,
 		/there is no NOPE in pine's \.env file/,
 		/a homeserver that is not on your own network must be reached over https:\/\//,
 		/"rooms" takes room ids, which start with "!": #family:matrix\.org is not one/,
@@ -1224,7 +1225,7 @@ test("slack, matrix and discord by asking: ids are checked, tokens are typed int
 	assert.match(h.toolResults().at(-1)!, /Added the event source "work" \(slack\)\. What is written in Slack is other people's words, not your owner's\./);
 	// A message that counts wakes the agent that subscribes, as outside content.
 	await h.pine.sources.subscribe("main", "work", { note: "Tell the owner what the boss wants.", throttle: "10ms" });
-	await until(() => slack.site.live().length === 1, 4000, "the app to be connected");
+	await until(() => slack.site.live().length === 1 && /^connected since/.test(h.pine.sources.list().find((s) => s.name === "work")?.status ?? ""), 4000, "the app to be connected");
 	slack.say({ user: BOSS, channel: RANDOM, channel_type: "channel", text: "call me" });
 	await until(() => h.pine.tasks.list({}).some((x: any) => x.kind === "event" && x.status === "done"), 6000, "the agent to be woken");
 	const woken = h.mock.state.requests.at(-1).body.messages.filter((m: any) => m.role === "user").at(-1);

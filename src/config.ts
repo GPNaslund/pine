@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
+import { type AskConfig, askProblem } from "./ask.ts";
 import type { ReplyTarget } from "./types.ts";
-import { expandHome, parseDuration, resolvePath, type LogLevel } from "./util.ts";
+import { expandHome, parseDuration, patternWithin, resolvePath, type LogLevel } from "./util.ts";
 
 /** One MCP server, in the shape of an `mcpServers` entry of pi's mcp.json, plus `agents` for global servers. */
 export interface McpServerConfig {
@@ -57,13 +58,13 @@ export interface SourceConfig {
 	session?: string;
 	/** Who its events speak for. "untrusted" (default): outside content, the subscriber wakes with its reduced tool set. "owner": your own device or schedule. */
 	trust: "owner" | "untrusted";
-	/** "subscribed" (default): runs only while an agent is subscribed. "always": runs from start, for routes that use its events. */
+	/** "subscribed" (default): runs while an agent is subscribed or a route names it (`source/<name>/...`). "always": runs from start, for sending through it (`out/source/<name>`) or a route that matches it only by a wildcard. */
 	start: "subscribed" | "always";
 	enabled: boolean;
 	options: Record<string, any>;
 }
 
-export const SOURCE_TYPES = ["folder", "mqtt", "webhook", "ftp", "telegram", "http", "command", "feed", "calendar", "stream", "mail", "slack", "matrix", "discord", "smtp", "syslog", "system", "presence", "modbus", "serial", "onvif"];
+export const SOURCE_TYPES = ["folder", "mqtt", "webhook", "ftp", "telegram", "http", "command", "feed", "calendar", "stream", "mail", "slack", "matrix", "discord", "zulip", "smtp", "syslog", "system", "presence", "modbus", "serial", "onvif"];
 
 /**
  * The types an agent is told about with all their options, in the description of its add_source
@@ -75,7 +76,67 @@ export const SOURCE_TYPES = ["folder", "mqtt", "webhook", "ftp", "telegram", "ht
 export const EVERYDAY_TYPES = ["folder", "mqtt", "webhook", "ftp", "telegram", "http", "command"];
 
 /** Topics only the daemon itself publishes on: the publish_event tool and route definitions refuse them. */
-export const RESERVED_TOPICS = ["approval/#", "agent/#", "pine/#", "state/#", "timer/#"];
+export const RESERVED_TOPICS = ["approval/#", "agent/#", "pine/#", "state/#", "timer/#", "board/#", "question/#"];
+
+/**
+ * What is wrong with an entry of an agent's `listen` list, if anything. The list is for events that are
+ * nobody's: the owner's own topics and a webhook's. What pine speaks on, what a source reports and what
+ * goes out through one have rules of their own (`ownListens`), and a list must not be a way around them.
+ */
+export function listenProblem(topic: string): string | undefined {
+	const t = String(topic ?? "").trim();
+	if (!t || /\s/.test(t)) return `"${topic}" is not a topic: parts separated by /, without spaces, for example house/door`;
+	const first = t.split("/")[0];
+	if (first === "#" || first === "+") return `"${t}" would be every topic. Name what is meant, for example house/#`;
+	if (["approval", "agent", "pine", "state", "timer", "board", "question", "source", "out"].includes(first)) return `"${t}" is a topic of pine's own, which a list does not open. What an agent's own routes hear of those is fixed: its own events, schedules and sources, the state it may read, its boards, and pine's start`;
+	return undefined;
+}
+
+/** What an agent's own task says on the bus that a route of its own may act on. (The live ones, a tool call or a piece of text, are not kept and are not for routes.) */
+export const OWN_EVENTS = ["started", "done", "failed", "goal", "swarm"];
+
+/**
+ * Whether a route of an agent's own (not the main agent's) may listen to a topic, and as what kind.
+ * The rule: what the agent can see by another road already, and nothing of another agent's work
+ * or of what the owner is asked and answers. `topic` is a pattern as a route names it, or the
+ * topic of an event that arrived: the router asks again for each event, so a route goes quiet
+ * when the owner takes away what it rested on (a source's `agents`, `state.read`, `listen`).
+ *
+ * - source: its own sources, and those for all agents that it may use
+ * - state: its own shared state, and what its `state.read` lets it read
+ * - self: the start and end of its own tasks, its goal and its swarm
+ * - timer: its own schedules
+ * - start: pine has started
+ * - board: a named board (which of them are its to hear, the event says: `ownBoardEvent`)
+ * - listed: what its `listen` list names
+ */
+export function ownListens(cfg: PineConfig, own: string, topic: string): "source" | "state" | "self" | "timer" | "start" | "board" | "listed" | undefined {
+	const agent = cfg.agents[own];
+	if (!agent) return undefined;
+	const parts = topic.split("/");
+	const plain = (s: string | undefined) => Boolean(s) && !/[+#]/.test(s!);
+	if (parts[0] === "source" && plain(parts[1])) {
+		const [name, of] = parts[1].split("@");
+		if (of !== undefined) return of === own && agent.sources[name] ? "source" : undefined;
+		const all = cfg.sources[name];
+		return all && (!all.agents || all.agents.includes("*") || all.agents.includes(own)) ? "source" : undefined;
+	}
+	if (parts[0] === "state" && parts.length > 1) {
+		const key = parts.slice(1).join("/");
+		return patternWithin(key, `agent/${own}/#`) || agent.state.read.some((p) => patternWithin(key, p)) ? "state" : undefined;
+	}
+	if (parts[0] === "agent") return parts.length === 3 && parts[1] === own && OWN_EVENTS.includes(parts[2]) ? "self" : undefined;
+	if (parts[0] === "timer") return parts.length === 2 && plain(parts[1]) && parts[1].endsWith(`@${own}`) ? "timer" : undefined;
+	if (topic === "pine/started") return "start";
+	if (parts[0] === "board") return parts.length === 3 && plain(parts[1]) ? "board" : undefined;
+	return !listenProblem(topic) && agent.listen.some((p) => patternWithin(topic, p)) ? "listed" : undefined;
+}
+
+/** Whether an event of a board is one an agent's own route hears: of a board for all agents, or of one of its own. Never of another agent's board that has the same name. */
+export const ownBoardEvent = (own: string, payload: unknown): boolean => {
+	const p = (payload ?? {}) as { scope?: unknown; owner?: unknown };
+	return p.scope === "global" || (p.scope === "agent" && p.owner === own);
+};
 
 /**
  * A subscription: one conversation of an agent listens to one source, and each event of the source
@@ -105,6 +166,23 @@ export interface SubscriptionConfig {
 	prompt?: string;
 }
 
+/**
+ * A model that answers typed questions over TypeSafe's API (POST /v1/systemone), by the name a route's
+ * `ask.model` gives. On a model server pine has (`server`, its address and key), at TypeSafe itself
+ * (`server: "typesafe"`, the key from signing in), or at an address of its own (`url`, `key`).
+ */
+export interface DecisionModel {
+	server?: string;
+	url?: string;
+	/** For `url`: its key, from .env. For TypeSafe: the key pine was signed in with. */
+	key?: string;
+	/** For `url`: on the owner's network under a name that does not say so. */
+	local?: boolean;
+	/** The server's name for the model. */
+	model: string;
+	timeoutMs?: number;
+}
+
 export interface RouteConfig {
 	name: string;
 	on: string[];
@@ -127,6 +205,16 @@ export interface RouteConfig {
 	publish?: { topic: string; payload?: unknown };
 	/** One model call without tools or history. */
 	call?: { model?: string; system?: string; prompt: string };
+	/** Typed questions about the event, answered by a model or a source that decides (src/ask.ts). `{{answers.<name>}}` in `publish`. */
+	ask?: AskConfig;
+	/**
+	 * A command run in the sandbox of `agent` (default: the main agent), in its workspace, with no model.
+	 * It is handed what the route knows as JSON on stdin; what it prints is `{{output}}` (parsed when it is JSON).
+	 * The command is fixed text: nothing of the event goes into it.
+	 */
+	run?: { command: string; agent?: string; timeoutMs?: number };
+	/** The agent this route is of, when an agent other than the main one made it: it listens to that agent's own sources and acts within it (src/admin.ts, checkRoute). Goes with the agent. */
+	of?: string;
 	/** Full agent turn. */
 	agent?: string;
 	prompt?: string;
@@ -164,6 +252,8 @@ export interface ScheduleConfig {
 	every?: number;
 	/** Once, at this moment (milliseconds since 1970). The schedule is removed when it has fired. */
 	at?: number;
+	/** Each time pine has started. */
+	start?: boolean;
 	/** What the agent is to do when it fires, written to the agent. */
 	task?: string;
 	/** The conversation that is woken. Leaving it out is the agent as such: its main conversation. */
@@ -185,8 +275,8 @@ export interface HookConfig {
  * One setting says both.
  * bypass: no sandbox, and nothing asks.
  * auto:   no sandbox: the owner's whole user account and the network, like the owner at the
- *         terminal. Critical actions are checked, and after outside content what reaches out,
- *         sends something or changes the agent's memory.
+ *         terminal. Critical actions are checked, and after outside content what sends
+ *         something out.
  * safe:   in the sandbox: its own folders, and what the owner grants. Critical actions are checked.
  * manual: in the sandbox where the machine has one; every action that changes or sends something
  *         waits for approval.
@@ -201,6 +291,10 @@ export type Level = "manual" | "safe" | "auto" | "bypass";
 export type Mode = Level | "plan";
 export const LEVELS: Level[] = ["auto", "safe", "manual", "bypass"];
 export const MODES: Mode[] = [...LEVELS, "plan"];
+export type ToolCalls = "compact" | "standard" | "extended";
+export const TOOL_CALLS: ToolCalls[] = ["compact", "standard", "extended"];
+export type SubagentWait = "agent" | "always" | "never";
+export const SUBAGENT_WAITS: SubagentWait[] = ["agent", "always", "never"];
 /** Whether a level leaves the sandbox off: the owner's whole account and the network. */
 export const unsandboxed = (level: Level) => level === "auto" || level === "bypass";
 /** The levels from the one that asks most and reaches least to the one that asks nothing and reaches everything. */
@@ -227,6 +321,8 @@ export interface UntrustedProfile {
 	publish: string[];
 	stateWrite: boolean;
 	subagents: boolean;
+	/** Whether such a run has the board tools. What it posts is marked as coming from outside. */
+	board: boolean;
 }
 
 export interface AgentConfig {
@@ -236,6 +332,8 @@ export interface AgentConfig {
 	description: string;
 	/** Its own color in the Pine app (`#rrggbb`, lower case): the seed of its avatar's scheme. Display only. */
 	color?: string;
+	/** Where a conversation with it goes when the owner sends a message (`SCROLLS`). Display only. */
+	scroll: Scroll;
 	workspace: string;
 	model?: string;
 	thinking: string;
@@ -256,9 +354,11 @@ export interface AgentConfig {
 	context: string[];
 	/** Agents this one may hand tasks to. "*" means every other agent. */
 	delegates: string[];
-	subagents: { enabled: boolean; maxParallel: number; tools?: string[]; mcp: boolean };
+	subagents: { enabled: boolean; maxParallel: number; tools?: string[]; mcp: boolean; wait: SubagentWait; ownWait?: SubagentWait };
 	/** Topics the publish_event tool may publish to. */
 	publish: string[];
+	/** Topics of events that are nobody's (the owner's own, a webhook's) which a route of this agent's may listen to (`ownListens`). */
+	listen: string[];
 	state: { read: string[]; write: string[]; inject: string[] };
 	trustWorkspace: boolean;
 	mode: Mode;
@@ -286,9 +386,19 @@ export interface PineConfig {
 	logLevel: LogLevel;
 	main?: string;
 	/** `mode`: for every agent that names none. Not set: auto for the main agent, safe for the others. */
-	defaults: { model?: string; /** The model that judges whether a goal is met, as "provider/id". Not set: the agent's own. */ judge?: string; thinking: string; mode?: Mode; bashTimeoutSec: number; taskTimeoutSec: number; idleMs: number; settings: Record<string, unknown> };
+	defaults: { model?: string; /** The model that judges whether a goal is met, as "provider/id". Not set: the agent's own. */ judge?: string; /** The model that checks a swarm's answer, as "provider/id". Not set: the agent's own. */ checker?: string; /** Agents introduce themselves in their answer to the first message their owner writes to them. */ introduce: boolean; /** Which browser the agents use in the owner's conversations: pine's own, or the owner's own (Chrome, Brave, Edge) whenever it runs with pine's extension. Not set: pine's own. */ browser?: "chrome"; /** The engine web search uses when an agent names none (src/search.ts). Not set: Brave where pine has its key, else Keenable where it has its key, else DuckDuckGo. */ search?: "brave" | "keenable" | "duckduckgo"; subagentWait: SubagentWait; thinking: string; mode?: Mode; bashTimeoutSec: number; taskTimeoutSec: number; idleMs: number; settings: Record<string, unknown> };
 	limits: {
 		maxConcurrentRuns: number;
+		/**
+		 * Runs at a time on one model, by its whole name ("local/qwen3-coder"), where that is to be fewer or more than
+		 * `maxConcurrentRuns`: a model on the owner's own computer serves one or two at once, a hosted one many, and
+		 * one endpoint can serve models that are set up differently. Such a model has a queue of its own.
+		 */
+		models: Record<string, number>;
+		/** Sub-agents one conversation runs at a time: the default of `subagents.maxParallel` for an agent that names none. */
+		maxSubagents: number;
+		/** The most tasks one call of `subagent` puts onto a board and starts (a pool). */
+		maxPoolTasks: number;
 		maxDelegationDepth: number;
 		/** Largest file the download tool fetches. */
 		maxDownloadMb: number;
@@ -311,6 +421,8 @@ export interface PineConfig {
 		goalIdleRounds: number;
 		/** How long the judge of a goal may take before its silence counts as no verdict. */
 		goalJudgeMs: number;
+		/** A swarm (src/swarm.ts): how many turns its lead gets before it stops with work left and the owner has to say that it goes on. */
+		swarmRounds: number;
 		/**
 		 * Whether pine has the idle slots of a llama.cpp server read what every conversation of an
 		 * agent begins with (the tools and instructions), after the owner has used the model: the
@@ -344,9 +456,13 @@ export interface PineConfig {
 	};
 	/** How pine's UIs look: `theme` names a file in <home>/themes (src/themes.ts). Not set: pmndre. `view` names a
 	 *  view in <home>/views for the Pine app's panel (src/views.ts), or "off"; not set: the first view there is. */
-	ui: { theme?: string; view?: string };
+	ui: { theme?: string; view?: string; toolCalls: ToolCalls };
 	/** Values that must never leave the daemon in events or messages. */
 	secrets: string[];
+	/** The keys of the web search engines that take one (src/search.ts), from .env, where giving pine a key puts them. */
+	search: { brave?: string; keenable?: string };
+	/** Decision models by name (src/decisions.ts): what a route's `ask.model` can name besides a chat model. */
+	decisions: Record<string, DecisionModel>;
 	mcp: Record<string, McpServerConfig>;
 	/** Event sources every agent can subscribe to (or the agents an entry lists). */
 	sources: Record<string, SourceConfig>;
@@ -413,6 +529,15 @@ const noPlugins = (list: unknown, where: string, problems: string[]): void => {
 	if (Array.isArray(list) && list.length) problems.push(`${where}: plugins are gone. Telegram, MQTT and watched folders are event sources now, which an agent sets up when you ask it to ("watch telegram", "watch ~/Scans"); see docs/references/sources.md. Take the "plugins" entry out`);
 };
 
+/**
+ * Where a conversation goes in the Pine app when the owner sends a message: "top" moves the message to the top
+ * of the window and writes the answer below it (the default); "follow" adds the message at the end and follows
+ * the answer as it is written, as a terminal does.
+ */
+export const SCROLLS = ["top", "follow"] as const;
+export type Scroll = (typeof SCROLLS)[number];
+export const isScroll = (v: unknown): v is Scroll => SCROLLS.includes(v as Scroll);
+
 /** An agent's color as agent.json keeps it: `#rrggbb`, in any case. */
 export const isColor = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
 
@@ -428,17 +553,20 @@ function loadAgent(id: string, dir: string, raw: any, cfg: PineConfig, problems:
 	// The mode is the one setting that says whether an agent works in a sandbox and how far it
 	// reaches. What said it before is gone, and a file that still has it says what to write instead.
 	if (raw.sandbox === false || raw.sandbox?.enabled === false) problems.push(`${where}: "sandbox": false is gone. The mode says whether an agent works in a sandbox: set "mode" to "auto" to work without one, and take the "sandbox" entry out`);
-	if (raw.sandbox?.scope !== undefined) problems.push(`${where}: sandbox.scope is gone. The mode says how far an agent reaches: set "mode" to "auto" (your whole account, no sandbox) or "safe" (its own folders, in the sandbox), and take the "scope" entry out`);
+	if (raw.sandbox?.scope !== undefined) problems.push(`${where}: sandbox.scope is gone. The mode says how far an agent reaches: set "mode" to "auto" (your whole account, no sandbox) or "safe" (the agent's own folders, in the sandbox), and take the "scope" entry out`);
 	const chosen: Mode | undefined = raw.mode ?? cfg.defaults.mode;
 	const sub = raw.subagents === false ? { enabled: false } : raw.subagents === true || raw.subagents === undefined ? {} : raw.subagents;
 	const state = raw.state ?? {};
 	if (raw.color !== undefined && !isColor(raw.color)) problems.push(`${where}: color must be written #rrggbb, for example #e0805a (got ${JSON.stringify(raw.color)})`);
+	if (raw.scroll !== undefined && !isScroll(raw.scroll)) problems.push(`${where}: scroll is one of ${SCROLLS.join(", ")} (got ${JSON.stringify(raw.scroll)})`);
+	if (sub.wait !== undefined && !SUBAGENT_WAITS.includes(sub.wait)) problems.push(`${where}: subagents.wait is one of ${SUBAGENT_WAITS.join(", ")} (got ${JSON.stringify(sub.wait)})`);
 	return {
 		id,
 		dir,
 		description: raw.description ?? "",
 		// Always a key, also without a color: a change that takes it away is taken over with Object.assign.
 		color: isColor(raw.color) ? raw.color.toLowerCase() : undefined,
+		scroll: isScroll(raw.scroll) ? raw.scroll : "top",
 		workspace,
 		model: raw.model,
 		thinking: raw.thinking ?? cfg.defaults.thinking,
@@ -452,8 +580,13 @@ function loadAgent(id: string, dir: string, raw: any, cfg: PineConfig, problems:
 		skills: paths(raw.skills, dir),
 		context: paths(raw.context, dir),
 		delegates: strings(raw.delegates, ["*"]),
-		subagents: { enabled: sub.enabled ?? true, maxParallel: sub.maxParallel ?? 4, tools: sub.tools, mcp: sub.mcp ?? true },
+		subagents: { enabled: sub.enabled ?? true, maxParallel: sub.maxParallel ?? cfg.limits.maxSubagents, tools: sub.tools, mcp: sub.mcp ?? true, wait: SUBAGENT_WAITS.includes(sub.wait) ? sub.wait : cfg.defaults.subagentWait, ...(SUBAGENT_WAITS.includes(sub.wait) ? { ownWait: sub.wait } : {}) },
 		publish: strings(raw.publish, []),
+		listen: strings(raw.listen, []).filter((t) => {
+			const wrong = listenProblem(t);
+			if (wrong) problems.push(`${where}: listen: ${wrong}`);
+			return !wrong;
+		}),
 		state: { read: strings(state.read, ["#"]), write: strings(state.write, [`agent/${id}/#`]), inject: strings(state.inject, []) },
 		trustWorkspace: raw.trustWorkspace === true,
 		// What nobody chose is settled once all agents are known: the main agent is "auto", the others "safe".
@@ -479,6 +612,7 @@ function loadAgent(id: string, dir: string, raw: any, cfg: PineConfig, problems:
 						publish: strings(raw.untrusted?.publish, []),
 						stateWrite: raw.untrusted?.stateWrite === true,
 						subagents: raw.untrusted?.subagents === true,
+						board: raw.untrusted?.board === true,
 					},
 		bashTimeoutSec: raw.bashTimeoutSec ?? cfg.defaults.bashTimeoutSec,
 		bashDeny: strings(raw.bashDeny, []),
@@ -500,8 +634,19 @@ function loadRoutes(raw: unknown, problems: string[]): RouteConfig[] {
 			problems.push(`${where}: needs "on" (topic pattern)`);
 			return [];
 		}
-		if (!r.agent && !r.call && !r.publish && !r.set) problems.push(`${where}: needs one of agent, call, publish, set`);
+		if (!r.agent && !r.call && !r.ask && !r.publish && !r.set && !r.run) problems.push(`${where}: needs one of agent, call, ask, publish, set, run`);
+		if (r.run !== undefined) {
+			if (!r.run || typeof r.run.command !== "string" || !r.run.command.trim()) problems.push(`${where}: run needs "command": what is run, e.g. "python3 ui/answer.py"`);
+			else if (/\{\{/.test(r.run.command)) problems.push(`${where}: run's command is fixed text: it is given the event as JSON on stdin, so leave {{...}} out of it`);
+			if (r.run?.agent !== undefined && typeof r.run.agent !== "string") problems.push(`${where}: run's "agent" is the agent in whose sandbox it runs`);
+		}
 		if (r.agent && r.call) problems.push(`${where}: use either agent or call, not both`);
+		if (r.ask !== undefined) {
+			const wrong = askProblem(r.ask);
+			if (wrong) problems.push(`${where}: ${wrong}`);
+			if (r.agent || r.call) problems.push(`${where}: ask stands with run, publish or set, not with agent or call: a script acts on its answers, they go out as an event or into shared state, and a second route can wake an agent`);
+			if (!r.publish && !r.set && !r.run) problems.push(`${where}: ask needs "run", "publish" or "set": a script acts on its answers, or they go out as an event, or into shared state ({{answers.<name>}})`);
+		}
 		if (r.call && typeof r.call.prompt !== "string") problems.push(`${where}: call needs "prompt"`);
 		if (r.publish && typeof r.publish.topic !== "string") problems.push(`${where}: publish needs "topic"`);
 		return [
@@ -511,6 +656,7 @@ function loadRoutes(raw: unknown, problems: string[]): RouteConfig[] {
 				on: Array.isArray(r.on) ? r.on : [r.on],
 				debounceMs: r.debounceMs !== undefined ? parseDuration(r.debounceMs) : undefined,
 				throttleMs: r.throttleMs !== undefined ? parseDuration(r.throttleMs) : undefined,
+				...(r.run && typeof r.run === "object" ? { run: { ...r.run, timeoutMs: r.run.timeout !== undefined ? parseDuration(r.run.timeout) : r.run.timeoutMs } } : {}),
 			},
 		];
 	});
@@ -530,7 +676,8 @@ function loadSchedules(raw: unknown, problems: string[], file = "pine.json", age
 			return [];
 		}
 		if (!/^[a-z][a-z0-9_-]{0,39}$/.test(s.name)) problems.push(`${where}: a schedule's name is lowercase letters, digits, - and _`);
-		if ([s.cron, s.every, s.at].filter((x) => x !== undefined).length !== 1) problems.push(`${where}: needs exactly one of cron, every, at`);
+		if (s.start !== undefined && s.start !== true) problems.push(`${where}: "start" is true (each time pine starts) or left out`);
+		if ([s.cron, s.every, s.at, s.start === true ? true : undefined].filter((x) => x !== undefined).length !== 1) problems.push(`${where}: needs exactly one of cron, every, at, start`);
 		const task = typeof s.task === "string" && s.task.trim() ? s.task.trim() : undefined;
 		if (agent && !task) problems.push(`${where}: needs "task": what the agent is to do when it fires`);
 		let every: number | undefined;
@@ -546,11 +693,21 @@ function loadSchedules(raw: unknown, problems: string[], file = "pine.json", age
 		}
 		const key = agent ? `${s.name}@${agent}` : s.name;
 		// A task that was due while pine was not running is still worth doing; an event for a route is not repeated unless asked.
-		return [{ name: s.name, cron: s.cron, every, at, task, session: typeof s.session === "string" && s.session ? s.session : undefined, topic: s.topic ?? `timer/${key}`, payload: s.payload, catchUp: s.catchUp === undefined ? Boolean(task) : s.catchUp === true }];
+		return [{ name: s.name, cron: s.cron, every, at, ...(s.start === true ? { start: true } : {}), task, session: typeof s.session === "string" && s.session ? s.session : undefined, topic: s.topic ?? `timer/${key}`, payload: s.payload, catchUp: s.catchUp === undefined ? Boolean(task) : s.catchUp === true }];
 	});
 }
 
 /** Read `<home>/pine.json`, `<home>/.env` and every `<home>/agents/<id>/agent.json`. Throws ConfigError. */
+/** The most runs at a time a model can be given. */
+export const MAX_MODEL_RUNS = 64;
+/** The name of a model server or provider, as it stands before the "/" of a model. */
+export const SERVER_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$/;
+export const modelLimit = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= MAX_MODEL_RUNS;
+/** A model's whole name: its server or provider, a "/", and its id as the server names it. */
+export const MODEL_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,60}\/[A-Za-z0-9._:@/+=,()[\]-]{1,160}$/;
+/** `limits.models` as it is used: only what is a model's name and a number that can be one. (What is wrong with the rest, `problems` says.) */
+const modelLimits = (raw: unknown): Record<string, number> => Object.fromEntries(Object.entries(raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}).filter(([name, n]) => MODEL_KEY.test(name) && modelLimit(n))) as Record<string, number>;
+
 export function loadConfig(home = defaultHome()): PineConfig {
 	const problems: string[] = [];
 	home = path.resolve(expandHome(home));
@@ -566,7 +723,7 @@ export function loadConfig(home = defaultHome()): PineConfig {
 	const raw = interpolate(readJson(file, problems), "pine.json", problems, env);
 	noPlugins(raw?.plugins, "pine.json: plugins", problems);
 	const d = raw.defaults ?? {};
-	if (d.scope !== undefined) problems.push('pine.json: defaults.scope is gone. The mode says how far an agent reaches: set defaults.mode to "safe" to keep every agent in its sandbox or to "auto" to give every agent your whole account, and take the "scope" entry out');
+	if (d.scope !== undefined) problems.push('pine.json: defaults.scope is gone. The mode says how far an agent reaches: set defaults.mode to "safe" to keep all agents in the sandbox or to "auto" to give all agents your whole account, and take the "scope" entry out');
 	// Source types of the owner's own: a name and the module behind it.
 	const sourceTypes: Record<string, string> = {};
 	for (const [name, file] of Object.entries(raw.sourceTypes && typeof raw.sourceTypes === "object" ? raw.sourceTypes : {})) {
@@ -583,7 +740,12 @@ export function loadConfig(home = defaultHome()): PineConfig {
 		defaults: {
 			model: d.model,
 			judge: typeof d.judge === "string" && d.judge ? d.judge : undefined,
-			thinking: d.thinking ?? "off",
+			checker: typeof d.checker === "string" && d.checker ? d.checker : undefined,
+			introduce: d.introduce !== false,
+			browser: d.browser === "chrome" ? "chrome" : undefined,
+			search: ["brave", "keenable", "duckduckgo"].includes(d.search) ? d.search : undefined,
+			subagentWait: SUBAGENT_WAITS.includes(d.subagentWait) ? d.subagentWait : "agent",
+			thinking: d.thinking ?? "medium",
 			mode: d.mode,
 			bashTimeoutSec: d.bashTimeoutSec ?? 900,
 			taskTimeoutSec: d.taskTimeoutSec ?? 7200,
@@ -591,7 +753,10 @@ export function loadConfig(home = defaultHome()): PineConfig {
 			settings: d.settings ?? {},
 		},
 		limits: {
-			maxConcurrentRuns: l.maxConcurrentRuns ?? 2,
+			maxConcurrentRuns: l.maxConcurrentRuns ?? 8,
+			models: modelLimits(l.models),
+			maxSubagents: l.maxSubagents ?? 4,
+			maxPoolTasks: l.maxPoolTasks ?? 100,
 			maxDelegationDepth: l.maxDelegationDepth ?? 3,
 			maxDownloadMb: l.maxDownloadMb ?? 200,
 			warmSlots: l.warmSlots ?? true,
@@ -607,6 +772,7 @@ export function loadConfig(home = defaultHome()): PineConfig {
 			goalRounds: Math.max(1, Math.floor(Number(l.goalRounds ?? 20)) || 20),
 			goalIdleRounds: Math.max(0, Math.floor(Number(l.goalIdleRounds ?? 3)) || 0),
 			goalJudgeMs: parseDuration(l.goalJudgeTimeout ?? "90s"),
+			swarmRounds: Math.max(1, Math.floor(Number(l.swarmRounds ?? 8)) || 8),
 		},
 		security: {
 			approvalTimeoutMs: parseDuration(raw.security?.approvalTimeout ?? "5m"),
@@ -615,8 +781,10 @@ export function loadConfig(home = defaultHome()): PineConfig {
 			bypassWhenTainted: raw.security?.bypassWhenTainted === true,
 			askAccess: raw.security?.askAccess !== false,
 		},
-		ui: { theme: typeof raw.ui?.theme === "string" && raw.ui.theme ? raw.ui.theme : undefined, view: typeof raw.ui?.view === "string" && raw.ui.view ? raw.ui.view : undefined },
+		ui: { theme: typeof raw.ui?.theme === "string" && raw.ui.theme ? raw.ui.theme : undefined, view: typeof raw.ui?.view === "string" && raw.ui.view ? raw.ui.view : undefined, toolCalls: TOOL_CALLS.includes(raw.ui?.toolCalls) ? raw.ui.toolCalls : "standard" },
 		secrets: Object.values(fileEnv).filter((v) => v.length >= 8),
+		search: { ...(fileEnv.BRAVE_API_KEY ? { brave: fileEnv.BRAVE_API_KEY } : {}), ...(fileEnv.KEENABLE_API_KEY ? { keenable: fileEnv.KEENABLE_API_KEY } : {}) },
+		decisions: loadDecisions(raw.decisions, raw.sources, env, problems),
 		mcp: raw.mcp ?? {},
 		sources: loadSources(raw.sources, home, "pine.json: sources", problems, Object.keys(sourceTypes)),
 		sourceTypes,
@@ -632,9 +800,13 @@ export function loadConfig(home = defaultHome()): PineConfig {
 	for (const key of ["review", "reviewer", "reviewTimeout", "rules"]) {
 		if (raw.security?.[key] !== undefined) problems.push(`pine.json: security.${key} is gone: pine has no reviewer any more. In auto and safe mode you are asked about critical actions, and after outside content about what is sent out. Take the entry out${key === "reviewer" ? ' (the model that judges goals is "defaults.judge" now)' : ""}`);
 	}
-	if (raw.ui?.theme !== undefined && !(typeof raw.ui.theme === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(raw.ui.theme))) problems.push('pine.json: ui.theme names a theme by its file in the themes folder, without .json, for example "pmndre"');
-	if (raw.ui?.view !== undefined && !(typeof raw.ui.view === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(raw.ui.view))) problems.push('pine.json: ui.view names a view by its file in the views folder, without .ts, for example "house", or is "off"');
+	if (raw.ui?.theme !== undefined && !(typeof raw.ui.theme === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(raw.ui.theme))) problems.push('pine.json: ui.theme names a theme by the file name in the themes folder, without .json, for example "pmndre"');
+	if (raw.ui?.view !== undefined && !(typeof raw.ui.view === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(raw.ui.view))) problems.push('pine.json: ui.view names a view by the file name in the views folder, without .ts, for example "house", or is "off"');
+	if (raw.ui?.toolCalls !== undefined && !TOOL_CALLS.includes(raw.ui.toolCalls)) problems.push(`pine.json: ui.toolCalls is one of ${TOOL_CALLS.join(", ")}`);
+	if (d.subagentWait !== undefined && !SUBAGENT_WAITS.includes(d.subagentWait)) problems.push(`pine.json: defaults.subagentWait is one of ${SUBAGENT_WAITS.join(", ")}`);
 	if (d.judge !== undefined && !/^[^/\s]+\/\S+$/.test(String(d.judge))) problems.push("pine.json: defaults.judge names a model as provider/model-id");
+	if (l.models !== undefined && (typeof l.models !== "object" || !l.models || Array.isArray(l.models) || Object.entries(l.models).some(([name, n]) => !MODEL_KEY.test(name) || !modelLimit(n)))) problems.push(`pine.json: limits.models gives a model (as provider/model-id) the number of runs it takes at a time, a whole number from 1 to ${MAX_MODEL_RUNS}: { "local/qwen3-coder": 2 }`);
+	if (d.checker !== undefined && !/^[^/\s]+\/\S+$/.test(String(d.checker))) problems.push("pine.json: defaults.checker names a model as provider/model-id");
 	if (cfg.http) {
 		for (const [name, h] of Object.entries<any>(raw.http?.hooks ?? {})) {
 			if (!/^[A-Za-z0-9_-]+$/.test(name)) problems.push(`pine.json: invalid hook name "${name}"`);
@@ -666,7 +838,6 @@ export function loadConfig(home = defaultHome()): PineConfig {
 		if (!a.modeSet) a.mode = plain;
 		a.level = a.mode === "plan" || !MODES.includes(a.mode) ? plain : a.mode;
 		if (!MODES.includes(a.mode)) problems.push(`agents/${a.id}/agent.json: mode must be one of ${MODES.join(", ")} (got "${a.mode}")`);
-		if (!(a.model ?? cfg.defaults.model)) problems.push(`agents/${a.id}/agent.json: no model (set "model" or defaults.model in pine.json)`);
 		for (const t of a.delegates) if (t !== "*" && !cfg.agents[t]) problems.push(`agents/${a.id}/agent.json: delegates names unknown agent "${t}"`);
 		if (Array.isArray(a.globalMcp)) for (const n of a.globalMcp) if (!cfg.mcp[n]) problems.push(`agents/${a.id}/agent.json: globalMcp names unknown server "${n}"`);
 		for (const n of Object.keys(a.mcp)) if (!/^[A-Za-z0-9_-]+$/.test(n)) problems.push(`agents/${a.id}/agent.json: invalid MCP server name "${n}"`);
@@ -711,6 +882,24 @@ export const WORKSPACE_FILES = ["AGENTS.md", "SOUL.md", "TOOLS.md", "MEMORY.md"]
  * known about the owner. An agent's own files say what is different for it.
  */
 export const SHARED_FILES = ["AGENTS.md", "TOOLS.md", "USER.md"];
+
+/**
+ * What pine put into the files an agent keeps (and the files for all agents) before they started empty:
+ * a line on what the file is for, which the prompt and the Settings page say anyway. A home made then
+ * still has it wherever nobody wrote anything. It is read as an empty file: left out of the prompt
+ * (`instructionFiles` in src/agents.ts) and shown empty to the owner (src/owner.ts).
+ */
+export const FORMER_TEMPLATES = new Set([
+	"# All agents\n\nTraits and behaviour for every agent: how your owner wants agents to be and to act, whoever\ndoes the work. Nothing yet. The main agent writes it here.",
+	"# Tools\n\nTooling for every agent: defaults and preferences for the tools (skills, MCP servers, shell\ncommands, schedules, event sources), and other technical or functional details of this setup.\nNothing yet. The main agent writes it here.",
+	"# User\n\nWhat every agent knows about its owner: their name, what they do, how they like to be\nanswered. Nothing yet. The main agent adds to it as it learns.",
+	"# Soul\n\nWho you are: your character and your tone. Nothing is set yet. Write it down as it takes\nshape, in your own words.",
+	"# Tools\n\nHow you use your tools: your own defaults and preferences for them, and technical or\nfunctional details of your work. What holds for all agents is in the TOOLS.md of pine's home;\nthis file says what is different or more for you. Nothing yet.",
+	"# Memory\n\nWhat matters beyond a single conversation: decisions, facts, preferences, open ends. Nothing\nyet. Add to it as you learn, and tidy it when it grows long.",
+]);
+
+/** A file's text as pine reads it: empty where it still says only what pine once put there. */
+export const ownText = (text: string): string => (FORMER_TEMPLATES.has(text.trim()) ? "" : text);
 export const sharedFiles = (cfg: PineConfig): string[] => SHARED_FILES.map((f) => path.join(cfg.home, f));
 
 /**
@@ -720,7 +909,7 @@ export const sharedFiles = (cfg: PineConfig): string[] => SHARED_FILES.map((f) =
  */
 export const globalSkillsDir = (cfg: Pick<PineConfig, "home">) => path.join(cfg.home, "skills");
 /** The most of an agent's purpose that is shown: one line, for other agents' rosters and the owner's lists. */
-const PURPOSE_MAX = 160;
+const PURPOSE_MAX = 240;
 const purposes = new Map<string, { stamp: string; text: string }>();
 
 /**
@@ -819,6 +1008,29 @@ export function toPiMcp(name: string, server: McpServerConfig, extraOptions: Rec
 
 const SOURCE_KEYS = ["type", "use", "description", "agents", "trust", "start", "enabled", "session"];
 
+/** The decision models in pine.json, and the sources of the old `typesafe` type (pine 0.63's previews), which are decision models now. */
+function loadDecisions(raw: any, sources: any, env: Record<string, string | undefined>, problems: string[]): Record<string, DecisionModel> {
+	const out: Record<string, DecisionModel> = {};
+	const one = (name: string, v: any, where: string) => {
+		if (!/^[a-z][a-z0-9_-]{0,39}$/.test(name)) return problems.push(`${where}: a decision model's name is lowercase letters, digits, - and _`);
+		if (!v || typeof v !== "object") return problems.push(`${where} must be an object: {"server": "studio", "model": "decider"}`);
+		if (!v.server === !v.url) return problems.push(`${where} needs "server" (a model server pine has, or "typesafe") or "url" (another server that speaks TypeSafe's API)`);
+		const model = typeof v.model === "string" && v.model ? v.model : v.server === "typesafe" ? "jev-latest" : "";
+		if (!model) return problems.push(`${where} needs "model": the server's name for the decision model`);
+		const key = v.server === "typesafe" ? env.TYPESAFE_API_KEY || undefined : typeof v.key === "string" && v.key ? v.key : undefined;
+		const timeout = v.timeout !== undefined ? parseDuration(v.timeout) : undefined;
+		out[name] = { ...(v.server ? { server: String(v.server) } : { url: String(v.url).replace(/\/+$/, "").replace(/\/v1$/, "") }), model, ...(key ? { key } : {}), ...(v.local === true ? { local: true } : {}), ...(timeout ? { timeoutMs: timeout } : {}) };
+	};
+	if (raw !== undefined && (typeof raw !== "object" || Array.isArray(raw) || raw === null)) problems.push('pine.json: decisions is an object of named decision models: {"decider": {"server": "studio", "model": "decider"}}');
+	else for (const [name, v] of Object.entries<any>(raw ?? {})) one(name, v, `pine.json: decisions.${name}`);
+	// What was a source of the type typesafe for a while is a decision model now; loadSources leaves it out.
+	for (const [name, v] of Object.entries<any>(sources && typeof sources === "object" ? sources : {})) {
+		if (v?.type !== "typesafe" || out[name]) continue;
+		one(name, v.server ? v : v.url ? v : { ...v, server: "typesafe" }, `pine.json: sources.${name}`);
+	}
+	return out;
+}
+
 function loadSources(raw: unknown, base: string, where: string, problems: string[], own: string[] = []): Record<string, SourceConfig> {
 	const types = [...SOURCE_TYPES, ...own];
 	const out: Record<string, SourceConfig> = {};
@@ -828,6 +1040,8 @@ function loadSources(raw: unknown, base: string, where: string, problems: string
 		return out;
 	}
 	for (const [name, v] of Object.entries<any>(raw)) {
+		// A decision model now (loadDecisions): no source.
+		if (v?.type === "typesafe" && where === "pine.json: sources") continue;
 		if (!/^[a-z][a-z0-9_-]{0,39}$/.test(name)) problems.push(`${where}.${name}: a source name is lowercase letters, digits, - and _`);
 		if (!v || typeof v !== "object") {
 			problems.push(`${where}.${name} must be an object`);
@@ -920,7 +1134,7 @@ export function delegatesText(cfg: PineConfig, a: AgentConfig): string {
 	const main = mainAgentId(cfg);
 	const named = a.delegates.filter((d) => d !== "*");
 	if (!a.delegates.includes("*")) return named.join(", ") || "nobody";
-	const all = a.id === main ? "every other agent" : `every agent but the main one (${main})`;
+	const all = a.id === main ? "all other agents" : `all agents except the main one (${main})`;
 	return `${all} ("*")${named.length ? `, and ${named.join(", ")}` : ""}`;
 }
 

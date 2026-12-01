@@ -1,9 +1,10 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, within } from "storybook/test";
+import { expect, fn, waitFor, within } from "storybook/test";
 import type { AgentDetail, AgentInfo, McpServer, Overview, Route, Schedule, Setting } from "./api.ts";
 import { store } from "./model.ts";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
-import { NewRoute, NewSchedule, Routes, Schedules, Settings, ThemePicker } from "./Settings.tsx";
+import { NewRoute, NewSchedule, Routes, Schedules, Settings, SettingsItem, ThemePicker, ThingDialog } from "./Settings.tsx";
 import { THEMES } from "../.storybook/themes.ts";
 import type { ThemeEntry } from "./theme.ts";
 
@@ -32,7 +33,8 @@ const settings: Setting[] = [
 	{ key: "security.bypassWhenTainted", title: "Bypass after outside content", about: "Whether bypass mode still asks nothing once a conversation has read outside content.", kind: "boolean", now: "false", live: true },
 ];
 
-const models = ["anthropic/claude-sonnet", "anthropic/claude-haiku", "local/qwen3-coder"];
+// One name longer than a control: its list is as wide as it, and wraps it at a phone's width.
+const models = ["anthropic/claude-sonnet", "anthropic/claude-haiku", "fireworks/accounts/my-company/routers/deepseek-v4-instruct-turbo", "local/qwen3-coder"];
 
 const agents: AgentInfo[] = [
 	{ id: "main", main: true, description: "Your assistant: it runs pine and hands work to the others.", workspace: "/Users/owner/.pine/agents/main/workspace", model: "anthropic/claude-sonnet", mode: "safe", thinking: "medium", delegates: ["scout", "mail"] },
@@ -62,6 +64,10 @@ const scout: AgentDetail = {
 	tools: ["read", "bash", "grep"],
 	allTools: ["read", "bash", "edit", "write", "grep", "find", "ls"],
 	delegates: [],
+	listen: [],
+	subagents: true,
+	subagentWait: "never",
+	defaultSubagentWait: "agent",
 	network: true,
 	read: [],
 	write: [],
@@ -69,11 +75,12 @@ const scout: AgentDetail = {
 	files: { instructions: "You look things up on the web.\n" },
 };
 
-/** One route of each kind: state set without an agent, a model's look passed on, an agent woken on that, a pause between alarms. */
+/** One route of each kind: state set without an agent, a model's look passed on, an agent woken on that, a decision a filter reads, a pause between alarms. */
 const routes: Route[] = [
 	{ name: "mode", on: ["source/house/message"], when: { "payload.topic": "house/mode" }, set: { "house/mode": "{{payload.value}}" } },
 	{ name: "classify", on: ["source/cam/added"], debounceMs: 4000, call: { prompt: "Camera file {{payload.file}}", system: "Answer PERSON, VEHICLE, ANIMAL or NOTHING." }, publish: { topic: "cam/classified" } },
 	{ name: "intruder", on: ["cam/classified"], when: { "payload.text": { regex: "^PERSON" }, "state.house/mode": "away" }, agent: "main", session: "new", prompt: "The camera saw somebody while the house is empty: {{payload.text}}" },
+	{ name: "mail-judge", on: ["source/inbox/mail"], ask: { model: "decider", data: "{{payload.subject}} {{payload.text}}", questions: { kind: { type: "choice", question: "What is it?", options: { invoice: "A bill to pay", other: "Anything else" } } } }, publish: { topic: "mail/judged" } },
 	{ name: "smoke", on: ["source/house/message", "hook/smoke"], throttleMs: 300_000, agent: "scout", trust: "owner" },
 ];
 
@@ -89,10 +96,40 @@ const answers: Record<string, unknown> = {
 	"/agents/scout/detail": scout,
 	"/settings": settings,
 	"/models": models,
+	// Signed in to one provider, and two model servers of the owner's own: one with several models and a number of
+	// runs of its own, one as it comes.
+	"/models/providers": [
+		{ id: "anthropic", name: "Anthropic", signedIn: true, oauth: true, models: 6 },
+		{ id: "openai", name: "OpenAI", signedIn: false, oauth: true, models: 12 },
+	],
+	"/models/servers": [
+		{ name: "local", baseUrl: "http://127.0.0.1:8080/v1", key: "none", runs: 8, models: [{ id: "qwen3-coder", contextWindow: 65536, images: false, reasoning: true }, { id: "gemma-4-vision", contextWindow: 32768, images: true, reasoning: false, limit: 1 }, { id: "nomic-embed-text-v2-moe-long-name-of-a-model", contextWindow: 8192, images: false, reasoning: false }] },
+		{ name: "studio", baseUrl: "http://studio.local:1234/v1", key: "PINE_MODEL_STUDIO_API_KEY in .env", runs: 8, models: [{ id: "glm-5.3", contextWindow: 131072, images: true, reasoning: true }] },
+	],
+	// Extensions: a package from npm for all agents, one from git with a skill, a file placed by hand, one of an
+	// agent's own that is no longer on disk; and what pi has that pine does not.
+	"/extensions": [
+		{ source: "npm:pi-web-tools@1.4.2", kind: "npm", name: "pi-web-tools", version: "1.4.2", description: "Search and fetch tools with citations.", scope: "global", path: "/Users/me/.pine/packages/npm/node_modules/pi-web-tools", managed: true, extensions: ["extensions/search.ts", "extensions/fetch.ts"], skills: [], unused: ["2 prompt templates"] },
+		{ source: "git:github.com/example/pi-review@3f2c1a9b7d", kind: "git", name: "pi-review", version: "3f2c1a9b7d", description: "A review checklist as a tool, with the skill that says when to run it.", scope: "global", path: "/Users/me/.pine/packages/git/github.com/example/pi-review", managed: true, extensions: ["src/review.ts"], skills: ["review"], unused: [] },
+		{ source: "/Users/me/.pine/agents/scout/extensions/citations.ts", kind: "file", name: "citations", description: "Cite the paragraph for every legal claim.", scope: "agent", agent: "scout", path: "/Users/me/.pine/agents/scout/extensions/citations.ts", managed: false, extensions: ["citations.ts"], skills: [], unused: [] },
+		{ source: "npm:pi-notes@0.9.0", kind: "npm", name: "pi-notes", scope: "agent", agent: "scout", path: "", managed: true, extensions: [], skills: [], unused: [], problem: "it is not installed here any more; remove it and install it again" },
+	],
+	"/extensions/pi": [
+		{ source: "npm:pi-web-tools@1.4.2", name: "pi-web-tools", version: "1.4.2", kind: "npm", installed: true },
+		{ source: "npm:pi-git-helpers@2.0.1", name: "pi-git-helpers", version: "2.0.1", description: "Commit, branch and review helpers for a coding session.", kind: "npm", installed: false },
+	],
 	"/mcp": mcp,
 	"/mcp/states": { linear: "needs sign-in", notes: "connected" },
 	"/routes": routes,
+	// Decision models: one on a model server of the owner's own, which a route asks; TypeSafe not signed in.
+	"/decisions": { typesafe: { signedIn: false, console: "https://console.typesafe.ai" }, models: [{ name: "decider", model: "decider", server: "studio", where: "the model server studio", routes: ["mail-judge"] }] },
 	"/schedules": schedules,
+	// The files for all agents, under the list on the Agents page: one written, two still empty.
+	"/shared": [
+		{ name: "AGENTS.md", about: "Traits and behaviour for all agents: how every agent is to be and to act.", text: "Answer in English, briefly.\n" },
+		{ name: "TOOLS.md", about: "Tooling for all agents: defaults and preferences for the tools, and other technical details of your setup.", text: "" },
+		{ name: "USER.md", about: "What every agent knows about you.", text: "" },
+	],
 };
 
 window.pine.call = async (_method, url) => (url in answers ? { ok: true, status: 200, data: answers[url] } : { ok: false, status: 404, data: { error: `no stand-in for ${url}` } });
@@ -115,15 +152,15 @@ const meta = {
 	parameters: { layout: "padded" },
 	// What a story sets on the store is put back after it: the next story starts from the store as it was.
 	beforeEach: () => {
-		const { local, service, prefs, connected, section, settingsAgent, agents } = store;
-		return () => void Object.assign(store, { local, service, prefs, connected, section, settingsAgent, agents });
+		const { local, service, prefs, connected, section, settingsAgent, agents, openHosts } = store;
+		return () => void Object.assign(store, { local, service, prefs, connected, section, settingsAgent, agents, openHosts });
 	},
 } satisfies Meta<typeof Tab>;
 
 /** Nothing of a local machine on the page: no row for it, no "This Mac" or "This computer", nothing to use or set up there. */
 async function noLocalMachine(root: HTMLElement) {
 	await expect(root.querySelector('[data-environment="local"]')).toBeNull();
-	await expect(within(root).queryAllByText(/This (Mac|computer)|Use this (Mac|computer)|Set up pine/)).toHaveLength(0);
+	await expect(within(root).queryAllByText(/This (Mac|computer)|Use this (Mac|computer)|Setting up pine/)).toHaveLength(0);
 }
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -131,14 +168,68 @@ type Story = StoryObj<typeof meta>;
 /** pine's own settings: the version and home, a note on the setup, and a control of each kind. */
 export const General: Story = { args: { section: "general" } };
 
+/** General while pine has not answered yet: a skeleton card for the overview and skeleton groups for the settings, no Pulse. */
+export const GeneralLoading: Story = {
+	args: { section: "general" },
+	beforeEach: () => {
+		const call = window.pine.call;
+		// The overview and the settings never answer: the page stays on its first load.
+		window.pine.call = (method, url) => (url === "/overview" || url === "/settings" ? new Promise(() => {}) : call(method, url));
+		return () => void (window.pine.call = call);
+	},
+	play: async ({ canvasElement }) => {
+		await expect(canvasElement.querySelector("[data-slot=settings-overview-skeleton]")).not.toBeNull();
+		await expect(canvasElement.querySelectorAll("[data-slot=settings-group-skeleton]").length).toBeGreaterThan(0);
+		await expect(canvasElement.querySelectorAll("[data-slot=settings-page] [data-slot=pulse]")).toHaveLength(0);
+	},
+};
+
 /** The list of agents, each a row to open: main, its mode, its model and workspace. */
 export const Agents: Story = { args: { section: "agents" } };
 
 /** One agent's page: at the top its avatar in its color (coral), which opens the color, and its name, which renames it; then its model, mode, tools and files. */
 export const AgentPage: Story = { args: { section: "agents", agent: "scout" } };
 
+/** Extensions: those for all agents with their versions, the agents' own, and what pi has that pine does not, each with Install. */
+export const Extensions: Story = { args: { section: "extensions" } };
+
 /** MCP servers in each scope and state, with Sign in and Remove, above the form that adds one. */
 export const McpServers: Story = { args: { section: "mcp" } };
+
+/** Models: the default, the providers signed in to, and the owner's own model servers, each with its models on lines of their own, and for each model how many runs it takes at a time. */
+export const Models: Story = {
+	args: { section: "models" },
+	play: async ({ canvasElement }) => {
+		const local = await within(canvasElement).findByText("qwen3-coder");
+		await expect(local.closest("[data-server]")).toHaveAttribute("data-server", "local");
+		await expect(canvasElement.querySelectorAll('[data-server="local"] [data-model]')).toHaveLength(3);
+		await expect(within(canvasElement).getByText("66k context · text only · can reason")).toBeInTheDocument();
+		// Each model says its number: one has its own, the others what holds everywhere. No number for a whole server.
+		await expect(canvasElement.querySelector('[data-setting^="server-runs:"]')).toBeNull();
+		await expect(canvasElement.querySelector('[data-setting="model-runs:studio/glm-5.3"] [data-slot=select-trigger]')).toHaveTextContent("Pine default (8)");
+		await expect(canvasElement.querySelector('[data-setting="model-runs:local/gemma-4-vision"] [data-slot=select-trigger]')).toHaveTextContent("1 at a time");
+		await expect(canvasElement.querySelector('[data-setting="model-runs:local/qwen3-coder"] [data-slot=select-trigger]')).toHaveTextContent("Pine default (8)");
+	},
+};
+
+/** The search at the top of the navigation, with words typed: what fits in place of the page, best first, and the pages with nothing that fits faded. */
+export const Search: Story = {
+	args: { section: "general" },
+	play: async ({ canvas, userEvent }) => {
+		await userEvent.type(await canvas.findByRole("searchbox", { name: "Search Settings" }), "mode");
+		await canvas.findByText("“mode”");
+		await expect(await canvas.findByText("General › Defaults for agents · How much an agent asks, and how far it reaches.")).toBeVisible();
+	},
+};
+
+/** Words that fit nothing in Settings. */
+export const SearchFindsNothing: Story = {
+	args: { section: "general" },
+	play: async ({ canvas, userEvent }) => {
+		await userEvent.type(await canvas.findByRole("searchbox", { name: "Search Settings" }), "zzqqxx");
+		await canvas.findByText("No matches in Settings");
+	},
+};
 
 /** This computer and two machines added over SSH, the app on one of them: in use there, Use and Forget on the others. */
 export const Environments: Story = {
@@ -147,7 +238,27 @@ export const Environments: Story = {
 		store.prefs = { ...store.prefs, hosts: ["me@build-box", "studio"], use: "me@build-box" };
 		store.service = { status: "ready", mode: "on build-box", started: false, home: "build-box:~/.pine", version: "0.23.0", from: "ssh me@build-box", host: "me@build-box", label: "build-box" };
 		store.connected = true;
+		store.openHosts = ["me@build-box"];
 		return <Tab {...args} />;
+	},
+};
+
+/** Multi-window Environments: studio is open in another window (badge shown), every row offers Open in new window, and Forget asks before closing that window. */
+export const EnvironmentsMultiWindow: Story = {
+	args: { section: "environments" },
+	render: (args) => {
+		store.prefs = { ...store.prefs, hosts: ["me@build-box", "studio"], use: "me@build-box" };
+		store.service = { status: "ready", mode: "on build-box", started: false, home: "build-box:~/.pine", version: "0.23.0", from: "ssh me@build-box", host: "me@build-box", label: "build-box" };
+		store.connected = true;
+		store.openHosts = ["me@build-box", "studio"];
+		return <Tab {...args} />;
+	},
+	play: async ({ canvasElement, userEvent }) => {
+		const studio = canvasElement.querySelector('[data-environment="studio"]') as HTMLElement;
+		await expect(within(studio).getByText("in another window")).toBeVisible();
+		await expect(canvasElement.querySelectorAll('[data-slot="open-in-new-window"]')).toHaveLength(3);
+		await userEvent.click(within(studio).getByRole("button", { name: "Forget" }));
+		await expect(await within(document.body).findByRole("button", { name: "Close the window and forget" })).toBeVisible();
 	},
 };
 
@@ -159,6 +270,8 @@ export const ScheduleList: Story = {
 		return (
 			<div className="flex w-full max-w-250 flex-col gap-6">
 				<Schedules />
+				{/* A row opens in the app's one dialog, which App.tsx holds. */}
+				<ThingDialog />
 			</div>
 		);
 	},
@@ -185,6 +298,8 @@ export const RouteList: Story = {
 		return (
 			<div className="flex w-full max-w-250 flex-col gap-6">
 				<Routes />
+				{/* A row opens in the app's one dialog, which App.tsx holds. */}
+				<ThingDialog />
 			</div>
 		);
 	},
@@ -221,6 +336,20 @@ export const NewRouteAsk: Story = {
 		const then = [...document.querySelectorAll("[data-slot=dialog-content] legend")].find((l) => l.textContent === "Then");
 		if (viewport && then) viewport.scrollTop += then.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
 	},
+};
+
+/** The same form with Then set to Make a decision: the question, how it is answered, what of the event is judged, who decides (the models and a source that decides), the answer's name and topic. */
+export const NewRouteDecide: Story = {
+	args: { section: "events" },
+	render: () => {
+		store.agents = agents;
+		return (
+			<Dialog open>
+				<DialogContent showCloseButton={false} className="sm:max-w-2xl"><NewRoute made={() => {}} does="decide" /></DialogContent>
+			</Dialog>
+		);
+	},
+	play: NewRouteAsk.play,
 };
 
 // The client's own SSH key, as a bridge with an SSH of its own gives it (the mobile and the web bridge) (the desktop's bridge has none, and shows no row for it).
@@ -267,9 +396,9 @@ export const EnvironmentsHostKeyToConfirm: Story = {
 	},
 };
 
-/** The App page under a bridge with no local machine: the theme, the agent accent, notifications and the pine in use, without what only this computer has (its home folder, Keep running, Restart, the pine command, the browser build, the Electron version). */
+/** General under a bridge with no local machine: the theme, the agent accent, notifications and the pine in use, without what only this computer has (its home folder, Keep running, Restart, the pine command, the browser build, the Electron version). */
 export const AppWithoutLocal: Story = {
-	args: { section: "app", local: false },
+	args: { section: "general", local: false },
 	play: async ({ canvasElement, canvas }) => {
 		await canvas.findByText("Theme");
 		await noLocalMachine(canvasElement);
@@ -278,10 +407,13 @@ export const AppWithoutLocal: Story = {
 
 // The app's preferences as the main process keeps them: what is set is answered back, as `pine:prefs` does.
 window.pine.prefs = async (change) => ({ ...store.prefs, ...change });
+// `pine` for a terminal, as General asks about it on this computer: not set up. (Without this the stand-in's answer
+// is a function and no promise, and the page of every story with a local machine throws.)
+window.pine.command = async () => ({ state: "none", text: "" });
 
-/** The theme of the App page: pine's themes, pmndre in force, and a file in the folder that is not a theme. */
+/** The theme picker of General: pine's themes, pmndre in force, and a file in the folder that is not a theme. */
 export const Theme: Story = {
-	args: { section: "app" },
+	args: { section: "general" },
 	render: () => {
 		store.themes = [...THEMES, { id: "half-done", name: "half-done", problem: 'it names no color for the page: a theme needs "editor.background" and "editor.foreground" in "colors"' } satisfies ThemeEntry];
 		store.theme = "pmndre";
@@ -302,11 +434,11 @@ async function generalInstead(root: HTMLElement) {
 	await expect(root.querySelector("[data-slot=sidebar-menu-button][aria-current=page]")).toHaveTextContent("General");
 }
 
-/** The desktop app on this computer's pine: Browser access is in the navigation, between Environments and App. */
+/** The desktop app on this computer's pine: Browser access is in the navigation, after Environments. (App is no entry of its own any more: it is a part of General.) */
 export const AccessOffered: Story = {
 	args: { section: "general" },
 	play: async ({ canvasElement }) => {
-		await expect(entries(canvasElement)).toEqual(expect.arrayContaining(["Environments", "Browser access", "App"]));
+		await expect(entries(canvasElement).slice(-2)).toEqual(["Environments", "Browser access"]);
 	},
 };
 
@@ -331,4 +463,87 @@ export const AccessNotOfferedWithoutBridgeCalls: Story = {
 		return () => void delete (window.pine as Partial<typeof window.pine>).access;
 	},
 	play: async ({ canvasElement }) => await generalInstead(canvasElement),
+};
+
+/** The outline row of the Settings lists: a title with its badges, lines below it, and actions. */
+export const SettingsItemDefault: Story = {
+	args: { section: "general" },
+	render: () => <SettingsItem title="linear" description={["https://mcp.linear.app/mcp", "for main"]} actions={<Button variant="outline" size="sm">Sign in</Button>} />,
+};
+
+/** The same row while its list loads: a bar for the title, bars for the lines, a block for the actions. */
+export const SettingsItemSkeleton: Story = {
+	args: { section: "general" },
+	render: () => <SettingsItem skeleton />,
+	play: async ({ canvasElement }) => {
+		await expect(canvasElement.querySelector("[data-slot=settings-item-skeleton] [data-slot=skeleton]")).not.toBeNull();
+	},
+};
+
+/** Nothing the page asks for answers: it stays on its first load, drawn as skeletons, with no Pulse and no "…". */
+function neverAnswers(section: string, agent?: string): Story {
+	return {
+		args: { section, agent },
+		beforeEach: () => {
+			const call = window.pine.call;
+			window.pine.call = () => new Promise(() => {});
+			return () => void (window.pine.call = call);
+		},
+		play: async ({ canvasElement }) => {
+			const page = canvasElement.querySelector("[data-slot=settings-page]")!;
+			await expect(page.querySelectorAll("[data-slot=skeleton]").length).toBeGreaterThan(0);
+			await expect(page.querySelectorAll("[data-slot=pulse], [data-slot=spinner]")).toHaveLength(0);
+			// A value still to come is a bar, never an element that says only "…".
+			await expect([...page.querySelectorAll("*")].filter((x) => x.textContent?.trim() === "…")).toHaveLength(0);
+		},
+	};
+}
+
+/** Models on its first load: the fallback model, the providers and the own servers as skeleton rows. */
+export const ModelsLoading = neverAnswers("models");
+/** MCP servers on their first load. */
+export const McpLoading = neverAnswers("mcp");
+/** Skills on their first load. */
+export const SkillsLoading = neverAnswers("skills");
+/** Extensions before the list arrived: bars in the shape of its rows. */
+export const ExtensionsLoading = neverAnswers("extensions");
+/** Events on their first load: sources, schedules and routes as skeleton rows. */
+export const EventsLoading = neverAnswers("events");
+/** One agent's page on its first load: its heading, fields and editor as skeletons. */
+export const AgentPageLoading = neverAnswers("agents", "scout");
+/** The shared instructions on their first load. */
+export const InstructionsLoading = neverAnswers("instructions");
+
+/** Only some addresses never answer: the rest of the page is drawn, and what waits on them is pending. */
+function withholding(section: string, urls: string[]) {
+	return {
+		args: { section },
+		beforeEach: () => {
+			const call = window.pine.call;
+			window.pine.call = (method, url) => (urls.includes(url) ? new Promise(() => {}) : call(method, url));
+			return () => void (window.pine.call = call);
+		},
+	} satisfies Story;
+}
+
+/** MCP servers listed while their states are still asked: each state badge is a bar, not "…". */
+export const McpStatesLoading: Story = {
+	...withholding("mcp", ["/mcp/states"]),
+	play: async ({ canvasElement }) => {
+		await within(canvasElement).findByText("linear");
+		const rows = canvasElement.querySelectorAll("[data-find^='mcp:']");
+		await expect(rows.length).toBe(mcp.length);
+		// The server turned off says so; the others wait on their state.
+		await expect(canvasElement.querySelectorAll("[data-find^='mcp:'] [data-slot=skeleton]")).toHaveLength(mcp.filter((x) => x.enabled).length);
+	},
+};
+
+/** General with its settings drawn while the models are still asked: the model select is pending, not a list of one. */
+export const GeneralModelsLoading: Story = {
+	...withholding("general", ["/models"]),
+	play: async ({ canvasElement }) => {
+		const row = await waitFor(() => canvasElement.querySelector('[data-setting-key="defaults.model"]') ?? Promise.reject(new Error("no model row")));
+		await expect(row.querySelector("[data-pending]")).not.toBeNull();
+		await expect(row.querySelector("[data-slot=select-trigger]")).toBeNull();
+	},
 };

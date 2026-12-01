@@ -10,7 +10,10 @@ export function editJson(file: string, change: (json: any) => void): void {
 	const json = JSON.parse(fs.readFileSync(file, "utf8"));
 	change(json);
 	const mode = fs.statSync(file).mode & 0o777;
-	fs.writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`, { mode });
+	// Whole or not at all: a reader (a UI, the daemon) never sees the file half written. (pine's home, which no agent writes.)
+	const tmp = `${file}.${process.pid}.tmp`;
+	fs.writeFileSync(tmp, `${JSON.stringify(json, null, 2)}\n`, { mode });
+	fs.renameSync(tmp, file);
 }
 
 const fileFor = (cfg: PineConfig, agentId?: string) => (agentId ? path.join(cfg.agents[agentId].dir, "agent.json") : path.join(cfg.home, "pine.json"));
@@ -50,7 +53,7 @@ export function splitCommand(line: string): string[] {
 			if (cur || open) out.push(cur);
 			cur = "";
 			open = false;
-		} else if ("|&;<>`$()".includes(ch)) throw new Error(`a server is one program with its arguments. "${ch}" means something to a shell only, and no shell runs this; leave it out`);
+		} else if ("|&;<>`$()".includes(ch)) throw new Error(`a server is one program with arguments. "${ch}" means something to a shell only, and no shell runs this; leave it out`);
 		else cur += ch;
 	}
 	if (quote) throw new Error("a quote in the command is not closed");

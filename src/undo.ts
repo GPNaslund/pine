@@ -5,6 +5,7 @@ import type { FileChange, Snap, Snapshots } from "./snapshots.ts";
 import type { PineConfig } from "./config.ts";
 import type { Bus, Kv, TaskStore } from "./store.ts";
 import type { Task } from "./types.ts";
+import type { SentQuote } from "./quotes.ts";
 import { errText, type Logger } from "./util.ts";
 
 // Taking back the owner's last message: what is kept so that it can be done, and the two parts of
@@ -84,6 +85,8 @@ export interface UndoResult {
 	task: number;
 	/** The message as the owner wrote it. */
 	prompt: string;
+	quotes?: SentQuote[];
+	body?: string;
 	/** How many running tasks were stopped first. */
 	stopped: number;
 	/** The message still waited its turn: it was withdrawn, and there is nothing else to say about it. */
@@ -94,6 +97,11 @@ export interface UndoResult {
 	/** How many messages a redo can bring back, and whether there is another one to take back. */
 	redo: number;
 	more: boolean;
+	/**
+	 * With `to`: how many of the owner's messages were taken back, the one named and every later one.
+	 * `stopped` and `restored` then count over all of them (a file that two of them changed counts twice).
+	 */
+	taken?: number;
 }
 
 export interface TurnView {
@@ -116,6 +124,11 @@ export const ownerMessage = (t: Task) => t.kind === "prompt" && t.meta.trust ===
 
 /** The message without what pine added to it at the time. */
 export const typed = (prompt: string) => prompt.replace(/\n\n\[files attached by your owner, saved in your workspace: [^\]]*\]$/, "");
+
+/** What the owner wrote, as a UI shows it: without the frame pine put around the first message of a goal or a swarm. */
+const wrote = (t: Task) => typed(t.meta.quotes?.length ? t.prompt : (t.meta.body ?? t.prompt));
+
+const quotesOf = (t: Task): { quotes?: SentQuote[]; body?: string } => (t.meta.quotes?.length ? { quotes: t.meta.quotes, body: typed(t.meta.body ?? "") } : {});
 
 const tally = (root: string, files: FileChange[], left: string[]): Restored => ({
 	root,
@@ -233,14 +246,16 @@ export class Turns {
 			this.log.warn(`the folder ${at.turn.root} was not recorded ${which} task #${task.id}: undo will not restore files there`, problem);
 		}
 		// Read again: the turn may have been taken back, or written by another task, while git ran.
-		const turn = this.of(at.agent, at.session).find((t) => t.task === at.turn.task);
+		const now = this.turnOf(task);
+		if (!now) return;
+		const turn = this.of(now.agent, now.session).find((t) => t.task === at.turn.task);
 		if (!turn) return;
 		const step = turn.steps.find((s) => s.task === id);
 		if (snap && which === "before" && !step) turn.steps.push({ task: id, before: snap });
 		else if (snap && step) step.after = snap;
 		// Without a "before" there is nothing to go back to. A missed "after" only means the present is taken for it.
 		else if (!snap && which === "before") turn.problem = problem;
-		this.save(at.agent, at.session, turn);
+		this.save(now.agent, now.session, turn);
 	}
 
 	/** Take a turn out of the list (its message is being taken back). */
@@ -289,11 +304,11 @@ export class Turns {
 	 * folder since stays. `started`: whether the message was worked on at all.
 	 */
 	async back(turn: Turn | undefined, started: boolean): Promise<{ restored?: Restored; note?: string; cur?: Snap; paths?: string[] }> {
-		if (!turn) return started ? { note: "the folder was not recorded for this message, so no file was restored" } : {};
-		if (turn.problem) return { note: `the folder was not recorded for this message (${turn.problem}), so no file was restored` };
+		if (!turn) return started ? { note: "No files were put back: pine had not saved a copy of the folder before this message." } : {};
+		if (turn.problem) return { note: `No files were put back: pine could not save a copy of the folder before this message (${turn.problem}).` };
 		// No tool ran: there is nothing the message could have changed.
 		if (!turn.steps.length) return { restored: tally(turn.root, [], []) };
-		if (!fs.existsSync(turn.root)) return { note: `${turn.root} is not there any more, so no file was restored` };
+		if (!fs.existsSync(turn.root)) return { note: `No files were put back: ${turn.root} no longer exists.` };
 		let cur: Snap | undefined;
 		const files = new Map<string, FileChange>();
 		const paths = new Set<string>();
@@ -337,8 +352,8 @@ export class Turns {
 		const turn = this.of(agent, session).at(-1);
 		const task = turn && this.tasks.get(turn.task);
 		if (!turn || !task) return { head: { files: [], more: false, note: "No message of yours has been worked on in this conversation since pine keeps track of that. What the next one changes is listed here." } };
-		const head: TurnView = { task: turn.task, prompt: typed(task.prompt).slice(0, 200), root: turn.root, files: [], more: false };
-		if (turn.problem) return { head: { ...head, note: `The folder was not recorded for this message: ${turn.problem}.` } };
+		const head: TurnView = { task: turn.task, prompt: wrote(task).slice(0, 200), root: turn.root, files: [], more: false };
+		if (turn.problem) return { head: { ...head, note: `pine could not save a copy of the folder before this message, so the files it changed cannot be put back: ${turn.problem}.` } };
 		if (!turn.steps.length) return { head };
 		const last = turn.steps.at(-1)!;
 		// While it is being worked on, what it has changed so far.
@@ -397,6 +412,7 @@ export interface UndoHost {
 	setRights(perm: string, rights: unknown): void;
 	/** A task is gone from the list: nothing kept in memory about it is of use any more. */
 	forgetTask(id: number): void;
+	hush(roots: number[]): () => void;
 }
 
 const NOTHING_TO_REDO = "there is nothing to bring back: /redo takes back the last /undo, until a new message is sent";
@@ -419,11 +435,12 @@ export async function undoMessage(h: UndoHost, agentId: string, key: string): Pr
 		h.cancel(msg.id);
 		for (const t of h.tasks.take([msg.id])) h.forgetTask(t.id);
 		h.log.info(`conversation ${agentId}:${key}: the owner withdrew message #${msg.id} before it was worked on`);
-		return { task: msg.id, prompt: typed(msg.prompt), stopped: 0, waiting: true, redo: h.turns.undone(agentId, key).length, more: mine().some(ownerMessage) };
+		return { task: msg.id, prompt: wrote(msg), ...quotesOf(msg), stopped: 0, waiting: true, redo: h.turns.undone(agentId, key).length, more: mine().some(ownerMessage) };
 	}
 	// Its own run, what came after it in the conversation, and the work those started anywhere.
 	const later = new Set(mine().filter((t) => t.id >= msg.id).map((t) => t.id));
 	const active = [...h.tasks.byStatus("running"), ...h.tasks.byStatus("pending")].filter((t) => later.has(t.id) || later.has(t.meta.root ?? t.id));
+	const unhush = h.hush([...later]);
 	for (const t of active) h.cancel(t.id);
 	return h.quiet(agentId, key, async () => {
 		await Promise.all(active.map((t) => h.wait(t.id).catch(() => undefined)));
@@ -453,8 +470,49 @@ export async function undoMessage(h: UndoHost, agentId: string, key: string): Pr
 		const stopped = active.filter((t) => t.status === "running").length;
 		h.log.info(`conversation ${perm}: the owner took back message #${msg.id}${stopped ? `, ${stopped} running task${stopped === 1 ? "" : "s"} stopped` : ""}${files.restored ? `, ${files.restored.changed + files.restored.removed + files.restored.back} files restored in ${files.restored.root}` : ""}${files.note ? ` (${files.note})` : ""}`);
 		h.bus.publish(`agent/${agentId}/undone`, { agent: agentId, session: key, message: msg.id, tasks: taken.length, files: files.restored ? files.restored.changed + files.restored.removed + files.restored.back : undefined }, { source: "pine" });
-		return { task: msg.id, prompt: typed(now.prompt), stopped, restored: files.restored, note: files.note, redo, more: mine().some(ownerMessage) };
+		return { task: msg.id, prompt: wrote(now), ...quotesOf(now), stopped, restored: files.restored, note: files.note, redo, more: mine().some(ownerMessage) };
+	}).finally(async () => {
+		await Promise.all(active.map((t) => h.wait(t.id).catch(() => undefined)));
+		unhush();
 	});
+}
+
+/**
+ * Take back the owner's messages in a conversation down to message `to`, which goes too: one by
+ * one with `undoMessage`, newest first, so that each keeps all it promises and the marks and rights
+ * end at what they were before `to`. A redo brings them back one at a time, `to` first.
+ */
+export async function undoTo(h: UndoHost, agentId: string, key: string, to: number): Promise<UndoResult> {
+	const mine = () => h.tasks.list({ agent: agentId, session: key, limit: 1000 });
+	const target = mine().find((t) => t.id === to);
+	if (!target) {
+		if (h.turns.undone(agentId, key).some((u) => u.task === to)) throw new Error(`message #${to} was taken back already: /redo brings it back`);
+		throw new Error(`message #${to} is not in this conversation: name one of your messages there`);
+	}
+	if (!ownerMessage(target)) throw new Error(`message #${to} is not one of your own messages in this conversation, so it cannot be taken back: name one you typed`);
+	let taken = 0;
+	let stopped = 0;
+	let restored: Restored | undefined;
+	const notes = new Set<string>();
+	for (;;) {
+		let r: UndoResult;
+		try {
+			r = await undoMessage(h, agentId, key);
+		} catch (e) {
+			if (!taken) throw e;
+			throw new Error(`${taken} message${taken === 1 ? " was" : "s were"} taken back, then it stopped before message #${to}: ${errText(e)}. What was taken back stays so; /undo goes on from there`);
+		}
+		taken++;
+		stopped += r.stopped;
+		if (r.note) notes.add(r.note);
+		if (r.restored) {
+			const files = [...new Set([...(restored?.files ?? []), ...r.restored.files])].slice(0, 20);
+			const left = [...new Set([...(restored?.left ?? []), ...r.restored.left])];
+			restored = restored ? { root: restored.root, changed: restored.changed + r.restored.changed, removed: restored.removed + r.restored.removed, back: restored.back + r.restored.back, files, left } : r.restored;
+		}
+		// The newest message is taken first, so `to` comes last; one older than it would be a step too far.
+		if (r.task <= to) return { ...r, stopped, restored, note: notes.size ? [...notes].join("; ") : undefined, taken };
+	}
 }
 
 /** Bring back the message that was taken back last: its files, its place in the conversation, its tasks, and what was allowed. */
@@ -479,7 +537,7 @@ export async function redoMessage(h: UndoHost, agentId: string, key: string): Pr
 		const msg = rec.rows.find((t) => t.id === rec.task);
 		h.log.info(`conversation ${perm}: the owner brought back message #${rec.task}${files.restored ? `, ${files.restored.changed + files.restored.removed + files.restored.back} files restored in ${files.restored.root}` : ""}${files.note ? ` (${files.note})` : ""}`);
 		h.bus.publish(`agent/${agentId}/redone`, { agent: agentId, session: key, message: rec.task, tasks: rec.rows.length, files: files.restored ? files.restored.changed + files.restored.removed + files.restored.back : undefined }, { source: "pine" });
-		return { task: rec.task, prompt: typed(msg?.prompt ?? ""), stopped: 0, restored: files.restored, note: files.note, redo: left, more: mine().some(ownerMessage) };
+		return { task: rec.task, prompt: msg ? wrote(msg) : "", stopped: 0, restored: files.restored, note: files.note, redo: left, more: mine().some(ownerMessage) };
 	});
 }
 

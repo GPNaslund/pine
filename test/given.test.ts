@@ -2,8 +2,25 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { harness, mockMsg, sleep, until } from "./support/harness.ts";
+import { harness, type Harness, mockMsg, sleep, until } from "./support/harness.ts";
 import { httpMcp } from "./support/http-mcp.ts";
+
+/**
+ * Writes a file into the folder a new folder source watches, and again while the source has not
+ * reported it: the OS takes a moment before a new watcher sees changes, and on a busy machine longer.
+ * Once it is reported nothing is written, so it is reported once.
+ */
+function dropUntilReported(h: Harness, file: string, content: string, what: string): Promise<void> {
+	let last = 0;
+	return until(() => {
+		if (h.pine.bus.query({ topic: "source/#" }).some((e: any) => e.payload?.file === path.basename(file))) return true;
+		if (Date.now() - last > 500) {
+			fs.writeFileSync(file, content);
+			last = Date.now();
+		}
+		return false;
+	}, 6000, what);
+}
 
 const owner = { trust: "owner" as const };
 const call = (name: string, args: any = {}) => ({ name, args });
@@ -49,7 +66,7 @@ test("given: an MCP server, a skill, an event source and a schedule are each lis
 	assert.match(r.results.at(-1)!, /they are the actions of a tool called "notes"/);
 	await idle();
 	r = await run([call("mcp_servers"), call("mcp__notes__lookup", { q: "rent" })]);
-	assert.match(r.results.at(-2)!, /^Your MCP servers in this conversation:\n- notes \(http[^)]*\): the owner's notes\n    only this conversation has it; connected: your tool "notes" has its 1 tool as actions/);
+	assert.match(r.results.at(-2)!, /^Your MCP servers in this conversation:\n- notes \(http[^)]*\): the owner's notes\n    only this conversation has it; connected: your tool "notes" has the server's 1 tool as actions/);
 	// The tool the agent is told about is the one the model is declared: a model looks for the name it was given.
 	assert.ok(h.toolsOffered(h.mock.state.requests.at(-1)).includes("mcp__notes__lookup"), "its tool is declared as an action of \"notes\"");
 	assert.ok((h.mock.state.requests.at(-1).body.tools ?? []).some((x: any) => (x.function ?? x).name === "notes"), "under the name the agent was told");
@@ -62,10 +79,10 @@ test("given: an MCP server, a skill, an event source and a schedule are each lis
 
 	// ---- a skill
 	r = await run([call("add_skill", { name: "invoices", description: "File an invoice. Use when a PDF invoice arrives.", instructions: "1. Read the total.\n2. Move it to books/." })]);
-	const at = /It is at (\S+\/SKILL\.md)\./.exec(r.results.at(-1)!)?.[1];
+	const at = /It is at (\S+[\\/]SKILL\.md)\./.exec(r.results.at(-1)!)?.[1];
 	assert.ok(at, String(r.results.at(-1)));
 	r = await run([call("skills"), call("read", { path: at })]);
-	assert.match(r.results.at(-2)!, /^Your skills in this conversation[^\n]*:\n- invoices: File an invoice\. Use when a PDF invoice arrives\.\n    only this conversation has it\n/);
+	assert.match(r.results.at(-2)!, /^Your skills in this conversation[^\n]*:\n- invoices: File an invoice\. Use when a PDF invoice arrives\.\n    only this conversation has it; kept by pine, fixed\n/);
 	assert.match(r.results.at(-1)!, /1\. Read the total\./, "the agent reads its instructions when a task calls for it");
 	assert.match(h.system(h.mock.state.requests.at(-1)), /<name>invoices<\/name>/, "and its name and line are in front of it");
 	r = await run([call("remove_skill", { name: "invoices" })]);
@@ -80,8 +97,7 @@ test("given: an MCP server, a skill, an event source and a schedule are each lis
 	assert.match(r.results.at(-1)!, /Added the event source "papers" \(folder\)\. It is this conversation's own/);
 	r = await run([call("sources")]);
 	assert.match(r.results.at(-1)!, /papers \(folder: scanned papers\) - [^\n]*\n    local: THIS conversation is subscribed and is woken here\. Note: Say which paper arrived\./);
-	await sleep(150);
-	fs.writeFileSync(path.join(inbox, "bill.pdf"), "%PDF");
+	await dropUntilReported(h, path.join(inbox, "bill.pdf"), "%PDF", "the file to be reported");
 	await until(() => woken().length === 1, 6000, "the file to wake the conversation");
 	const heard = h.mock.state.requests.find((q: any) => userText(q).includes("bill.pdf"));
 	assert.ok(heard && userText(heard).includes("Say which paper arrived."), "woken with the event and the note");

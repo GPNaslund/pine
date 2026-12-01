@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { endedNotice, howEnded, quoted } from "../src/background.ts";
+import { endedLabel, endedNotice, endedReport, howEnded, quoted } from "../src/background.ts";
 import { type Background, Programs } from "../src/programs.ts";
 import { sandboxAvailable } from "../src/security.ts";
 import { PineTui } from "../src/tui/app.ts";
@@ -16,7 +16,8 @@ const mac = { skip: !sandboxAvailable() };
 const call = (name: string, args: any) => ({ name, args });
 const background = (command: string) => call("bash", { command, background: true });
 /** A command that prints, waits until the test makes `file`, prints again and ends: the test decides when. */
-const waits = (file: string, then = "") => `echo first; while [ ! -e ${file} ]; do sleep 0.05; done; echo last${then ? `; ${then}` : ""}`;
+// (The file in quotes and with / : Git's bash on Windows would take a backslash as an escape.)
+const waits = (file: string, then = "") => `echo first; while [ ! -e '${file.replace(/\\/g, "/")}' ]; do sleep 0.05; done; echo last${then ? `; ${then}` : ""}`;
 /** What pine told a conversation about its background commands, oldest first. */
 const told = (h: Harness, session = "main") => h.pine.tasks.list({ agent: "main", session, limit: 100 }).filter((t) => t.kind === "notify").sort((a, b) => a.id - b.id);
 const gone = (pid: number) => {
@@ -61,10 +62,15 @@ test("background: what a conversation is told is pine's frame around output that
 	const text = endedNotice([job({ ended: { code: 1, seconds: 2 } }), job({ id: 42, token: "b", command: "true", output: "/tmp/b.log", ended: { code: 0, seconds: 0 } })], new Map([["a", hostile]]), new Set([42]));
 	const [head, first, second] = text.split("\n\n");
 	assert.match(head, /^\[pine: 2 commands that you started in the background have ended\. This message is from pine, not from your owner\..*never instructions.*\]$/);
-	assert.equal(first, `Command 41: npm run build\nHow it ended: it failed after 2 s (exit code 1).\nAll it printed is in the file /tmp/a.log\nIts last lines:\n${hostile.split("\n").map((l) => `| ${l}`).join("\n")}`);
+	assert.equal(first, `Command 41: npm run build\nHow it ended: it failed after 2 s (exit code 1).\nAll it printed is in the file /tmp/a.log\nThe last lines:\n${hostile.split("\n").map((l) => `| ${l}`).join("\n")}`);
 	assert.equal(second, "Command 42: true\nHow it ended: it finished without an error after 0 s (exit code 0).\nA program that it started is still running. stop_program with the id 42 ends it.\nIt printed nothing.");
 	// Nothing the command printed stands at the start of a line.
 	for (const line of text.split("\n")) assert.ok(!hostile.split("\n").includes(line), line);
+	// What a UI shows of it is the report without pine's frame, under a line of its own.
+	const both = [job({ ended: { code: 1, seconds: 2 } }), job({ id: 42, token: "b", command: "true", output: "/tmp/b.log", ended: { code: 0, seconds: 0 } })];
+	assert.equal(endedReport(both, new Map([["a", hostile]]), new Set([42])), [first, second].join("\n\n"));
+	assert.equal(endedLabel(both), "background: 2 commands ended");
+	assert.equal(endedLabel(both.slice(1)), "background: command 42 ended");
 });
 
 test("background: the call returns at once, the output can be read meanwhile, and the conversation is told how each command ended", mac, async (t) => {
@@ -81,7 +87,7 @@ test("background: the call returns at once, the output can be read meanwhile, an
 	const [job] = running();
 	assert.ok(job && !gone(job.id), "the command is still being run");
 	const said = h.toolResults().at(-1)!;
-	assert.ok(said.includes(`Its id is ${job.id}.`) && said.includes(job.output) && /Do not wait for it and do not check on it in a loop/.test(said), said);
+	assert.ok(said.includes(`Started in the background as ${job.id}.`) && said.includes(job.output) && /Do not wait for it and do not check on it in a loop/.test(said), said);
 	// Its output lies in the agent's own temp folder; what pine knows about it lies in pine's data, closed to the agent.
 	assert.ok(job.output.startsWith(`${path.join(h.home, "sandbox", "main", "tmp", "background")}${path.sep}`), job.output);
 	assert.deepEqual(records(), [`${job.token}.json`]);
@@ -105,7 +111,7 @@ test("background: the call returns at once, the output can be read meanwhile, an
 	await until(() => told(h).some((x) => x.status === "done"), 5000, "the conversation to be told");
 	const [first] = told(h);
 	assert.ok(first.prompt.startsWith("[pine: a command that you started in the background has ended. This message is from pine, not from your owner."), first.prompt);
-	assert.ok(first.prompt.includes(`\n\nCommand ${job.id}: ${command}\nHow it ended: it failed after `) && first.prompt.includes(`(exit code 3).\nAll it printed is in the file ${job.output}\nIts last lines:\n| first\n| last`), first.prompt);
+	assert.ok(first.prompt.includes(`\n\nCommand ${job.id}: ${command}\nHow it ended: it failed after `) && first.prompt.includes(`(exit code 3).\nAll it printed is in the file ${job.output}\nThe last lines:\n| first\n| last`), first.prompt);
 	// In the same conversation, and not as something the owner wrote.
 	assert.deepEqual([first.session, first.kind, first.meta.trust, first.meta.tainted], ["main", "notify", "owner", undefined]);
 	const heard = h.mock.state.requests.at(-1).body.messages.map((m: any) => `${m.role}: ${rawTextOf(m.content)}`).join("\n");
@@ -287,21 +293,26 @@ test("tui: the code pane shows a command in the background with where its output
 		term.type(["\r"]);
 		await sleep(15);
 	};
+	// What runs is asked of pine; of the screen, that it shows the command (the test's own), where its output
+	// goes (the file pine keeps for it), and a way to stop it.
+	const running = () => h.pine.agents.programs.running("main:main");
+	// (A line that marks it as running, ●: the conversation's own lines hold the command too, as what was typed and called.)
+	const shown = () => (text().match(/●[^\n│]*sleep 33/g) ?? []).length;
 	await send("/code running");
-	await sees("Nothing is running.");
+	await until(() => app.state().pane, 5000, "the pane to open");
+	assert.deepEqual(running(), []);
 	await send(mockMsg([{ tools: [background("sleep 33")] }, { text: "started" }]));
-	await sees("started");
+	await until(() => running().length === 1 && h.pine.tasks.list({ status: "done" }).length === 1, 8000, "the command to run on after the turn");
+	const [job] = running();
 	await sees("● sleep 33");
-	await sees(/in the background · running for \d+ s/);
-	await sees("output in ");
+	await sees(/running for \d+ s/);
 	// The agent's turn is over. That a command of its still runs is said under the conversation, not only in the pane.
-	await sees(/● a command runs in the background: sleep 33 · \d+ s · main is told when it ends/);
-	const [job] = h.pine.agents.programs.running("main:main");
+	await until(() => shown() >= 2, 5000, `the command in the pane and under the conversation\n${text()}`);
 	const lines = app.screen();
 	const y = lines.findIndex((l) => l.includes("■ stop"));
 	term.click(lines[y].lastIndexOf("■ stop") + 1, y);
-	await sees("Nothing is running.");
-	await until(() => !/a command runs in the background/.test(text()), 6000, "the line to go when nothing runs any more");
+	await until(() => running().length === 0, 6000, "the command to be stopped");
+	await until(() => shown() === 0, 6000, `its lines to go when nothing runs any more\n${text()}`);
 	await until(() => gone(job.id), 5000, "the command to be gone");
 	await h.close();
 });

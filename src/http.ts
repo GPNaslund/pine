@@ -2,18 +2,21 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { checkAgentId } from "./admin.ts";
 import { checkNewAgent, instructionsWith } from "./agent-admin.ts";
+import { chromeState, connectChrome, disconnectChrome } from "./chrome.ts";
+import type { Notices } from "./notices.ts";
 import type { AgentManager } from "./agents.ts";
-import { mainAgentId, type PineConfig, purposeOf } from "./config.ts";
+import { mainAgentId, type PineConfig, purposeOf, RESERVED_TOPICS } from "./config.ts";
 import { type Approvals, timingSafeEqual } from "./security.ts";
 import type { Bus, State, TaskStore } from "./store.ts";
 import { addServer, listServers, removeServer } from "./mcp-config.ts";
-import { changes, diffOf, listDir, MAX_EDIT, readText, findFiles } from "./workspace-view.ts";
-import { type LoginRunner, OwnerApi, Refusal } from "./owner.ts";
+import { changes, diffOf, listDir, MAX_EDIT, readText, findFiles, grepFiles } from "./workspace-view.ts";
+import { type LoginRunner, OwnerApi, Refusal, settleModel } from "./owner.ts";
 import type { Router } from "./router.ts";
 import type { SourceHost } from "./sources.ts";
 import { pineVersion } from "./service.ts";
+import { readQuotes } from "./quotes.ts";
 import type { Scheduler } from "./timers.ts";
-import { errText, type Logger, topicMatches } from "./util.ts";
+import { errText, type Logger, matchesAny, topicMatches } from "./util.ts";
 
 const MAX_BODY = 1024 * 1024;
 
@@ -66,10 +69,12 @@ export class HttpServer {
 	port = 0;
 
 	private sources?: SourceHost;
+	private notices?: Notices;
 	/** What the owner changes about pine's setup with their own hand (src/owner.ts). */
 	private owner: OwnerApi;
 
-	constructor(deps: { cfg: PineConfig; bus: Bus; state: State; tasks: TaskStore; manager: AgentManager; approvals: Approvals; sources?: SourceHost; schedules?: Scheduler; router?: Router; log: Logger; token: string; loginRunner?: LoginRunner }) {
+	constructor(deps: { cfg: PineConfig; bus: Bus; state: State; tasks: TaskStore; manager: AgentManager; approvals: Approvals; sources?: SourceHost; schedules?: Scheduler; router?: Router; log: Logger; token: string; loginRunner?: LoginRunner; notices?: Notices }) {
+		this.notices = deps.notices;
 		this.sources = deps.sources;
 		this.owner = new OwnerApi({ cfg: deps.cfg, manager: deps.manager, sources: deps.sources, schedules: deps.schedules, router: deps.router, log: deps.log, loginRunner: deps.loginRunner });
 		this.cfg = deps.cfg;
@@ -136,6 +141,27 @@ export class HttpServer {
 
 			if (method === "GET" && url.pathname === "/health") return send(200, { ok: true });
 			if (parts[0] === "hook" && parts.length === 2 && method === "POST") return send(202, await this.hook(parts[1], req));
+			// pine's `open` in an agent's sandbox (sandbox-bin/): a web page for the owner's browser. The word in the
+			// address is the conversation's and is the key. A browser never sends one: a page that names an origin is refused.
+			if (parts[0] === "open" && parts.length === 2 && method === "POST") {
+				const plain = (status: number, text: string) => {
+					if (res.headersSent) return;
+					res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+					res.end(`${text}\n`);
+				};
+				if (req.headers.origin !== undefined) return plain(403, "pine: refused");
+				const chunks: Buffer[] = [];
+				let size = 0;
+				for await (const c of req) {
+					size += (c as Buffer).length;
+					if (size > 8192) return plain(413, "pine: not opened: that is too long for a web address.");
+					chunks.push(c as Buffer);
+				}
+				const gone = new AbortController();
+				res.once("close", () => res.writableEnded || gone.abort());
+				const r = await this.manager.openFromSandbox(parts[1], Buffer.concat(chunks).toString("utf8"), gone.signal);
+				return plain(r.status, r.text);
+			}
 
 			this.guardBrowser(req);
 			const auth = req.headers.authorization ?? "";
@@ -144,11 +170,15 @@ export class HttpServer {
 			if (method === "GET") {
 				const q = url.searchParams;
 				const num = (k: string) => (q.has(k) ? Number(q.get(k)) : undefined);
-				if (url.pathname === "/status") return send(200, { ...this.manager.status(), agents: Object.keys(this.cfg.agents), approvals: this.approvals.pending().length, bypassWhenTainted: this.cfg.security.bypassWhenTainted, version: pineVersion() });
+				if (url.pathname === "/status") return send(200, { ...this.manager.status(), agents: Object.keys(this.cfg.agents), approvals: this.approvals.pending().length, questions: this.manager.openQuestions().reduce((n, q) => n + q.asked.length, 0), bypassWhenTainted: this.cfg.security.bypassWhenTainted, version: pineVersion() });
+				// The owner's own browser as the agents' browser: whether pine is connected to the browsers here, and whether one answers.
+				if (url.pathname === "/chrome") return send(200, chromeState(this.cfg));
+				// What pine has to tell or ask at a start, for every UI the same list (src/notices.ts).
+				if (url.pathname === "/notices") return send(200, { notices: (await this.notices?.open()) ?? [] });
 				if (url.pathname === "/agents") {
 					// (`modelProblem` only where there is one: why that agent's model cannot answer.)
 					const problems = await this.manager.modelProblems();
-					return send(200, Object.values(this.cfg.agents).map((a) => ({ id: a.id, main: a.id === mainAgentId(this.cfg), description: purposeOf(a), ...(a.color ? { color: a.color } : {}), workspace: a.workspace, model: a.model ?? this.cfg.defaults.model, thinking: a.thinking, mode: a.mode, delegates: a.delegates, ...(problems[a.id] ? { modelProblem: problems[a.id] } : {}) })));
+					return send(200, Object.values(this.cfg.agents).map((a) => ({ id: a.id, main: a.id === mainAgentId(this.cfg), description: purposeOf(a), ...(a.color ? { color: a.color } : {}), scroll: a.scroll, workspace: a.workspace, model: a.model ?? this.cfg.defaults.model, thinking: a.thinking, mode: a.mode, delegates: a.delegates, ...(problems[a.id] ? { modelProblem: problems[a.id] } : {}) })));
 				}
 				if (url.pathname === "/tasks") return send(200, this.tasks.list({ agent: q.get("agent") ?? undefined, session: q.get("session") ?? undefined, status: (q.get("status") as any) ?? undefined, limit: num("limit") }));
 				if (url.pathname === "/models") return send(200, await this.manager.availableModels());
@@ -199,10 +229,25 @@ export class HttpServer {
 					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
 					return send(200, this.manager.todosOf(parts[1], q.get("session") ?? "main"));
 				}
+				// Boards (src/boards.ts): all of them, one with everything on it, and those a conversation can use.
+				if (url.pathname === "/boards") return send(200, this.manager.boardList());
+				if (parts[0] === "boards" && parts.length === 2) {
+					const found = this.manager.boardView(Number(parts[1]));
+					return found ? send(200, found) : send(404, { error: "no such board" });
+				}
+				if (parts[0] === "agents" && parts[2] === "boards" && parts.length === 3) {
+					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+					return send(200, this.manager.boardsFor(parts[1], q.get("session") ?? "main"));
+				}
 				// The goal the owner set for a conversation, and where it stands.
 				if (parts[0] === "agents" && parts[2] === "goal" && parts.length === 3) {
 					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
 					return send(200, { goal: this.manager.goals.get(parts[1], q.get("session") ?? "main") });
+				}
+				// The swarm the owner started in a conversation, and where it stands.
+				if (parts[0] === "agents" && parts[2] === "swarm" && parts.length === 3) {
+					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+					return send(200, { swarm: this.manager.swarms.get(parts[1], q.get("session") ?? "main") });
 				}
 				// A conversation's worktree and where it stands against its base; and every worktree of pine's.
 				if (parts[0] === "agents" && parts[2] === "worktree" && parts.length === 3) {
@@ -210,9 +255,13 @@ export class HttpServer {
 					return send(200, { worktree: (await this.manager.worktreeStatus(parts[1], q.get("session") ?? "main")) ?? null });
 				}
 				if (url.pathname === "/worktrees") return send(200, await this.manager.listWorktrees());
+				if (parts[0] === "agents" && parts[2] === "bookmarks" && parts.length === 3) {
+					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+					return send(200, this.manager.bookmarksOf(parts[1], q.get("session") ?? "main"));
+				}
 				if (parts[0] === "agents" && parts[2] === "folders" && parts.length === 3) {
 					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, this.manager.folders(parts[1]));
+					return send(200, this.manager.folders(parts[1], q.get("in") || undefined));
 				}
 				// What the owner's last message in a conversation changed in its folder (src/undo.ts).
 				if (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "turn" || parts[3] === "turndiff") && parts.length === 4) {
@@ -226,7 +275,7 @@ export class HttpServer {
 					const root = this.manager.viewRoot(parts[1], q.get("session") ?? "main");
 					if (!root) throw new HttpError(404, "no such agent");
 					const rel = q.get("path") ?? "";
-					const found = parts[3] === "find" ? { files: await findFiles(root, (q.get("q") ?? "").slice(0, 200)) } : parts[3] === "changes" ? { root, ...(await changes(root)), worktree: await this.worktreeLine(parts[1], q.get("session") ?? "main") } : parts[3] === "diff" ? await diffOf(root, rel) : parts[3] === "tree" ? listDir(root, rel) : parts[3] === "file" ? readText(root, rel, q.has("max") ? Math.max(1, Math.min(MAX_EDIT, Math.floor(num("max") || 0))) : undefined) : undefined;
+					const found = parts[3] === "find" ? { files: await findFiles(root, (q.get("q") ?? "").slice(0, 200)) } : parts[3] === "grep" ? { files: await grepFiles(root, (q.get("q") ?? "").slice(0, 200)) } : parts[3] === "changes" ? { root, ...(await changes(root)), worktree: await this.worktreeLine(parts[1], q.get("session") ?? "main") } : parts[3] === "diff" ? await diffOf(root, rel) : parts[3] === "tree" ? listDir(root, rel) : parts[3] === "file" ? readText(root, rel, q.has("max") ? Math.max(1, Math.min(MAX_EDIT, Math.floor(num("max") || 0))) : undefined) : undefined;
 					if (!found) throw new HttpError(404, "nothing there");
 					return send(200, found);
 				}
@@ -260,14 +309,19 @@ export class HttpServer {
 				}
 			}
 			if (url.pathname === "/events") {
-				if (typeof body.topic !== "string") throw new HttpError(400, "topic required");
+				if (typeof body.topic !== "string" || !body.topic) throw new HttpError(400, "topic required");
+				// What pine says itself (a turn's events, a question, a changed conversation) nobody else says: a UI goes by it.
+				if (/[+#]/.test(body.topic) || matchesAny(RESERVED_TOPICS, body.topic)) throw new HttpError(400, `"${body.topic}" is a topic only pine itself publishes on. Pick one of your own, for example cam/seen`);
 				const e = this.bus.publish(body.topic, body.payload ?? null, { source: "api", trust: body.trust === "untrusted" ? "untrusted" : "owner" });
 				return send(202, { id: e.id });
 			}
 			if (parts[0] === "agents" && parts[2] === "prompt" && parts.length === 3) {
-				if (typeof body.prompt !== "string" || !body.prompt) throw new HttpError(400, "prompt required");
+				const quotes = body.quotes === undefined ? undefined : readQuotes(body.quotes);
+				if (typeof quotes === "string") throw new HttpError(400, quotes);
+				// A message may be files alone: a picture with nothing to say about it.
+				if (typeof body.prompt !== "string" || (!body.prompt && !quotes?.length && !(Array.isArray(body.attachments) && body.attachments.length))) throw new HttpError(400, "prompt required");
 				// "steer": if the conversation is working, the message goes into that work instead of waiting behind it.
-				const task = this.manager.submit({ agent: parts[1], prompt: body.prompt, session: body.session, trust: "owner", kind: "prompt", priority: 10, attachments: Array.isArray(body.attachments) ? body.attachments : undefined, whenBusy: body.whenBusy === "steer" ? "steer" : undefined, mentions: Array.isArray(body.mentions) ? body.mentions : undefined, via: body.via === "app" ? "app" : undefined });
+				const task = this.manager.submit({ agent: parts[1], prompt: body.prompt, session: body.session, trust: "owner", kind: "prompt", priority: 10, attachments: Array.isArray(body.attachments) ? body.attachments : undefined, whenBusy: body.whenBusy === "steer" ? "steer" : undefined, mentions: Array.isArray(body.mentions) ? body.mentions : undefined, quotes: quotes?.length ? quotes : undefined, via: body.via === "app" ? "app" : undefined });
 				if (body.wait === false) return send(202, { task: task.id, steered: task.meta.steered });
 				res.setTimeout(0);
 				req.on("close", () => !res.writableEnded && body.cancelOnDisconnect && this.manager.cancel(task.id));
@@ -282,9 +336,10 @@ export class HttpServer {
 				return send(202, { task: task.id });
 			}
 			if (url.pathname === "/models/refresh") {
-				// The owner added or removed a model server with the pine command.
+				// The owner signed in, or added or removed a model server, with the pine command.
 				await this.manager.reloadModels();
-				return send(200, { ok: true });
+				const chosen = await settleModel(this.cfg, this.manager, this.log, typeof body.provider === "string" ? body.provider : undefined);
+				return send(200, { ok: true, ...(chosen ? { chosen } : {}) });
 			}
 			if (url.pathname === "/mcp/refresh") {
 				await this.manager.refreshSessions();
@@ -420,13 +475,27 @@ export class HttpServer {
 				try {
 					if (parts[2] === "group") return send(200, m.setGroup(id, text(body.session, "session: the conversation's name"), typeof body.group === "string" ? body.group : null));
 					if (body.action === "add") return send(200, m.addGroup(id, text(body.name, "name: the group's name")));
-					if (body.action === "rename") return send(200, m.renameGroup(id, text(body.name, "name: the group's name"), text(body.to, "to: its new name")));
+					if (body.action === "rename") return send(200, m.renameGroup(id, text(body.name, "name: the group's name"), text(body.to, "to: the group's new name")));
 					if (body.action === "remove") return send(200, await m.removeGroup(id, text(body.name, "name: the group's name")));
 					if (body.action === "order") return send(200, m.setGroupOrder(id, body.to));
 				} catch (e) {
 					throw e instanceof HttpError ? e : new HttpError(409, errText(e));
 				}
 				throw new HttpError(400, 'action: "add", "rename", "remove" or "order"');
+			}
+			if (parts[0] === "agents" && parts[2] === "bookmarks" && parts.length === 3) {
+				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+				if (typeof body.session !== "string" || !body.session) throw new HttpError(400, "session: the conversation's name");
+				try {
+					if (body.action === "add") return send(200, this.manager.addBookmark(parts[1], body.session, body));
+					if (body.action === "remove") {
+						if (typeof body.id !== "string" || !body.id) throw new HttpError(400, "id: the bookmark's id");
+						return send(200, { removed: this.manager.removeBookmark(parts[1], body.session, body.id) });
+					}
+				} catch (e) {
+					throw e instanceof HttpError ? e : new HttpError(400, errText(e));
+				}
+				throw new HttpError(400, 'action: "add" or "remove"');
 			}
 			if (parts[0] === "agents" && ["remove", "rename", "pin"].includes(parts[2]) && parts.length === 3) {
 				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
@@ -437,6 +506,22 @@ export class HttpServer {
 					return send(200, await this.manager.removeSession(parts[1], body.session));
 				} catch (e) {
 					throw new HttpError(409, errText(e));
+				}
+			}
+			// A swarm. Like a goal it is the owner's to start, pause, resume and clear: no tool reaches it.
+			if (parts[0] === "agents" && parts[2] === "swarm" && parts.length === 3) {
+				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+				const session = String(body.session ?? "main");
+				const swarms = this.manager.swarms;
+				try {
+					if (body.action === "pause") return send(200, { swarm: swarms.pause(parts[1], session) });
+					if (body.action === "resume") return send(200, { swarm: swarms.resume(parts[1], session) });
+					if (body.action === "clear") return send(200, { cleared: swarms.clear(parts[1], session) });
+					if (body.action !== undefined) throw new Error("action is pause, resume or clear; to start a swarm send objective");
+					if (typeof body.objective !== "string") throw new Error("objective required: what is to be done");
+					return send(200, { swarm: swarms.set(parts[1], session, body.objective) });
+				} catch (e) {
+					throw new HttpError(400, errText(e));
 				}
 			}
 			// Goal mode. This is the only way to a goal, and it is the owner's, like the folder of a conversation: no tool reaches it.
@@ -465,16 +550,37 @@ export class HttpServer {
 				return send(200, await this.manager.browserOpen(parts[1], session, body.url));
 			}
 			// A UI that shows the browser itself says so, again and again while it runs: browser_show then opens no window.
-			if (url.pathname === "/browser/embedded") return this.manager.browserEmbedded(), send(200, { ok: true });
+			// The Pine app on this computer also says where its own browser is (`host`), which the agents' browsers become.
+			if (url.pathname === "/browser/embedded") return this.manager.browserEmbedded(body.host), send(200, { ok: true });
+			// The owner connects pine to the browsers of this computer (so that pine's extension finds it), or takes that back.
+			// Only here and in `pine chrome`: no agent has a tool for it.
+			// The owner's answer to a notice: not now, or seen.
+			if (parts[0] === "notices" && parts.length === 2) {
+				if (!this.notices) throw new HttpError(404, "no notices here");
+				try {
+					return send(200, { notices: await this.notices.answer(parts[1], String(body.answer ?? "")) });
+				} catch (e) {
+					throw new HttpError(400, (e as Error).message);
+				}
+			}
+			if (url.pathname === "/chrome") {
+				if (typeof body.connect !== "boolean") throw new HttpError(400, "connect required: true or false");
+				if (body.connect) connectChrome(this.cfg);
+				else disconnectChrome(this.cfg);
+				return send(200, chromeState(this.cfg));
+			}
 			if (parts[0] === "agents" && parts[2] === "programs" && parts[3] === "stop" && parts.length === 4) {
 				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
 				return send(200, { stopped: this.manager.stopProgram(parts[1], String(body.session ?? "main"), Number(body.id)) });
 			}
-			// The owner takes back their last message in a conversation, or brings it back. Only here: no agent has a tool for it.
+			// The owner takes back their last message in a conversation (or, with `to`, an earlier one with
+			// everything after it), or brings one back. Only here: no agent has a tool for it.
 			if (parts[0] === "agents" && (parts[2] === "undo" || parts[2] === "redo") && parts.length === 3) {
 				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+				if (parts[2] === "undo" && body.to !== undefined && !Number.isInteger(body.to)) throw new HttpError(400, "to: the number of your message to go back to before");
 				try {
-					return send(200, await this.manager[parts[2]](parts[1], String(body.session ?? "main")));
+					if (parts[2] === "undo") return send(200, await this.manager.undo(parts[1], String(body.session ?? "main"), body.to as number | undefined));
+					return send(200, await this.manager.redo(parts[1], String(body.session ?? "main")));
 				} catch (e) {
 					throw new HttpError(409, errText(e));
 				}
@@ -505,8 +611,20 @@ export class HttpServer {
 					throw new HttpError(409, errText(e));
 				}
 			}
+			// The owner's hand on a board: a task or a note of their own, and what becomes of a task.
+			if ((parts[0] === "boards" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "boards" && parts[3] === "post" && parts.length === 4)) {
+				try {
+					if (parts[0] === "agents") return send(200, this.manager.boardPost({ agent: parts[1], session: typeof body.session === "string" ? body.session : "main" }, body));
+					if (parts[1] === "items") return send(200, this.manager.boardAct(Number(parts[2]), body.action, body.text));
+					if (parts[2] === "post") return send(200, this.manager.boardPost({ board: Number(parts[1]) }, body));
+					if (parts[2] === "remove") return send(200, this.manager.boardRemove(Number(parts[1])));
+				} catch (e) {
+					throw new HttpError(400, errText(e));
+				}
+			}
 			if (parts[0] === "agents" && parts[2] === "reset" && parts.length === 3) return send(200, { reset: await this.manager.resetSession(parts[1], body.session) });
 			if (parts[0] === "tasks" && parts[2] === "cancel" && parts.length === 3) return send(200, { cancelled: this.manager.cancel(Number(parts[1])) });
+			if (parts[0] === "tasks" && parts[2] === "now" && parts.length === 3) return send(200, { sent: this.manager.sendNow(Number(parts[1])) });
 			if (parts[0] === "approvals" && parts.length === 2) {
 				const values = body.values && typeof body.values === "object" && !Array.isArray(body.values) ? (body.values as Record<string, string>) : undefined;
 				const missing = body.allow === true ? this.approvals.missing(parts[1], values) : [];
@@ -534,8 +652,13 @@ export class HttpServer {
 		return w && !w.gone ? { branch: w.branch, base: w.base, ahead: w.ahead, behind: w.behind, dirty: w.dirty, merged: w.merged } : undefined;
 	}
 
-	private guardBrowser(req: http.IncomingMessage): void {
+	/** The part of the guard a page trips whatever the route: a browser sends Origin or Sec-Fetch-Site, a program calling us sends neither. */
+	private guardWebPage(req: http.IncomingMessage): void {
 		if (req.headers.origin || req.headers["sec-fetch-site"]) throw new HttpError(403, "requests from web pages are not accepted");
+	}
+
+	private guardBrowser(req: http.IncomingMessage): void {
+		this.guardWebPage(req);
 		const host = (req.headers.host ?? "").replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
 		const allowed = ["127.0.0.1", "localhost", "::1", this.cfg.http!.host];
 		if (!allowed.includes(host)) throw new HttpError(403, "unexpected Host header");
@@ -564,6 +687,11 @@ export class HttpServer {
 
 	/** A webhook: outside content by definition, so the event is untrusted whatever it says. */
 	private async hook(name: string, req: http.IncomingMessage): Promise<{ id: number }> {
+		// This route carries no token, so a page that can reach the port would otherwise be the one
+		// caller that gets in unguarded. The Host is not checked here: a webhook from outside
+		// arrives through a tunnel or proxy that forwards /hook/ under its own name, and a real
+		// sender sends no Origin, so the page check alone leaves those working.
+		this.guardWebPage(req);
 		const hook = this.cfg.http!.hooks[name];
 		// A running event source of type webhook (or one of your own) takes requests under its name.
 		const sourceHook = hook ? undefined : this.sources?.hookFor(name);

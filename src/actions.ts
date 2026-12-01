@@ -22,9 +22,11 @@ export type ActionClass = "look" | "local" | "reach" | "send" | "tell" | "own" |
 /** Tools that only look. */
 /** Tools that carry a call out as a nested call of another tool (src/catalogue.ts). */
 export const ROUTERS = new Set<string>();
-export const LOOK_TOOLS = ["read", "grep", "find", "ls", "state_get", "sources", "read_source", "tool_search", "manual", "schedules", "mcp_servers", "skills", "models", "stop_program", "question", "todo", "agents", "settings", "routes", "find_tools", "conversations", "read_conversation"];
+export const LOOK_TOOLS = ["read", "grep", "find", "ls", "state_get", "sources", "read_source", "tool_search", "manual", "schedules", "mcp_servers", "skills", "models", "stop_program", "question", "todo", "agents", "settings", "routes", "find_tools", "conversations", "read_conversation", "boards", "board_read", "extensions"];
+/** The tools that write on a board (src/boards.ts). */
+const BOARD_WRITES = ["board_post", "board_claim", "board_done", "board_answer"];
 /** Tools that change pine's setup or ask for access. Each asks the owner where it matters, so the gate does not ask again. */
-export const SETUP_TOOLS = ["request_access", "add_mcp_server", "remove_mcp_server", "add_source", "remove_source", "add_source_type", "remove_source_type", "add_skill", "remove_skill", "add_schedule", "remove_schedule", "create_agent", "update_agent", "rename_agent", "remove_agent", "set_setting", "add_route", "remove_route", "add_model_server", "remove_model_server", "set_conversation", "remove_conversation", "rename_group", "remove_group"];
+export const SETUP_TOOLS = ["request_access", "add_mcp_server", "remove_mcp_server", "add_source", "remove_source", "add_source_type", "remove_source_type", "add_extension", "update_extension", "remove_extension", "add_skill", "remove_skill", "add_schedule", "remove_schedule", "create_agent", "update_agent", "rename_agent", "remove_agent", "set_setting", "add_route", "remove_route", "add_decision_model", "remove_decision_model", "add_model_server", "remove_model_server", "add_model", "configure_model", "remove_model", "sign_in", "sign_out", "sign_in_mcp_server", "set_conversation", "remove_conversation", "rename_group", "remove_group"];
 
 /**
  * Files and folders in the owner's home that make other programs run, or that are the keys to
@@ -34,6 +36,8 @@ const PROTECTED_HOME = [
 	".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".envrc",
 	".config/fish", ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".config/gcloud", ".docker/config.json", ".netrc", ".npmrc", ".yarnrc", ".yarnrc.yml", ".pypirc",
 	".gitconfig", ".config/git", "Library/LaunchAgents", ".config/systemd", ".config/autostart",
+	// Windows: what PowerShell runs at its start, and what Windows starts at sign-in.
+	"Documents/PowerShell", "Documents/WindowsPowerShell", "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
 ];
 /** Parts of a path that mean the same anywhere: a repository's hooks and configuration run programs for whoever uses git there. */
 const PROTECTED_ANYWHERE = /(^|\/)\.git\/(hooks(\/|$)|config$)|(^|\/)\.husky(\/|$)/;
@@ -43,7 +47,8 @@ const PROTECTED_IN_COMMAND = /(^|[\s"'=/~])(\.(zshrc|zshenv|zprofile|bashrc|bash
 /** Whether a file is one of the protected ones. */
 export function isProtectedPath(p: string): boolean {
 	const home = realish(os.homedir());
-	if (PROTECTED_ANYWHERE.test(p)) return true;
+	// (A path of Windows says the same with its own separator.)
+	if (PROTECTED_ANYWHERE.test(p.replace(/\\/g, "/"))) return true;
 	return PROTECTED_HOME.some((rel) => isInside(path.join(home, rel), p));
 }
 
@@ -68,6 +73,10 @@ export function readOnlyCommand(command: string): boolean {
 			if (!READ_ONLY_GIT.has(sub)) return false;
 			// "git branch -D x", "git remote add", "git tag -d": the same word, another thing.
 			if (/\s(-[dDmM]\b|--delete\b|--force\b|add\b|remove\b|rm\b|set-url\b|rename\b)/.test(part)) return false;
+			// "git diff --output $HOME/.zshrc": the subcommand only looks, the option writes its answer
+			// into a file, which the next program to start may read. (git has no short form of it:
+			// "git ls-files -o" is --others, and only looks.)
+			if (/--output(=|\s|$)/.test(part)) return false;
 			continue;
 		}
 		if (!READ_ONLY.has(name)) return false;
@@ -82,7 +91,7 @@ export function readOnlyCommand(command: string): boolean {
 export function criticalCommand(command: string): string | undefined {
 	const c = command;
 	if (/\b(curl|wget|fetch)\b[^|;&\n]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b|\b(curl|wget)\b[^|;&\n]*\|\s*(sudo\s+)?(python\d?|node|perl|ruby)\b/.test(c)) return "downloads a program and runs it in one step";
-	if (/\brm\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(-[a-zA-Z]*\s+)*["']?(\/|~|\$HOME|\/Users\/[^/\s"']+|\/home\/[^/\s"']+)\/?["']?(\s|$)/.test(c)) return "deletes a home folder or the whole disk";
+	if (/\brm\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(-[a-zA-Z]*\s+)*["']?(\/|~|\$HOME|\/Users\/[^/\s"']+|\/home\/[^/\s"']+|[A-Za-z]:[\\/]?|[A-Za-z]:[\\/]Users[\\/][^\\/\s"']+|\/[a-z]\/Users\/[^/\s"']+|\/[a-z])[\\/]?["']?(\s|$)/i.test(c)) return "deletes a home folder or the whole disk";
 	if (/\bgit\s+push\b[^\n;&|]*(\s--force\b|\s-f\b|\s--force-with-lease\b|\s\+\S)/.test(c)) return "rewrites what was pushed (force push)";
 	if (/\bgit\s+(reset\s+--hard|clean\s+-[a-zA-Z]*f|checkout\s+--\s+\.|restore\s+\.)/.test(c)) return "throws away changes that were not committed";
 	if (/\bsudo\b/.test(c)) return "runs with administrator rights";
@@ -142,6 +151,8 @@ export interface ActionContext {
 	reachable(url: unknown): boolean;
 	/** For a shell without a sandbox: why a command is critical because of what it names (pine's own program files), or undefined. */
 	names?(command: string): string | undefined;
+	/** The agent's own memory or instruction file a shell command writes, as far as its words say (`reaches`), or undefined. */
+	ownWrites?(command: string): string | undefined;
 }
 
 export interface Action {
@@ -162,6 +173,12 @@ export function classify(tool: string, input: any, ctx: ActionContext): Action {
 	// Subscribing changes what wakes the agent. The gate asks about it where the conversation has read outside content.
 	if (SETUP_TOOLS.includes(tool) || tool === "subscribe" || tool === "unsubscribe") return { cls: "setup" };
 	if (LOOK_TOOLS.includes(tool)) return { cls: "look" };
+	// A conversation's own board is its list of work, shared with its sub-agents, like its list of steps:
+	// it changes nothing outside pine. A board with a name is read by other conversations and agents.
+	if (BOARD_WRITES.includes(tool)) return input?.board ? { cls: "local", note: "a post on a board that other conversations read" } : { cls: "look" };
+	// Taking something off a board cannot be undone: it is asked about in manual mode. (A board that others use
+	// is put to the owner by the tool itself, in every mode.)
+	if (tool === "board_remove") return { cls: "local", note: "removes from a board for good" };
 	// App control. Looking at an app only reads. Acting in one is what the owner said yes to, app by
 	// app, for the conversation: it is not asked about click by click. An owner who wants each
 	// action looked at sets "approve" on the server.
@@ -171,12 +188,13 @@ export function classify(tool: string, input: any, ctx: ActionContext): Action {
 		const command = String(input?.command ?? "");
 		const critical = criticalCommand(command) ?? (readOnlyCommand(command) ? undefined : ctx.names?.(command));
 		if (critical) return { cls: "critical", note: critical };
+		if (ctx.ownWrites?.(command)) return { cls: "own", note: "the agent's own memory, instructions or skills" };
 		if (readOnlyCommand(command)) return { cls: "look" };
 		return { cls: ctx.shellReaches ? "reach" : "local" };
 	}
 	if (tool === "write" || tool === "edit") {
 		const given = typeof input?.path === "string" && input.path ? input.path : ".";
-		if (ownFileOf(ctx.roots, given, ctx.cwd)) return { cls: "own", note: "the agent's own memory or instructions" };
+		if (ownFileOf(ctx.roots, given, ctx.cwd)) return { cls: "own", note: "the agent's own memory, instructions or skills" };
 		const target = tilde(given);
 		const p = realish(path.isAbsolute(target) ? target : path.join(ctx.cwd, target));
 		if (isProtectedPath(p)) return { cls: "critical", note: "a file that makes other programs run or holds the keys to the account" };
@@ -186,7 +204,9 @@ export function classify(tool: string, input: any, ctx: ActionContext): Action {
 	if (tool === "download") return { cls: ctx.reachable(input?.url) ? "local" : "reach" };
 	// What another agent hands back can carry its files into this conversation, and one that read
 	// outside content could send them on: after outside content every delegation is put to the owner.
-	if (tool === "delegate") return { cls: "send", note: "hands a task to another agent, whose answer can carry its files back" };
+	if (tool === "delegate") return { cls: "send", note: "hands a task to another agent, whose answer can bring that agent's files back" };
+	// Files for the agent whose task this is: copies, made by pine, into that agent's workspace. Nothing leaves pine.
+	if (tool === "give_files") return { cls: "local", note: "gives copies of files to the agent that handed this task on" };
 	return { cls: "local" };
 }
 

@@ -3,9 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { Denials, type DenialTools, fromOutput, gather, reaches, sortDenials } from "../src/access.ts";
+import { Denials, type DenialTools, fromOutput, gather, reaches, sortDenials, windowsPath } from "../src/access.ts";
 import { rootsFor, sandboxAvailable, sandboxProfile } from "../src/security.ts";
-import { harness, MCP_STUB, mockMsg, notesOf } from "./support/harness.ts";
+import { harness, MCP_STUB, mockMsg, notesOf, until } from "./support/harness.ts";
 
 // A home of the test's own. What lies in it is "the owner's files": outside every agent's
 // sandbox, as the owner's real home is, and nothing of the real one is touched.
@@ -16,7 +16,7 @@ process.on("exit", () => fs.rmSync(HOME, { recursive: true, force: true }));
 const owner = { trust: "owner" as const };
 const sandbox = { skip: !sandboxAvailable() };
 const call = (name: string, args: any) => ({ name, args });
-/** An agent that works in its own folders, without the shared temp folder (the test's home lies in it). */
+/** An agent that works in the agent's own folders, without the shared temp folder (the test's home lies in it). */
 const spec = () => ({ pine: { main: "main", security: { askAccess: true } }, agents: { main: {}, banks: { agent: { description: "money", tools: ["read", "bash", "edit", "write", "grep", "find", "ls"], sandbox: { sharedTmp: false } } } } }) as any;
 const put = (rel: string, content: string) => {
 	const file = path.join(HOME, rel);
@@ -37,7 +37,15 @@ const runner = (h: Awaited<ReturnType<typeof harness>>, session = "work", trust:
 	return h.toolResults().slice(-tools.length);
 };
 
-test("access: the paths a command names are read from its text, with what it writes", () => {
+test("access: a path of Windows is read as Git's bash writes it there: C:\\x, C:/x and /c/x", () => {
+	assert.equal(windowsPath("C:\\Users\\me\\.pine/.env"), "C:\\Users\\me\\.pine\\.env");
+	assert.equal(windowsPath("C:/Users/me"), "C:\\Users\\me");
+	assert.equal(windowsPath("/c/Users/me/.pine"), "C:\\Users\\me\\.pine");
+	assert.equal(windowsPath("/d"), "D:\\");
+	for (const not of ["/etc/hosts", "/tmp/x", "relative/x", "~/x", "-C"]) assert.equal(windowsPath(not), undefined, not);
+});
+
+test("access: the paths a command names are read from its text, with what it writes", { skip: process.platform === "win32" && "what a command names is read as a POSIX shell's paths; Windows paths there are not read yet" }, () => {
 	const where = { cwd: "/w/space", shellHome: "/pine/sandbox/a", ownerHome: "/Users/o" };
 	const of = (command: string) => reaches(command, where).map((r) => `${r.write ? "write" : "read"} ${r.path}${r.owner ? ` (owner: ${r.owner})` : ""}`);
 	assert.deepEqual(of("cat /Users/o/notes/a.txt"), ["read /Users/o/notes/a.txt"]);
@@ -58,7 +66,7 @@ test("access: the paths a command names are read from its text, with what it wri
 	assert.deepEqual(of("cat /Users/o/a; echo x >> /Users/o/a"), ["write /Users/o/a"]);
 });
 
-test("access: the system's reports and a failed command's words are sorted into paths, network and services", () => {
+test("access: the system's reports and a failed command's words are sorted into paths, network and services", { skip: process.platform === "win32" && "what a command names is read as a POSIX shell's paths; Windows paths there are not read yet" }, () => {
 	const d = (op: string, target: string) => ({ process: "p", op, target });
 	const sorted = sortDenials([
 		d("file-read-data", "/Users/o/a"),
@@ -76,11 +84,13 @@ test("access: the system's reports and a failed command's words are sorted into 
 	assert.equal(sortDenials([d("network-outbound", "remote:1.1.1.1:80")]).network, true);
 	assert.equal(sortDenials([d("network-bind", "local:*:8000")]).network, true, "a port it wanted to listen on is");
 
-	assert.deepEqual(fromOutput("ls: /Users/o/dev/test: Operation not permitted\nok /Users/o/other"), { paths: ["/Users/o/dev/test"], network: false });
+	assert.deepEqual(fromOutput("ls: /Users/o/dev/test: Operation not permitted\nok /Users/o/other"), { paths: ["/Users/o/dev/test"], missing: [], network: false });
+	// In a sandbox made of mounts what is closed is not there. That is kept apart: only who knows what is closed can say whether it was a refusal.
+	assert.deepEqual(fromOutput("cat: /home/o/pine/agents/main/workspace/a.txt: No such file or directory\ncat: /home/o/b: Permission denied"), { paths: ["/home/o/b"], missing: ["/home/o/pine/agents/main/workspace/a.txt"], network: false });
 	assert.deepEqual(fromOutput("touch: cannot touch '/home/o/x.txt': Read-only file system").paths, ["/home/o/x.txt"]);
 	assert.equal(fromOutput("curl: (6) Could not resolve host: example.com").network, true);
 	assert.equal(fromOutput("fatal: unable to access 'https://x/': Temporary failure in name resolution").network, true);
-	assert.deepEqual(fromOutput("nothing matched"), { paths: [], network: false });
+	assert.deepEqual(fromOutput("nothing matched"), { paths: [], missing: [], network: false });
 
 	// Few questions for many refusals.
 	assert.deepEqual(gather(["/Users/o/scans/a.pdf", "/Users/o/scans/b.pdf"], ["/Users/o/scans"]), ["/Users/o/scans"], "what lies in something the command named is that thing");
@@ -100,7 +110,7 @@ test("access: a file tool that is given a path outside the sandbox makes pine as
 	assert.equal(asked.length, 1, "asked once, by pine: the agent did not call request_access");
 	assert.equal(asked[0].tool, "request_access");
 	assert.equal(asked[0].summary, `read ${bill}\nfor: read ${bill}`);
-	assert.match(asked[0].why, /banks is about to do this, and it lies outside its sandbox\. A yes holds for this conversation/);
+	assert.match(asked[0].why, /banks is about to do this, and it lies outside the agent's sandbox\. A yes holds for this conversation/);
 	out = await run(call("read", { path: bill }), call("bash", { command: `cat ${bill}` }));
 	assert.ok(out[0].includes("BILL-219") && out[1].includes("BILL-219"), "the yes holds for the conversation, for the shell too");
 	assert.equal(asked.length, 1);
@@ -167,7 +177,7 @@ test("access: a shell command that names a path outside is asked about before it
 
 	// The agent is told both things before it tries.
 	const note = notesOf(h.mock.state.requests.at(-1)).at(-1)!;
-	assert.match(note, /You work freely inside your workspace\. When a command or a file tool needs a file or folder of your owner's outside it, pine asks your owner and tells you the answer\./);
+	assert.match(note, /You work freely inside your workspace\. Never search from \/ \(no "find \/"\): it takes minutes, finds nothing you may open, and is not run\. When a command or a file tool needs a file or folder of your owner's outside it, pine asks your owner and tells you the answer\./);
 	assert.match(note, /In your shell, ~ and \$HOME are a private home of your own \(.*sandbox\/banks\), not your owner's home/);
 	await h.close();
 });
@@ -193,7 +203,7 @@ function standIn(h: Awaited<ReturnType<typeof harness>>, reads = true) {
 	return { reports };
 }
 
-test("access: the log is read while commands run and a little longer, and again for the next one", async (t) => {
+test("access: the log is read while commands run and a little longer, and again for the next one", { skip: process.platform === "win32" && "the stand-in for the system's log is a shell script" }, async (t) => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pine-denials-"));
 	const { tools, reports } = standInTools(dir);
 	const d = new Denials(quiet, tools, 60);
@@ -208,8 +218,7 @@ test("access: the log is read while commands run and a little longer, and again 
 	await new Promise((r) => setTimeout(r, 200));
 	assert.equal(state(), "ready", "a command is still running: the reader stays");
 	assert.deepEqual(await d.collect(b), [], "and what one command was refused is not another's");
-	await new Promise((r) => setTimeout(r, 200));
-	assert.equal(state(), "idle", "nothing runs: the reader is gone");
+	await until(() => state() === "idle", 4000, "nothing runs: the reader to be gone");
 	assert.equal(await d.ready(), true, "the next command starts it again");
 	const c = d.tag();
 	reports("network-outbound remote:1.2.3.4:443");
@@ -236,7 +245,7 @@ test("access: what the sandbox refused a command that named nothing is put to th
 	assert.equal(asked.length, 1);
 	assert.equal(asked[0].tool, "request_access");
 	assert.equal(asked[0].summary, `read ${ledger}\nfor: bash: ${hidden}`);
-	assert.match(asked[0].why, /a command of banks tried this, and its sandbox stopped it\. A yes holds for this conversation, until it is reset; the agent is told to run the command again/);
+	assert.match(asked[0].why, /a command of banks tried this, and the sandbox stopped it\. A yes holds for this conversation, until it is reset; the agent is told to run the command again/);
 	out = await run(call("bash", { command: hidden }));
 	assert.equal(out[0].trim(), "LEDGER-ROW", "and then it works, with nothing added");
 
@@ -268,7 +277,7 @@ test("access: what the sandbox refused a command that named nothing is put to th
 	// A cache it could not write, and a service of the system it did not get: said, not asked.
 	system.reports("file-write-create /private/var/folders/zz/C/clang/ModuleCache/A/x.pcm");
 	out = await run(call("bash", { command: "echo 'error: unable to open output file'; exit 1" }));
-	assert.match(out[0], /Not writable for the command: \/private\/var\/folders\/zz\/C\/clang\/ModuleCache\/A\/x\.pcm\. A program that wants a folder for its cache or settings can be given one/);
+	assert.match(out[0], /Not writable for the command: \/private\/var\/folders\/zz\/C\/clang\/ModuleCache\/A\/x\.pcm\. A program that wants a folder for a cache or settings can be given one/);
 	system.reports("mach-lookup com.apple.windowserver.active");
 	out = await run(call("bash", { command: "false" }));
 	assert.match(out[0], /asked for system services it does not get in your sandbox \(com\.apple\.windowserver\.active\)/);
@@ -294,12 +303,20 @@ test("access: where the system reports nothing, a failed command's own words are
 	out = await run(call("bash", { command: "grep -c nothing-like-this /etc/hosts" }));
 	assert.ok(!out[0].includes("[pine:"));
 	assert.equal(asked.length, 2);
+	// Where the sandbox is made of mounts (Linux) what is closed is not there. Of another agent's files that is a
+	// refusal, said with how files do get from one agent to another; of a file of the agent's own it is a missing file.
+	const theirs = path.join(fs.realpathSync(h.workspace("main")), "notes.txt");
+	out = await run(call("bash", { command: `echo "cat: ${theirs}: No such file or directory"; exit 1` }));
+	assert.ok(out[0].includes("another agent's files") && out[0].includes("delegate"), out[0]);
+	out = await run(call("bash", { command: `echo "cat: ${path.join(fs.realpathSync(h.workspace("banks")), "nothing.txt")}: No such file or directory"; exit 1` }));
+	assert.ok(!out[0].includes("[pine:") && !out[0].includes("another agent"), out[0]);
+	assert.equal(asked.length, 2, "and nobody is asked for what no answer opens");
 	await h.close();
 });
 
 test("access: on macOS the system's own log says what a command was refused", { skip: process.platform !== "darwin" || !sandboxAvailable() }, async (t) => {
 	put("real/a.txt", "REAL\n");
-	const h = await harness(spec());
+	const h = await harness({ ...spec(), systemLog: true });
 	t.after(() => h.close());
 	if (!(await h.pine.agents.denials.ready())) return t.skip("the system's log cannot be read by this account");
 	const asked = answering(h, () => true);
@@ -317,7 +334,7 @@ test("access: on macOS the system's own log says what a command was refused", { 
 	assert.equal(asked.length, 1);
 });
 
-test("access: the sandbox of an agent that works in its own folders points programs at its own home, and its refusals carry the command's text", { skip: process.platform !== "darwin" || !sandboxAvailable() }, async () => {
+test("access: the sandbox of an agent that works in the agent's own folders points programs at its own home, and its refusals carry the command's text", { skip: process.platform !== "darwin" || !sandboxAvailable() }, async () => {
 	const h = await harness(spec());
 	answering(h, () => true);
 	const out = await runner(h)(call("bash", { command: 'echo "$CFFIXED_USER_HOME|$CLANG_MODULE_CACHE_PATH|$HOME"' }));
@@ -340,6 +357,6 @@ test("access: download says what to do with a file that is on this computer", as
 	const h = await harness(spec());
 	answering(h, () => true);
 	const out = await runner(h)(call("download", { url: "file:///Users/o/scans/a.pdf", path: "a.pdf" }));
-	assert.match(out[0], /download fetches web addresses \(https\)\. A file on this computer is read with the read tool or copied with the shell, by its path\./);
+	assert.match(out[0], /download fetches web addresses \(https\)\. A file on this computer is read with the read tool or copied with the shell, by path\./);
 	await h.close();
 });

@@ -1,0 +1,99 @@
+import { ClockIcon, FolderIcon, type LucideIcon, MailIcon, RadarIcon, RssIcon, SendIcon, WaypointsIcon } from "lucide-react";
+import { cn } from "cn";
+import { SidebarGroup, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
+import { StatusMark } from "@/components/status-mark";
+import { api, type Route, type Schedule, type SourceInfo } from "../api.ts";
+import { type Automation, automationKey, EVERY, KIND_LABEL, subscriber } from "../lenses.ts";
+import { store, useModel } from "../model.ts";
+import { ago, oneLine, shortAgo, until } from "../text.ts";
+import { goTo, LISTS, openThing, routeSaid, whenShort } from "../things.ts";
+import { useLoad } from "../use-load.ts";
+import { AddMenu, ForAgent } from "./add-menu.tsx";
+import { ConversationsSkeleton, EntryRows, LensEmpty } from "./rows.tsx";
+import { AgentLabel, LensSection } from "./section.tsx";
+
+const SOURCE_ICON: Record<string, LucideIcon> = {
+	telegram: SendIcon,
+	slack: SendIcon,
+	matrix: SendIcon,
+	discord: SendIcon,
+	zulip: SendIcon,
+	mail: MailIcon,
+	smtp: MailIcon,
+	feed: RssIcon,
+	folder: FolderIcon,
+	ftp: FolderIcon,
+};
+
+/** Last loaded automations snapshot per host/LISTS version, so switching lenses back is instant. */
+let cached: { key: string; sources: SourceInfo[]; schedules: Schedule[]; routes: Route[] } | undefined;
+
+/** How many automations each filter keeps, from what the list last loaded (the filter menu opens over a loaded list). */
+export const automationCounts = () => store.filterCounts("automations", cached);
+
+export function AutomationsAdd() {
+	return (
+		<AddMenu label="New source, schedule or route">
+			<ForAgent action="source" icon={RadarIcon} label="New source for" asks every onPick={(agent) => openThing({ kind: "source", agent })} />
+			<ForAgent action="schedule" icon={ClockIcon} label="New schedule for" asks every onPick={(agent) => openThing({ kind: "schedule", agent })} />
+			<ForAgent action="route" icon={WaypointsIcon} label="New route for" asks onPick={(agent) => openThing({ kind: "route", agent })} />
+		</AddMenu>
+	);
+}
+
+function AutomationRow({ kind, name, icon: Icon, to, about, trail, failed, onOpen }: { kind: string; name: string; icon: LucideIcon; to?: string; about: string; trail?: string; failed?: boolean; onOpen: () => void }) {
+	return (
+		<SidebarMenuItem data-automation={kind} data-name={name} className="[-webkit-app-region:no-drag]">
+			<SidebarMenuButton className={cn((trail || failed) && "pr-16")} title={about} onClick={onOpen}>
+				<Icon className="text-faint" />
+				<span className="truncate">{name}</span>
+				<span className="min-w-0 flex-1 truncate text-muted-foreground">{to ? `→ ${to}` : null}</span>
+			</SidebarMenuButton>
+			{failed ? <SidebarMenuBadge><StatusMark standing="failed" /></SidebarMenuBadge> : trail ? <SidebarMenuBadge>{trail}</SidebarMenuBadge> : null}
+		</SidebarMenuItem>
+	);
+}
+
+export function AutomationsBody() {
+	const s = store;
+	useModel(LISTS);
+	const cacheKey = `${s.service.host ?? ""}:${LISTS.v}`;
+	const loaded = useLoad(async () => {
+		const [sources, schedules, routes] = await Promise.all([api.sources(), api.schedules(), api.routes()]);
+		cached = { key: cacheKey, sources, schedules, routes };
+		return cached;
+	}, [cacheKey]);
+	const data = loaded.data ?? (cached?.key === cacheKey ? cached : undefined);
+	if (!data && loaded.loading) return <SidebarGroup className="gap-1"><ConversationsSkeleton /></SidebarGroup>;
+	const lists = data ?? { sources: [], schedules: [], routes: [] };
+	const { sections, woke } = s.automationSections(lists);
+	const openSource = (x: SourceInfo) => {
+		const find = `[data-find="source:${x.scope}:${x.name}"]`;
+		goTo(x.scope === "global" || !s.agent(x.scope) ? { section: "events", find } : { section: "agents", agent: x.scope, find });
+	};
+	const row = (a: Automation) => {
+		if (a.kind === "source") {
+			const x = a.source;
+			return <AutomationRow key={automationKey(a)} kind="source" name={x.name} icon={SOURCE_ICON[x.type] ?? RadarIcon} to={x.subscribers.map((who) => (who === EVERY ? who : subscriber(who).agent)).filter((who, i, list) => list.indexOf(who) === i).join(", ")} about={`${x.name} (${x.type})${x.description ? `: ${x.description}` : ""}${x.error ? `. ${x.error}` : x.last ? `. Last reported ${ago(x.last.ts)}` : ". Nothing reported yet"}`} trail={x.last ? shortAgo(x.last.ts) : undefined} failed={Boolean(x.error)} onOpen={() => openSource(x)} />;
+		}
+		if (a.kind === "schedule") {
+			const x = a.schedule;
+			return <AutomationRow key={automationKey(a)} kind="schedule" name={x.name} icon={ClockIcon} to={x.scope === "global" ? EVERY : x.scope} about={`${x.name}: ${whenShort(x)}${x.task ? ` · ${oneLine(x.task)}` : ""}`} trail={x.next ? until(x.next) : undefined} onOpen={() => openThing({ kind: "schedule", schedule: x })} />;
+		}
+		const r = a.route;
+		const said = routeSaid(r);
+		return <AutomationRow key={automationKey(a)} kind="route" name={r.name} icon={WaypointsIcon} to={r.agent ?? r.run?.agent} about={`when ${said.when}: ${said.then}`} onOpen={() => openThing({ kind: "route", route: r })} />;
+	};
+	const nothing = !lists.sources.length && !lists.schedules.length && !lists.routes.length;
+	return (
+		<div data-slot="lens-list" data-lens="automations" className="flex flex-col">
+			{nothing ? <LensEmpty title="Nothing runs by itself">Add one above, or ask an agent to watch something or to do something at a time: “watch ~/Scans”, “every morning at 7, read my mail”.</LensEmpty> : null}
+			{sections.map((section) => (
+				<LensSection key={section.key} name={section.key} label={section.kind ? KIND_LABEL[section.kind] : section.agent ? <AgentLabel id={section.agent} /> : undefined}>
+					<SidebarMenu>{section.items.map(row)}</SidebarMenu>
+				</LensSection>
+			))}
+			{woke.length ? <LensSection name="woke" label="Recently woke"><EntryRows label="Conversations that sources, schedules and routes wake" entries={woke} /></LensSection> : null}
+		</div>
+	);
+}

@@ -43,7 +43,7 @@ export interface Jail {
 	network: boolean;
 	variant: "normal" | "restricted";
 	/** For a run that has read outside content: what exists and may not be changed, and repositories whose folder may not be moved aside. */
-	frozen?: { paths: string[]; repositories: string[] };
+	frozen?: { paths: string[]; repositories: string[]; pins?: string[] };
 	/** What exists and is never written, in any variant: a worktree's pointers to its git folder, other conversations' worktrees. */
 	fixed?: string[];
 }
@@ -186,6 +186,14 @@ export function bwrapArgs(jail: Jail): string[] {
 	for (const p of shallowFirst(jail.read)) ro(p);
 	for (const p of shallowFirst(jail.write)) rw(p);
 	owned();
+	// The folders above a closed skill folder become mounts of their own, so that none can be moved
+	// aside and another put in its place. Here, right after what the agent writes was opened and
+	// before anything in it is closed: a mount made later would open that again. Only inside what
+	// the agent writes, and never a folder that pine's home lies in.
+	if (jail.variant === "restricted") {
+		const mine = (p: string) => (isInside(jail.pineHome, p) ? jail.ownedWrite : [...jail.write, ...jail.ownedWrite]).some((r) => isInside(r, p));
+		for (const p of shallowFirst(jail.frozen?.pins ?? [])) if (mine(p) && !isInside(p, jail.pineHome)) rw(p);
+	}
 	// What must stay closed although it lies inside something that was just opened. Whatever lies
 	// in a closed folder (pine's home, the owner's home) and was not put back is closed already.
 	// pine's home was closed last, so in it only the agent's own folders count as opened.
@@ -193,13 +201,15 @@ export function bwrapArgs(jail: Jail): string[] {
 	const opened = [...jail.read, ...jail.write, ...own];
 	const hidden = (p: string) => (isInside(jail.pineHome, p) ? !own.some((r) => isInside(r, p)) : isInside(jail.userHome, p) && !opened.some((r) => isInside(r, p)));
 	for (const p of shallowFirst(jail.closed)) if (!hidden(p)) close(p);
+	// Whether the agent writes there. In pine's home only its own folders count: the home is closed
+	// even where it lies inside a folder the agent writes (a home in the shared temp folder).
+	const writable = (p: string) => (isInside(jail.pineHome, p) ? jail.ownedWrite : [...jail.write, ...jail.ownedWrite]).some((r) => isInside(r, p));
 	// What its event sources received is put back for reading, after everything was closed. A
 	// folder the agent writes anyway (a watched one in its workspace) is left as it is.
-	for (const p of shallowFirst(jail.sources ?? [])) if (![...jail.write, ...jail.ownedWrite].some((r) => isInside(r, p))) ro(p);
+	for (const p of shallowFirst(jail.sources ?? [])) if (!writable(p)) ro(p);
 	// The services of the machine and of the desktop: what the macOS profile denies by name
 	// (keychain, clipboard, other programs) is reached through sockets here.
 	for (const p of sockets(jail.shared ?? SHARED, jail.closed)) if (!jail.closed.some((c) => isInside(c, p))) args.push("--ro-bind", "/dev/null", p);
-	const writable = (p: string) => (isInside(jail.pineHome, p) ? jail.ownedWrite : [...jail.write, ...jail.ownedWrite]).some((r) => isInside(r, p));
 	// Read-only where the agent writes otherwise; elsewhere a mount would open what is closed to it.
 	for (const p of shallowFirst(jail.fixed ?? [])) if (exists(p) && writable(p)) ro(p);
 	if (jail.variant === "restricted" && jail.frozen) {
@@ -231,18 +241,26 @@ export function helperArgs(write: string[], shared = SHARED, sessions = SESSIONS
 export interface Protected {
 	/** The agent's folders in which these rules hold: its workspace, and a folder opened for the conversation. */
 	roots: string[];
-	/** Single files that may not change, wherever they lie (the files for all agents in pine's home, the files at the top of the workspace). */
+	/** Single files that may not change, wherever they lie (the files for all agents in pine's home, the files at the top of the workspace), and whole folders: the agent's skill folders. */
 	files: string[];
 	/** File names that may not change anywhere under a root (AGENTS.md, CLAUDE.md, ...). */
 	names: string[];
 	/** Folders at the top of a root that may not change (.pi, .agents). */
 	dirs: string[];
-	/** Single files that may change all the same: the agent's own files, once the owner has said so for the conversation. */
+	/** Single files and folders that may change all the same: the agent's own files and skill folders, once the owner has said so for the conversation. */
 	open?: string[];
+	/** Folders that must stay where they are: the ones above a closed skill folder. */
+	pinned?: string[];
 }
 
 /** How far down the look goes. Exported because it is a limit of the protection, and the manual states it. */
 export const DEPTH = 6;
+/**
+ * How many folders the look goes through before it stops. A tree larger than this is not seen whole,
+ * and then nothing is written after it: a guard that has seen a part of the tree cannot tell a file a
+ * command made from one that was there (see `Guard`). A parameter where the look is taken, so that a
+ * test walks past a small cap instead of twenty thousand folders.
+ */
 const MAX_DIRS = 20_000;
 const SKIP = new Set(["node_modules", ".venv", "venv", "__pycache__", ".cache", ".npm", ".pnpm-store", ".yarn", ".gradle", ".tox", ".next", "dist", "build", "target", "DerivedData"]);
 
@@ -251,11 +269,15 @@ const SKIP = new Set(["node_modules", ".venv", "venv", "__pycache__", ".cache", 
  * files, the protected folders, and for each repository its hooks and its configuration (also of
  * its submodules). Looked for `DEPTH` levels deep and not in folders of installed packages or
  * build output: a tree is not searched to the bottom for every command.
+ *
+ * `cutShort` says whether the look stopped at `maxDirs` folders before it had seen them all: what it
+ * found is then a part of what is protected, and whoever took it must not act as if it were all.
  */
-export function protectedNow(p: Protected): { paths: string[]; repositories: string[] } {
+export function protectedNow(p: Protected, maxDirs = MAX_DIRS): { paths: string[]; repositories: string[]; pins: string[]; cutShort: boolean } {
 	const paths = new Set<string>(p.files.filter(exists));
 	const repositories = new Set<string>();
 	let seen = 0;
+	let cutShort = false;
 	const repository = (git: string) => {
 		// A submodule's or worktree's ".git" is a file that points elsewhere: what it points at decides
 		// which configuration and hooks git uses there, so it may not change either.
@@ -271,7 +293,11 @@ export function protectedNow(p: Protected): { paths: string[]; repositories: str
 		walk(path.join(git, "modules"), 0);
 	};
 	const visit = (dir: string, depth: number, top: boolean) => {
-		if (++seen > MAX_DIRS) return;
+		if (cutShort) return;
+		if (++seen > maxDirs) {
+			cutShort = true;
+			return;
+		}
 		for (const e of readDir(dir)) {
 			const full = path.join(dir, e.name);
 			if (e.name === ".git") repository(full);
@@ -282,7 +308,7 @@ export function protectedNow(p: Protected): { paths: string[]; repositories: str
 	};
 	for (const root of p.roots) if (isDir(root)) visit(root, 0, true);
 	for (const file of p.open ?? []) paths.delete(file);
-	return { paths: [...paths], repositories: [...repositories] };
+	return { paths: [...paths], repositories: [...repositories], pins: (p.pinned ?? []).filter(isDir), cutShort };
 }
 
 function readDir(dir: string): fs.Dirent[] {
@@ -297,19 +323,37 @@ function readDir(dir: string): fs.Dirent[] {
  * What mounts cannot forbid: making a protected file or folder that was not there. Taken before
  * a command that outside content may steer; `restore` after it removes every protected path the
  * command made, and says which. (What was there before is mounted read-only and cannot have changed.)
+ * A tree too large to look through is not taken for an empty one: `uncertain` says so and nothing is
+ * written while it does.
  */
 export class Guard {
 	private p: Protected;
+	private cap: number;
 	private before: Set<string>;
+	/** Whether a look stopped at its cap: what the guard then cannot say, it must not pass over in silence. */
+	private cut = false;
 
-	constructor(p: Protected) {
+	constructor(p: Protected, maxDirs = MAX_DIRS) {
 		this.p = p;
+		this.cap = maxDirs;
 		this.before = this.all();
+	}
+
+	/**
+	 * Why this guard cannot vouch for what a command made, if it cannot: a look stopped at its cap, so a
+	 * protected file the command made cannot be told from one that was there before. Undefined while it
+	 * can vouch. Whoever writes asks this before and after and refuses with what it says, because a
+	 * write that cannot be checked is not one the sandbox may allow (`sandbox-fs.ts`).
+	 */
+	uncertain(): string | undefined {
+		if (!this.cut) return undefined;
+		return `The tree has more folders than the sandbox looks through (${this.cap}), so a protected file cannot be told from one that was already there.`;
 	}
 
 	/** Protected paths and repositories as they are now, plus the names at the top of each root that would be protected if they existed. */
 	private all(): Set<string> {
-		const now = protectedNow(this.p);
+		const now = protectedNow(this.p, this.cap);
+		if (now.cutShort) this.cut = true;
 		return new Set([...now.paths, ...now.repositories]);
 	}
 

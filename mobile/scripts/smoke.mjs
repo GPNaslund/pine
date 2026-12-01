@@ -267,7 +267,7 @@ try {
 	const frontActivity = () => adb("shell", "dumpsys", "activity", "activities").match(/topResumedActivity=\S+ \S+ (\S+)/)?.[1];
 	const front = () => frontActivity()?.split("/")[0];
 	/** The page past the Gate, on the machine's pine. */
-	const connected = (ns) => !ns.some((n) => /Choose a machine|is not reached|Connecting to/.test(label(n))) && ns.some((n) => /main/.test(label(n))) && ns;
+	const connected = (ns) => !ns.some((n) => /Choose a machine|Could not reach|Connecting to/.test(label(n))) && ns.some((n) => /main/.test(label(n))) && ns;
 	const sidebarButton = node(/^(Show the sidebar|Toggle Sidebar)$/);
 	const agentsShown = (ns) => ns.some((n) => n.visible && /^main: /.test(label(n))) && ns.some((n) => n.visible && /^scout: /.test(label(n))) && ns;
 
@@ -311,7 +311,7 @@ try {
 	cleanups.push(() => mock.close());
 	const home = path.join(work, "far");
 	write(path.join(home, "models.json"), JSON.stringify({ providers: { mock: { name: "Mock", baseUrl: mock.baseUrl, api: "openai-completions", apiKey: "sk-mock", models: [{ id: "m", name: "Mock", contextWindow: 128000, maxTokens: 4096, input: ["text", "image"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } } }));
-	write(path.join(home, "pine.json"), JSON.stringify({ http: { host: "127.0.0.1", port: 0 }, main: "main", defaults: { model: "mock/m", mode: "safe" }, security: { askAccess: false } }, null, 2));
+	write(path.join(home, "pine.json"), JSON.stringify({ http: { host: "127.0.0.1", port: 0 }, main: "main", defaults: { model: "mock/m", mode: "safe", introduce: false }, security: { askAccess: false } }, null, 2));
 	write(path.join(home, "agents", "main", "agent.json"), JSON.stringify({ description: "The main agent: it administers pine" }));
 	write(path.join(home, "agents", "main", "workspace", "AGENTS.md"), "You are the main agent.\n");
 	write(path.join(home, "agents", "scout", "agent.json"), JSON.stringify({ description: "Looks things up on the web" }));
@@ -573,7 +573,7 @@ try {
 	const asking = "!!document.querySelector('[data-slot=pair-confirm]')";
 	/** The page past the Gate on the paired computer's pine: the agents it has. */
 	const reached = async (seconds = 120) =>
-		until("the paired computer's agents", "(async () => !/Choose a machine|is not reached|Connecting to|Starting pine/.test(document.body.innerText) && window.pine && (r => r.ok && JSON.stringify(r.data))(await window.pine.call('GET', '/agents')))()", seconds);
+		until("the paired computer's agents", "(async () => !/Choose a machine|Could not reach|Connecting to|Starting pine/.test(document.body.innerText) && window.pine && (r => r.ok && JSON.stringify(r.data))(await window.pine.call('GET', '/agents')))()", seconds);
 	/** The page's question before the code is used: what it names of the service, then the owner's answer. */
 	const confirmation = async (how, named, yes = true) => {
 		const said = await until("the confirmation", `${asking} && (document.querySelector('[data-slot=pair-service]')?.textContent ?? 'no service named')`);
@@ -618,12 +618,12 @@ try {
 	check("pasted link: the paired computer is the machine in use", (await page.evaluate("Capacitor.Plugins.Pine.loadPrefs().then((p) => p.use ?? '')")).startsWith("paired:"), true);
 
 	step("App Links: the manifest's address of Pine's own service, and another host's");
-	const official = `https://pine.drcmda.workers.dev/${SHAPED}`;
-	check("App Links: the app declares Pine's own service, to be verified by its statement", /pine\.drcmda\.workers\.dev/.test(adb("shell", "pm", "get-app-links", APP)), true);
+	const official = `https://pine-main.drcmda.workers.dev/${SHAPED}`;
+	check("App Links: the app declares Pine's own service, to be verified by its statement", /pine-main\.drcmda\.workers\.dev/.test(adb("shell", "pm", "get-app-links", APP)), true);
 	const handlers = (url) => adb("shell", `cmd package query-activities --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d ${quoted(url)}`);
 	check("App Links: an address of another host is not this app's", handlers(`https://pine.example.com/${SHAPED}`).includes(`${APP}/`), false);
 	// Verifying asks the service on the web, which this run never reaches: the state verification gives is set by hand, as Android allows for a test.
-	adb("shell", "pm", "set-app-links", "--package", APP, "STATE_APPROVED", "pine.drcmda.workers.dev");
+	adb("shell", "pm", "set-app-links", "--package", APP, "STATE_APPROVED", "pine-main.drcmda.workers.dev");
 	check("App Links: Pine's own service's address, once verified, is this app's", handlers(official).includes(`${APP}/`), true);
 	adb("shell", "input", "keyevent", "KEYCODE_HOME");
 	await waitFor("the app paused by HOME", () => front() !== APP || undefined, 15);

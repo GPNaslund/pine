@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { loadConfig } from "../src/config.ts";
@@ -20,14 +21,18 @@ test("schedules: what is written in the files wakes whom it is for, with the tas
 		pine: { main: "main", schedules: [{ name: "tidy", every: "120ms", task: "Tidy your MEMORY.md." }, { name: "beat", every: "120ms" }] },
 		agents: { main: {}, books: { agent: { schedules: [{ name: "ledger", every: "120ms", task: "Close the ledger for {{today}}.", session: "april" }] } } },
 	});
-	await until(() => woken(h, "main").length && woken(h, "books").length && woken(h, "books", "april").length, 6000, "the schedules to wake the agents");
-	// For all agents: each in its main conversation. For one conversation: there.
+	// Turns that ran. A time that comes while the last turn still works goes into that turn (`meta.steered`), and is done before
+	// that turn's request was made.
+	const ran = (agent: string, session?: string) => woken(h, agent, session).filter((t: any) => !t.meta?.steered);
+	await until(() => ran("main").length && ran("books").length && ran("books", "april").length, 6000, "the schedules to wake the agents");
+	// For all agents: each in their main conversation. For one conversation: there.
 	const tidy = h.mock.state.requests.find((q: any) => userText(q).includes("Tidy your MEMORY.md.") && h.system(q).includes("PERSONA-BOOKS"));
 	assert.match(userText(tidy), /^\[It is time for your schedule "tidy" \(every 120ms\)\. It was set up at your owner's wish, and this is what it says to do now\. If there is nothing to do or to tell, say so in one line\.\]\n\nTidy your MEMORY\.md\.$/);
 	assert.ok(!userText(tidy).includes("did not come from your owner") && h.toolsOffered(tidy).includes("bash"), "it is the owner's wish: no frame, the agent's usual tools");
 	const ledger = h.mock.state.requests.find((q: any) => userText(q).includes("Close the ledger"));
 	assert.ok(userText(ledger).endsWith("Close the ledger for {{today}}."), "a task is taken as it was written");
-	assert.equal(woken(h, "books", "april")[0].meta.label, "schedule: ledger");
+	// (A time that comes while the last turn still works goes into that turn, under a label that says so: the turn is what is labelled.)
+	assert.equal(ran("books", "april")[0].meta.label, "schedule: ledger");
 	assert.ok(!h.pine.agents.status().sessions.some((x: any) => x.tainted), "and nothing of it is outside content");
 	// The events are there for routes too; one without a task is only that.
 	assert.deepEqual([...new Set(h.pine.bus.query({ topic: "timer/#" }).map((e: any) => `${e.topic} ${e.trust}`))].sort(), ["timer/beat owner", "timer/ledger@books owner", "timer/tidy owner"]);
@@ -72,7 +77,8 @@ test("schedules: asked for a time, an agent schedules it for the conversation, f
 	assert.equal(asked.length, 0);
 	await until(() => woken(h, "books", "april").length === 1, 6000, "the reminder");
 	assert.ok(userText(h.mock.state.requests.at(-1)).endsWith("Remind the owner to call the dentist."));
-	await sleep(50);
+	// It takes itself out of the file once it has fired, a moment after the agent was woken.
+	await until(() => file("books") === undefined, 3000, "the schedule to leave the file");
 	assert.equal(file("books"), undefined, "the file is as it was before");
 	assert.equal(woken(h, "books", "april").length, 1);
 
@@ -80,7 +86,7 @@ test("schedules: asked for a time, an agent schedules it for the conversation, f
 	answer = false;
 	await run("books", "april", [call("add_schedule", { name: "morning", task: "Check the mail.", cron: "0 7 * * 1-5", scope: "agent" })]);
 	assert.match(h.toolResults().at(-1)!, /not scheduled \(test\)/);
-	assert.match(asked.at(-1).summary, /^add the schedule "morning" for agent books \(all its conversations\)\nat the times "0 7 \* \* 1-5" \(minute hour day month weekday\)\nTask: Check the mail\.$/);
+	assert.match(asked.at(-1).summary, /^add the schedule "morning" for agent books \(all of that agent's conversations\)\nat the times "0 7 \* \* 1-5" \(minute hour day month weekday\)\nTask: Check the mail\.$/);
 	answer = true;
 	const quiet = asked.length;
 	await run("books", undefined, [call("add_schedule", { name: "morning", task: "Check the mail.", cron: "0 7 * * 1-5" }), call("add_schedule", { name: "morning", task: "Again.", every: "1h" })]);
@@ -93,7 +99,7 @@ test("schedules: asked for a time, an agent schedules it for the conversation, f
 
 	// For all agents: the main agent, always with a question.
 	await run("main", undefined, [call("add_schedule", { name: "sunday", task: "Tidy your MEMORY.md.", cron: "0 3 * * 0", scope: "global" })]);
-	assert.match(h.toolResults().at(-1)!, /^Scheduled "sunday" for all agents: .* When it is time, every agent is woken in its main conversation with the task\./);
+	assert.match(h.toolResults().at(-1)!, /^Scheduled "sunday" for all agents: .* When it is time, all agents are woken, each in their main conversation with the task\./);
 	assert.match(asked.at(-1).summary, /^add the schedule "sunday" for ALL agents\n/);
 	assert.deepEqual(file(), [{ name: "sunday", cron: "0 3 * * 0", task: "Tidy your MEMORY.md." }]);
 	await run("books", "may", [call("schedules", {}), call("remove_schedule", { name: "sunday" }), call("remove_schedule", { name: "nope" })]);
@@ -108,7 +114,7 @@ test("schedules: asked for a time, an agent schedules it for the conversation, f
 	assert.equal(asked.length, before + 1);
 	assert.ok(asked.at(-1).summary.includes("Task: Send the files.") && /this conversation has read outside content/.test(asked.at(-1).why));
 
-	// Taking one away: this conversation's own without a question, another one's with; a renamed conversation keeps its schedules, a removed one takes them along.
+	// Taking one away: this conversation's own without a question, another one's with; a renamed conversation keeps the schedules, a removed one takes them along.
 	const count = asked.length;
 	await run("books", "may", [call("remove_schedule", { name: "rent" })]);
 	assert.match(h.toolResults().at(-1)!, /Removed the schedule "rent"/);
@@ -129,7 +135,7 @@ test("schedules: asked for a time, an agent schedules it for the conversation, f
 	assert.deepEqual(h.pine.schedules.list().map((s) => s.name).sort(), ["hourly", "missed", "sunday"]);
 	await until(() => woken(h, "books").length === had + 1, 6000, "the missed one");
 	assert.match(userText(h.mock.state.requests.at(-1)), /Water the plants\.\n\n\(This was due at \d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)? and comes late: pine was not running then\.\)$/);
-	await sleep(50);
+	await until(() => file("books") === undefined, 3000, "the missed one to leave the file");
 	assert.equal(file("books"), undefined);
 	await h.close();
 });
@@ -138,4 +144,76 @@ test("schedules: a timer source from an older setup is named with what to write 
 	const h = await harness({ agents: { main: {} }, start: false, pine: { sources: { morning: { type: "timer", cron: "0 7 * * *" } } } });
 	assert.throws(() => loadConfig(h.home), /sources\.morning: there is no "timer" source any more\. Something that happens at a time is a schedule: ask the agent[^\n]*or write \{ "name": "morning", "cron": "0 7 \* \* \*", "task": "what to do" \} under "schedules"/);
 	await h.close();
+});
+
+test("schedules: a run missed while pine was not running wakes the agent when pine starts, not only writes the time down", async () => {
+	const h = await harness({ pine: { main: "main", schedules: [{ name: "plants", cron: "0 3 * * *", task: "Water the plants." }] }, agents: { main: {} } });
+	// The last run it wrote down is three days old, so there are mornings in the last three days it did not see.
+	h.pine.agents.kv.set("timer:plants", Math.floor((Date.now() - 3 * 86_400_000) / 60_000));
+	const restarted = Math.floor(Date.now() / 60_000);
+	await h.restart();
+	// The catch-up is published inside start(): the route for it has to be there before, or the event reaches nobody and
+	// the run is marked as done all the same.
+	const late = (q: any) => /Water the plants\.\n\n\(This was due at \d{4}-\d\d-\d\d 03:00 and comes late: pine was not running then\.\)$/.test(userText(q));
+	await until(() => h.mock.state.requests.some(late), 6000, "the catch-up to wake the agent");
+	await until(() => woken(h, "main").length, 6000, "the turn it ran");
+	assert.equal((h.pine.bus.query({ topic: "timer/plants" }).at(-1)?.payload as any).late, true, "and the event says it comes late");
+	assert.ok(h.pine.agents.kv.get<number>("timer:plants")! >= restarted, "the run is written down as the minute pine started in, so it is not caught up twice");
+	await h.close();
+});
+
+test("schedules: an interval longer than a timeout can be is waited out in pieces, whether it was written in the file or added by an agent", async () => {
+	const h = await harness({ pine: { main: "main", schedules: [{ name: "monthly", every: "30d", task: "Send the monthly report." }] }, agents: { main: {} } });
+	// Node takes a delay as a 32-bit int: a setInterval of 30 days is 1 ms, a thousand runs a second.
+	await sleep(400);
+	assert.deepEqual(h.pine.bus.query({ topic: "timer/monthly" }), [], "nothing fires for thirty days");
+	assert.ok(h.pine.schedules.list()[0].next! - Date.now() > 29 * 86_400_000, "and its first run is thirty days off, not a millisecond");
+	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("add_schedule", { name: "monthly2", task: "Send it.", every: "30d" })] }]), ...owner });
+	assert.match(h.toolResults().at(-1)!, /^Scheduled "monthly2"/);
+	await sleep(200);
+	assert.deepEqual(h.pine.bus.query({ topic: "timer/monthly2" }), [], "one added by the agent waits too");
+	await h.close();
+});
+
+test("schedules: one for pine's start wakes the agent each time pine has started, as the owner's wish, and one added while pine runs waits for the next start", async () => {
+	const h = await harness({ agents: { main: { agent: { schedules: [{ name: "boot", start: true, task: "Say that pine is up: BOOT-CHECK." }] } }, helper: {} } });
+	try {
+		const booted = (agent: string) => woken(h, agent).filter((t: any) => t.prompt.includes("BOOT-CHECK") || t.prompt.includes("HELPER-AT-START"));
+		await until(() => booted("main").length === 1, 6000, "the schedule for the start to wake the agent");
+		assert.equal(booted("main")[0].meta.trust, "owner", "it is the owner's wish, like every schedule");
+		assert.match(userText(h.mock.state.requests.find((q: any) => userText(q).includes("BOOT-CHECK"))), /It is time for your schedule "boot" \(each time pine starts\)/);
+		assert.deepEqual(h.pine.agents.schedules!.list().map((s: any) => [s.name, s.when, s.next, s.start]), [["boot", "each time pine starts", undefined, true]]);
+
+		// An agent adds one of its own. It needs exactly one of the five ways, and it does not run now.
+		await h.pine.agents.run({ agent: "helper", prompt: mockMsg([{ tools: [call("add_schedule", { name: "both", task: "x", start: true, every: "5m" }), call("add_schedule", { name: "warm-up", task: "Look at what was left open: HELPER-AT-START.", start: true })] }]), ...owner });
+		const [both, made] = h.toolResults().slice(-2);
+		assert.match(both, /exactly one of/);
+		assert.match(made, /^Scheduled "warm-up" for .*: each time pine starts\./);
+		assert.match(made, /does not run now: the first time is the next start of pine/);
+		assert.deepEqual(JSON.parse(fs.readFileSync(path.join(h.home, "agents", "helper", "agent.json"), "utf8")).schedules, [{ name: "warm-up", start: true, task: "Look at what was left open: HELPER-AT-START." }]);
+		assert.equal(booted("helper").length, 0, "nothing of it has run");
+
+		// pine starts again: both are woken, the first for the second time.
+		await h.restart();
+		await until(() => booted("main").length === 2 && booted("helper").length === 1, 6000, "both to be woken by the next start");
+	} finally {
+		await h.close();
+	}
+});
+
+test("schedules: a file that gives a start and a time as well, or a start that is not true, is refused", () => {
+	const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "pine-start-"));
+	try {
+		fs.mkdirSync(path.join(home, "agents", "main"), { recursive: true });
+		fs.writeFileSync(path.join(home, "agents", "main", "agent.json"), "{}");
+		const load = (schedules: unknown[]) => {
+			fs.writeFileSync(path.join(home, "pine.json"), JSON.stringify({ schedules }));
+			return loadConfig(home).schedules;
+		};
+		assert.deepEqual(load([{ name: "up", start: true }]).map((s) => [s.name, s.start, s.cron, s.every, s.at]), [["up", true, undefined, undefined, undefined]]);
+		assert.throws(() => load([{ name: "up", start: true, every: "5m" }]), /exactly one of cron, every, at, start/);
+		assert.throws(() => load([{ name: "up", start: "yes" }]), /"start" is true/);
+	} finally {
+		fs.rmSync(home, { recursive: true, force: true });
+	}
 });

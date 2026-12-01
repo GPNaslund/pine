@@ -46,7 +46,7 @@ test("state: the plugin's connection and stored machines, with no local machine 
 	assert.equal(s.home, "box:~/.pine");
 	assert.equal(s.updates, false);
 	assert.deepEqual(s.versions, { app: "1.2.3", electron: "none" });
-	assert.deepEqual(s.prefs, { keepRunning: false, hosts: ["me@box"], use: "me@box", notify: true, updates: false });
+	assert.deepEqual(s.prefs, { keepRunning: false, hosts: ["me@box"], use: "me@box", notify: true, updates: false, questionCards: true });
 });
 
 test("mediaBase: the address on the app's origin that the plugin answers", () => {
@@ -116,7 +116,8 @@ test("deviceKey: the phone's public key, copied or handed to the share sheet by 
 	assert.equal(k.key, key);
 	await k.copy();
 	await k.share();
-	assert.deepEqual(calls, [["publicKey"], ["copy", { text: key }], ["share", { title: "This phone's SSH key", text: key }]]);
+	// The key as text, to the clipboard and to the share sheet; what the sheet is headed with is the app's wording.
+	assert.deepEqual(calls.map(([m, o]) => [m, (o as { text?: string } | undefined)?.text]), [["publicKey", undefined], ["copy", key], ["share", key]]);
 });
 
 test("back: closes what the page has open with Escape, else leaves the app; the page never hears it", async () => {
@@ -162,7 +163,7 @@ test("machines: use, add and forget go to the plugin, and the prefs come back wi
 	assert.equal(added.notify, true);
 	await b.use("pi");
 	const forgotten = await b.forgetHost("me@box");
-	assert.deepEqual(forgotten, { keepRunning: false, hosts: ["pi"], use: "pi", notify: true, updates: false });
+	assert.deepEqual(forgotten, { keepRunning: false, hosts: ["pi"], use: "pi", notify: true, updates: false, questionCards: true });
 	assert.deepEqual(
 		calls.filter(([m]) => m !== "state" && m !== "loadPrefs" && m !== "systemBars"),
 		[
@@ -176,7 +177,7 @@ test("machines: use, add and forget go to the plugin, and the prefs come back wi
 
 test("use: the phone has no pine of its own, so a call without a machine is refused and reaches nothing", async () => {
 	const { plugin, calls } = fakePlugin();
-	await assert.rejects(mobileBridge(plugin, "android").use(undefined), /no pine of its own/);
+	await assert.rejects(mobileBridge(plugin, "android").use(undefined));
 	assert.deepEqual(calls, []);
 });
 
@@ -270,13 +271,13 @@ test("what only the desktop app has refuses or does nothing, as the preview's st
 	const { plugin, calls } = fakePlugin();
 	const b = mobileBridge(plugin, "android");
 	assert.equal(await b.update(true), undefined);
-	await assert.rejects(b.restart(), /machine/);
+	await assert.rejects(b.restart());
 	assert.equal(await b.init(), 1);
 	assert.equal(await b.browserInstall(), 1);
 	assert.deepEqual(await b.command("install"), { state: "unavailable", text: "" });
-	await assert.rejects(b.voiceStart("en"), /Mac/);
+	await assert.rejects(b.voiceStart("en"));
 	assert.equal(await b.voiceStop(), undefined);
-	await assert.rejects(b.termOpen("t", undefined, 80, 24), /desktop app/);
+	await assert.rejects(b.termOpen("t", undefined, 80, 24));
 	assert.equal(await b.termWrite("t", "ls"), undefined);
 	assert.deepEqual(await b.termRun("t", "ls"), { reports: false });
 	assert.equal(await b.termResize("t", 80, 24), undefined);
@@ -286,7 +287,9 @@ test("what only the desktop app has refuses or does nothing, as the preview's st
 	assert.equal(await b.reveal("/x"), undefined);
 	assert.equal(await b.notify("t", "b"), undefined);
 	assert.equal(await b.badge(3), undefined);
-	assert.equal(await b.contextMenu([{ id: "a", label: "A" }]), undefined);
+	// Optional on the page's bridge (a browser has its own menus); the mobile bridge has it, and it shows nothing.
+	assert.equal(typeof b.contextMenu, "function");
+	assert.equal(await b.contextMenu!([{ id: "a", label: "A" }]), undefined);
 	for (const off of [b.onInitLine, b.onVoice, b.onTermData, b.onTermExit, b.onTermRun].map((on) => on(() => {}))) off();
 	assert.deepEqual(calls, []);
 });
@@ -302,10 +305,16 @@ test("prefs: each value checked as the desktop's main process checks it, then st
 	assert.deepEqual(after.hosts, ["me@box"]);
 	assert.equal(after.use, "me@box");
 	const saved = calls.find(([m]) => m === "savePrefs")?.[1] as { prefs: Record<string, unknown> };
-	assert.deepEqual(Object.keys(saved.prefs).sort(), ["keepRunning", "look", "notify", "updates"], "machines are the plugin's own, not saved with the page's prefs");
+	assert.deepEqual(Object.keys(saved.prefs).sort(), ["keepRunning", "look", "notify", "questionCards", "updates"], "machines are the plugin's own, not saved with the page's prefs");
+	assert.equal(after.questionCards, true, "the questions' card is on unless turned off");
+	const off = await b.prefs({ questionCards: false });
+	assert.equal(off.questionCards, false);
+	assert.equal((calls.filter(([m]) => m === "savePrefs").at(-1)?.[1] as { prefs: Record<string, unknown> }).prefs.questionCards, false);
+	const on = await b.prefs({ questionCards: true });
+	assert.equal(on.questionCards, true);
 
-	const refused = await b.prefs({ notify: "yes", updates: 1, keepRunning: null, home: "/etc", hosts: ["evil"], use: "evil", extra: 1 });
-	assert.deepEqual(refused, after, "nothing that is not a value the desktop accepts changes, and no machine is set this way");
+	const refused = await b.prefs({ notify: "yes", updates: 1, keepRunning: null, questionCards: "no", home: "/etc", hosts: ["evil"], use: "evil", extra: 1 });
+	assert.deepEqual(refused, on, "nothing that is not a value the desktop accepts changes, and no machine is set this way");
 
 	const reset = await b.prefs({ look: undefined });
 	assert.equal(reset.look, undefined, "no theme is pine's default: none stored");
@@ -330,8 +339,9 @@ test("systemBars: the bars take the color and kind of the theme the page draws, 
 // ---- pairing with a computer by its link (the plugin's `pair`, `cancelPairing` and `link`) ----
 
 const ID = "q1w2e3r4t5y6u7i8o9p0a1s2d3f4g5h6j7k8l9z0x-_";
+const NONCE = "Zm9vYmFyYmF6cXV4cXV1eA";
 const CODE = "abcdefghijklmnopqrstuv";
-const LINK = `https://pine.drcmda.workers.dev/#pair=${ID}.${CODE}`;
+const LINK = `https://pine-main.drcmda.workers.dev/#pair=${ID}.${CODE}`;
 const PAIRED_HOST = `paired:${ID}`;
 
 test("canPair: only where the plugin says it can, and the paired computers' names with the machines", async () => {
@@ -357,12 +367,12 @@ test("pair: a link that is not a pairing link of an https service is refused and
 	const { plugin, calls } = fakePlugin();
 	const b = mobileBridge(plugin, "android");
 	const refused = [
-		`http://pine.drcmda.workers.dev/#pair=${ID}.${CODE}`,
-		`https://me:pw@pine.drcmda.workers.dev/#pair=${ID}.${CODE}`,
-		`https://pine.drcmda.workers.dev/#pair=${ID}.${CODE}.more`,
-		`https://pine.drcmda.workers.dev/#pair=${ID.slice(1)}.${CODE}`,
-		`https://pine.drcmda.workers.dev/#pair=${ID}.${CODE}x`,
-		`https://pine.drcmda.workers.dev/other#pair=${ID}.${CODE}`,
+		`http://pine-main.drcmda.workers.dev/#pair=${ID}.${CODE}`,
+		`https://me:pw@pine-main.drcmda.workers.dev/#pair=${ID}.${CODE}`,
+		`https://pine-main.drcmda.workers.dev/#pair=${ID}.${CODE}.more`,
+		`https://pine-main.drcmda.workers.dev/#pair=${ID.slice(1)}.${CODE}`,
+		`https://pine-main.drcmda.workers.dev/#pair=${ID}.${CODE}x`,
+		`https://pine-main.drcmda.workers.dev/other#pair=${ID}.${CODE}`,
 		`pine://pair?service=${encodeURIComponent("http://pine.example.org")}&id=${ID}&code=${CODE}`,
 		`pine://pair?service=${encodeURIComponent("https://pine.example.org/path")}&id=${ID}&code=${CODE}`,
 		`pine://pair?service=${encodeURIComponent("https://pine.example.org")}&id=${ID}`,
@@ -370,7 +380,7 @@ test("pair: a link that is not a pairing link of an https service is refused and
 		`javascript:alert(1)//#pair=${ID}.${CODE}`,
 		"",
 	];
-	for (const link of refused) await assert.rejects(b.pair!(link), /not a pairing link/, link);
+	for (const link of refused) await assert.rejects(b.pair!(link), link);
 	assert.deepEqual(calls, []);
 });
 
@@ -424,4 +434,43 @@ test("saveText: the text goes to the share sheet under its name", async () => {
 	const { plugin, calls } = fakePlugin();
 	assert.equal(await mobileBridge(plugin, "android").saveText("conversation.md", "# hi"), "conversation.md");
 	assert.deepEqual(calls, [["share", { title: "conversation.md", text: "# hi" }]]);
+});
+
+
+test("nearby: the native side looks only while the page listens, and only where this build can; what it finds reaches the page checked", async () => {
+	const { plugin, calls, emit } = fakePlugin({ state: () => ({ state: { status: "starting" }, connected: false, version: "0.0.0", canPair: true, canPairNearby: true }) });
+	const b = mobileBridge(plugin, "ios");
+	await b.state();
+	assert.equal(calls.some(([m]) => m === "nearby"), false, "nothing looks before the page listens");
+	const got: unknown[] = [];
+	const stop = b.nearby!((found) => void got.push(found));
+	const again = b.nearby!(() => {});
+	await new Promise((r) => setImmediate(r));
+	assert.deepEqual(calls.filter(([m]) => m === "nearby"), [["nearby", { on: true }]], "one look for two listeners");
+	emit("nearby", { computers: [{ id: ID, service: "https://pine-main.drcmda.workers.dev", nonce: NONCE }, { id: "short", service: "https://x.example", nonce: NONCE }, { id: ID, service: "http://x.example", nonce: NONCE }, { id: ID, service: "https://x.example" }] });
+	emit("nearby", { computers: [], denied: true });
+	assert.deepEqual(got, [{ computers: [{ id: ID, service: "https://pine-main.drcmda.workers.dev", nonce: NONCE }] }, { computers: [], denied: true }]);
+	stop();
+	again();
+	await new Promise((r) => setImmediate(r));
+	assert.deepEqual(calls.filter(([m]) => m === "nearby").at(-1), ["nearby", { on: false }]);
+});
+
+test("nearby: a build whose native side cannot look is never asked to, and pairNearby is refused before the plugin", async () => {
+	const { plugin, calls } = fakePlugin({ state: () => ({ state: { status: "starting" }, connected: false, version: "0.0.0", canPair: true }) });
+	const b = mobileBridge(plugin, "android");
+	await b.state();
+	b.nearby!(() => {})();
+	await assert.rejects(b.pairNearby!(ID, "https://pine-main.drcmda.workers.dev", NONCE), /Pine > Add a device/);
+	assert.equal(calls.some(([m]) => m === "nearby" || m === "pairNearby"), false);
+});
+
+test("pairNearby: a machine id and an https origin reach the plugin; anything else is refused here", async () => {
+	const { plugin, calls } = fakePlugin({ state: () => ({ state: { status: "starting" }, connected: false, version: "0.0.0", canPair: true, canPairNearby: true }) });
+	const b = mobileBridge(plugin, "android");
+	await b.state();
+	await b.pairNearby!(ID, "https://pine-main.drcmda.workers.dev", NONCE);
+	assert.deepEqual(calls.at(-1), ["pairNearby", { id: ID, service: "https://pine-main.drcmda.workers.dev", nonce: NONCE }]);
+	for (const [id, service, nonce] of [["nope", "https://a.example", NONCE], [ID, "http://a.example", NONCE], [ID, "https://a.example/path", NONCE], [ID, "https://a.example", "short"]]) await assert.rejects(b.pairNearby!(id, service, nonce));
+	assert.equal(calls.filter(([m]) => m === "pairNearby").length, 1);
 });

@@ -13,6 +13,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isInside } from "./security.ts";
 import type { Logger } from "./util.ts";
 
 /** One thing the sandbox refused a command: "file-read-data /Users/x/notes", "mach-lookup com.apple.windowserver". */
@@ -317,11 +318,24 @@ export function verbs(command: string): string[] {
 
 /**
  * The paths a command line names that are written out: absolute ones, and ones in a home folder
- * (~, $HOME). This is reading, not running: what a variable or a script holds is not seen, and
+ * (~, $HOME); with `relative`, plain names too, taken where the command starts. This is reading, not running: what a variable or a script holds is not seen, and
  * need not be, because the sandbox decides what the command reaches. It is only how pine knows
  * whom to ask before the command fails.
  */
-export function reaches(command: string, where: { cwd: string; shellHome: string; ownerHome: string }): Reach[] {
+/**
+ * A path of Windows as an agent's shell there (Git's bash) may write it: C:\\x, C:/x, or /c/x,
+ * which is Git's bash's name for the same. As a path of Windows, or undefined for anything else.
+ */
+export function windowsPath(text: string): string | undefined {
+	const msys = /^\/([A-Za-z])(\/.*)?$/.exec(text);
+	if (msys) return `${msys[1].toUpperCase()}:\\${(msys[2] ?? "").slice(1).replace(/\//g, "\\")}`;
+	if (/^[A-Za-z]:[\\/]/.test(text) || /^\\\\[^\\]/.test(text)) return text.replace(/\//g, "\\");
+	return undefined;
+}
+
+const WINDOWS = process.platform === "win32";
+
+export function reaches(command: string, where: { cwd: string; shellHome: string; ownerHome: string }, opts: { relative?: boolean } = {}): Reach[] {
 	const out: Reach[] = [];
 	for (const simple of words(command.length > 20_000 ? command.slice(0, 20_000) : command)) {
 		const args = simple.filter((w) => !w.redirect);
@@ -333,13 +347,29 @@ export function reaches(command: string, where: { cwd: string; shellHome: string
 			if (!w.redirect && w === args[first]) continue;
 			// "--output=/a/b" names /a/b.
 			let text = w.redirect ? w.text : (/^--?[A-Za-z][\w-]*=(.+)$/.exec(w.text)?.[1] ?? w.text);
+			// Windows: a drive's path (C:\\x, C:/x, /c/x) is read with Windows' rules.
+			const win = WINDOWS ? windowsPath(text) : undefined;
+			if (win) {
+				const parts = win.split("\\");
+				const cut = parts.findIndex((p) => /[*?[{$`]/.test(p));
+				const rest = (cut < 0 ? parts : parts.slice(0, cut)).join("\\");
+				// The root of a drive alone is as "/" is: nothing in particular.
+				if (/^[A-Za-z]:\\?$/.test(rest)) continue;
+				named.push({ reach: { path: path.normalize(rest).replace(/(.)\\+$/, "$1"), write: w.redirect || WRITES_ALL.has(verb), text: w.text }, redirect: w.redirect });
+				continue;
+			}
 			let home = false;
 			const tilde = /^(~|\$HOME|\$\{HOME\})(\/|$)/.exec(text);
 			if (tilde) {
 				home = true;
 				text = text.slice(tilde[1].length).replace(/^\//, "");
 			} else if (text.startsWith("../") || text === "..") text = path.join(where.cwd, text);
-			else if (!text.startsWith("/")) continue;
+			// A name without a folder lies where the command starts: only asked for where what is in the
+			// agent's own folders counts (its memory and instructions, `ownWrites` in src/agents.ts).
+			else if (!text.startsWith("/")) {
+				if (!opts.relative || !text || text.startsWith("-") || /^[A-Za-z][\w+.-]*:/.test(text)) continue;
+				text = path.join(where.cwd, text);
+			}
 			// A pattern, or a name made at run time: the folder it is looked for in.
 			const parts = text.split("/");
 			const cut = parts.findIndex((p) => /[*?[{$`]/.test(p));
@@ -374,6 +404,7 @@ const FAILED = /\b(error|failed|failure|fatal|cannot|can't|could not|couldn't|un
 export const looksFailed = (output: string) => FAILED.test(output);
 
 const NOT_PERMITTED = /Operation not permitted|Permission denied|Read-only file system/;
+const NOT_THERE = /No such file or directory/;
 /** What a program says when it has no network: it cannot look a name up, or cannot reach an address. */
 const NO_NETWORK =
 	/Could not resolve host|Couldn't resolve host|Temporary failure in name resolution|Name or service not known|nodename nor servname provided|No address associated with hostname|Network is unreachable|getaddrinfo (ENOTFOUND|EAI_AGAIN)|failed to lookup address|unable to resolve host|dial tcp: lookup |NameResolutionError|Failed to establish a new connection|ENETUNREACH/i;
@@ -382,13 +413,17 @@ const NO_NETWORK =
  * Where the system reports nothing (Linux, or the reader is not running): what the output of a
  * failed command says. Weaker than a report: a program that keeps quiet tells nothing.
  */
-export function fromOutput(output: string): { paths: string[]; network: boolean } {
+export function fromOutput(output: string): { paths: string[]; missing: string[]; network: boolean } {
 	const paths = new Set<string>();
+	const missing = new Set<string>();
 	for (const line of output.split("\n")) {
-		if (!NOT_PERMITTED.test(line)) continue;
-		for (const m of line.matchAll(/(?:^|[\s'"`:=(])(\/[^\s'"`:,;()]+)/g)) paths.add(m[1].replace(/[.]+$/, ""));
+		// In a sandbox made of mounts (Linux) what is closed is not there: "No such file" may be a refusal.
+		// Whether it is one, only who knows what is closed can say (`missing`).
+		const into = NOT_PERMITTED.test(line) ? paths : NOT_THERE.test(line) ? missing : undefined;
+		if (!into) continue;
+		for (const m of line.matchAll(/(?:^|[\s'"`:=(])(\/[^\s'"`:,;()]+)/g)) into.add(m[1].replace(/[.]+$/, ""));
 	}
-	return { paths: [...paths].slice(0, 20), network: NO_NETWORK.test(output) };
+	return { paths: [...paths].slice(0, 20), missing: [...missing].filter((p) => !paths.has(p)).slice(0, 20), network: NO_NETWORK.test(output) };
 }
 
 /** Refusals every command meets and none needs: the system's tracing and logging, asked for by its libraries. */
@@ -422,8 +457,6 @@ export function sortDenials(denials: Denial[]): Refused {
 	}
 	return { read: [...read].filter((p) => !write.has(p)), write: [...write], network, services: [...services] };
 }
-
-const isInside = (root: string, p: string) => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 
 /**
  * Many refusals become few questions: a refused path that lies in something the command named is

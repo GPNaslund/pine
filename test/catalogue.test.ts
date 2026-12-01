@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { ease, fit, serverTool, shortDeclarations } from "../src/catalogue.ts";
+import { ease, families, fit, serverTool, shortDeclarations } from "../src/catalogue.ts";
 import { SOURCE_TYPES } from "../src/config.ts";
 import { harness, MCP_STUB, mockMsg, rawTextOf, textOf, until } from "./support/harness.ts";
 
@@ -31,12 +31,12 @@ test("families: a group of tools is one declared tool, and a call is carried out
 	assert.deepEqual(fam.parameters.properties.action.enum, ["add_schedule", "remove_schedule"]);
 	// The lists are a tool of their own, which takes several at once.
 	const lists = tool(first, "pine_list");
-	assert.deepEqual([...lists.parameters.properties.what.items.enum].sort(), ["agents", "conversations", "mcp_servers", "models", "routes", "schedules", "settings", "skills", "sources"]);
+	assert.deepEqual([...lists.parameters.properties.what.items.enum].sort(), ["agents", "boards", "conversations", "extensions", "mcp_servers", "models", "routes", "schedules", "settings", "skills", "sources"]);
 	assert.match(lists.description, /- schedules: what is scheduled for you/);
 	assert.deepEqual(fam.parameters.properties.scope.enum, ["local", "agent", "global"]);
 	assert.deepEqual(tool(first, "pine_sources").parameters.properties.type.enum, SOURCE_TYPES);
 	assert.deepEqual(tool(first, "pine_agents").parameters.properties.mode.enum, ["auto", "safe", "manual", "bypass", "plan", "default"]);
-	assert.match(fam.description, /- add_schedule\(name, task, cron\?, every\?, at\?, in\?, scope\?\)/);
+	assert.match(fam.description, /- add_schedule\(name, task, cron\?, every\?, at\?, in\?, start\?, scope\?\)/);
 	// The call was the real tool's: it is in pine's schedules, under the name the tool keeps.
 	assert.match(h.toolResults().join("\n"), /check-mail/);
 	assert.ok(h.pine.schedules.list().some((s: any) => s.name === "check-mail" || s.id?.includes?.("check-mail")), JSON.stringify(h.pine.schedules.list()));
@@ -561,6 +561,63 @@ test("a strict declaration keeps its schema, so that Anthropic takes it", () => 
 	assert.deepEqual(openai.tools[0].function.parameters, schema);
 });
 
+test("families: a family is declared with its own schema in every provider's form of a request", () => {
+	// On Vertex the stand-in schema (an object without properties) went out, and Gemini called every family with {}.
+	const fam = families({ servers: [] });
+	const on: Record<string, (e: any) => any> = {};
+	fam.extension({ on: (event: string, fn: (e: any) => any) => (on[event] = fn), getAllTools: () => [] });
+	(fam.tools.find((t: any) => t.name === "pine_list") as any).prepareLoadout({ declared: [{ name: "schedules", description: "What is scheduled.", parameters: { type: "object", properties: {} } }] });
+	const standIn = { type: "object", properties: {}, additionalProperties: true };
+	const long = "Read a file. ".repeat(50);
+	const send = (payload: any) => on.before_provider_request({ payload });
+	const isFamily = (s: any, form: string) => {
+		assert.deepEqual(s?.properties?.what?.items?.enum, ["schedules"], `${form}: ${JSON.stringify(s)}`);
+		assert.deepEqual(s.required, ["what"], form);
+	};
+	// Gemini and Vertex.
+	const gemini = send({ model: "gemini", contents: [], config: { tools: [{ functionDeclarations: [{ name: "read", description: long, parametersJsonSchema: { type: "object", properties: {} } }, { name: "pine_list", description: "x", parametersJsonSchema: standIn }] }, { googleSearch: {} }] } });
+	const said = gemini.config.tools[0].functionDeclarations;
+	isFamily(said.find((d: any) => d.name === "pine_list").parametersJsonSchema, "gemini");
+	assert.ok(said.find((d: any) => d.name === "read").description.length < 300, "Gemini's declarations are short too");
+	assert.deepEqual(gemini.config.tools[1], { googleSearch: {} }, "a provider's own tool is left as it is");
+	// OpenAI's responses: the schema where it is read, and nothing beside it.
+	const responses = send({ tools: [{ type: "function", name: "pine_list", description: "x", parameters: standIn, strict: true }, { type: "web_search" }] });
+	const r = responses.tools.find((t: any) => t.name === "pine_list");
+	isFamily(r.parameters, "responses");
+	assert.equal(r.input_schema, undefined);
+	assert.equal(r.strict, false, "pine's schema is not one a provider samples strictly");
+	assert.ok(responses.tools.some((t: any) => t.type === "web_search"));
+	// Bedrock's Converse.
+	const converse = send({ toolConfig: { tools: [{ toolSpec: { name: "pine_list", description: "x", inputSchema: { json: standIn } } }] } });
+	isFamily(converse.toolConfig.tools[0].toolSpec.inputSchema.json, "converse");
+	// And as before: OpenAI's chat completions and Anthropic's messages.
+	isFamily(send({ tools: [{ type: "function", function: { name: "pine_list", description: "x", parameters: standIn } }] }).tools[0].function.parameters, "chat");
+	isFamily(send({ tools: [{ name: "pine_list", description: "x", input_schema: standIn }] }).tools[0].input_schema, "messages");
+});
+
+test("families: a server's tool says what the server says about using it, and what its shared arguments are", () => {
+	// The ClassCAD MCP: its instructions say that a model's first call passes drawing "new", and so does its `drawing`.
+	// Without either, a model called use_session with a drawing it had made up ("box").
+	const drawing = 'The drawing this call works on. "new" opens a new, empty drawing, and the answer names its id; from then on pass that id (e.g. "d-k3v9q2xa") in every call of this conversation about that model.';
+	const declared = [
+		{ name: "mcp__cad__use_session", description: 'Make this the FIRST call of a drawing (drawing: "new") when the user names a session or hands you a session URL.', parameters: { type: "object", properties: { drawing: { type: "string", description: drawing }, url: { type: "string", description: "A ws(s) URL of a session to attach to. Only when the user hands you one, never otherwise." } } } },
+		{ name: "mcp__cad__run_script", description: "Execute JavaScript against the CAD session.", parameters: { type: "object", properties: { drawing: { type: "string", description: drawing }, script: { type: "string" } }, required: ["drawing", "script"] } },
+	];
+	const fam = families({ servers: [{ name: "cad", namespace: "mcp__cad", about: "Build CAD models." }] });
+	const on: Record<string, (e: any) => any> = {};
+	fam.extension({ on: (event: string, fn: (e: any) => any) => (on[event] = fn), getAllTools: () => [] });
+	const instructions = `DRAWINGS: the first call of a model passes "new".\n\n${"More about the app. ".repeat(200)}`;
+	const out = (fam.tools.find((t: any) => t.name === "cad") as any).prepareLoadout({ declared, getNamespace: () => ({ name: "mcp__cad", instructions }) });
+	const description = out.descriptions.cad as string;
+	assert.match(description, /What the server says about using it:\nDRAWINGS: the first call of a model passes "new"\./);
+	assert.ok(description.length < 2048 + 1200, `the instructions are cut: ${description.length}`);
+	assert.match(description, /use_session\(drawing\?, url\?\): Make this the FIRST call of a drawing \(drawing: "new"\) when the user names a session/, "a colon in brackets ends no sentence");
+	const sent = on.before_provider_request({ payload: { tools: [{ type: "function", function: { name: "cad", description: "x", parameters: {} } }] } });
+	const props = sent.tools[0].function.parameters.properties;
+	assert.equal(props.drawing.description, drawing, "an argument that every tool takes is said in full, once");
+	assert.match(props.url.description ?? "", /^A ws\(s\) URL of a session to attach to\./, "another keeps a clause");
+});
+
 test("arguments that are nearly right are taken as what was meant, and only those", () => {
 	// A name as the owner says it.
 	assert.equal(ease("add_schedule", { name: "Check mail", task: "x" }).name, "check-mail");
@@ -592,6 +649,10 @@ test("arguments that are nearly right are taken as what was meant, and only thos
 	const schema = { type: "object", properties: { count: { type: "number" }, tags: { type: "array", items: { type: "string" } }, size: { type: "string", enum: ["standard", "large"] }, fullPage: { type: "boolean" }, note: { type: "string" } }, required: ["count"] };
 	assert.deepEqual(fit(schema, { count: "3", tags: "a", size: "Large", full_page: "true", note: null }), { count: 3, tags: ["a"], size: "large", fullPage: true });
 	assert.deepEqual(fit({ type: "object", properties: { tools: { type: "string" } } }, { tools: ["read", "bash"] }), { tools: "read, bash" });
+	// A choice written together where the tool writes it apart, as one server's word for another's (pine's yesno, an MCP server's yes_no).
+	assert.deepEqual(fit({ type: "object", properties: { type: { type: "string", enum: ["choice", "yes_no", "score"] } } }, { type: "yesno" }), { type: "yes_no" });
+	// A tool that takes JSON as text, given the JSON itself (add_route's ask_questions, when and set).
+	assert.deepEqual(fit({ type: "object", properties: { questions: { type: "string" } } }, { questions: { overdue: { type: "yesno", question: "Overdue?" } } }), { questions: '{"overdue":{"type":"yesno","question":"Overdue?"}}' });
 	// What has no single reading is left as it is, for the tool to refuse in its own words.
 	assert.deepEqual(fit(schema, { count: "three", size: "huge" }), { count: "three", size: "huge" });
 });
@@ -740,6 +801,6 @@ test("catalogue: a server's tool is declared under the name pine tells the agent
 	assert.equal(serverTool("mcp__manual"), "mcp_manual", "pine's own manual keeps its name");
 	for (const server of ["notes", "manual"]) {
 		assert.ok(named(req).includes(serverTool(`mcp__${server}`)), `${serverTool(`mcp__${server}`)} in ${named(req).join(", ")}`);
-		assert.match(req.wire.messages.map((m: any) => rawTextOf(m.content)).join("\n"), new RegExp(`${server} \\(one tool, "${serverTool(`mcp__${server}`)}", with an action for each of its tools\\)`));
+		assert.match(req.wire.messages.map((m: any) => rawTextOf(m.content)).join("\n"), new RegExp(`${server} \\(one tool, "${serverTool(`mcp__${server}`)}", with an action for each of the server's tools\\)`));
 	}
 });

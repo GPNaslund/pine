@@ -72,6 +72,8 @@ fails when a deployed configuration sets it.
 
 ## Consequences
 
+- The page stayed in `desktop/src`, and `web/` builds it from there, under `page/`: the `app/`
+  package that [0001](0001-mobile-app.md) planned for a third client was not made.
 - Rule 10 has a fourth holder of the token: the web bridge, beside `main.ts`, the preview's server
   and the mobile app's native plugin.
 - The page's bridge has a third implementation (`web/src/frame-bridge.ts`); a change of the page is
@@ -82,8 +84,10 @@ fails when a deployed configuration sets it.
   machine again.
 - What no suite of `npm test` reaches (the opaque origin, a message from another window, the token
   kept from the page) is proven by `npm run smoke` in `web/`, by hand before a release.
-- Each pull request that touches the web client gets a preview version of the Worker; the live
-  version is deployed by hand only.
+- Each pull request that touches the web client gets a deployment of its own, a Worker
+  `pine-pr-<number>` deleted when it is closed, and `next` and `main` get theirs, `pine-next` and
+  `pine-main`, on every push (amended by ADR 0004: these were first versions of one Worker under
+  preview aliases, and the live version was deployed by hand).
 
 ## Amended by ADR 0004
 

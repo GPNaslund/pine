@@ -5,18 +5,18 @@
 // `window.pine` already, and in a build `__PINE_PREVIEW__` is false and none of this is kept.
 // The preview's pine is the one its server started: other machines are the app's only.
 import type { Bridge } from "../electron/preload.ts";
-import type { AccessCalls, UpdateCalls } from "./bridge.ts";
+import type { AccessCalls, BrowserCalls, UpdateCalls, WindowCalls } from "./bridge.ts";
 import { cleanLook } from "./theme.ts";
 
 if (import.meta.env.DEV && __PINE_PREVIEW__ && !window.pine) window.pine = standIn();
 
-function standIn(): Omit<Bridge, AccessCalls | UpdateCalls> {
+function standIn(): Omit<Bridge, "mediaBase" | AccessCalls | UpdateCalls | BrowserCalls | WindowCalls | "contextMenu"> {
 	type Listener = (...args: any[]) => void;
 	const listeners = { service: new Set<Listener>(), events: new Set<Listener>(), connection: new Set<Listener>() };
 	const on = (set: Set<Listener>) => (fn: Listener) => (set.add(fn), () => void set.delete(fn));
 	const never = () => () => undefined;
 	const tell = (set: Set<Listener>, ...args: unknown[]) => set.forEach((fn) => fn(...args));
-	let prefs: Record<string, unknown> = { keepRunning: false, hosts: [], notify: false, updates: false };
+	let prefs: Record<string, unknown> = { keepRunning: false, hosts: [], notify: false, updates: false, questionCards: true };
 
 	const service = async () => {
 		const res = await fetch("/__pine/state");
@@ -35,6 +35,11 @@ function standIn(): Omit<Bridge, AccessCalls | UpdateCalls> {
 	};
 
 	return {
+		// No WSL in a browser's preview.
+		wslDistros: async () => [],
+		wslInstall: async () => {
+			throw new Error("The preview brings pine into no WSL distribution.");
+		},
 		state: async () => {
 			const s = await service();
 			return { state: s.state, home: s.state.home, prefs: { ...prefs }, platform: s.platform, focused: document.hasFocus(), updates: false, versions: { app: "preview", electron: "none" } };
@@ -63,8 +68,14 @@ function standIn(): Omit<Bridge, AccessCalls | UpdateCalls> {
 			throw new Error("Other machines are in the Pine app only.");
 		},
 		forgetHost: async () => ({ ...prefs }),
-		// No system dialog in a browser: a folder is named by its path.
-		pickFolder: async (title?: string) => window.prompt(`${title ?? "Choose a folder"}: its path`)?.trim() || undefined,
+		// The preview's server opens the system's folder dialog where it can; elsewhere a folder is named by its path, in the app's own dialog.
+		pickFolder: async (title?: string) => {
+			const asked = await fetch(`/__pine/pick-folder?title=${encodeURIComponent(title ?? "Choose a folder")}`).catch(() => undefined);
+			if (asked?.ok) return ((await asked.json()) as { folder?: string }).folder;
+			const { store } = await import("./model.ts");
+			const typed = await store.pick({ title: title ?? "Choose a folder", items: [], free: true, placeholder: "The folder's full path, such as ~/projects/site" });
+			return typed?.trim() || undefined;
+		},
 		saveText: async (name: string, text: string) => {
 			const a = document.createElement("a");
 			a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
@@ -79,7 +90,8 @@ function standIn(): Omit<Bridge, AccessCalls | UpdateCalls> {
 		reveal: async () => {},
 		notify: async () => {},
 		badge: async () => {},
-		contextMenu: async () => undefined,
+		// The preview has no menus of the app's: its menu button opens nothing.
+		appMenu: async () => undefined,
 		command: async () => ({ state: "unavailable", text: "" }),
 		voiceStart: async () => {
 			throw new Error("Dictation is in the Pine app only.");
@@ -94,6 +106,7 @@ function standIn(): Omit<Bridge, AccessCalls | UpdateCalls> {
 		termRun: async () => ({ reports: false }),
 		termResize: async () => {},
 		termClose: async () => {},
+		termFocus: () => undefined,
 		onTermData: never,
 		onTermExit: never,
 		onTermRun: never,

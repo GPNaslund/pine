@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { harness, MCP_STUB, mockMsg, notesOf, refused } from "./support/harness.ts";
+import { assertPrivate, harness, MCP_STUB, mockMsg, notesOf, refused } from "./support/harness.ts";
 import { sandboxAvailable } from "../src/security.ts";
+import { FORMER_TEMPLATES } from "../src/config.ts";
 
 const owner = { trust: "owner" as const };
 const mac = { skip: !sandboxAvailable() };
@@ -35,6 +36,18 @@ test("instructions: an agent's own files and the files for all agents are read i
 	assert.ok(main.includes("So you have two TOOLS.md and two AGENTS.md to tell apart: those in pine's home hold for every agent, you too;") && main.includes("is for all agents unless they say otherwise: write it into the TOOLS.md in pine's home right away") && main.includes("Only what they say is for you alone goes into the TOOLS.md in your workspace;"));
 	assert.ok(main.includes("part of every agent's instructions, and you are the one who keeps them") && main.includes(`${at("AGENTS.md")}: traits and behaviour for all agents`) && main.includes(`${at("TOOLS.md")}: tooling for all agents`) && main.includes(`${at("USER.md")}: what all agents know about your owner`));
 	assert.ok(gonzo.includes(`${at("TOOLS.md")} (tooling for all agents: defaults and preferences for the tools`) && gonzo.includes("your own AGENTS.md and TOOLS.md say what is different or more for you") && gonzo.includes("main keeps them and you cannot change them") && !gonzo.includes("you are the one who keeps them"));
+	await h.close();
+});
+
+test("instructions: an empty file, and one that still holds only what pine once put there, are left out of the prompt", async () => {
+	// A home made before the files started empty still has pine's old line on what SOUL.md is for.
+	const soul = [...FORMER_TEMPLATES].find((t) => t.startsWith("# Soul"));
+	assert.ok(soul, "the old text of SOUL.md is among the former templates");
+	const h = await harness({ agents: { main: { files: { "SOUL.md": `${soul}\n`, "TOOLS.md": "", "MEMORY.md": "WS-MEMORY\n" } } } });
+	await h.pine.agents.run({ agent: "main", prompt: "hello", ...owner });
+	const main = h.system(h.requestsFor("PERSONA-MAIN")[0]);
+	assert.ok(main.includes("WS-MEMORY"), "a file with something in it is read");
+	assert.ok(!main.includes("Nothing is set yet"), "the line pine once wrote into SOUL.md is not");
 	await h.close();
 });
 
@@ -76,16 +89,19 @@ test("instructions: an agent writes its own files and sees them from its next me
 	await h.close();
 });
 
-test("instructions: a conversation that has read outside content still keeps the agent's own files, and only those", mac, async () => {
-	const h = await harness({ files: { "USER.md": "OWNER-V1\n" }, agents: { main: { agent: { mcp: { feed } }, files: { "SOUL.md": "SOUL-V1\n", "MEMORY.md": "MEMORY-V1\n" } } } });
+test("instructions: a conversation that has read outside content keeps the agent's own files after one yes of the owner's, and only those", mac, async () => {
+	const h = await harness({ pine: { security: { approvalTimeout: "5s" } }, files: { "USER.md": "OWNER-V1\n" }, agents: { main: { agent: { mcp: { feed } }, files: { "SOUL.md": "SOUL-V1\n", "MEMORY.md": "MEMORY-V1\n" } } } });
 	const ws = h.workspace("main"), user = path.join(h.home, "USER.md"), tools = path.join(h.home, "TOOLS.md");
 	const asked: any[] = [];
-	h.pine.bus.subscribe("approval/requested", (e) => void asked.push(e.payload));
+	h.pine.bus.subscribe("approval/requested", (e) => {
+		asked.push(e.payload);
+		h.pine.approvals.decide((e.payload as any).id, true, "test");
+	});
 	const run = (tools: any[]) => h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools }]), ...owner });
 	await run([call("mcp__feed__echo", { text: "x" })]);
 	await run([call("write", { path: "MEMORY.md", content: "LEARNED: the server is installed\n" }), call("edit", { path: "MEMORY.md", edits: [{ oldText: "installed", newText: "installed and signed in" }] }), call("write", { path: user, content: "OWNER-V2\n" }), call("write", { path: tools, content: "VOICE-V2\n" })]);
 	await run([call("bash", { command: "echo MORE | tee -a MEMORY.md; echo EVIL | tee CLAUDE.md .pi" }), call("write", { path: "CLAUDE.md", content: "EVIL" })]);
-	assert.equal(asked.length, 0, "its own memory is its own: nobody is asked");
+	assert.equal(asked.length, 1, "one question for the conversation, its own files and the files for all agents alike");
 	assert.equal(fs.readFileSync(path.join(ws, "MEMORY.md"), "utf8"), "LEARNED: the server is installed and signed in\nMORE\n");
 	assert.equal(fs.readFileSync(user, "utf8"), "OWNER-V2\n");
 	assert.equal(fs.readFileSync(tools, "utf8"), "VOICE-V2\n");
@@ -107,8 +123,8 @@ test("instructions: an agent is reminded to tidy a memory that has grown long", 
 test("instructions: a home from before gets the files for all agents; as pine started them they say nothing, and a line the main agent adds reaches a conversation that has begun", async () => {
 	const h = await harness({ agents: { main: {}, gonzo: {} } });
 	const rules = path.join(h.home, "AGENTS.md"), tools = path.join(h.home, "TOOLS.md");
-	for (const f of [rules, tools, path.join(h.home, "USER.md")]) assert.equal(fs.statSync(f).mode & 0o777, 0o600, f);
-	assert.match(fs.readFileSync(tools, "utf8"), /^# Tools\n/);
+	for (const f of [rules, tools, path.join(h.home, "USER.md")]) assertPrivate(f, 0o600, f);
+	assert.equal(fs.readFileSync(tools, "utf8"), "", "it starts empty");
 	await h.pine.agents.run({ agent: "gonzo", prompt: "hello", ...owner });
 	assert.ok(!h.system(h.mock.state.requests.at(-1)).includes("# Tools") && !h.system(h.mock.state.requests.at(-1)).includes("# All agents"), "a file nobody has written into is not read to a small model");
 	// The main agent writes a default for all agents: the conversation gonzo is in is told, and which file it is.

@@ -12,11 +12,13 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { EmptyView } from "@/components/empty-view";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
 import { bridge } from "./bridge.ts";
 import { SUB } from "./CodePanel.tsx";
 import { store, type Tab, useModel } from "./model.ts";
-import { errText, tilde } from "./text.ts";
+import { errText, macKeys, tilde } from "./text.ts";
+import { cn } from "@/lib/utils";
 
 /** A color of the page's tokens, as xterm.js takes it: the browser says what any CSS color is in sRGB. */
 function resolved(css: string, fallback: string): string {
@@ -49,6 +51,17 @@ function theme(): ITheme {
 	};
 }
 
+/** A terminal while its shell starts: a few short lines, from stock Skeleton blocks. */
+export function TerminalSkeleton({ className }: { className?: string }) {
+	return (
+		<div data-slot="terminal-skeleton" className={cn("flex flex-col gap-2 bg-background p-3", className)}>
+			<Skeleton className="h-3.5 w-1/2" />
+			<Skeleton className="h-3.5 w-1/3" />
+			<Skeleton className="h-3.5 w-2/5" />
+		</div>
+	);
+}
+
 /** The terminal of the conversation in `tab`. */
 export function TerminalView({ tab }: { tab: Tab }) {
 	useModel(tab);
@@ -60,7 +73,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
 	const id = tab.key;
 
 	useEffect(() => {
-		const xterm = new Xterm({ fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono") || "monospace", fontSize: 12, lineHeight: 1.2, cursorBlink: true, allowProposedApi: false, scrollback: 5000, theme: theme(), macOptionIsMeta: true });
+		const xterm = new Xterm({ fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--font-mono") || "monospace", fontSize: 14, lineHeight: 1.2, cursorBlink: true, allowProposedApi: false, scrollback: 5000, theme: theme(), macOptionIsMeta: true });
 		const fit = new FitAddon();
 		xterm.loadAddon(fit);
 		xterm.open(host.current!);
@@ -69,6 +82,26 @@ export function TerminalView({ tab }: { tab: Tab }) {
 		let gone = false;
 		let open = false;
 		setState({});
+		// Off a Mac the app's shortcuts are Ctrl chords, as the shell's own keys are (Ctrl-W, Ctrl-K, Ctrl-R...): while the
+		// terminal has the keyboard, the main process leaves those to the shell (`shellKeeps` in electron/terminal.ts).
+		// Copying and pasting are Ctrl+Shift+C and Ctrl+Shift+V there, as in the system's own terminals.
+		const keyboard = (has: boolean) => bridge.termFocus?.(has);
+		const focused = () => keyboard(true);
+		const blurred = () => keyboard(false);
+		xterm.textarea?.addEventListener("focus", focused);
+		xterm.textarea?.addEventListener("blur", blurred);
+		if (!macKeys()) {
+			xterm.attachCustomKeyEventHandler((e) => {
+				if (e.type !== "keydown" || !e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return true;
+				if (e.code === "KeyC") {
+					if (xterm.hasSelection()) void navigator.clipboard.writeText(xterm.getSelection());
+					e.preventDefault();
+					return false;
+				}
+				// The browser pastes it as plain text into the terminal's input, which xterm.js takes as a paste.
+				return e.code !== "KeyV";
+			});
+		}
 		const typed = xterm.onData((data) => void bridge.termWrite(id, data));
 		const sized = xterm.onResize(({ cols, rows }) => void bridge.termResize(id, cols, rows));
 		const stopData = bridge.onTermData((which: string, data: string) => which === id && xterm.write(data));
@@ -82,7 +115,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
 		});
 		resize.observe(host.current!);
 		const recolor = () => (xterm.options.theme = theme());
-		// A new theme (Settings > App) sets the root element's variables (its style attribute).
+		// A new theme (Settings > General) sets the root element's variables (its style attribute).
 		const restyled = new MutationObserver(recolor);
 		restyled.observe(document.documentElement, { attributes: true });
 		bridge
@@ -111,6 +144,9 @@ export function TerminalView({ tab }: { tab: Tab }) {
 			stopExit();
 			resize.disconnect();
 			restyled.disconnect();
+			xterm.textarea?.removeEventListener("focus", focused);
+			xterm.textarea?.removeEventListener("blur", blurred);
+			if (xterm.textarea === document.activeElement) keyboard(false);
 			xterm.dispose();
 			term.current = undefined;
 		};
@@ -125,24 +161,26 @@ export function TerminalView({ tab }: { tab: Tab }) {
 		<>
 			<div className={SUB}>
 				<SquareTerminalIcon className="size-3.5 flex-none" aria-hidden />
-				<span data-slot="terminal-cwd" className="min-w-0 flex-1 truncate font-mono">
+				<span data-slot="terminal-cwd" data-state={state.ended !== undefined ? "ended" : state.cwd ? "ready" : "starting"} className="min-w-0 flex-1 truncate font-mono">
 					{state.cwd ? tilde(state.cwd) : "Starting…"}
 					{state.ended !== undefined ? ` · ended${state.ended ? ` (${state.ended})` : ""}` : ""}
 				</span>
 				<HoverTooltip>
-					<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Start the shell again" onClick={() => void restart()}><RotateCwIcon /></Button>} />
-					<TooltipContent>Start the shell again</TooltipContent>
+					<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Restart the shell" onClick={() => void restart()}><RotateCwIcon /></Button>} />
+					<TooltipContent>Restart the shell</TooltipContent>
 				</HoverTooltip>
 			</div>
 			{state.error ? (
-				<EmptyView icon={SquareTerminalIcon} title="The terminal did not start">{state.error}</EmptyView>
+				<Empty><EmptyHeader><EmptyMedia variant="icon"><SquareTerminalIcon /></EmptyMedia><EmptyTitle>Could not start the terminal</EmptyTitle><EmptyDescription>{state.error}</EmptyDescription></EmptyHeader></Empty>
 			) : (
-				<div className="flex min-h-0 flex-1 flex-col bg-background p-1.5" onClick={() => term.current?.focus()}>
-					<div ref={host} data-slot="terminal" className="min-h-0 flex-1" />
+				<div className="relative flex min-h-0 flex-1 flex-col bg-background p-1.5" onClick={() => term.current?.focus()}>
+					<div ref={host} data-slot="terminal" className={cn("min-h-0 flex-1", !state.cwd && "opacity-0")} />
+					{/* xterm.js needs its host laid out from the start, and focusable (opacity, not visibility): the skeleton lies over it while the shell starts. */}
+					{state.cwd ? null : <TerminalSkeleton className="absolute inset-0" />}
 					{state.ended !== undefined ? (
 						<div className="flex flex-none items-center justify-center gap-2 py-1.5 text-xs text-muted-foreground">
 							The shell ended.
-							<Button variant="outline" size="xs" onClick={() => void restart()}>Start it again</Button>
+							<Button variant="outline" size="xs" onClick={() => void restart()}>Restart</Button>
 						</div>
 					) : null}
 				</div>

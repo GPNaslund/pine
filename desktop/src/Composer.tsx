@@ -1,27 +1,39 @@
 // Where the owner writes: the message, the files that go with it, and under it what the
 // conversation runs on (folder, model, reasoning, mode), each a click away.
 import { Combobox as ComboboxPrimitive } from "@base-ui/react";
-import { ArrowUpIcon, ChevronDownIcon, ClockIcon, CpuIcon, EyeIcon, FileIcon, FolderIcon, MicIcon, PlusIcon, ShieldIcon, SparkleIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArchiveIcon, ArrowUpIcon, ChevronDownIcon, ClockIcon, CpuIcon, EyeIcon, FileIcon, FolderIcon, MicIcon, PlusIcon, ShieldIcon, SparkleIcon, SquareIcon, XIcon } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Attachment as Chip, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from "@/components/ui/attachment";
+import { Attachment as Chip, AttachmentAction, AttachmentActions, AttachmentGroup, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from "@/components/ui/attachment";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Combobox, ComboboxContent, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
+import { Combobox, ComboboxContent, ComboboxGroup, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
 import { HoverTooltip } from "@/components/hover-tooltip";
+import { QuoteChip, QuoteReply } from "@/components/quote-chip";
+import { StashChip } from "@/components/stash-chip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { ComposerCardSlot } from "@/components/question-card";
 import { useMediaQuery } from "usehooks-ts";
 import { api } from "./api.ts";
 import { bridge } from "./bridge.ts";
 import { COMMANDS, runSlash } from "./commands.ts";
 import { type Attachment, REASONING_ABOUT, store, type Tab, useModel, useSignal } from "./model.ts";
-import { baseName, MODES, size, tilde } from "./text.ts";
+import { baseName, MODES, shortcut, size, tilde } from "./text.ts";
 
 const MAX_FILE = 20 * 1024 * 1024;
 const MAX_FILES = 10;
+/**
+ * The systems on which the app listens (src/tui/voice.ts in its main process): not a phone. Where a
+ * piece is missing there (whisper.cpp on Linux, a recogniser for the language on Windows), the
+ * press says in a sentence what to install, and nothing is started.
+ */
+const DICTATES = ["darwin", "win32", "linux"];
+/** For a composer with no card host (a story). */
+const noSubscribe = () => () => {};
+const noLooks = () => "";
 
 const toBase64 = (buf: ArrayBuffer) => {
 	const bytes = new Uint8Array(buf);
@@ -56,11 +68,13 @@ interface Suggestion {
 /** A key event that went through Base UI: `preventBaseUIHandler` keeps the combobox's own handling out of it. */
 type ListKeyEvent = React.KeyboardEvent<HTMLTextAreaElement> & { preventBaseUIHandler: () => void };
 
-export function Composer({ tab }: { tab: Tab }) {
+/** `host`: what the card above the composer says (`HostedCard`): whether it takes what is typed, and how. */
+export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 	useModel(tab);
 	useModel(store);
 	const area = useRef<HTMLTextAreaElement>(null);
 	const picker = useRef<HTMLInputElement>(null);
+	const replyArea = useRef<HTMLTextAreaElement>(null);
 	const [over, setOver] = useState(false);
 	const [items, setItems] = useState<Suggestion[]>([]);
 	const highlighted = useRef<Suggestion | undefined>(undefined);
@@ -104,7 +118,7 @@ export function Composer({ tab }: { tab: Tab }) {
 	};
 	const dictate = async () => {
 		if (voice !== "off") return endVoice(false);
-		if (store.platform !== "darwin") return store.flash("Voice input needs a Mac: it uses the speech recognition macOS has on the device.");
+		if (!DICTATES.includes(store.platform)) return store.flash("Voice input needs macOS, Windows or Linux, which recognise speech on the computer itself.");
 		typed.current = tab.draft;
 		hearing.current = true;
 		setVoice("starting");
@@ -121,7 +135,7 @@ export function Composer({ tab }: { tab: Tab }) {
 			bridge.onVoice((m: { type: string; text?: string; state?: string; error?: string }) => {
 				if (!hearing.current) return;
 				if (m.type === "ready") setVoice("listening");
-				else if (m.type === "model") setVoiceNote(m.state === "downloading" ? "the system is fetching its speech model for this language, once" : "");
+				else if (m.type === "model") setVoiceNote(m.state === "downloading" ? "macOS is downloading the speech model for this language (only once)" : "");
 				else if (m.type === "partial") set(heard(m.text ?? ""));
 				else if (m.type === "done") {
 					hearing.current = false;
@@ -142,6 +156,32 @@ export function Composer({ tab }: { tab: Tab }) {
 	useSignal("voice", () => void dictate());
 	useSignal("attach", () => picker.current?.click());
 	useSignal("focus-input", () => area.current?.focus());
+	useSignal("focus-reply", () => replyArea.current?.focus());
+
+	const stash = () => {
+		if (!tab.stash()) return;
+		recall.current = -1;
+		close();
+		area.current?.focus();
+	};
+	const unstash = (id: number) => {
+		tab.unstash(id);
+		recall.current = -1;
+		close();
+		area.current?.focus();
+	};
+
+	const replying = tab.quotes.find((q) => q.id === tab.replying);
+	const openReply = (id: number) => {
+		if (tab.replying === id) return replyArea.current?.focus();
+		tab.replying = id;
+		tab.touch();
+	};
+	const doneReply = () => {
+		tab.replying = undefined;
+		tab.touch();
+		area.current?.focus();
+	};
 
 	/** What is being typed right before the cursor: a command at the start of the input, or a file after an @. */
 	const suggest = async (value: string, cursor: number) => {
@@ -169,25 +209,46 @@ export function Composer({ tab }: { tab: Tab }) {
 		const before = text.slice(0, cursor);
 		const next = kind === "slash" ? `/${s.value} ` : `${before.replace(/@([^\s@]*)$/, `@${s.value} `)}`;
 		const whole = kind === "slash" ? next : next + text.slice(cursor);
+		const pos = kind === "slash" ? whole.length : next.length;
 		set(whole);
 		close();
+		// The caret goes after what was picked at once: a key typed before the next frame would land at the
+		// end, and the caret be put back in front of it. (React writes no value that the field already has.)
+		el.value = whole;
+		el.focus();
+		el.setSelectionRange(pos, pos);
+		// The list, closing, may still move it: put back once more, unless something was typed meanwhile.
 		requestAnimationFrame(() => {
+			if (el.value !== whole) return;
 			el.focus();
-			const pos = kind === "slash" ? whole.length : next.length;
 			el.setSelectionRange(pos, pos);
 		});
 	};
 
+	// The card above, as it says itself (`HostedCard`): drawn again only when what the composer shows of it changes.
+	useSyncExternalStore(host?.subscribe ?? noSubscribe, host?.looks ?? noLooks);
+	const card = host?.card;
 	const send = async (whenBusy: "steer" | "queue") => {
 		const value = text.trim();
-		if (!value) return;
+		const command = value.startsWith("/") && !value.startsWith("//");
+		if (!value && !tab.quotes.length && !tab.attachments.length) return;
 		recall.current = -1;
 		close();
-		if (value.startsWith("/") && !value.startsWith("//")) {
+		const above = host?.card;
+		// A card with a secret field above: what was typed here may be that secret. It is neither shown, nor
+		// kept for the arrows, nor sent.
+		if (above?.secret && value) {
+			set("");
+			return store.flash("Paste the key into the card above. Text typed here is not saved.", "warn", 7000);
+		}
+		if (command) {
 			tab.inputs.push(value);
 			set("");
 			return runSlash(value.slice(1), tab);
 		}
+		// The card above takes what is typed (pine's own step in "Onboarding" before a model answers): it does
+		// not wait behind the work, and is the card's. An agent's questions take nothing: what is typed is a message.
+		if (value && above?.type?.(value)) return set("");
 		await store.submit(tab, value, whenBusy);
 	};
 
@@ -213,6 +274,10 @@ export function Composer({ tab }: { tab: Tab }) {
 			if (!whole && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Escape" || (e.key === "Enter" && !e.shiftKey))) return;
 		}
 		e.preventBaseUIHandler();
+		if (e.code === "KeyS" && e.shiftKey && (e.metaKey || e.ctrlKey) && !e.altKey) {
+			e.preventDefault();
+			return stash();
+		}
 		if (e.key === "Enter" && !e.shiftKey) {
 			e.preventDefault();
 			return void send(e.altKey ? "queue" : "steer");
@@ -252,7 +317,7 @@ export function Composer({ tab }: { tab: Tab }) {
 			// A folder is opened for the conversation, as with /folder.
 			if (entry.webkitGetAsEntry()?.isDirectory) {
 				// A folder from the Finder is one of this computer's, which another machine's pine does not have.
-				if (store.remote) store.flash(`That folder is on this computer, and ${tab.agent} works on ${store.remote}: choose a folder there instead.`, "warn", 7000);
+				if (store.remote) store.flash(`That folder is on this computer, but ${tab.agent} works on ${store.remote}. Choose a folder there instead.`, "warn", 7000);
 				else {
 					const dir = bridge.pathOf(file);
 					if (dir) await store.setFolder(tab, dir);
@@ -267,9 +332,10 @@ export function Composer({ tab }: { tab: Tab }) {
 	const paused = store.bypassPaused(tab);
 	const tainted = store.taints.get(`${tab.agent}:${tab.session}`);
 	const goal = tab.goal && tab.goal.status !== "met" ? tab.goal : undefined;
+	const swarm = tab.swarm && (tab.swarm.status === "paused" || tab.swarm.status === "limit") ? tab.swarm : undefined;
 
 	const model = info?.model ?? "none";
-	const thinking = info?.thinking ?? "off";
+	const thinking = info?.thinking ?? "medium";
 	// A menu's popup lies elsewhere on the page but inside the Input Group's addon for React, so a
 	// click in it would reach the addon's own handler (a click there puts focus into the input) and
 	// take focus from the button the menu gives it back to.
@@ -280,9 +346,9 @@ export function Composer({ tab }: { tab: Tab }) {
 	return (
 		<>
 			{goal && goal.status !== "active" ? (
-				<Alert className="mb-2">
+				<Alert>
 					<ClockIcon />
-					<AlertTitle>Goal {goal.status === "paused" ? "paused" : goal.status === "blocked" ? "waits for you" : "at its limit"}</AlertTitle>
+					<AlertTitle>Goal {goal.status === "paused" ? "paused" : goal.status === "blocked" ? "waiting for you" : "limit reached"}</AlertTitle>
 					<AlertDescription className="truncate">{goal.note}</AlertDescription>
 					<AlertAction>
 						<Button variant="link" size="xs" onClick={() => void store.setGoal(tab, "resume")}>Resume</Button>
@@ -290,11 +356,22 @@ export function Composer({ tab }: { tab: Tab }) {
 					</AlertAction>
 				</Alert>
 			) : null}
+			{swarm ? (
+				<Alert data-notice="swarm" data-state={swarm.status}>
+					<ClockIcon />
+					<AlertTitle>Swarm {swarm.status === "paused" ? "paused" : "limit reached"}</AlertTitle>
+					<AlertDescription className="truncate">{swarm.note}</AlertDescription>
+					<AlertAction>
+						<Button variant="link" size="xs" data-action="resume" onClick={() => void store.setSwarm(tab, "resume")}>Resume</Button>
+						<Button variant="link" size="xs" data-action="clear" onClick={() => void store.setSwarm(tab, "clear")}>Clear</Button>
+					</AlertAction>
+				</Alert>
+			) : null}
 			{voice !== "off" ? (
-				<Alert className="mb-2">
+				<Alert data-notice="voice" data-state={voice}>
 					<MicIcon />
 					<AlertTitle>{voice === "starting" ? "getting ready to listen…" : "listening"}</AlertTitle>
-					<AlertDescription>{voice === "starting" ? "" : "speak · ↩ when you are done · esc to throw it away"}{voiceNote ? ` · ${voiceNote}` : ""}</AlertDescription>
+					<AlertDescription>{voice === "starting" ? "" : "speak · ↩ when you are done · esc to discard"}{voiceNote ? ` · ${voiceNote}` : ""}</AlertDescription>
 				</Alert>
 			) : null}
 			{/* The files are pine's own (`attach`: its limits, a folder opened instead, base64 for the daemon).
@@ -302,6 +379,7 @@ export function Composer({ tab }: { tab: Tab }) {
 			    AGENTS.md rule 10), so the Send button sends by its click and Enter by `onKey`. */}
 			<div
 				data-slot="composer"
+				className="relative"
 				onDragOver={(e) => {
 					if (![...e.dataTransfer.types].includes("Files")) return;
 					e.preventDefault();
@@ -310,9 +388,33 @@ export function Composer({ tab }: { tab: Tab }) {
 				onDragLeave={() => setOver(false)}
 				onDrop={(e) => void onDrop(e)}
 			>
-				<InputGroup>
-					{tab.attachments.length || over ? (
-						<InputGroupAddon align="block-start" className="flex-wrap">
+				{tab.stashes.length ? (
+					<div data-slot="stashes" className="mb-2 flex flex-wrap gap-1.5">
+						{tab.stashes.map((s) => (
+							<StashChip key={s.id} stash={s} swaps={tab.drafted} onRestore={() => unstash(s.id)} onRemove={() => tab.dropStash(s.id)} />
+						))}
+					</div>
+				) : null}
+				<InputGroup className="has-[[data-slot=input-group-control]:focus-visible]:ring-0 md:[&_[data-slot=input-group-control]]:text-read">
+					{tab.attachments.length || tab.quotes.length || over ? (
+						<InputGroupAddon align="block-start" className="flex-col items-stretch">
+							{/* The quotes and files, as a stock row of attachments; the reply being written under them. */}
+							<AttachmentGroup className="empty:hidden">
+							{tab.quotes.map((q, i) => (
+								<QuoteChip
+									key={`quote:${q.id}`}
+									text={q.text}
+									reply={q.reply}
+									replying={q.id === tab.replying}
+									onOpen={q.source ? store.showQuote.bind(store, q.tab, q.source) : undefined}
+									onReply={() => openReply(q.id)}
+									onRemove={() => {
+										tab.quotes.splice(i, 1);
+										if (tab.replying === q.id) tab.replying = undefined;
+										tab.touch();
+									}}
+								/>
+							))}
 							{tab.attachments.map((f, i) => (
 								<Chip size="sm" key={`${f.name}:${i}`}>
 									<AttachmentMedia variant={f.preview ? "image" : "icon"}>{f.preview ? <img src={f.preview} alt="" /> : <FileIcon />}</AttachmentMedia>
@@ -334,9 +436,21 @@ export function Composer({ tab }: { tab: Tab }) {
 									<AttachmentMedia><PlusIcon /></AttachmentMedia>
 									<AttachmentContent>
 										<AttachmentTitle>Drop to attach</AttachmentTitle>
-										<AttachmentDescription>a folder is opened for the conversation</AttachmentDescription>
+										<AttachmentDescription>drop a folder to open it for this conversation</AttachmentDescription>
 									</AttachmentContent>
 								</Chip>
+							) : null}
+							</AttachmentGroup>
+							{replying ? (
+								<QuoteReply
+									key={`reply:${replying.id}`}
+									autoFocus
+									inputRef={replyArea}
+									text={replying.text}
+									value={replying.reply ?? ""}
+									onChange={(value) => ((replying.reply = value), tab.touch())}
+									onDone={doneReply}
+								/>
 							) : null}
 						</InputGroupAddon>
 					) : null}
@@ -355,8 +469,9 @@ export function Composer({ tab }: { tab: Tab }) {
 					>
 						<ComboboxPrimitive.Input
 							ref={area as unknown as React.Ref<HTMLInputElement>}
-							render={<InputGroupTextarea rows={1} className="max-h-48 p-3" />}
-							placeholder={tab.busy ? `Say something to ${tab.agent} while it works…` : `Message ${tab.agent} · / for commands · @ for files`}
+							render={<InputGroupTextarea rows={1} className="max-h-48 p-3 leading-snug" />}
+							data-above={card?.secret ? "secret" : card?.type ? "typed" : undefined}
+							placeholder={card?.placeholder && (card.type || card.secret) ? card.placeholder : tab.busy ? `Say something to ${tab.agent} while it works…` : `Message ${tab.agent} · / for commands · @ for files`}
 							onChange={(e) => {
 								// A key that types ends the listening: what was heard stays, and nothing more is put into the input.
 								if (voice !== "off") endVoice(true);
@@ -374,12 +489,14 @@ export function Composer({ tab }: { tab: Tab }) {
 						/>
 						<ComboboxContent side="top">
 							<ComboboxList>
-								{(s: Suggestion) => (
-									<ComboboxItem key={s.value} value={s}>
-										<span data-part="label" className="shrink-0 font-mono">{s.label}</span>
-										{s.about ? <span className="truncate text-muted-foreground">{s.about}</span> : null}
-									</ComboboxItem>
-								)}
+								<ComboboxGroup>
+									{items.map((s, i) => (
+										<ComboboxItem key={s.value} value={s} index={i}>
+											<span data-part="label" className="shrink-0 font-mono">{s.label}</span>
+											{s.about ? <span className="truncate text-muted-foreground">{s.about}</span> : null}
+										</ComboboxItem>
+									))}
+								</ComboboxGroup>
 							</ComboboxList>
 						</ComboboxContent>
 					</Combobox>
@@ -391,20 +508,20 @@ export function Composer({ tab }: { tab: Tab }) {
 							<TooltipContent>Attach files (or drop them here)</TooltipContent>
 						</HoverTooltip>
 						<HoverTooltip>
-							<TooltipTrigger render={<InputGroupButton size="sm" className="min-w-0 shrink" onClick={() => void store.pickModel(tab)} aria-label={`Model: ${model}`} />}>
-								<CpuIcon />
+							<TooltipTrigger render={<InputGroupButton size="sm" className="@max-md/bar:size-8 @max-md/bar:px-0! min-w-0 shrink" onClick={() => void store.pickModel(tab)} data-control="model" data-value={model} aria-label={`Model: ${model}`} />}>
+								<CpuIcon data-icon="inline-start" />
 								<span className="truncate @max-md/bar:hidden">{info?.model?.split("/").pop() ?? "model"}</span>
 							</TooltipTrigger>
 							<TooltipContent>Model: {model}</TooltipContent>
 						</HoverTooltip>
 						<DropdownMenu>
 							<HoverTooltip>
-								<TooltipTrigger render={<DropdownMenuTrigger render={<InputGroupButton size="sm" aria-label={`Reasoning: ${thinking}, how much the model thinks before it answers`} />} />}>
-									<SparkleIcon />
+								<TooltipTrigger render={<DropdownMenuTrigger render={<InputGroupButton size="sm" className="@max-md/bar:size-8 @max-md/bar:px-0!" data-control="reasoning" data-value={thinking} aria-label={`Reasoning: ${thinking}, how much the model thinks before answering`} />} />}>
+									<SparkleIcon data-icon="inline-start" />
 									<span className="@max-md/bar:hidden">{thinking}</span>
-									<ChevronDownIcon className="@max-md/bar:hidden" />
+									<ChevronDownIcon data-icon="inline-end" className="@max-md/bar:hidden" />
 								</TooltipTrigger>
-								<TooltipContent>Reasoning: {thinking}, how much the model thinks before it answers</TooltipContent>
+								<TooltipContent>Reasoning: {thinking}, how much the model thinks before answering</TooltipContent>
 							</HoverTooltip>
 							<DropdownMenuContent side="top" className="w-72" onClick={inMenu}>
 								<DropdownMenuGroup>
@@ -423,10 +540,10 @@ export function Composer({ tab }: { tab: Tab }) {
 						</DropdownMenu>
 						<DropdownMenu>
 							<HoverTooltip>
-								<TooltipTrigger render={<DropdownMenuTrigger render={<InputGroupButton size="sm" variant={mode === "bypass" && !paused ? "destructive" : "ghost"} aria-label={`Mode: ${mode}${paused ? " (paused)" : ""}, how much this agent does without asking`} />} />}>
-									<ShieldIcon />
+								<TooltipTrigger render={<DropdownMenuTrigger render={<InputGroupButton size="sm" className="@max-md/bar:size-8 @max-md/bar:px-0!" variant={mode === "bypass" && !paused ? "destructive" : "ghost"} aria-label={`Mode: ${mode}${paused ? " (paused)" : ""}, how much this agent does without asking`} />} />}>
+									<ShieldIcon data-icon="inline-start" />
 									<span className="@max-xl/bar:hidden">{mode}{paused ? " (paused)" : ""}</span>
-									<ChevronDownIcon className="@max-md/bar:hidden" />
+									<ChevronDownIcon data-icon="inline-end" className="@max-md/bar:hidden" />
 								</TooltipTrigger>
 								<TooltipContent>Mode: {mode}{paused ? " (paused)" : ""}, how much this agent does without asking</TooltipContent>
 							</HoverTooltip>
@@ -447,11 +564,11 @@ export function Composer({ tab }: { tab: Tab }) {
 							</DropdownMenuContent>
 						</DropdownMenu>
 						<HoverTooltip>
-							<TooltipTrigger render={<InputGroupButton size="sm" className="min-w-0 shrink" onClick={() => void store.pickFolder(tab)} aria-label={tab.folder ? `Works in ${tab.folder}` : "Where this conversation works: the agent's own workspace, or a folder of yours"} />}>
-								<FolderIcon />
-								<span className="truncate @max-sm/bar:hidden">{tab.folder ? baseName(tab.folder) : "its workspace"}</span>
+							<TooltipTrigger render={<InputGroupButton size="sm" className="@max-md/bar:size-8 @max-md/bar:px-0! min-w-0 shrink" onClick={() => void store.pickFolder(tab)} aria-label={tab.folder ? `Works in ${tab.folder}` : "Where this conversation works: the agent's workspace or one of your folders"} />}>
+								<FolderIcon data-icon="inline-start" />
+								<span className="truncate @max-sm/bar:hidden">{tab.folder ? baseName(tab.folder) : "workspace"}</span>
 							</TooltipTrigger>
-							<TooltipContent>{tab.folder ? `Works in ${tab.folder}` : "Where this conversation works: the agent's own workspace, or a folder of yours"}</TooltipContent>
+							<TooltipContent>{tab.folder ? `Works in ${tab.folder}` : "Where this conversation works: the agent's workspace or one of your folders"}</TooltipContent>
 						</HoverTooltip>
 						{tainted ? (
 							<HoverTooltip>
@@ -459,22 +576,29 @@ export function Composer({ tab }: { tab: Tab }) {
 									<EyeIcon data-icon="inline-start" />
 									<span className="truncate @max-xl/bar:hidden">outside content</span>
 								</TooltipTrigger>
-								<TooltipContent>This conversation has read outside content ({tainted}): the agent asks before it sends something out.</TooltipContent>
+								<TooltipContent>This conversation has read outside content ({tainted}), so the agent asks before sending anything out.</TooltipContent>
 							</HoverTooltip>
 						) : null}
 						<span className="ml-auto" />
-						{store.platform === "darwin" ? (
+						<HoverTooltip>
+							<TooltipTrigger render={<InputGroupButton size="icon-sm" className="aria-disabled:opacity-50" onClick={stash} aria-disabled={!tab.drafted || undefined} aria-label="Stash the message to bring it back later" />}><ArchiveIcon /></TooltipTrigger>
+							<TooltipContent>
+								Stash the message to bring it back later
+								<Kbd>{shortcut("⇧⌘S")}</Kbd>
+							</TooltipContent>
+						</HoverTooltip>
+						{DICTATES.includes(store.platform) ? (
 							<HoverTooltip>
-								<TooltipTrigger render={<InputGroupButton size="icon-sm" variant={voice !== "off" ? "destructive" : "ghost"} onClick={() => void dictate()} aria-label={voice === "off" ? "Dictate the message" : "End the listening"} />}><MicIcon /></TooltipTrigger>
+								<TooltipTrigger render={<InputGroupButton size="icon-sm" variant={voice !== "off" ? "destructive" : "ghost"} onClick={() => void dictate()} aria-label={voice === "off" ? "Dictate the message" : "Stop listening"} />}><MicIcon /></TooltipTrigger>
 								<TooltipContent>
-									{voice === "off" ? "Dictate the message" : "End the listening"}
-									{voice === "off" ? <Kbd>⌃R</Kbd> : null}
+									{voice === "off" ? "Dictate the message" : "Stop listening"}
+									{voice === "off" ? <Kbd>{shortcut("⌃R")}</Kbd> : null}
 								</TooltipContent>
 							</HoverTooltip>
 						) : null}
-						{tab.busy && !text.trim() ? (
+						{tab.busy && !text.trim() && !tab.quotes.length && !tab.attachments.length ? (
 							<HoverTooltip>
-								<TooltipTrigger render={<InputGroupButton size="icon-sm" variant="default" className="rounded-full" onClick={() => void store.stop(tab)} aria-label="Stop" />}><SquareIcon /></TooltipTrigger>
+								<TooltipTrigger render={<InputGroupButton size="icon-sm" variant="default" className="rounded-full" onClick={() => void store.stop(tab)} data-action="stop" aria-label="Stop" />}><SquareIcon /></TooltipTrigger>
 								<TooltipContent>
 									Stop
 									<Kbd>esc</Kbd>
@@ -484,10 +608,10 @@ export function Composer({ tab }: { tab: Tab }) {
 							<HoverTooltip>
 								{/* Said as disabled, not disabled: a disabled button inside an InputGroup dims the whole
 								    composer (`has-disabled:`). With nothing to send, `send` does nothing. */}
-								<TooltipTrigger render={<InputGroupButton size="icon-sm" variant="default" className="rounded-full aria-disabled:opacity-50" onClick={() => void send("steer")} aria-disabled={!text.trim() || undefined} aria-label={tab.busy ? "Give it to the agent while it works · ⌥↩ waits its turn" : "Send"} />}><ArrowUpIcon /></TooltipTrigger>
+								<TooltipTrigger render={<InputGroupButton size="icon-sm" variant="default" className="rounded-full aria-disabled:opacity-50" onClick={() => void send("steer")} data-action="send" aria-disabled={(!text.trim() && !tab.quotes.length && !tab.attachments.length) || undefined} aria-label={tab.busy ? `Send to the agent while it works · ${shortcut("⌥↩")} queues it until the agent is done` : "Send"} />}><ArrowUpIcon /></TooltipTrigger>
 								<TooltipContent>
-									{tab.busy ? "Give it to the agent while it works · ⌥↩ waits its turn" : "Send"}
-									<Kbd>↩</Kbd>
+									{tab.busy ? `Send to the agent while it works · ${shortcut("⌥↩")} queues it until the agent is done` : "Send"}
+									<Kbd>{shortcut("↩")}</Kbd>
 								</TooltipContent>
 							</HoverTooltip>
 						)}
@@ -495,7 +619,7 @@ export function Composer({ tab }: { tab: Tab }) {
 				</InputGroup>
 			</div>
 			<input ref={picker} type="file" multiple hidden onChange={(e) => (void attach(tab, [...(e.target.files ?? [])]), (e.target.value = ""))} />
-			{tab.folder && !tab.items.length ? <div className="px-1 pt-1.5 text-faint text-xs">{tab.agent}'s tools start in {tilde(tab.folder)} and may read and change what is in it.</div> : null}
+			{tab.folder && !tab.items.length ? <div className="px-1 text-faint text-xs">{tab.agent}'s tools start in {tilde(tab.folder)} and can read and change the files there.</div> : null}
 		</>
 	);
 }

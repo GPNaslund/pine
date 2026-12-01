@@ -22,11 +22,11 @@ export const isPaired = (host: string): boolean => host.startsWith(PAIRED) && MA
 
 /**
  * The address of the project's own service (the web client and the meeting service), which the
- * Pine app uses unless the owner names another: the Worker `pine` of web/relay (`--env official`) on
- * the project's workers.dev account. A browser's key and its paired computers belong to this address, so
+ * Pine app uses unless the owner names another: the Worker `pine-main` of web/relay, deployed from
+ * every push to `main`, on the project's workers.dev account. A browser's key and its paired computers belong to this address, so
  * changing it makes every owner pair again.
  */
-export const OFFICIAL_SERVICE = "https://pine.drcmda.workers.dev";
+export const OFFICIAL_SERVICE = "https://pine-main.drcmda.workers.dev";
 
 /** A pairing code: 16 random bytes, base64url without padding. */
 const PAIR_CODE = /^[A-Za-z0-9_-]{22}$/;
@@ -121,6 +121,46 @@ export function httpService(text: string): string | undefined {
  */
 export const deviceWord = (platform: string): "phone" | "browser" => (platform === "android" || platform === "ios" ? "phone" : "browser");
 
+/**
+ * A computer that announces itself on this network (ADR 0005): its machine id, its meeting service's
+ * https origin, and the nonce a request has to name. Unproven: the digits are.
+ */
+export type NearbyComputer = { id: string; service: string; nonce: string };
+
+/**
+ * A preview of pine's web client that a contributor tests (Settings > Browser access > Test
+ * services, ADR 0005): the deployment of a pull request (`https://pine-pr-<n>.drcmda.workers.dev`),
+ * of `next` (`https://pine-next.drcmda.workers.dev`), or one on this computer
+ * (`http://localhost:<port>`, `http://127.0.0.1:<port>`). Exactly one of these origins, written as
+ * an origin and nothing more (no path, no user name, no other scheme or host), or none. The Pine app
+ * and the web client's page read it with this one function.
+ */
+export function testServiceOf(text: string): string | undefined {
+	const pr = /^https:\/\/pine-pr-([1-9][0-9]{0,6})\.drcmda\.workers\.dev$/.exec(text);
+	if (pr || text === "https://pine-next.drcmda.workers.dev") return text;
+	const local = /^http:\/\/(?:localhost|127\.0\.0\.1):([1-9][0-9]{0,4})$/.exec(text);
+	if (local && Number(local[1]) <= 65535) return text;
+	return undefined;
+}
+
+/** Whether the web client's page is served from a test service, by its host (`AppState.serviceHost`): its pairing screen then says how the Pine app pairs there. */
+export const isTestServiceHost = (host: string | undefined): boolean => Boolean(host && (testServiceOf(`https://${host}`) ?? testServiceOf(`http://${host}`)));
+
+/** What a bridge that looks on the network found: every computer, and whether the system refused the app the local network (iOS). */
+export type NearbyFound = { computers: NearbyComputer[]; denied?: boolean };
+
+/** The start of a machine id, which tells two computers found on one network apart: they are all called "Pine" there. */
+export const shortId = (id: string) => id.slice(0, 6);
+
+/**
+ * Whether the web client runs in a browser on a computer, where the Pine app may run beside it and
+ * `pine://pair` can open it: not on a phone or a tablet (iPadOS says it is a Mac: told apart by its touch points).
+ */
+export function isDesktopBrowser(userAgent: string, touchPoints = 0): boolean {
+	if (/iPhone|iPad|iPod|Android|Mobile/.test(userAgent) || (/Macintosh/.test(userAgent) && touchPoints > 1)) return false;
+	return /Macintosh|Windows|X11|Linux|CrOS/.test(userAgent);
+}
+
 /** What a paired computer is called while no name is known for it: before the pairing, and where none was given. */
 export const YOUR_COMPUTER = "your computer";
 
@@ -155,14 +195,14 @@ export function machinesView(o: { canPair: boolean; canAddHost: boolean; hosts: 
  * What the SSH view says under the field that adds a user@host machine, where the bridge names its
  * service (`AppState.serviceHost`): the relay carries the SSH bytes, which are encrypted end to end.
  */
-export const relayLine = (serviceHost: string) => `Connections go through the relay at ${serviceHost}. It carries SSH only and cannot read it.`;
+export const relayLine = (serviceHost: string) => `Connections go through the relay at ${serviceHost}. The relay carries only SSH and cannot read it.`;
 
 /**
  * What the pairing view says: the meeting service passes the few messages that set up the
  * connection, and carries nothing after. The connection is direct, or goes through a relay server
  * (TURN) that the computer's owner named in the Pine app: true of every paired computer, connected or not.
  */
-export const meetingLine = (serviceHost: string) => `Found through ${serviceHost}. The connection is then made between the two devices, directly or through a relay server the computer's owner named.`;
+export const meetingLine = (serviceHost: string) => `Found through ${serviceHost}. The two devices then connect directly, or through a relay server that the computer's owner chose.`;
 
 /**
  * The sentence the first screen draws under its title for an SSH trouble. The bridge's state with
@@ -183,9 +223,11 @@ export function reachedThrough(host: string, serviceHost?: string): string | und
 /** The first screen during a pairing: what it says, and the four digits once the computer showed them. None: no pairing under way. Its name is not known yet. */
 export function firstScreen(state: ServiceState, device: "phone" | "browser" = "browser"): { title: string; about: string; code?: string } | undefined {
 	if (state.status !== "starting" || !state.pairing) return undefined;
-	const { code, name } = state.pairing;
-	if (!code) return { title: "Pairing with your computer", about: "Reaching your computer through the link of its code…" };
-	return { title: "Confirm on your computer", about: `Your computer asks whether ${name ? `"${name}"` : `this ${device}`} may connect. Press Allow there if it shows ${code}, the same digits as here.`, code };
+	const { code, name, computer } = state.pairing;
+	if (!code) return { title: "Pairing with your computer", about: "Reaching your computer…" };
+	// The computer's own name, once it gave it with the digits: a computer found on the network was only "Pine" before.
+	const it = computer || "your computer";
+	return { title: `Confirm on ${it}`, about: `${computer || "Your computer"} asks whether ${name ? `"${name}"` : `this ${device}`} may connect. Press Allow there if it shows ${code}, the same digits as here.`, code };
 }
 
 /**

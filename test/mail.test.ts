@@ -485,6 +485,7 @@ test("mail: a server without IDLE is asked again and again; a password that is n
 	assert.ok(plain.seen.includes("NOOP") && plain.seen.includes("UID SEARCH ALL") && !plain.seen.includes("IDLE"));
 
 	// A refused login is not tried again and again: the source is not running, and says why in pine's words, not the server's.
+	await until(() => info("wrong").error && info("other").error && /^not connected since/.test(info("gone").status ?? ""), 4000, "the other sources to have tried");
 	assert.deepEqual([info("wrong").running, info("wrong").error], [false, "the server refused to log in: check the user name and the password (Gmail, iCloud and Fastmail want an app password)"]);
 	assert.deepEqual([info("other").running, info("other").error], [false, 'the server refused to open the mailbox "Nope"']);
 	assert.ok(!JSON.stringify(h.pine.sources.list()).includes("Invalid credentials"), "what a server says is not repeated where agents read it unmarked");
@@ -517,7 +518,7 @@ test("mail: over TLS and with STARTTLS, and sending through a server that encryp
 	later.deliver(message({ subject: "after starttls" }));
 	await until(() => events("direct").length === 1 && events("later").length === 1, 4000, "a mail on each");
 	assert.deepEqual([events("direct")[0].payload.subject, events("later")[0].payload.subject], ["over tls", "after starttls"]);
-	assert.match(info("strict").status!, /^not connected since .*: its certificate could not be verified \([A-Z_]+\)\. Trying again$/);
+	assert.match(info("strict").status!, /^not connected since .*: the server's certificate could not be verified \([A-Z_]+\)\. Trying again$/);
 	assert.match(await h.pine.sources.send("main", "later", { text: "encrypted first" }), /^sent to me@example\.net$/);
 	assert.deepEqual([out.logins, out.got.map((m) => [m.from, m.to])], [["encrypted"], [["agent@example.net", ["me@example.net"]]]], "the password went over the encrypted connection");
 	await h.close();
@@ -613,8 +614,9 @@ test("mail, signed in at Microsoft: the owner is shown a code, pine logs in with
 	await until(() => h.pine.approvals.pending().length === 1, 4000, "the owner to be asked");
 	assert.match(h.pine.sources.list()[0].status ?? "", /^waiting for you to sign in: open https:\/\/microsoft\.com\/devicelogin and enter the code ABCD-EFGH$/);
 	assert.equal(h.pine.sources.list()[0].running, true);
-	await sleep(60);
-	assert.ok(ms.state.asked.filter((q) => q.grant_type).length >= 2 && imap.seen.length === 0, "Microsoft is asked again and again, and the mailbox is left alone until it says yes");
+	// (Waited for, not slept for: Windows' timers are coarser than the interval the stand-in sets.)
+	await until(() => ms.state.asked.filter((q) => q.grant_type).length >= 2, 4000, "Microsoft to be asked again");
+	assert.equal(imap.seen.length, 0, "the mailbox is left alone until Microsoft says yes");
 	ms.state.signedIn = true;
 	h.pine.bus.subscribe("approval/requested", (e) => void asked.push(e.payload));
 	const events = (): any[] => h.pine.bus.query({ topic: "source/outlook/#" }).sort((a: any, b: any) => a.id - b.id);

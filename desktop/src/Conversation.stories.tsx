@@ -1,25 +1,42 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from "@/components/ui/message-scroller";
 import type { Approval } from "./api.ts";
-import { Row } from "./Conversation.tsx";
+import { ConversationSkeleton as ConversationSkeletonView, OwnerActions, OwnerTurn, Row, Welcome } from "./Conversation.tsx";
 import { type Item, Tab } from "./model.ts";
 
 // A conversation as the app draws it: each item is a Row, the way the transcript lists them.
 // The items are made by hand, as the model would make them from what the daemon says.
 type Made = Item extends infer I ? (I extends Item ? Omit<I, "id" | "v"> : never) : never;
 
-function Items({ items }: { items: Made[] }) {
+function Items({ items, running, turns, folded }: { items: Made[]; /** Tasks at work in the conversation. */ running?: number[]; /** The conversation's turns, the latest last. */ turns?: number[]; /** The turn whose questions' card the owner folded away. */ folded?: number }) {
 	const tab = new Tab("chat", "main", "main");
+	for (const id of running ?? []) tab.running.add(id);
+	for (const id of turns ?? []) tab.roots.add(id);
+	tab.folded = folded;
 	for (const item of items) tab.add(item as never);
 	return (
-		<div className="flex w-full max-w-160 flex-col gap-3.5">
-			{tab.items.map((item) => <Row key={item.id} item={item} v={item.v} tab={tab} />)}
+		<div className="flex h-160 w-full max-w-160 flex-col">
+			<MessageScrollerProvider defaultScrollPosition="start">
+				<MessageScroller>
+					<MessageScrollerViewport>
+						<MessageScrollerContent className="gap-3.5">
+							{tab.items.map((item) => (
+								<MessageScrollerItem key={item.id} messageId={String(item.id)}>
+									<Row item={item} v={item.v} tab={tab} />
+								</MessageScrollerItem>
+							))}
+						</MessageScrollerContent>
+					</MessageScrollerViewport>
+					<MessageScrollerButton />
+				</MessageScroller>
+			</MessageScrollerProvider>
 		</div>
 	);
 }
 
 const now = Date.now();
 const conversation: Made[] = [
-	{ t: "user", text: "What do the notes say?", files: ["notes.md"], task: 1 },
+	{ t: "user", text: "What do the notes say?", files: ["notes.md"], task: 1, at: now },
 	{
 		t: "work",
 		done: true,
@@ -39,12 +56,12 @@ const conversation: Made[] = [
 ];
 
 const approval: Approval = { id: "a1", agent: "main", task: 1, tool: "bash", summary: "echo hello", why: "You listed bash under approve: it asks in every mode.", expires: 0, remember: "bash" };
-const question: Approval = { id: "q1", agent: "main", task: 1, tool: "question", summary: "Which database?", why: "", expires: 0, choices: ["the old one", "the new one"] };
+// A sign-in's choice: the one request that is picked from a list. An agent's question is no request (components/question-card).
+const choice: Approval = { id: "q1", agent: "main", task: 1, tool: "sign_in", summary: "How do you want to sign in?", why: "", expires: 0, choices: ["With a subscription", "With an API key"] };
 const asks: Made[] = [
 	{ t: "approval", req: approval, state: "open" },
-	{ t: "approval", req: question, state: "open" },
 	{ t: "approval", req: { ...approval, id: "a2" }, state: "allowed", by: "you" },
-	{ t: "approval", req: { ...question, id: "q2" }, state: "allowed", by: "you" },
+	{ t: "approval", req: { ...choice, id: "q2" }, state: "allowed", by: "you", answer: "With an API key" },
 	{ t: "approval", req: { ...approval, id: "a3", summary: "rm -rf build" }, state: "denied", by: "you" },
 	{ t: "approval", req: { ...approval, id: "a4" }, state: "gone" },
 ];
@@ -55,8 +72,18 @@ type Story = StoryObj<typeof meta>;
 
 export const Conversation: Story = { args: { items: conversation } };
 
-/** What the agent asks: an approval and a question, open, then as they were answered. */
+/** What the agent asks: an approval open, then an approval and a sign-in's choice as they were answered. (An agent's open question is a card above the input: components/question-card.) */
 export const Ask: Story = { args: { items: asks } };
+
+/** The questions a turn asked, by where they stand: open (one line: the card above the input shows them), folded away (in full), answered (one line, and the owner's message). */
+const asked: Made[] = [
+	{ t: "user", text: "Set up the project.", task: 1 },
+	{ t: "questions", task: 1, agent: "main", asked: [{ question: "Which database?", header: "Database", options: [{ label: "the old one", description: "Nothing to move" }, { label: "the new one", description: "Faster, after a migration" }] }, { question: "What should it be called?" }] },
+	{ t: "answer", task: 1, agent: "main", live: false, text: "Two things first, above." },
+];
+export const QuestionsOpen: Story = { args: { items: asked, turns: [1] } };
+export const QuestionsFolded: Story = { args: { items: asked, turns: [1], folded: 1 } };
+export const QuestionsAnswered: Story = { args: { items: [...asked, { t: "user", text: "Which database? the new one", task: 2 }], turns: [1, 2] } };
 
 /** A turn at work: its last lines under the head, the call that runs and the thought that goes on. */
 const working: Made[] = [
@@ -73,8 +100,11 @@ const working: Made[] = [
 			{ p: "child", task: 14, agent: "scout", kind: "delegate", label: "check the links", status: "run", depth: 1 },
 		],
 	},
+	// Messages given to the work while it runs: one it read, one it has not read yet.
+	{ t: "user", text: "keep the config folder", steer: { task: 8, into: 7, read: now } },
+	{ t: "user", text: "how far along are you?", steer: { task: 9, into: 7 } },
 ];
-export const Working: Story = { args: { items: working } };
+export const Working: Story = { args: { items: working, running: [7] } };
 
 /** A long thought that goes on: its box at its full height, at the end of the text, faded above. */
 const reasons = [
@@ -101,15 +131,19 @@ const thinking: Made[] = [
 ];
 export const Thinking: Story = { args: { items: thinking } };
 
-/** What pine says between turns: notes in each tone, an event, the goal, a divider. */
+/** What pine says between turns: notes in each tone, an event, the goal, a swarm, a divider. */
 const notes: Made[] = [
 	{ t: "divider", text: "yesterday" },
 	{ t: "note", tone: "muted", text: "The model changed to mock/m." },
 	{ t: "note", tone: "warn", text: "The answer was cut: the model ran out of room." },
 	{ t: "note", tone: "bad", text: "The model server did not answer.", action: { label: "Settings", run: () => {} } },
-	{ t: "note", tone: "accent", text: "↶ Taken back: your last message", lines: [{ text: "2 files restored" }, { text: "notes.md was changed since", tone: "warn" }] },
+	{ t: "note", tone: "muted", kind: "undo", text: "Went back to here", action: { label: "Redo", aria: "Redo “fix the header”", run: () => {} }, more: ["Taken back: “fix the header”, and 1 later message with it", "2 files restored in ~/site (2 changed back): header.tsx, styles.css", "Not undone: changes outside this folder, files git ignores or over 2 MB, anything sent out."], lines: [{ text: "Left unchanged, too large to track: hero.mp4", tone: "warn" }] },
+	{ t: "note", tone: "muted", kind: "undo", text: "Withdrawn before the agent started on it", more: ["Withdrawn: “fix the header”", "Nothing had been done yet. Your message is back in the message box."] },
 	{ t: "event", label: "folder · changed", body: "~/notes/today.md was written" },
+	{ t: "event", label: "terminal: ended", body: "Command: gh secret set TOKEN\nHow it went: it finished without an error after 2 s (exit code 0).\nThe last lines:\n| ✓ Set Actions secret TOKEN", pine: true },
 	{ t: "goal", goal: { agent: "main", session: "main", objective: "Every link in the notes works", status: "met", note: "met after 2 rounds", round: 2, until: 5, reason: "All twelve links answer." } },
+	{ t: "swarm", swarm: { agent: "main", session: "main", objective: "Write a test file for each module in src/", status: "active", note: "3 tasks are not done: round 2 of 8 starts", round: 2, until: 8 }, full: true },
+	{ t: "swarm", swarm: { agent: "main", session: "main", objective: "Write a test file for each module in src/", status: "done", note: "done after 2 rounds: 16 tasks, and the answer was checked", round: 2, until: 8 } },
 ];
 export const Notes: Story = { args: { items: notes } };
 
@@ -126,3 +160,43 @@ export const PictureLarger: Story = {
 	tags: ["!autodocs"],
 	play: async ({ canvas, userEvent }) => await userEvent.click(canvas.getByRole("button", { name: "okapi.svg" })),
 };
+
+const quoted: Made[] = [
+	{ t: "answer", task: 1, agent: "main", live: false, text: "The build passed on the second run. The first failed because the cache held an old copy of the lockfile.\n\nClearing the cache before the install keeps it from happening again." },
+	{
+		t: "user",
+		text: "Can you do that in the workflow?",
+		task: 2,
+		quotes: [
+			{ text: "The first failed because the cache held an old copy of the lockfile.", source: { task: 1, part: "answer" } },
+			{ text: "Clearing the cache", source: { task: 1, part: "answer" } },
+		],
+	},
+	{ t: "user", text: "", task: 3, quotes: [{ text: "The build passed on the second run.", source: { task: 1, part: "answer" } }] },
+	{ t: "user", text: "> Typed as a quote by hand, without the Quote button: it stays text.", task: 4 },
+	{
+		t: "user",
+		text: "And check the other workflows too.",
+		task: 5,
+		quotes: [
+			{ text: "The first failed because the cache held an old copy of the lockfile.", source: { task: 1, part: "answer" }, reply: "Which cache: npm's or the runner's?" },
+			{ text: "Clearing the cache before the install keeps it from happening again.", source: { task: 1, part: "answer" }, reply: "Do that, but only on main.\nThe pull requests can keep theirs." },
+			{ text: "The build passed on the second run.", source: { task: 1, part: "answer" } },
+		],
+	},
+];
+
+/** Quotes sent with a message stay badges at the top of its bubble: a click goes back to where they were taken from. */
+export const Quoted: Story = { args: { items: quoted } };
+
+/** A conversation that has not loaded yet: its shape, from stock Skeleton blocks. */
+export const ConversationSkeleton: Story = { args: { items: [] }, render: () => <ConversationSkeletonView /> };
+
+/** A message of the owner's with what can be done with it: shown while the pointer or the focus is on it, and always on a touch screen. */
+export const OwnerMessageActions: Story = { args: { items: [] }, render: () => <OwnerTurn text="Rename the config file and update the imports" actions={<OwnerActions at={now} text="Rename the config file and update the imports" last onRewind={() => {}} onBranch={() => {}} />} /> };
+
+/** The owner's turn while it loads. */
+export const OwnerTurnSkeleton: Story = { args: { items: [] }, render: () => <OwnerTurn skeleton /> };
+
+/** Where a conversation begins, while the agent is not known yet. */
+export const WelcomeSkeleton: Story = { args: { items: [] }, render: () => <Welcome skeleton /> };

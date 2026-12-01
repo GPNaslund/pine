@@ -22,6 +22,11 @@
 //     owner's own conversations. The browser stays the same one, behind the same guard, without
 //     a window; browser_show then opens none.
 //
+//   - The owner's own browser (Chrome, Brave, Edge) with pine's extension in it: in the owner's own
+//     conversations the agent can move there (browser_to_chrome) and back (browser_to_pine). There the
+//     browser is a tab group of the owner's browser (mcp/chrome.ts), with the owner's logins and
+//     without this guard's proxy: it is the owner's browser, and they said so.
+//
 // Everything a browser returns is outside content; pine marks sessions that use it as tainted.
 //
 // options: {
@@ -66,6 +71,21 @@ interface BrowserOptions {
 	 * for the owner's own window is (startViewDoor). Only an owner's conversation has one.
 	 */
 	viewFile?: string;
+	/**
+	 * Set by pine, not by the owner: a file in pine's home in which the daemon says where the Pine app's
+	 * own browser is (desktop/electron/browser-host.ts), while the app runs on this computer. Where it
+	 * is, this browser is that one: a page in the app's window, beside the conversation.
+	 */
+	hostFile?: string;
+	/** Set by pine with hostFile: the conversation this browser is for, which names its tabs in the app. */
+	room?: string;
+	/**
+	 * Set by pine, not by the owner: a file in pine's home in which the host of the owner's own browser says
+	 * where it is (mcp/chrome.ts), while that browser runs with pine's extension. Only an owner's conversation has one.
+	 */
+	chromeFile?: string;
+	/** Set by pine with chromeFile: this conversation's browser is the owner's own whenever that one is there. */
+	chrome?: boolean;
 	browser?: string;
 	executablePath?: string;
 	caps?: string;
@@ -80,11 +100,6 @@ export const ALWAYS_BLOCKED = ["browser_run_code_unsafe", "browser_file_upload",
  * visible one. To an agent they are offered only where the owner asked for them (`caps`).
  */
 const STORAGE_TOOLS = /^browser_(cookie|localstorage|sessionstorage)_/;
-/**
- * And for its tools that act at a place in the picture ("vision"), to turn the wheel where the
- * owner turns it in their own window. To an agent they are offered only where the owner asked for them.
- */
-const VISION_TOOLS = /^browser_mouse_/;
 const hasCap = (caps: string | undefined, cap: string) => (caps ?? "").split(",").some((c) => c.trim() === cap);
 /** pine's own: the browser as a window on the owner's screen. */
 export const WINDOW_TOOLS = [
@@ -101,19 +116,40 @@ export const WINDOW_TOOLS = [
 	},
 ];
 const isWindowTool = (name: string) => WINDOW_TOOLS.some((t) => t.name === name);
+/** pine's own: the browser as a tab group in the owner's own browser, and back. */
+export const CHROME_TOOLS = [
+	{
+		name: "browser_to_chrome",
+		description:
+			"Move your browser into your owner's own browser (Chrome, Brave or Edge): a tab group named pine there, with your owner's logins. Call it first, before you open anything, when your owner says \"my browser\", \"Chrome\" or \"Brave\" or speaks of a tab of theirs, and when a site refuses this browser, shows a captcha or needs a login your owner has. You work only in the tabs of that group; your owner drags a tab into the group to hand it to you. It stays this way for this conversation.",
+		inputSchema: { type: "object", properties: {} },
+	},
+	{
+		name: "browser_to_pine",
+		description: "Move your browser back from your owner's own browser to pine's own. The tabs you opened there are closed; your owner's tabs stay open.",
+		inputSchema: { type: "object", properties: {} },
+	},
+];
+const isChromeTool = (name: string) => CHROME_TOOLS.some((t) => t.name === name);
+/** What the agent is told when the owner's browser is not there. */
+export const NO_CHROME =
+	"Your owner's browser is not connected to pine. Tell them what it takes: pine's extension in Chrome, Brave or Edge (the Pine app sets it up under Settings > General, at Your own browser; in a terminal it is: pine chrome install), and that browser has to be running. Until then you work in pine's own browser.";
 /** Enough to read and operate a page; keeps the tool list short for small models. */
 export const CORE_TOOLS = [
 	"browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_find", "browser_click", "browser_type", "browser_fill_form",
 	"browser_press_key", "browser_select_option", "browser_hover", "browser_wait_for", "browser_tabs", "browser_handle_dialog", "browser_close",
 	// To look at a page the way a person does, and to see why it does not work: an agent that builds a page needs both.
 	"browser_take_screenshot", "browser_console_messages",
+	// The pointer at a free position, for what has no element to name: a canvas, a map, a drawing, a game. (This server
+	// asks Playwright for them anyway, its "vision" tools, to pass on the owner's own hand: `caps` in start.)
+	"browser_mouse_move_xy", "browser_mouse_click_xy", "browser_mouse_drag_xy", "browser_mouse_down", "browser_mouse_up", "browser_mouse_wheel",
 ];
 
-export function toolAllowed(name: string, o: Pick<BrowserOptions, "tools" | "block" | "window" | "caps">): boolean {
+export function toolAllowed(name: string, o: Pick<BrowserOptions, "tools" | "block" | "window" | "caps" | "chromeFile">): boolean {
 	if (ALWAYS_BLOCKED.includes(name) || (o.block ?? []).includes(name)) return false;
 	if (isWindowTool(name)) return o.window === true;
+	if (isChromeTool(name)) return o.window === true && typeof o.chromeFile === "string";
 	if (STORAGE_TOOLS.test(name) && !hasCap(o.caps, "storage")) return false;
-	if (VISION_TOOLS.test(name) && !hasCap(o.caps, "vision")) return false;
 	const tools = o.tools ?? "core";
 	return tools === "all" ? true : (tools === "core" ? CORE_TOOLS : tools).includes(name);
 }
@@ -234,7 +270,8 @@ export async function startGuardProxy(o: GuardOptions, log: (line: string) => vo
  */
 export function inlineFiles(text: string, scratch: string, limit = 24_000): string {
 	const root = fs.realpathSync(scratch);
-	return text.replace(/\[([^\]\n]+)\]\((\/[^)\s#]+)(#[^)\s]*)?\)/g, (whole, label, file) => {
+	// A file's path, as Playwright writes it: /… or, on Windows, C:\….
+	return text.replace(/\[([^\]\n]+)\]\(((?:\/|[A-Za-z]:\\)[^)\s#]+)(#[^)\s]*)?\)/g, (whole, label, file) => {
 		try {
 			const real = fs.realpathSync(file);
 			if (!real.startsWith(root + path.sep)) return whole;
@@ -256,11 +293,16 @@ export interface Tabs {
 	current: number;
 }
 
-/** Playwright's list of tabs ("- 0: (current) [Title](address)"), read. */
+/**
+ * Playwright's list of tabs ("- 0: (current) [Title](address)"), read. An answer given while a tab came or went
+ * holds the list twice, as it was asked for and as it is by now ("### Open tabs"): the last one counts.
+ */
 export function readTabs(text: string): Tabs {
-	const tabs: Tabs["tabs"] = [];
+	let tabs: Tabs["tabs"] = [];
 	let current = 0;
 	for (const m of text.matchAll(/^- (\d+):( \(current\))? \[(.*)\]\((\S*)\)\s*$/gm)) {
+		// A list begins at 0: what was read before it is the older list.
+		if (m[1] === "0" && tabs.length) (tabs = []), (current = 0);
 		if (m[2]) current = tabs.length;
 		tabs.push({ title: m[3], url: m[4] });
 	}
@@ -310,6 +352,15 @@ export interface ViewState {
 	current: number;
 	/** The browser is a window on the owner's screen as well. */
 	window: boolean;
+	/** How many pixels of the picture make one point of the page: a place in the picture, divided by it, is a place in the page. */
+	scale: number;
+	/** The browser is the Pine app's own, a page in its window (hostFile): the app shows it there itself. */
+	hosted?: boolean;
+	/**
+	 * The browser is the owner's own (Chrome, Brave, Edge with pine's extension): its pages are tabs there, where
+	 * the owner sees and uses them. No picture is taken of them and nothing is done in them from a UI of pine's.
+	 */
+	own?: boolean;
 	/** Why the last thing the owner asked for was not done. */
 	error?: string;
 }
@@ -455,8 +506,8 @@ export async function startViewDoor(view: BrowserView, file: string): Promise<{ 
 }
 
 export interface BrowserServer {
-	/** Starts Playwright's server, with a window or without. */
-	launch(headed: boolean): ChildProcess;
+	/** Starts Playwright's server, with a window or without, or on the Pine app's browser at `host`. */
+	launch(headed: boolean, host?: string): ChildProcess;
 	/** One message for the client. */
 	send(msg: unknown): void;
 	/** A folder the browser may write into; a login is kept there for the moment of a restart. */
@@ -465,7 +516,25 @@ export interface BrowserServer {
 	refused: string[];
 	/** Playwright's server ended by itself. */
 	ended(): void;
+	/** How many pixels a browser without a window draws for one point of a page (VIEW_SCALE where the owner's window may show it). Default 1. */
+	scale?: number;
+	/** Where the Pine app's own browser is now, if it is there (hostFile, and it answers); looked at again and again. */
+	host?(): Promise<string | undefined>;
+	/** Where the owner's own browser is now, if it runs with pine's extension (chromeFile, and its host answers). */
+	chrome?(): Promise<string | undefined>;
+	/** Tells the owner's own browser at `host` that the agent is done there: the tabs pine opened are closed, the owner's stay. */
+	bye?(host: string): Promise<void>;
 }
+
+/**
+ * Pixels for one point of a page while the owner's own window may show the browser: the picture is
+ * as sharp as a Retina display draws, and on any other display it is drawn smaller. The agent's own
+ * screenshots stay in the page's points (Playwright's default), so its places are the same as without it.
+ */
+export const VIEW_SCALE = 2;
+
+/** Plain letters, digits and signs: each is a key of the browser's own keyboard, and is typed by itself without waiting for the page. */
+const KEYS = /^[\x20-\x7e]{1,40}$/;
 
 /**
  * The conversation between pine and Playwright's server: the tool list is filtered, blocked calls
@@ -474,6 +543,12 @@ export interface BrowserServer {
  */
 export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string): void; close(): void; child(): ChildProcess; view: BrowserView } {
 	let headed = !!o.headed;
+	/** The Pine app's own browser this one is now (io.host), while the app runs: a page in its window, which the owner uses too. */
+	let hosted: string | undefined;
+	/** `hosted` is the owner's own browser (io.chrome), not the app's: a tab group there, with the owner's logins. */
+	let inChrome = false;
+	/** The browser is to be the owner's own whenever that one is there (the owner's setting, browser_to_chrome). */
+	let wantChrome = o.chrome === true;
 	/** The owner's own window shows this browser (the Pine app): browser_show opens no other. */
 	let embedded = false;
 	/** The owner's hand was in the browser since the agent last looked. */
@@ -494,7 +569,7 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 	let inFlight: any;
 
 	const start = (): ChildProcess => {
-		const c = io.launch(headed);
+		const c = io.launch(headed, hosted);
 		c.on("exit", () => {
 			if (retired.delete(c)) return;
 			for (const answer of own.values()) answer({ error: { message: "the browser ended" } });
@@ -561,10 +636,14 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 	};
 	const next = () => {
 		if (inFlight !== undefined || !waiting.length) return;
+		// A picture is taken beside the calls (view.frame). One that may end the page or the browser waits for it:
+		// a picture taken after the browser closed would open it again.
+		if (framing && ends(waiting[0])) return void framing.finally(next);
 		inFlight = waiting.shift();
 		if (inFlight.job) return void inFlight.job().finally(() => ((inFlight = undefined), next()));
 		if (isWindowTool(String(inFlight.params?.name))) return void turn(inFlight);
-		if (headed || shared) return void guarded(inFlight);
+		if (isChromeTool(String(inFlight.params?.name))) return void place(inFlight);
+		if (headed || hosted || shared) return void guarded(inFlight);
 		write(inFlight);
 	};
 	/** The local addresses a page reached for by itself and was refused, that the agent has not been told yet: each once, a few at a time. */
@@ -587,7 +666,10 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 		}
 		return fresh;
 	};
-	/** Something this server does itself (a picture for the owner, what the owner did): it waits its turn like a call of the agent's. */
+	/** A call of the agent's that may close a tab or the browser, or start the browser anew. */
+	const ends = (msg: any) => !msg.job && (isWindowTool(String(msg.params?.name)) || isChromeTool(String(msg.params?.name)) || ["browser_close", "browser_tabs"].includes(String(msg.params?.name)));
+	let framing: Promise<Buffer | undefined> | undefined;
+	/** Something this server does itself (what the owner did, where the browser is): it waits its turn like a call of the agent's. */
 	const between = <T>(job: () => Promise<T>): Promise<T> =>
 		new Promise<T>((resolve, reject) => {
 			waiting.push({ job: () => job().then(resolve, reject) });
@@ -599,8 +681,8 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 		next();
 	};
 
-	/** Ends the browser and starts it again, with a window or without. */
-	const restart = async (window: boolean) => {
+	/** Ends the browser and starts it again, with a window or without, or as the app's (`host`). */
+	const restart = async (window: boolean, host: string | undefined) => {
 		const old = child;
 		const gone = new Promise((r) => old.once("exit", r));
 		retired.add(old);
@@ -608,6 +690,7 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 		old.kill();
 		await gone;
 		headed = window;
+		hosted = host;
 		child = start();
 		if (hello) {
 			await ask("initialize", hello.params);
@@ -619,9 +702,20 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 	const turn = async (msg: any) => {
 		const show = msg.params.name === "browser_show";
 		const say = (text: string, isError = false) => answered({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) } });
-		if (headed === show) return say(show ? "The browser is already a window on your owner's screen." : embedded ? "The browser has no window of its own. Your owner sees it in the Pine app, at the right of this conversation's window." : "The browser has no window.");
+		// The browser is a tab group in the owner's own browser: that is where they see it.
+		if (inChrome) {
+			if (!show) return say("The browser has no window of pine's. It is a tab group in your owner's own browser; browser_to_pine moves it back to pine's own browser.");
+			const tabs = page === undefined ? undefined : await tabsNow();
+			if (tabs?.tabs.length) await call("browser_tabs", { action: "select", index: tabs.current });
+			seen = tabs ? await tabsNow() : seen;
+			shared = true;
+			return say(`Your owner sees the browser in their own browser, in the tab group named pine, and uses it there too. Tell them to look there. What they ask you to find or do on the web, do on the page they are on; look at it first (browser_snapshot), because they may have changed it. When they have to do something themselves, wait until they say they are done.${page === undefined ? " No page is open yet: open the one they are to see." : ""}`);
+		}
+		// The app shows the browser beside the conversation, or the browser is the app's own.
+		const inApp = embedded || hosted !== undefined;
+		if (headed === show) return say(show ? "The browser is already a window on your owner's screen." : inApp ? "The browser has no separate window. Your owner sees it in the Pine app, at the right of this conversation's window." : "The browser has no window.");
 		// The owner's own window shows the browser already: nothing is started anew, and no second window opens.
-		if (show && embedded) {
+		if (show && inApp) {
 			if (page !== undefined) seen ??= await tabsNow();
 			shared = true;
 			return say(
@@ -633,7 +727,7 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 		try {
 			const kept = at !== undefined && (await call("browser_storage_state", { filename: state })).ok;
 			const open = async (window: boolean) => {
-				await restart(window);
+				await restart(window, hosted);
 				if (kept) await call("browser_set_storage_state", { filename: state });
 				// A browser that was not told to open anything has no window yet.
 				return call("browser_navigate", { url: at ?? "about:blank" });
@@ -671,7 +765,7 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 			if (url) page = url === "about:blank" ? undefined : url;
 		}
 		if (mine) return mine(msg);
-		if (listIds.delete(msg.id) && Array.isArray(msg.result?.tools)) msg.result.tools = [...msg.result.tools.filter((t: any) => toolAllowed(t.name, o)), ...WINDOW_TOOLS.filter((t) => toolAllowed(t.name, o))];
+		if (listIds.delete(msg.id) && Array.isArray(msg.result?.tools)) msg.result.tools = [...msg.result.tools.filter((t: any) => toolAllowed(t.name, o)), ...[...WINDOW_TOOLS, ...CHROME_TOOLS].filter((t) => toolAllowed(t.name, o))];
 		const current = inFlight !== undefined && msg.id !== undefined && msg.id === inFlight.id ? inFlight : undefined;
 		// A page that is still loading its fonts makes a screenshot give up after five seconds. Once more does it.
 		if (current?.params?.name === "browser_take_screenshot" && msg.result?.isError && !current.again && /Timeout/.test(textOf(msg))) {
@@ -680,6 +774,7 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 		}
 		const closed = current?.params?.name === "browser_close" && !msg.result?.isError;
 		if (closed) page = undefined;
+		if (closed && inChrome && hosted) void io.bye?.(hosted).catch(() => {});
 		for (const part of msg.result?.content ?? []) if (part.type === "text" && typeof part.text === "string") part.text = inlineFiles(part.text, io.scratch);
 		if (msg.result?.content && io.refused.length && msg.result.isError) msg.result.content.push({ type: "text", text: `pine: the browser was refused ${io.refused.at(-1)}` });
 		// What a page reached for by itself and did not get, the agent would otherwise only meet as an
@@ -695,8 +790,14 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 		if (!current) return io.send(msg);
 		// What the tabs are after the agent's own call is what it has seen. (A closed browser is not asked: asking would open it again.)
 		// Without a window the agent has now seen what the owner's hand left: nothing is compared again until it moves.
-		if (!headed || closed) return (seen = undefined), (shared = false), answered(msg);
-		void tabsNow().then((tabs) => ((seen = tabs), answered(msg)));
+		if ((!headed && !hosted) || closed) return (seen = undefined), (shared = false), answered(msg);
+		void tabsNow().then((tabs) => {
+			// A tab that came or changed while the agent only looked was not its doing, and it was not told (the owner's
+			// hand, between this server's look before the call and the call): what it has seen stays, and its next call is told.
+			const unseen = looksOnly(current.params) && !current.notice && seen !== undefined && tabs !== undefined && changedTab(seen, tabs) !== undefined;
+			if (!unseen) seen = tabs;
+			answered(msg);
+		});
 	};
 
 	// ---- the owner's own window ------------------------------------------------------------------
@@ -706,7 +807,7 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 		const tabs = page === undefined ? undefined : await tabsNow();
 		const front = tabs?.tabs[tabs.current];
 		if (front && front.url !== "about:blank") page = front.url;
-		return { open: page !== undefined, tabs: (tabs?.tabs ?? []).map((t) => ({ title: shown(t.title, 200), url: shown(t.url, 2000) })), current: tabs?.current ?? 0, window: headed, ...(error ? { error: shown(error, 300) } : {}) };
+		return { open: page !== undefined, tabs: (tabs?.tabs ?? []).map((t) => ({ title: shown(t.title, 200), url: shown(t.url, 2000) })), current: tabs?.current ?? 0, window: headed, scale: headed || hosted ? 1 : (io.scale ?? 1), ...(hosted && !inChrome ? { hosted: true } : {}), ...(inChrome ? { own: true } : {}), ...(error ? { error: shown(error, 300) } : {}) };
 	};
 	/** Before the owner's hand moves: what the agent last saw is kept, so that its next call notices. */
 	const touch = async () => {
@@ -715,16 +816,23 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 		shared = true;
 	};
 	const failure = (msg: any) => (msg.error || msg.result?.isError ? (textOf(msg).split("\n").find((l) => l.trim() && !l.startsWith("###")) ?? "the browser did not do it").replace(/^Error: /, "") : undefined);
-	let framing: Promise<Buffer | undefined> | undefined;
 	const shot = `pine-view-${process.pid}.jpeg`;
 	const view: BrowserView = {
 		embed: (on) => void (embedded = on),
 		state: () => between(() => where()),
+		// Looking takes no turn: the picture is taken while the agent or the owner's hand is busy (a click waits
+		// for the page to settle), so that what they do is seen as it happens. Not beside a call that may end the
+		// page; one of those that comes meanwhile waits for the picture (next).
 		frame: () =>
-			(framing ??= between(async () => {
-				if (page === undefined) return undefined;
-				const msg = await ask("tools/call", { name: "browser_take_screenshot", arguments: { type: "jpeg", filename: shot } }, 10_000);
-				const file = failure(msg) ? undefined : textOf(msg).match(/\]\((\/[^)\s#]+)\)/)?.[1];
+			(framing ??= (async () => {
+				// Not of the owner's own browser: they look at that page itself, and a picture taken of it several times
+				// a second makes it flash in front of them (the browser lays the page out anew for each one).
+				if (inChrome || page === undefined || (inFlight !== undefined && ends(inFlight))) return undefined;
+				// In the device's pixels: the browser draws io.scale of them for a point (VIEW_SCALE). With a window,
+				// in the page's points, which ViewState.scale says.
+				const msg = await ask("tools/call", { name: "browser_take_screenshot", arguments: { type: "jpeg", filename: shot, scale: headed || hosted ? "css" : "device" } }, 10_000);
+				// The file's path, /… or, on Windows, C:\….
+				const file = failure(msg) ? undefined : textOf(msg).match(/\]\(((?:\/|[A-Za-z]:[\\/])[^)\s#]+)\)/)?.[1];
 				if (!file) return undefined;
 				try {
 					// Only a picture this server asked for, where it asked for it.
@@ -733,30 +841,43 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 				} catch {
 					return undefined;
 				}
-			}).finally(() => (framing = undefined))),
+			})().finally(() => (framing = undefined))),
 		input: (given) =>
 			between(async () => {
-				const ops = cleanOps(given);
-				if (page === undefined || !ops.length) return where();
+				// The app's own browser has the panel's size already: nothing is laid out for a picture.
+				const ops = cleanOps(given).filter((op) => !(hosted && op.do === "size"));
+				// In their own browser the owner's hand is on the page itself: none comes through a UI of pine's.
+				if (inChrome || page === undefined || !ops.length) return where();
 				// Looking is not touching: the pointer over the page, the wheel and the size of the room leave the agent's page where it was.
 				if (ops.some((op) => !["move", "wheel", "size"].includes(op.do))) await touch();
 				let error: string | undefined;
 				const tool = async (name: string, args: unknown, ms = 10_000) => void (error = failure(await ask("tools/call", { name, arguments: args }, ms)) ?? error);
-				// In the order they were done. What clicks and types goes together, as values into code that is this
-				// server's own and fixed. The wheel and the pointer move often and change no page: they go the
-				// short way, which does not wait for a page to settle.
+				// In the order they were done. The wheel and the pointer move often and change no page; a click, a key
+				// and plain letters are what the owner does most. They go the short way, Playwright's own tools with the
+				// values cleanOps let through, which do not wait for the page to settle (half a second after each, and
+				// longer while it loads): the owner sees the page answer in the pictures, and the next key is not held up.
+				// The rest (a double click, a drag, Enter, other letters, going back, the size) goes together, as values
+				// into code that is this server's own and fixed.
 				let hand: ViewOp[] = [];
 				const done = async () => {
 					if (hand.length) await tool("browser_run_code_unsafe", { code: OWNER_HAND.replace("__OPS__", () => literal(hand)) }, 40_000);
 					hand = [];
 				};
 				for (const op of ops) {
-					if (op.do !== "wheel" && op.do !== "move" && op.do !== "tab" && op.do !== "newtab" && op.do !== "closetab") {
+					const short = (op.do === "click" && op.count === 1) || (op.do === "key" && op.key !== "Enter") || (op.do === "text" && KEYS.test(op.text));
+					if (!short && op.do !== "wheel" && op.do !== "move" && op.do !== "tab" && op.do !== "newtab" && op.do !== "closetab") {
 						hand.push(op);
 						continue;
 					}
 					await done();
-					if (op.do === "wheel") await tool("browser_mouse_wheel", { deltaX: op.dx, deltaY: op.dy });
+					if (op.do === "click") {
+						await tool("browser_mouse_move_xy", { x: op.x, y: op.y });
+						await tool("browser_mouse_down", { button: op.button });
+						await tool("browser_mouse_up", { button: op.button });
+					} else if (op.do === "key") await tool("browser_press_key", { key: op.key });
+					// (A character is a key name only alone: "+" by itself is the key "+".)
+					else if (op.do === "text") for (const c of op.text) await tool("browser_press_key", { key: c });
+					else if (op.do === "wheel") await tool("browser_mouse_wheel", { deltaX: op.dx, deltaY: op.dy });
 					else if (op.do === "move") await tool("browser_mouse_move_xy", { x: op.x, y: op.y });
 					else if (op.do === "newtab") await tool("browser_tabs", { action: "new" });
 					else if (op.do === "closetab" && ((await tabsNow())?.tabs.length ?? 0) <= 1) {
@@ -780,6 +901,82 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 				return where(error && io.refused.length ? `the browser was refused ${io.refused.at(-1)}` : error);
 			}),
 	};
+
+	/**
+	 * The browser becomes the app's own or the owner's own browser (a host), or the one this server starts when
+	 * that one is gone. The page that was open is opened again there. The logins go along between pine's own
+	 * browsers, where the one that is left still answers (an app that quit does not); the owner's own browser
+	 * keeps its logins to itself and takes none: nothing is carried into it or out of it.
+	 */
+	const moveNow = async (host: string | undefined, toChrome: boolean) => {
+		if (host === hosted) return;
+		const at = page;
+		const carry = !inChrome && !(toChrome && host !== undefined);
+		const left = inChrome ? hosted : undefined;
+		const state = path.join(io.scratch, `state-${process.pid}-${Date.now()}.json`);
+		try {
+			const kept = carry && at !== undefined && !failure(await ask("tools/call", { name: "browser_storage_state", arguments: { filename: state } }, 5000));
+			await restart(false, host);
+			if (left) await io.bye?.(left).catch(() => {});
+			inChrome = toChrome && host !== undefined;
+			page = undefined;
+			if (kept) await ask("tools/call", { name: "browser_set_storage_state", arguments: { filename: state } }, 10_000);
+			// In the owner's browser the page gets a tab of its own: the tabs that are in the group are theirs.
+			if (at !== undefined && inChrome) await ask("tools/call", { name: "browser_tabs", arguments: { action: "new" } }, 20_000);
+			if (at !== undefined && !failure(await ask("tools/call", { name: "browser_navigate", arguments: { url: at } }, 60_000))) page = at;
+			// A host's browser is the owner's too: from now on the agent is told when it was moved there.
+			seen = host && page !== undefined ? await tabsNow() : undefined;
+			shared = false;
+		} finally {
+			fs.rmSync(state, { force: true });
+		}
+	};
+	/** Between two calls, like anything this server does itself. */
+	const move = (host: string | undefined, toChrome: boolean) => between(() => moveNow(host, toChrome));
+
+	/** browser_to_chrome and browser_to_pine: the agent moves its browser, because the owner asked or a site refused. */
+	const place = async (msg: any) => {
+		const to = msg.params.name === "browser_to_chrome";
+		const say = (text: string, isError = false) => answered({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) } });
+		try {
+			if (!to) {
+				wantChrome = false;
+				if (!inChrome) return say("The browser is pine's own already.");
+				await moveNow(await io.host?.(), false);
+				return say(`The browser is pine's own again. The tabs you opened in your owner's browser are closed; theirs stay open, and you no longer see them.${page === undefined ? "" : ` You are on ${page} again, without your owner's logins.`}`);
+			}
+			const at = await io.chrome?.();
+			if (!at) return say(NO_CHROME, true);
+			wantChrome = true;
+			if (!inChrome) await moveNow(at, true);
+			// Without a page there is no tab, and without a tab no group for the owner to drag one into.
+			if (page === undefined && !(await tabsNow().catch(() => undefined))?.tabs.length) await call("browser_navigate", { url: "about:blank" });
+			const tabs = await tabsNow();
+			if (tabs?.tabs.length) await call("browser_tabs", { action: "select", index: tabs.current });
+			seen = tabs;
+			const others = (tabs?.tabs ?? []).filter((t) => t.url && t.url !== "about:blank" && t.url !== page);
+			say(
+				`Your browser is now a tab group named pine in your owner's own browser, with their logins. Tell them it is there. You work only in the tabs of that group: the ones you open, and the ones your owner drags into it to hand them to you. Your owner uses these tabs too, so look at a page (browser_snapshot) before you act on it. In these tabs you have a pointer of your own, which your owner sees on the page with the label pine: when they speak of the mouse or the cursor on a page, they mean that one. browser_hover moves it over an element and browser_click clicks one; browser_mouse_move_xy moves it to a free position. Never move your owner's real mouse or press their keys for something on a page. browser_to_pine moves back to pine's own browser.${page === undefined ? "" : `\nYou are on: ${page}`}${others.length ? `\nTabs your owner put into the group:\n${others.map((t) => `- ${shown(t.title, 120) || "a page"} (${shown(t.url, 300)})`).join("\n")}\nbrowser_tabs lists and selects them.` : ""}`,
+			);
+		} catch (e) {
+			say(`The browser could not be moved: ${e instanceof Error ? e.message : String(e)}`, true);
+		}
+	};
+
+	if (io.host || io.chrome) {
+		let moving = false;
+		const look = async () => {
+			if (moving) return;
+			const chrome = wantChrome ? await io.chrome?.() : undefined;
+			const want = chrome ?? (await io.host?.());
+			if (want === hosted) return;
+			moving = true;
+			await move(want, chrome !== undefined).catch(() => {});
+			moving = false;
+		};
+		void look();
+		setInterval(() => void look(), 2000).unref();
+	}
 
 	return {
 		view,
@@ -807,6 +1004,30 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 	};
 }
 
+/**
+ * Where the Pine app's own browser is, as the daemon wrote it into `file` while the app says so, and if it answers:
+ * an address on the loopback with the word to say. Nothing when the app is gone or says nothing any more.
+ */
+export async function appBrowser(file: string): Promise<string | undefined> {
+	let url: string;
+	try {
+		const said = JSON.parse(fs.readFileSync(file, "utf8"));
+		if (typeof said.url !== "string" || !/^ws:\/\/127\.0\.0\.1:\d{1,5}\/[0-9a-f]{64}$/.test(said.url) || !(Number(said.until) > Date.now())) return undefined;
+		url = said.url;
+	} catch {
+		return undefined;
+	}
+	const port = Number(new URL(url).port);
+	const answers = await new Promise<boolean>((resolve) => {
+		const socket = net.connect(port, "127.0.0.1");
+		const done = (yes: boolean) => (socket.destroy(), resolve(yes));
+		socket.setTimeout(1000, () => done(false));
+		socket.once("connect", () => done(true));
+		socket.once("error", () => done(false));
+	});
+	return answers ? url : undefined;
+}
+
 if (import.meta.main) {
 	const o = options<BrowserOptions>();
 	const cli = path.join(path.dirname(createRequire(import.meta.url).resolve("@playwright/mcp")), "cli.js");
@@ -816,10 +1037,14 @@ if (import.meta.main) {
 	// Playwright's server takes switches for the browser from a configuration file only.
 	const sealed = path.join(scratch, "pine-browser.json");
 	fs.writeFileSync(sealed, JSON.stringify({ browser: { launchOptions: { args: NO_WAY_AROUND } } }));
-	const args = (headed: boolean) => [
+	// Without a window, where the owner's own window may show the browser, it draws VIEW_SCALE pixels for a point
+	// (a window keeps the screen's own, and Playwright takes no scale for a window that is as large as it is).
+	const scale = o.viewFile && o.window ? VIEW_SCALE : 1;
+	const dense = path.join(scratch, "pine-browser-dense.json");
+	fs.writeFileSync(dense, JSON.stringify({ browser: { launchOptions: { args: NO_WAY_AROUND }, contextOptions: { deviceScaleFactor: scale } } }));
+	const args = (headed: boolean, host?: string) => [
 		cli,
-		"--config", sealed,
-		"--proxy-server", `http://127.0.0.1:${proxy.port}`,
+		"--config", headed ? sealed : dense,
 		"--output-dir", scratch,
 		"--ignore-roots",
 		"--file-paths", "absolute",
@@ -827,14 +1052,19 @@ if (import.meta.main) {
 		// Tools that a page declares are outside content with a name; none of them is offered.
 		"--no-webmcp",
 		"--image-responses", o.images === false ? "omit" : "allow",
+		"--caps", caps,
+		...(o.extraArgs ?? []),
+		// The app's browser: its tabs of this conversation, which the app puts behind this server's guard (the proxy's port goes along).
+		...(host ? ["--cdp-endpoint", `${host}/${encodeURIComponent(o.room!)}?proxy=${proxy.port}`] : own(headed)),
+	];
+	const own = (headed: boolean) => [
+		"--proxy-server", `http://127.0.0.1:${proxy.port}`,
 		...(headed ? [] : ["--headless"]),
 		...(o.profile ? ["--user-data-dir", o.profile] : ["--isolated"]),
 		// Playwright's own Chromium build by default; "chrome" or "msedge" use an installed browser.
 		"--browser", o.browser ?? "chromium",
 		...(o.executablePath ? ["--executable-path", o.executablePath] : []),
-		"--caps", caps,
 		...(o.viewport ? ["--viewport-size", o.viewport] : []),
-		...(o.extraArgs ?? []),
 	];
 	let door: { close(): void } | undefined;
 	const stop = () => {
@@ -844,11 +1074,15 @@ if (import.meta.main) {
 		process.exit(0);
 	};
 	const server = relay(o, {
-		launch: (headed) => spawn(process.execPath, args(headed), { cwd: scratch, stdio: ["pipe", "pipe", "inherit"] }),
+		launch: (headed, host) => spawn(process.execPath, args(headed, host), { cwd: scratch, stdio: ["pipe", "pipe", "inherit"] }),
 		send: (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`),
 		scratch,
 		refused: proxy.refused,
 		ended: () => stop(),
+		scale,
+		host: o.hostFile && o.room && o.window && o.viewFile ? () => appBrowser(o.hostFile!) : undefined,
+		chrome: o.chromeFile && o.room && o.window && o.viewFile ? () => appBrowser(o.chromeFile!) : undefined,
+		bye: async (host) => void (await fetch(`${host.replace(/^ws:/, "http:")}/${encodeURIComponent(o.room!)}/bye`, { method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000) })),
 	});
 	process.on("SIGTERM", stop);
 	process.on("SIGINT", stop);

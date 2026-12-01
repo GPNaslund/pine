@@ -1,5 +1,6 @@
 // What the page has of the world outside itself: the bridge the preload script exposes.
 import type { Bridge } from "../electron/preload.ts";
+import type { NearbyFound } from "./machines.ts";
 import type { Look } from "./theme.ts";
 
 declare global {
@@ -19,7 +20,7 @@ export type ServiceState = {
 			 * digits the computer shows beside `name`, this browser's name, while the owner decides there.
 			 * Before the computer answered, neither. The other bridges leave it out.
 			 */
-			pairing?: { code?: string; name?: string };
+			pairing?: { code?: string; name?: string; computer?: string };
 	  } | {
 			status: "ready";
 			mode: string;
@@ -59,6 +60,8 @@ export interface Prefs {
 	names?: Record<string, string>;
 	notify: boolean;
 	updates: boolean;
+	/** Whether an agent's open questions get their card above the composer; off: the thread shows them in full, and the owner answers by typing. Absent: on. */
+	questionCards?: boolean;
 	/** Whether the app downloads a newer release and installs it on a restart or a quit (the desktop app's own; the others leave it out). */
 	autoUpdate?: boolean;
 	/** The theme the window was last drawn in (theme.ts), so that it opens in it; none: pmndre. */
@@ -71,6 +74,8 @@ export interface Prefs {
 }
 
 export type { Update, UpdaterState } from "../electron/updates.ts";
+export type { ChromeLayout, NewWindowOptions, WindowAttachment, WindowDraft, WindowLayout, WindowQuote, WindowTabRef, WindowWidths } from "../electron/window-layout.ts";
+import type { ChromeLayout, WindowDraft, WindowLayout, WindowTabRef } from "../electron/window-layout.ts";
 
 /** What the bridge's `state()` answers when the page starts. */
 export interface AppState {
@@ -103,8 +108,13 @@ export interface AppState {
 	 */
 	canPair?: boolean;
 	/**
+	 * Whether the page offers "Open Pine on this computer" (`openApp`): the web client's bridge in a
+	 * browser on a computer, where it can pair. The others leave it out.
+	 */
+	canOpenApp?: boolean;
+	/**
 	 * The host of the service a machine is reached through (the web client's deployment, its
-	 * document's address: "pine.drcmda.workers.dev"), which the page names so that the relay and the
+	 * document's address: "pine-main.drcmda.workers.dev"), which the page names so that the relay and the
 	 * meeting service are never forgotten. The others leave it out: they reach machines without one.
 	 */
 	serviceHost?: string;
@@ -119,6 +129,20 @@ export interface AppState {
 	 * it on "Restart to update" or a quit. The other bridges, and an app from a checkout, leave it out.
 	 */
 	selfUpdate?: boolean;
+	/** Desktop-only: unique identifier of this window. */
+	windowId?: string;
+	/** Desktop-only: saved full layout to restore for this window on launch. */
+	windowLayout?: WindowLayout;
+	/** Desktop-only: fallback chrome layout (sidebar, aside, view, order, widths, folded) for a newly opened window. */
+	chromeLayout?: ChromeLayout;
+	/** Desktop-only: open on the NoTab screen instead of loading the daemon's /ui/tabs. */
+	noTab?: boolean;
+	/** Desktop-only: open directly with this single conversation tab. */
+	initialTab?: WindowTabRef;
+	/** Desktop-only: unsent draft state to restore into `initialTab`. */
+	initialDraft?: WindowDraft;
+	/** Desktop-only: remote hosts currently displayed in any open window. */
+	openHosts?: string[];
 }
 
 export type { AccessChange, AccessDevice, AccessProblem, AccessState } from "../electron/access/control.ts";
@@ -133,11 +157,35 @@ export type AccessCalls = "access" | "setAccess" | "openPairing" | "copyPairingL
 export type UpdateCalls = "installUpdate" | "onUpdate";
 
 /**
+ * The agent's real browser laid over the panel (electron/browser-host.ts): only the desktop app's bridge has these
+ * calls, and only for this computer's pine. Elsewhere the panel draws the pictures the daemon hands over.
+ */
+export type BrowserCalls = "browserShow" | "browserFocus" | "browserPicture" | "onBrowserPreempted";
+
+/** Multi-window lifecycle and coordination calls: only the desktop app's bridge provides these. */
+export type WindowCalls = "newWindow" | "closeWindow" | "windowLayout" | "onOpenHosts" | "onPrefs" | "tabDrag" | "tabDragEnd" | "tabDrop" | "onTabDrag" | "onTabGone";
+
+/**
  * The bridge as the page sees it: the preload script's, or a stand-in of the same shape (the
  * preview's, the mobile app's, the web client's).
  */
-export type PageBridge = Omit<Bridge, "state" | AccessCalls | UpdateCalls> & Partial<Pick<Bridge, AccessCalls | UpdateCalls>> & {
+export type PageBridge = Omit<Bridge, "state" | "mediaBase" | "termFocus" | "wslDistros" | "wslInstall" | "appMenu" | "contextMenu" | AccessCalls | UpdateCalls | BrowserCalls | WindowCalls> & Partial<Pick<Bridge, AccessCalls | UpdateCalls | BrowserCalls | WindowCalls>> & {
 	state: () => Promise<AppState>;
+	onPrefs?: (fn: (prefs: Prefs) => void) => () => void;
+	/** WSL on Windows: its distributions, and the pine the app carries brought into one. The desktop app's only. */
+	wslDistros?: Bridge["wslDistros"];
+	wslInstall?: (distro: string) => Promise<{ sandbox: string }>;
+	/**
+	 * Whether the owner's terminal has the keyboard, for a bridge whose window has menus with keys (the
+	 * desktop app's): off a Mac the shell's Ctrl keys then reach the shell. The others leave it out.
+	 */
+	termFocus?: Bridge["termFocus"];
+	/**
+	 * The app's menus, for a bridge whose window has them and shows no menu bar (the desktop app's off a
+	 * Mac): the title bar's menu button opens them. The others leave it out, and the page draws no button.
+	 */
+	appMenu?: Bridge["appMenu"];
+	contextMenu?: Bridge["contextMenu"];
 	/**
 	 * Where the daemon's pictures, video and sound are fetched from, set by a bridge whose page
 	 * fetches them from another address than the app's scheme (the mobile app's, on its own origin; the web client's, whose page asks its bridge for the bytes).
@@ -182,6 +230,20 @@ export type PageBridge = Omit<Bridge, "state" | AccessCalls | UpdateCalls> & Par
 	stopPairing?: () => Promise<void>;
 	/** A pairing link the app was opened with (the mobile app's): starts nothing, the page asks the owner first. */
 	onPairLink?: (fn: (link: string) => void) => () => void;
+	/**
+	 * Look for computers that announce themselves on this network (ADR 0005), for as long as the page
+	 * listens: told every computer found, each time the list changes. Set by a bridge that can look (the
+	 * mobile app's, where its native side can); the page listens only while it shows how to pair, so that
+	 * a phone asks for the local network then and never at launch.
+	 */
+	nearby?: (fn: (found: NearbyFound) => void) => () => void;
+	/** Pair with a computer found on the network, without a code: the pairing goes as `pair`'s does, through the service state. */
+	pairNearby?: (id: string, service: string, nonce: string) => Promise<void>;
+	/**
+	 * Open the Pine app on this computer to add this browser (`pine://pair`). The web client's bridge,
+	 * which offers it where it says `canOpenApp`.
+	 */
+	openApp?: () => Promise<void>;
 };
 
 export const bridge = window.pine;

@@ -53,7 +53,7 @@ export const localTime = (ms: number) => {
 };
 const span = (ms: number) => (ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : ms % 60_000 === 0 ? `${ms / 60_000}m` : ms % 1000 === 0 ? `${ms / 1000}s` : `${ms}ms`);
 /** When a schedule fires, in words. */
-export const whenText = (s: Pick<ScheduleConfig, "cron" | "every" | "at">) => (s.cron ? `at the times "${s.cron}" (minute hour day month weekday)` : s.every ? `every ${span(s.every)}` : `once, at ${localTime(s.at!).replace("T", " ")}`);
+export const whenText = (s: Pick<ScheduleConfig, "cron" | "every" | "at" | "start">) => (s.start ? "each time pine starts" : s.cron ? `at the times "${s.cron}" (minute hour day month weekday)` : s.every ? `every ${span(s.every)}` : `once, at ${localTime(s.at!).replace("T", " ")}`);
 
 export interface ScheduleInfo {
 	name: string;
@@ -66,6 +66,11 @@ export interface ScheduleInfo {
 	/** The next time it fires, if that can be said. */
 	next?: number;
 	topic: string;
+	/** Its times as a form takes them again: exactly one of the four. */
+	cron?: string;
+	every?: string;
+	at?: string;
+	start?: boolean;
 }
 
 interface Entry {
@@ -78,7 +83,7 @@ interface Entry {
 /**
  * The scheduler: everything in pine that happens because of the time.
  *
- * A schedule fires at set times (cron), every so often, or once. Firing publishes an event on
+ * A schedule fires at set times (cron), every so often, once, or each time pine has started. Firing publishes an event on
  * `timer/<name>` (`timer/<name>@<agent>` for an agent's own). A schedule with a task also wakes
  * whoever it is for with that task: one conversation of an agent, an agent's main conversation,
  * or every agent. Schedules are made by the owner, in the files or by asking an agent, so what
@@ -114,6 +119,10 @@ export class Scheduler {
 	}
 
 	start(): void {
+		// The routes before the catching up: a catch-up publishes the wake-up of a schedule with a task, and a
+		// wake-up sent before its route is there reaches nobody while the time itself has been written down
+		// already, so the run would never come again.
+		this.wire();
 		const now = minuteOf(Date.now());
 		for (const e of this.all()) {
 			const last = this.kv.get<number>(`timer:${e.key}`);
@@ -125,8 +134,15 @@ export class Scheduler {
 				break;
 			}
 		}
-		this.wire();
 		this.arm();
+	}
+
+	/**
+	 * pine is up (its agents, its sources, its routes): what was scheduled for that moment fires now. Called
+	 * once by what starts pine, and by nothing else: a schedule added while pine runs waits for the next start.
+	 */
+	started(): void {
+		for (const e of this.all()) if (e.s.start) this.fire(e, Date.now(), false);
 	}
 
 	stop(): void {
@@ -177,7 +193,27 @@ export class Scheduler {
 			tick();
 			this.handles.push(setInterval(tick, 15_000));
 		}
-		for (const e of entries.filter((x) => x.s.every)) this.handles.push(setInterval(() => this.fire(e, Date.now(), false), e.s.every));
+		for (const e of entries.filter((x) => x.s.every)) {
+			const period = e.s.every!;
+			// One handle for this clock, and each wait writes over the one before: an interval of a minute is re-armed from
+			// inside itself, and a handle kept for every run would be a handle for every minute pine runs.
+			const slot = this.handles.length;
+			const due = (at: number) => {
+				const wait = at - Date.now();
+				// A timeout cannot be longer than about 24 days, and a delay longer than that is 1 ms to Node, which is how an
+				// interval of a month came to fire a thousand times a second: one further away is looked at again then.
+				if (wait > 2 ** 31 - 1) return void (this.handles[slot] = setTimeout(() => due(at), 2 ** 31 - 1).unref());
+				this.handles[slot] = setTimeout(() => {
+					// The schedule may be gone by now: taking one away re-arms every clock, and this wait is not among them then.
+					if (!this.all().some((x) => x.key === e.key && x.s === e.s)) return;
+					this.fire(e, at, false);
+					// One that came late fires once and is not made up for: the next is counted on the same cadence, ahead of now
+					// (in one step: after a night asleep, a short interval counted up one period at a time would hold up pine).
+					due(at + period * (Math.floor(Math.max(0, Date.now() - at) / period) + 1));
+				}, Math.max(0, wait)).unref();
+			};
+			due(Date.now() + period);
+		}
 		for (const e of entries.filter((x) => x.s.at !== undefined)) {
 			const due = () => {
 				const wait = e.s.at! - Date.now();
@@ -207,6 +243,7 @@ export class Scheduler {
 
 	/** The next time a schedule fires. For an interval, counted from now. */
 	private next(e: Entry): number | undefined {
+		if (e.s.start) return undefined;
 		if (e.s.at !== undefined) return e.s.at;
 		if (e.s.every) return Date.now() + e.s.every;
 		const match = this.match(e.s.cron!);
@@ -217,7 +254,7 @@ export class Scheduler {
 	}
 
 	private info(e: Entry): ScheduleInfo {
-		return { name: e.name, scope: e.scope, session: e.scope === "global" ? undefined : (e.s.session ?? "main"), when: whenText(e.s), task: e.s.task, next: this.next(e), topic: e.s.topic };
+		return { name: e.name, scope: e.scope, session: e.scope === "global" ? undefined : (e.s.session ?? "main"), when: whenText(e.s), task: e.s.task, next: this.next(e), topic: e.s.topic, ...(e.s.start ? { start: true } : e.s.cron ? { cron: e.s.cron } : e.s.every ? { every: span(e.s.every) } : e.s.at !== undefined ? { at: localTime(e.s.at).replace("T", " ").slice(0, 16) } : {}) };
 	}
 
 	list(): ScheduleInfo[] {
@@ -230,15 +267,15 @@ export class Scheduler {
 	}
 
 	/** Check a schedule that is to be added, before anybody is asked: its name, and that its times can be read. Returns it as it goes into the file. */
-	check(raw: { name: string; task: string; cron?: string; every?: string; at?: string | number; session?: string }): Record<string, unknown> {
+	check(raw: { name: string; task: string; cron?: string; every?: string; at?: string | number; start?: boolean; session?: string }): Record<string, unknown> {
 		const name = String(raw.name ?? "").trim();
 		if (!/^[a-z][a-z0-9_-]{0,39}$/.test(name)) throw new Error(`"${name}" is not a usable name: lowercase letters, digits, - and _, starting with a letter (for example morning, dentist)`);
 		if (this.all().some((e) => e.name === name)) throw new Error(`a schedule named "${name}" exists already; pick another name, or remove that one first`);
 		const task = String(raw.task ?? "").trim();
-		if (!task) throw new Error(`a schedule needs a "task": what you are to do when it is time, written so that it is enough on its own`);
+		if (!task) throw new Error(`a schedule needs a "task": what you are to do when it is time, written so that it is self-contained`);
 		if (task.length > 4000) throw new Error("that task is too long for a schedule (4000 characters at most). Write the procedure down as a skill and name it in the task");
 		if (raw.cron) parseCron(raw.cron);
-		return { name, ...(raw.cron ? { cron: raw.cron.trim() } : {}), ...(raw.every ? { every: raw.every } : {}), ...(raw.at !== undefined ? { at: typeof raw.at === "number" ? localTime(raw.at) : raw.at } : {}), task, ...(raw.session && raw.session !== "main" ? { session: raw.session } : {}) };
+		return { name, ...(raw.cron ? { cron: raw.cron.trim() } : {}), ...(raw.every ? { every: raw.every } : {}), ...(raw.at !== undefined ? { at: typeof raw.at === "number" ? localTime(raw.at) : raw.at } : {}), ...(raw.start ? { start: true } : {}), task, ...(raw.session && raw.session !== "main" ? { session: raw.session } : {}) };
 	}
 
 	private file = (agentId?: string) => (agentId ? path.join(this.cfg.agents[agentId].dir, "agent.json") : path.join(this.cfg.home, "pine.json"));
@@ -296,6 +333,31 @@ export class Scheduler {
 			this.log.info(`schedule ${name} removed ${agentId ? `from ${agentId}` : "for all agents"}`);
 		}
 		return done;
+	}
+
+	/**
+	 * A changed schedule in the place of one by its name: the old one is taken out, the new one checked
+	 * and added, and if that fails the file and the list are as they were.
+	 */
+	replace(agentId: string | undefined, name: string, raw: Parameters<Scheduler["check"]>[0]): ScheduleInfo {
+		const agent = agentId ? this.cfg.agents[agentId] : undefined;
+		if (agentId && !agent) throw new Error(`unknown agent "${agentId}"`);
+		const list = agent ? agent.schedules : this.cfg.schedules;
+		const at = list.findIndex((s) => s.name === name);
+		if (at < 0) throw new Error(`there is no schedule "${name}" ${agent ? `of ${agent.id}` : "for all agents"}`);
+		const old = list[at];
+		const file = this.file(agentId);
+		const before = fs.readFileSync(file, "utf8");
+		this.drop(agentId, name);
+		try {
+			return this.add(agentId, this.check(raw));
+		} catch (e) {
+			fs.writeFileSync(file, before);
+			list.splice(at, 0, old);
+			this.wire();
+			this.arm();
+			throw e;
+		}
 	}
 
 	/** A conversation was removed: what was scheduled for it alone goes with it. */

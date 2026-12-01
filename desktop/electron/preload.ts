@@ -2,6 +2,11 @@
 // for, each by name. The page has no Node, no token and no other way out.
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { AccessChange, AccessState } from "./access/control.ts";
+import type { NewWindowOptions, TabDrag, TabDragEnd, WindowLayout } from "./window-layout.ts";
+
+const windowIdArg = process.argv.find((a) => a.startsWith("--pine-window-id="));
+const windowId = windowIdArg ? windowIdArg.slice("--pine-window-id=".length) : "";
+const mediaBase = windowId ? `pine-media://window-${windowId}` : "pine-media://daemon";
 
 const on = (channel: string) => (fn: (...args: any[]) => void) => {
 	const listener = (_e: unknown, ...args: any[]) => fn(...args);
@@ -10,6 +15,8 @@ const on = (channel: string) => (fn: (...args: any[]) => void) => {
 };
 
 const bridge = {
+	/** Per-window media scheme origin routed by main process to this window's active daemon. */
+	mediaBase,
 	state: () => ipcRenderer.invoke("pine:state"),
 	ready: () => ipcRenderer.send("pine:ready"),
 	call: (method: "GET" | "POST", url: string, body?: unknown) => ipcRenderer.invoke("pine:call", method, url, body),
@@ -21,7 +28,8 @@ const bridge = {
 	/** What is said of a newer app, each time the app's own download of it moves on. */
 	onUpdate: on("pine:update-state"),
 	restart: () => ipcRenderer.invoke("pine:restart"),
-	init: () => ipcRenderer.invoke("pine:init"),
+	/** `pine init`: its exit code, or "administrator" when it set up everything but what an administrator has to run (Linux), which it printed. */
+	init: (): Promise<number | "administrator"> => ipcRenderer.invoke("pine:init"),
 	/** Fetch the browser build this pine drives (`pine browser-install`); what it prints comes as init lines. */
 	browserInstall: () => ipcRenderer.invoke("pine:browser"),
 	prefs: (change: Record<string, unknown>) => ipcRenderer.invoke("pine:prefs", change),
@@ -29,7 +37,27 @@ const bridge = {
 	use: (host?: string) => ipcRenderer.invoke("pine:use", host),
 	/** Add a machine to the list, or take one out; what comes back is the prefs as they are now. */
 	addHost: (host: string) => ipcRenderer.invoke("pine:hosts-add", host),
-	forgetHost: (host: string) => ipcRenderer.invoke("pine:hosts-forget", host),
+	forgetHost: (host: string, options?: { closeWindows?: boolean }) => ipcRenderer.invoke("pine:hosts-forget", host, options),
+	/** Open a new desktop window, optionally targeting a host, a specific tab, or moving a tab with its draft. */
+	newWindow: (options?: NewWindowOptions) => ipcRenderer.invoke("pine:new-window", options) as Promise<void>,
+	/** A conversation tab of this window is being dragged: the main process holds it (and its draft) for the window it is dropped on. */
+	tabDrag: (drag: TabDrag) => ipcRenderer.invoke("pine:tab-drag", drag) as Promise<void>,
+	/** The drag of this window's tab ended; let go outside every window, it is torn off. True: the tab left, and this window closes it. */
+	tabDragEnd: (end: TabDragEnd) => ipcRenderer.invoke("pine:tab-drag-end", end) as Promise<boolean>,
+	/** A tab of another window was dropped here: the tab to open, with its draft, or nothing where it may not come. */
+	tabDrop: () => ipcRenderer.invoke("pine:tab-drop") as Promise<TabDrag | undefined>,
+	/** Whether a tab of another window on the same machine's pine is being dragged, which this window may take. */
+	onTabDrag: on("pine:tab-drag") as (fn: (on: boolean) => void) => () => void,
+	/** A tab of this window ("agent:session") was dropped on another window, which has it now. */
+	onTabGone: on("pine:tab-gone") as (fn: (key: string) => void) => () => void,
+	/** Close this desktop window. */
+	closeWindow: () => ipcRenderer.invoke("pine:close-window") as Promise<void>,
+	/** Report this window's current tabs and panel layout to the main process for persistence and daemon sync. */
+	windowLayout: (snapshot: WindowLayout) => ipcRenderer.invoke("pine:window-layout", snapshot) as Promise<void>,
+	/** List of remote hosts currently open in any window, pushed whenever windows open, switch, or close. */
+	onOpenHosts: on("pine:open-hosts") as (fn: (hosts: string[]) => void) => () => void,
+	/** Updated application preferences pushed when another window changes global preferences or hosts. */
+	onPrefs: on("pine:prefs-changed"),
 	pickFolder: (title?: string) => ipcRenderer.invoke("pine:pick-folder", title),
 	saveText: (name: string, text: string) => ipcRenderer.invoke("pine:save-text", name, text),
 	open: (url: string) => ipcRenderer.invoke("pine:open", url),
@@ -37,12 +65,17 @@ const bridge = {
 	notify: (title: string, body: string, tab?: string) => ipcRenderer.invoke("pine:notify", title, body, tab),
 	badge: (count: number) => ipcRenderer.invoke("pine:badge", count),
 	contextMenu: (items: unknown[]) => ipcRenderer.invoke("pine:context-menu", items),
+	/** The app's menus, opened at a place of the page: where the window shows no menu bar (off a Mac). */
+	appMenu: (x: number, y: number) => ipcRenderer.invoke("pine:app-menu", x, y),
 	/** `pine` for a terminal: what the shell has; with "install" or "remove", after doing that. */
 	command: (action?: "install" | "remove") => ipcRenderer.invoke("pine:command", action),
 	voiceStart: (language?: string) => ipcRenderer.invoke("pine:voice-start", language),
 	voiceStop: (cancel?: boolean) => ipcRenderer.invoke("pine:voice-stop", cancel),
 	/** Where a file that was dropped on the window lies: a folder is opened by its path, not read. */
-	pathOf: (file: File) => webUtils.getPathForFile(file),
+	// By the path the daemon knows it under (under /mnt where it runs in WSL).
+	pathOf: (file: File) => String(ipcRenderer.sendSync("pine:daemon-path", webUtils.getPathForFile(file)) ?? ""),
+	wslDistros: () => ipcRenderer.invoke("pine:wsl-distros"),
+	wslInstall: (distro: string) => ipcRenderer.invoke("pine:wsl-install", distro),
 	/** The owner's terminal of a conversation: started in `cwd` when it does not run yet; what it printed so far comes back. */
 	termOpen: (id: string, cwd: string | undefined, cols: number, rows: number) => ipcRenderer.invoke("pine:term-open", id, cwd, cols, rows) as Promise<{ kept: string; cwd: string; fresh: boolean }>,
 	termWrite: (id: string, data: string) => ipcRenderer.invoke("pine:term-write", id, data),
@@ -50,10 +83,23 @@ const bridge = {
 	termRun: (id: string, code: string) => ipcRenderer.invoke("pine:term-run", id, code) as Promise<{ reports: boolean }>,
 	termResize: (id: string, cols: number, rows: number) => ipcRenderer.invoke("pine:term-resize", id, cols, rows),
 	termClose: (id: string) => ipcRenderer.invoke("pine:term-close", id),
+	/** Whether a terminal has the keyboard: off a Mac, Ctrl and a letter are then the shell's and not the menu's. */
+	termFocus: (focused: boolean) => ipcRenderer.send("pine:term-focus", focused === true),
 	onTermData: on("pine:term-data"),
 	onTermExit: on("pine:term-exit"),
 	/** A block run with a Run button is still running, or has ended (`RunReport` of terminal.ts). */
 	onTermRun: on("pine:term-run"),
+	/**
+	 * The agent's browser of a conversation (`room` of the browser's state) laid over the panel at `bounds`, its tab
+	 * `index` in front; without a room or bounds nothing is laid over the window. Says whether a page is shown.
+	 */
+	browserShow: (room: string | undefined, index: number, bounds?: { x: number; y: number; width: number; height: number }) => ipcRenderer.invoke("pine:browser-show", room, index, bounds) as Promise<boolean>,
+	/** The keys go to the page in the panel. */
+	browserFocus: () => ipcRenderer.invoke("pine:browser-focus") as Promise<void>,
+	/** A still picture of the page laid over the panel (a data: address), for while something of the app's own covers that place. */
+	browserPicture: () => ipcRenderer.invoke("pine:browser-picture") as Promise<string | undefined>,
+	/** Pushed when another window claims the embedded browser tab this window was showing, so it can switch cleanly to canvas fallback. */
+	onBrowserPreempted: on("pine:browser-preempted") as (fn: () => void) => () => void,
 	/** Browser access (Settings > Browser access): its state, as access/control.ts gives it. */
 	access: () => ipcRenderer.invoke("pine:access") as Promise<AccessState>,
 	/** Turns it on or off, names the service's address (empty: the official one), sets open at login. What comes back is the state now. */
@@ -64,8 +110,8 @@ const bridge = {
 	copyPairingLink: () => ipcRenderer.invoke("pine:access-copy") as Promise<void>,
 	/** Closes the open pairing (the dialog was closed). */
 	cancelPairing: () => ipcRenderer.invoke("pine:access-cancel") as Promise<void>,
-	/** The owner's answer to the state's `request`: true allows the device. */
-	answerPairing: (yes: boolean) => ipcRenderer.invoke("pine:access-answer", yes) as Promise<void>,
+	/** The owner's answer to the state's `request` named by its `id`: true allows the device. At a test service (`testService`) a yes carries the four digits the owner typed. */
+	answerPairing: (yes: boolean, id: string, digits?: string) => ipcRenderer.invoke("pine:access-answer", yes, id, digits) as Promise<void>,
 	/** Forgets a paired device and cuts its connection. */
 	removeDevice: (id: string) => ipcRenderer.invoke("pine:access-remove", id) as Promise<boolean>,
 	/** The state of browser access, each time it changes. */

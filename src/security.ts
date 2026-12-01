@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { installedSources } from "./extensions.ts";
+import { execFile, execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -15,7 +16,11 @@ export function realish(p: string): string {
 	const rest: string[] = [];
 	for (;;) {
 		try {
-			return path.join(fs.realpathSync(cur), ...rest.reverse());
+			// The system's own resolution everywhere: it reports the case of the file on disk, where the
+			// JavaScript one hands back the case it was given, in a file system that ignores case (APFS by
+			// default) and would let a re-cased path past a check that compares text. On Windows it also
+			// turns a short name like RUNNER~1 into the long one.
+			return path.join(fs.realpathSync.native(cur), ...rest.reverse());
 		} catch {
 			const parent = path.dirname(cur);
 			if (parent === cur) return path.resolve(p);
@@ -25,7 +30,14 @@ export function realish(p: string): string {
 	}
 }
 
-export const isInside = (root: string, p: string) => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+export const isInside = (root: string, p: string) => {
+	// Windows: a path is the same whatever its case and its separators (C:\\Users\\Me, c:/users/me).
+	if (process.platform === "win32") {
+		const [r, q] = [path.resolve(root).toLowerCase(), path.resolve(p).toLowerCase()];
+		return q === r || q.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
+	}
+	return p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+};
 
 /** Files that steer an agent or the daemon. A run that has seen outside content must not change them. */
 const INSTRUCTION_FILES = ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md"];
@@ -66,6 +78,13 @@ export interface Roots {
 	 * and for the main agent the files for all agents) although it has read outside content.
 	 */
 	ownOpen?: boolean;
+	/**
+	 * The agent's skill folders: folders of skills that lie where the agent writes (its workspace),
+	 * so that it keeps those skills itself, as files. What is in them is read as instructions, like
+	 * its own files, and is guarded like them: closed to a run that has handled outside content
+	 * until `ownOpen`.
+	 */
+	ownDirs: string[];
 	/** Read access is refused here even when a broader rule would allow it. */
 	secrets: string[];
 	/** Workspaces of the other agents. Agents exchange information through delegation, not through each other's files. */
@@ -77,6 +96,13 @@ export interface Roots {
 	 */
 	sources: string[];
 }
+
+/**
+ * pine's `open` and `xdg-open` for programs in a sandbox (`sandbox-bin/`): first on their PATH and
+ * their BROWSER, so that a server's sign-in page or a command's link reaches the owner's browser
+ * through pine (`AgentManager.openFromSandbox`). Read, never written, by the agent.
+ */
+export const SANDBOX_BIN = realish(path.join(PINE_ROOT, "sandbox-bin"));
 
 export function rootsFor(cfg: PineConfig, agent: AgentConfig): Roots {
 	const sandboxHome = path.join(cfg.home, "sandbox", agent.id);
@@ -90,9 +116,11 @@ export function rootsFor(cfg: PineConfig, agent: AgentConfig): Roots {
 	const keepsUser = agent.id === mainAgentId(cfg) ? shared : [];
 	// Skills are read, never written, by the agent they are for: its own, its conversations', and those for all agents.
 	const skills = [agentSkillsDir(agent), conversationsDir(agent), globalSkillsDir(cfg), ...cfg.skills, ...agent.skills].map(realish);
-	const ownedRead = [...new Set([workspace, realish(sandboxHome), realish(path.join(PINE_ROOT, "docs")), ...skills, ...agent.sandbox.read.map(realish), ...keepsUser])];
+	// And pine's `open` for the sandbox (SANDBOX_BIN), which hands a web address to the owner's browser through pine.
+	const ownedRead = [...new Set([workspace, realish(sandboxHome), realish(path.join(PINE_ROOT, "docs")), SANDBOX_BIN, ...skills, ...agent.sandbox.read.map(realish), ...keepsUser])];
 	const ownedWrite = [...new Set([workspace, realish(sandboxHome), ...agent.sandbox.write.map(realish), ...keepsUser])];
 	return {
+		ownDirs: skillFolders(cfg, agent),
 		workspace,
 		cwd: workspace,
 		sandboxHome: realish(sandboxHome),
@@ -152,6 +180,14 @@ export function tilde(target: string): string {
 	return target === "~" ? os.homedir() : target.startsWith("~/") ? path.join(os.homedir(), target.slice(2)) : target;
 }
 
+/**
+ * How a file gets from one agent to another, said wherever an agent meets another agent's folders:
+ * a model that is only told "closed" asks for a path, or for the files to be copied into its
+ * workspace, and neither can be done. (The copying is src/handover.ts.)
+ */
+export const BETWEEN_AGENTS =
+	'Agents never open each other\'s files. To get files from that agent, hand it a task with delegate that says which files you need: it gives you copies with give_files, and the answer says where they are. To give it files of yours, name them in "files" of delegate.';
+
 export function checkPath(roots: Roots, kind: "read" | "write", given: string, cwd: string, variant: SandboxVariant | boolean): string | undefined {
 	const target = tilde(given);
 	const p = realish(path.isAbsolute(target) ? target : path.join(cwd, target));
@@ -165,13 +201,13 @@ export function checkPath(roots: Roots, kind: "read" | "write", given: string, c
 	if (roots.secrets.some((s) => isInside(s, p))) return fromSource ? `${target} is a file an event source received. You can read it, not change it: copy it into your workspace (${roots.workspace}) and work on the copy` : `${target} is not accessible to agents`;
 	if (isOpen(variant)) {
 		// Said as what it is: a model that reads "pine's own configuration" does not think of the tools that are for this.
-		if (roots.others.some((o) => isInside(o, p))) return `${target} is in another agent's workspace, which is closed to you. What that agent is told is read with the agents tool (id) and changed with update_agent (instructions, soul), by the main agent`;
+		if (roots.others.some((o) => isInside(o, p))) return `${target} is in another agent's workspace, which is closed to you. ${BETWEEN_AGENTS} What that agent is told is read with the agents tool (id) and changed with update_agent (instructions, soul), by the main agent`;
 		if (isInside(roots.home, p) && !(kind === "read" ? roots.ownedRead : roots.ownedWrite).some((r) => isInside(r, p))) return `${target} is part of pine's own configuration, which stays closed in every mode`;
 		if (kind === "write" && isInside(PINE_CODE, p)) return `${target} is part of pine's own code, which agents cannot change`;
 		if (kind === "write" && restricted) return ownRules(roots, target, p);
 		return undefined;
 	}
-	if (roots.others.some((o) => isInside(o, p))) return `${target} belongs to another agent; ask that agent instead`;
+	if (roots.others.some((o) => isInside(o, p))) return `${target} belongs to another agent, whose workspace is closed to you. ${BETWEEN_AGENTS}`;
 	// Inside pine's home only the agent's own folders count, even if a shared temp root would cover the path.
 	const inHome = isInside(roots.home, p);
 	const allowed = kind === "read" ? (inHome ? roots.ownedRead : roots.read) : inHome ? roots.ownedWrite : roots.write;
@@ -190,7 +226,7 @@ export function fixedPath(roots: Roots, p: string): boolean {
 
 function worktreeRefusal(roots: Roots, target: string, p: string): string {
 	if ((roots.fixed ?? []).some((f) => isInside(f, p))) return `${target} tells git where this worktree's repository is, and stays as pine made it. Work with git as usual; it finds the repository by itself`;
-	return `${target} is in a worktree of another conversation, which works there on a branch of its own. Leave its files to it; what it did comes into this folder when your owner merges it`;
+	return `${target} is in a worktree of another conversation, which works there on a separate branch. Leave the files there to that conversation; what it did comes into this folder when your owner merges it`;
 }
 
 /** Whether the owner can give a conversation this path at all: not pine's own files, not another agent's. What `request_access` refuses. */
@@ -243,6 +279,17 @@ const present = (p: string) => {
 	}
 };
 
+/**
+ * The skill folders an agent keeps itself: every folder listed under `skills` (the agent's, or the
+ * one for all agents) that lies where this agent writes. Where a folder lies decides it, not who
+ * listed it: skills in pine's home are written by pine and stay as they are, skills in the
+ * workspace are files the agent edits.
+ */
+export function skillFolders(cfg: Pick<PineConfig, "skills">, agent: Pick<AgentConfig, "workspace" | "skills" | "sandbox">): string[] {
+	const writes = [agent.workspace, ...agent.sandbox.write].map(realish);
+	return [...new Set([...agent.skills, ...cfg.skills].map(realish))].filter((d) => writes.some((w) => isInside(w, d)));
+}
+
 /** What a run that has handled outside content may not write in the agent's own folders, however far it reaches otherwise. */
 function ownRules(roots: Roots, target: string, p: string): string | undefined {
 	// Its own files, when the owner has said so for this conversation.
@@ -250,18 +297,34 @@ function ownRules(roots: Roots, target: string, p: string): string | undefined {
 	const mine = [roots.workspace, ...(roots.folder !== undefined ? [roots.folder] : [])];
 	if (mine.some((r) => isGitRunPath(r, p))) return `${target} is part of a repository's hooks or configuration, which make git run programs, and cannot be changed in a run that has handled outside content`;
 	if (mine.some((r) => isInstructionPath(r, p)) || isOwnFile(roots, p)) return `${target} holds agent instructions and cannot be changed in a run that has handled outside content`;
+	// Its own skills, and the folders on the way to them: with a folder above moved aside, another could be put in its place.
+	if (!roots.ownOpen && (roots.ownDirs.some((d) => isInside(d, p)) || pinned(roots).includes(p))) return `${target} is part of your skills, which are read as instructions, and cannot be changed in a run that has handled outside content`;
 	return undefined;
 }
 
+/** The folders between a folder the agent writes and one of its skill folders. They stay where they are while the skill folder is closed. */
+const pinned = (roots: Roots): string[] => [...new Set(roots.ownDirs.flatMap((d) => above(roots.ownedWrite.find((w) => isInside(w, d)) ?? d, d)))];
+
+/**
+ * A name as the file system tells names apart. macOS and Windows ignore case by default, so
+ * `claude.md` written where there is no CLAUDE.md yet is read by the next coding agent as CLAUDE.md.
+ * realish() gives a file that exists the case it has on disk; a file that is still to be made
+ * keeps the case it was given, and only a comparison that folds case knows it for what it is.
+ * (These names only refuse: folding them on a volume that tells case apart refuses a little more.)
+ */
+const folded = (name: string) => (process.platform === "darwin" || process.platform === "win32" ? name.toLowerCase() : name);
+const named = (list: string[], name: string) => list.some((n) => folded(n) === folded(name));
+
 export function isInstructionPath(workspace: string, p: string): boolean {
 	if (!isInside(workspace, p)) return false;
-	const rel = path.relative(workspace, p);
-	return INSTRUCTION_FILES.includes(path.basename(p)) || INSTRUCTION_DIRS.some((d) => rel === d || rel.startsWith(d + path.sep));
+	// "/" between the parts, as INSTRUCTION_DIRS writes them (".git/hooks"), also on Windows.
+	const rel = folded(path.relative(workspace, p).split(path.sep).join("/"));
+	return named(INSTRUCTION_FILES, path.basename(p)) || INSTRUCTION_DIRS.map(folded).some((d) => rel === d || rel.startsWith(`${d}/`));
 }
 
 /** Whether a path is one of the files that are read into the agent's prompt from its workspace, or one of those for all agents in pine's home. */
 export function isOwnFile(roots: Roots, p: string): boolean {
-	return roots.shared.includes(p) || (path.dirname(p) === roots.workspace && WORKSPACE_FILES.includes(path.basename(p)));
+	return roots.shared.includes(p) || (path.dirname(p) === roots.workspace && named(WORKSPACE_FILES, path.basename(p)));
 }
 
 /** The files an agent keeps itself: its memory and instructions at the top of its workspace, and for the main agent what holds for all agents. */
@@ -269,16 +332,33 @@ export function ownFiles(roots: Roots): string[] {
 	return [...WORKSPACE_FILES.map((f) => path.join(roots.workspace, f)), ...roots.shared.filter((f) => roots.ownedWrite.includes(f))];
 }
 
+/**
+ * Whether a path is the agent's own to keep: one of its own files, or something in one of its
+ * skill folders. (Not what stays closed there in any case: an instruction file of a coding agent,
+ * a repository's hooks.)
+ */
+export function isOwn(roots: Roots, p: string): boolean {
+	if (ownFiles(roots).includes(p)) return true;
+	return roots.ownDirs.some((d) => isInside(d, p) && !isInstructionPath(d, p) && !isGitRunPath(d, p));
+}
+
 /** The own file a path given to a file tool means, if it means one. */
 export function ownFileOf(roots: Roots, given: string, cwd: string): string | undefined {
 	const target = tilde(given);
 	const p = realish(path.isAbsolute(target) ? target : path.join(cwd, target));
-	return ownFiles(roots).includes(p) ? p : undefined;
+	return isOwn(roots, p) ? p : undefined;
+}
+
+/** What an own file is, in words for the owner and the agent: its memory, its instructions, or a skill of its own. */
+export function ownKind(roots: Roots, p: string): "memory" | "instructions" | "skills" {
+	if (roots.ownDirs.some((d) => isInside(d, p))) return "skills";
+	return path.basename(p) === "MEMORY.md" ? "memory" : "instructions";
 }
 
 /** Whether a path in one of the agent's folders is a repository's hooks or configuration, or the repository's own folder. */
 export function isGitRunPath(root: string, p: string): boolean {
-	return isInside(root, p) && GIT_RUNS.test(`/${path.relative(root, p)}`);
+	// With "/" between the parts on every system: on Windows path.relative() gives .git\config.
+	return isInside(root, p) && GIT_RUNS.test(folded(`/${path.relative(root, p).split(path.sep).join("/")}`));
 }
 
 /**
@@ -318,7 +398,11 @@ export function sandboxProfile(_cfg: PineConfig, agent: AgentConfig, roots: Root
 	const restricted = variant === true || variant === "restricted";
 	// What is read into the prompt cannot be rewritten by a run that outside content may steer.
 	const frozen = () => {
-		const out = [`(deny file-write* ${[...roots.shared, ...WORKSPACE_FILES.map((f) => path.join(roots.workspace, f))].map((f) => `(literal ${q(f)})`).join(" ")}${said})`];
+		// Its skill folders too, until the owner said yes, and the folders on the way to them, so that
+		// none is moved aside and another put in its place. Before the rules below, which hold inside
+		// a skill folder also after the yes.
+		const skills = roots.ownOpen ? "" : ` ${subpaths(roots.ownDirs)} ${pinned(roots).map((d) => `(literal ${q(d)})`).join(" ")}`.trimEnd();
+		const out = [`(deny file-write* ${[...roots.shared, ...WORKSPACE_FILES.map((f) => path.join(roots.workspace, f))].map((f) => `(literal ${q(f)})`).join(" ")}${skills}${said})`];
 		for (const dir of [roots.workspace, ...(roots.folder ? [roots.folder] : [])]) {
 			out.push(`(deny file-write* (regex #"^${rx(dir)}/(.*/)?(${INSTRUCTION_FILES.map(rx).join("|")})$") (regex #"^${rx(dir)}/${GIT_RUNS_PROFILE}") ${subpaths(INSTRUCTION_DIRS.map((d) => path.join(dir, d)))}${said})`);
 		}
@@ -390,10 +474,39 @@ export function sandboxProfile(_cfg: PineConfig, agent: AgentConfig, roots: Root
 
 /** Where a system program lies on this machine: the same few folders on macOS and Linux, never the agent's PATH. */
 export function bin(name: string): string {
+	if (process.platform === "win32") return winBin(name);
 	return ["/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"].map((d) => path.join(d, name)).find((f) => fs.existsSync(f)) ?? name;
 }
 
-let kind: "macos" | "linux" | null | undefined;
+let gitFolder: string | null | undefined;
+
+/**
+ * Where Git for Windows is installed, or undefined. On Windows the shell pine gives an agent is
+ * its bash, and the programs pine's own tools run (cat, head, find, grep, sh) are the ones that
+ * come with it, in usr\bin: the same programs as on Linux. Looked for where its installer puts
+ * it, and beside a git.exe on the PATH the daemon was started with.
+ */
+export function gitForWindows(): string | undefined {
+	if (gitFolder !== undefined) return gitFolder ?? undefined;
+	const roots = [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Programs")].filter((d): d is string => !!d).map((d) => path.join(d, "Git"));
+	for (const dir of (process.env.PATH ?? process.env.Path ?? "").split(path.delimiter)) {
+		if (path.isAbsolute(dir) && fs.existsSync(path.join(dir, "git.exe"))) roots.push(path.dirname(dir), path.dirname(path.dirname(dir)));
+	}
+	gitFolder = roots.find((r) => fs.existsSync(path.join(r, "usr", "bin", "bash.exe"))) ?? null;
+	return gitFolder ?? undefined;
+}
+
+function winBin(name: string): string {
+	const git = gitForWindows();
+	const exe = name.endsWith(".exe") ? name : `${name}.exe`;
+	if (name === "git" && git && fs.existsSync(path.join(git, "cmd", "git.exe"))) return path.join(git, "cmd", "git.exe");
+	if (git && fs.existsSync(path.join(git, "usr", "bin", exe))) return path.join(git, "usr", "bin", exe);
+	const system = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", exe);
+	return fs.existsSync(system) ? system : name;
+}
+
+export type SandboxKind = "macos" | "linux";
+let kind: SandboxKind | null | undefined;
 let bwrap = "";
 let whyNot = "";
 let bwrapSaid = "";
@@ -425,7 +538,7 @@ export function inContainer(): boolean {
  * it is tried once, because bubblewrap can be installed and still not be allowed to work (a
  * system that has switched off user namespaces for ordinary users, some containers).
  */
-export function sandboxKind(): "macos" | "linux" | undefined {
+export function sandboxKind(): SandboxKind | undefined {
 	if (kind !== undefined) return kind ?? undefined;
 	kind = null;
 	if (process.platform === "darwin") {
@@ -456,6 +569,10 @@ export function sandboxKind(): "macos" | "linux" | undefined {
 				whyNot = `bubblewrap is installed (${bwrap}) but cannot make a sandbox here ("${said}"). ${why}`;
 			}
 		}
+	} else if (process.platform === "win32") {
+		// What an AppContainer cannot run (Git's bash, git itself: docs/adr/0004-three-systems.md). On
+		// Windows the sandbox is pine in WSL, which the Pine app sets up.
+		whyNot = "pine has no sandbox on Windows itself. For safe mode use pine in WSL: the Pine app sets it up (Settings > Environments)";
 	} else whyNot = `no sandbox is implemented for ${process.platform}`;
 	return kind ?? undefined;
 }
@@ -493,10 +610,11 @@ export const sandboxMissing = () => (sandboxKind() ? "" : whyNot);
 /** What a run that has handled outside content must not change, as the Linux sandbox needs it said. */
 const protectedOf = (roots: Roots): Protected => ({
 	roots: [roots.workspace, ...(roots.folder ? [roots.folder] : [])],
-	files: [...roots.shared, ...WORKSPACE_FILES.map((f) => path.join(roots.workspace, f))],
+	files: [...roots.shared, ...WORKSPACE_FILES.map((f) => path.join(roots.workspace, f)), ...roots.ownDirs],
 	names: INSTRUCTION_FILES,
 	dirs: INSTRUCTION_DIRS.filter((d) => !d.includes("/")),
-	open: roots.ownOpen ? ownFiles(roots) : [],
+	open: roots.ownOpen ? [...ownFiles(roots), ...roots.ownDirs] : [],
+	pinned: roots.ownOpen ? [] : pinned(roots),
 });
 
 /**
@@ -505,7 +623,8 @@ const protectedOf = (roots: Roots): Protected => ({
  * every command, because on Linux what exists at that moment is part of it.
  */
 export function sandboxArgv(cfg: PineConfig, agent: AgentConfig, roots: Roots, variant: Boxed, network = false, tag?: string): string[] {
-	if (sandboxKind() !== "linux") return ["/usr/bin/sandbox-exec", "-p", sandboxProfile(cfg, agent, roots, variant, network, tag)];
+	const k = sandboxKind();
+	if (k === "macos" || k === undefined) return ["/usr/bin/sandbox-exec", "-p", sandboxProfile(cfg, agent, roots, variant, network, tag)];
 	const v = variant === true ? "restricted" : variant === false ? "normal" : variant;
 	const net = agent.sandbox.network || network;
 	// Sockets between programs go with the network, as on macOS.
@@ -551,7 +670,45 @@ export function denialTools(): DenialTools {
  * not is removed again. On macOS the profile forbids it outright and there is nothing to do.
  */
 export function sandboxGuard(roots: Roots, variant: SandboxVariant | boolean): Guard | undefined {
-	return sandboxKind() === "linux" && (variant === true || variant === "restricted") ? new Guard(protectedOf(roots)) : undefined;
+	const k = sandboxKind();
+	return k === "linux" && (variant === true || variant === "restricted") ? new Guard(protectedOf(roots)) : undefined;
+}
+
+let toolsFound: Promise<void> | undefined;
+
+/**
+ * macOS: `/usr/bin/git` (and make, cc, python3) is not the program but a shim that asks `xcrun`
+ * where the program is, and xcrun keeps the answer in a file in the account's temp folder. A
+ * process in a sandbox cannot write that file. So where it is missing (a new account, after a
+ * restart, a computer whose owner never opens a terminal) every sandboxed call looked the
+ * program up again: more than a second each, for every git call of pine's (one per message, for
+ * undo) and of an agent's. Looked up once here, outside any sandbox, which writes the file.
+ * Resolved when git has been looked up; the others follow by themselves. Never where no
+ * developer tools are installed: there the shim would ask the owner to install them.
+ */
+export function findTools(): Promise<void> {
+	if (process.platform !== "darwin") return Promise.resolve();
+	toolsFound ??= new Promise((resolve) => {
+		const find = (tool: string, then: () => void) => {
+			try {
+				execFile("/usr/bin/xcrun", ["--find", tool], { timeout: 20_000 }, () => then()).on("error", () => then());
+			} catch {
+				then();
+			}
+		};
+		try {
+			execFile("/usr/bin/xcode-select", ["-p"], { timeout: 5000 }, (none) => {
+				if (none) return resolve();
+				find("git", () => {
+					resolve();
+					find("python3", () => find("make", () => find("cc", () => {})));
+				});
+			}).on("error", () => resolve());
+		} catch {
+			resolve();
+		}
+	});
+	return toolsFound;
 }
 
 /**
@@ -566,6 +723,17 @@ export function helperArgv(write: string[] = []): string[] | undefined {
 	return undefined;
 }
 
+/** The PATH a helper of pine's runs with: the system's own folders, and on Windows Git's (its sh and coreutils). */
+export function helperPath(): string {
+	if (process.platform !== "win32") return "/usr/bin:/bin";
+	const git = gitForWindows();
+	const system = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+	return [...(git ? [path.join(git, "usr", "bin"), path.join(git, "cmd")] : []), system].join(";");
+}
+
+/** What else a program needs on Windows to start at all. Nothing elsewhere. */
+export const helperBase = (): NodeJS.ProcessEnv => (process.platform === "win32" ? { SystemRoot: process.env.SystemRoot, TEMP: os.tmpdir(), TMP: os.tmpdir() } : {});
+
 /** Names of environment variables that look like they hold a credential. The ssh agent's socket is an address, not one. */
 const SECRET_NAME = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH/i;
 const secretName = (k: string) => SECRET_NAME.test(k) && k !== "SSH_AUTH_SOCK";
@@ -577,7 +745,7 @@ const secretName = (k: string) => SECRET_NAME.test(k) && k !== "SSH_AUTH_SOCK";
  * a credential by its name is still left out, and so is what belongs to the daemon.
  */
 export function shellEnv(agent: AgentConfig, roots: Roots, sessionEnv: NodeJS.ProcessEnv, wide = false): NodeJS.ProcessEnv {
-	const keep = ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "USER", "LOGNAME", "SHELL"];
+	const keep = ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "USER", "LOGNAME", "SHELL", ...(process.platform === "win32" ? ["SystemRoot", "windir", "PATHEXT", "ComSpec", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "USERNAME"] : [])];
 	const env: NodeJS.ProcessEnv = {};
 	if (wide) {
 		for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !secretName(k) && !/^(PI|PINE)_/.test(k)) env[k] = v;
@@ -591,6 +759,11 @@ export function shellEnv(agent: AgentConfig, roots: Roots, sessionEnv: NodeJS.Pr
 	env.HOME = roots.sandboxHome;
 	env.TMPDIR = path.join(roots.sandboxHome, "tmp");
 	env.GIT_CONFIG_GLOBAL = path.join(roots.sandboxHome, ".gitconfig");
+	if (process.platform === "win32") {
+		// Windows' own programs and Git's bash look for temp here, not in TMPDIR.
+		env.TMP = env.TEMP = env.TMPDIR;
+		env.USERPROFILE = roots.sandboxHome;
+	}
 	if (process.platform === "darwin") {
 		// Apple's libraries ask the system for the user's home, not the environment. Told this, they
 		// take the agent's, and their caches and settings land where it may write.
@@ -628,27 +801,39 @@ export function toolSubject(tool: string, input: any): string {
 export interface ApprovalRequest {
 	id: string;
 	agent: string;
+	/** For a question an event source asks itself (`agent` names the source): the agent that source belongs to, if it is one agent's. */
+	of?: string;
 	task: number;
 	/** The task at the top of the delegation tree this request belongs to. */
 	root?: number;
 	tool: string;
 	summary: string;
 	why: string;
+	/** When an unanswered request counts as no. */
 	expires: number;
 	/** What "always" would cover for the rest of the conversation, e.g. "all home-link tools". Absent: the question is asked every time. */
 	remember?: string;
 	/** What a plain yes already covers, when that is more than this one call ("this conversation"): the dialog then says so, and not "once". */
 	holds?: string;
 	/**
+	 * What `why` warns of, said once more as values: a UI that shows several requests folded up marks
+	 * each with these, so that a warning is not something the owner has to unfold a request to see.
+	 */
+	critical?: boolean;
+	tainted?: boolean;
+	/**
 	 * Values only the owner has and that must not pass through a model: a password, a token. The
 	 * owner types them where the question is shown. A yes without them is not a yes.
 	 */
 	inputs?: Array<{ name: string; label: string; secret?: boolean }>;
-	/**
-	 * A question of the agent's rather than a permission: answers to pick from. The one that is
-	 * picked, or the owner's own words, comes back as the input `answer`.
-	 */
+	/** A choice of a sign-in's (`sign_in`) rather than a permission: the one picked comes back as the input `answer`. */
 	choices?: string[];
+}
+
+/** One answer an agent offers to its question. */
+export interface QuestionOption {
+	label: string;
+	description?: string;
 }
 
 export interface ApprovalDecision {
@@ -673,6 +858,10 @@ export class Approvals {
 		this.timeoutMs = timeoutMs;
 	}
 
+	/**
+	 * Puts a request to the owner. It counts as no after the approval timeout, which protects an
+	 * action nobody looked at.
+	 */
 	request(r: Omit<ApprovalRequest, "id" | "expires">, signal?: AbortSignal): Promise<ApprovalDecision> {
 		const req: ApprovalRequest = { ...r, summary: truncate(r.summary, 1500), id: crypto.randomBytes(4).toString("hex"), expires: Date.now() + this.timeoutMs };
 		return new Promise((resolve) => {
@@ -745,6 +934,20 @@ export const timingSafeEqual = (a: string, b: string) => {
 	return crypto.timingSafeEqual(ha, hb);
 };
 
+/**
+ * Windows has no mode bits: who else a file is open to is in its permissions. Undefined when it
+ * is the owner's alone (with the system's and the administrators', as everything in a profile is).
+ */
+function openTo(p: string): string | undefined {
+	if (!fs.existsSync(p)) return undefined;
+	try {
+		const acl = execFileSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe"), [p], { encoding: "utf8", timeout: 10_000, windowsHide: true });
+		return /\b(Everyone|BUILTIN\\Users|Authenticated Users|NT AUTHORITY\\INTERACTIVE)\b/i.exec(acl)?.[1];
+	} catch {
+		return undefined;
+	}
+}
+
 /** Things about a configuration that weaken its defences. Shown by `pine check` and at startup. */
 export function audit(cfg: PineConfig): string[] {
 	const out: string[] = [];
@@ -756,24 +959,32 @@ export function audit(cfg: PineConfig): string[] {
 		}
 	};
 	for (const f of [".env", "auth.json", "models.json", "pine.json"]) {
+		if (process.platform === "win32") {
+			const who = openTo(path.join(cfg.home, f));
+			if (who) out.push(`${f} is readable by ${who}; run: icacls "${path.join(cfg.home, f)}" /inheritance:r /grant:r "%USERNAME%:F"`);
+			continue;
+		}
 		const m = mode(path.join(cfg.home, f));
 		if (m !== undefined && m & 0o077) out.push(`${f} is readable by other users (mode ${m.toString(8)}); run: chmod 600 ${path.join(cfg.home, f)}`);
 	}
 	if (!sandboxAvailable()) out.push(`no sandbox on this machine: ${sandboxMissing()}. An agent in auto or bypass mode works as everywhere, with your rights. An agent set to safe mode gets no shell, runs that events from outside start get none either, and command sources do not run`);
-	const homeMode = mode(cfg.home);
+	const homeOpen = process.platform === "win32" ? openTo(cfg.home) : undefined;
+	if (homeOpen) out.push(`pine's home is open to ${homeOpen}; move it into your user folder, or run: icacls "${cfg.home}" /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"`);
+	const homeMode = process.platform === "win32" ? undefined : mode(cfg.home);
 	if (homeMode !== undefined && homeMode & 0o077) out.push(`pine's home is open to other users (mode ${homeMode.toString(8)}); run: chmod 700 ${cfg.home}`);
 	for (const a of Object.values(cfg.agents)) {
 		const tools = a.tools ?? ["read", "bash", "edit", "write"];
 		const level = levelOf(a);
-		if (level !== a.level) out.push(`agent ${a.id}: works in auto mode, with your rights and no sandbox, because this machine has no sandbox and nobody chose its mode. Set its mode to say what you want`);
-		if (!unsandboxed(level) && a.sandbox.network && tools.includes("bash")) out.push(`agent ${a.id}: shell has network access; a prompt injection could send workspace files anywhere (approval is required once the session has seen outside content)`);
-		if (level === "bypass") out.push(`agent ${a.id}: bypass mode. It never asks, and its shell reaches your whole account and the network${cfg.security.bypassWhenTainted ? ", even after it has read outside content (security.bypassWhenTainted)" : " (it asks again once a session has read outside content)"}`);
+		if (level !== a.level) out.push(`agent ${a.id}: works in auto mode, with your rights and no sandbox, because this machine has no sandbox and nobody chose a mode for the agent. Set the agent's mode to say what you want`);
+		if (!unsandboxed(level) && a.sandbox.network && tools.includes("bash")) out.push(`agent ${a.id}: shell has network access; a prompt injection could send workspace files anywhere (the shell is not asked about after outside content; turn network off or use manual mode to see each command)`);
+		if (level === "bypass") out.push(`agent ${a.id}: bypass mode. It never asks, and the agent's shell reaches your whole account and the network${cfg.security.bypassWhenTainted ? ", even after it has read outside content (security.bypassWhenTainted)" : " (it asks again once a session has read outside content)"}`);
 		// The main agent works in auto mode unless told otherwise; that is how pine comes, and not a note. Another agent does by somebody's choice.
-		if (level === "auto" && a.level === "auto" && a.id !== mainAgentId(cfg) && tools.includes("bash")) out.push(`agent ${a.id}: auto mode. Its shell and file tools reach your whole account and the network in your own conversations, without a sandbox; what is critical is checked, and after outside content what reaches out, sends or changes its memory`);
-		if (a.trustWorkspace) out.push(`agent ${a.id}: trustWorkspace is on; code in ${a.workspace}/.pi/extensions runs inside the daemon`);
+		if (level === "auto" && a.level === "auto" && a.id !== mainAgentId(cfg) && tools.includes("bash")) out.push(`agent ${a.id}: auto mode. The agent's shell and file tools reach your whole account and the network in your own conversations, without a sandbox; what is critical is checked, and after outside content what reaches out, sends or changes the agent's memory`);
+		if (a.trustWorkspace) out.push(`agent ${a.id}: trustWorkspace is on; code in ${path.join(a.workspace, ".pi", "extensions")} runs inside the daemon`);
 		if (isInside(realish(a.workspace), realish(cfg.home))) out.push(`agent ${a.id}: the workspace contains pine's home directory`);
 		if (a.untrusted && a.untrusted.tools.some((t) => ["bash", "write", "edit"].includes(t))) out.push(`agent ${a.id}: runs triggered by untrusted events may use ${a.untrusted.tools.filter((t) => ["bash", "write", "edit"].includes(t)).join(", ")}`);
 	}
+	for (const x of installedSources(cfg)) out.push(`extension ${x.source} (${x.agent ? `agent ${x.agent}` : "all agents"}): its code runs inside the daemon, with your rights and outside any sandbox`);
 	if (cfg.http && !["127.0.0.1", "localhost", "::1"].includes(cfg.http.host)) out.push(`http listens on ${cfg.http.host}; anyone who can reach it and knows the token controls every agent. Prefer loopback plus a tunnel.`);
 	for (const [name, h] of Object.entries(cfg.http?.hooks ?? {})) if (!h.secret) out.push(`http hook "${name}" has no secret; anyone who can reach the port can publish ${h.topic}`);
 	// A source whose events count as the owner's words: fine for a paired Telegram account, a risk for anything others can feed.
@@ -791,5 +1002,7 @@ export function audit(cfg: PineConfig): string[] {
 		}
 	}
 	for (const r of cfg.routes) if (r.trust === "owner") out.push(`route "${r.name}" treats events on ${r.on.join(", ")} as coming from you; whoever can publish there gets the agent's full tool set`);
+	for (const r of cfg.routes) if (r.ask && !cfg.decisions[r.ask.model]) out.push(`route "${r.name}" asks "${r.ask.model}", which is no decision model: it fails on every event until there is one (add_decision_model, or Settings > Models)`);
+	for (const [name, d] of Object.entries(cfg.decisions)) if (d.server === "typesafe" && !d.key) out.push(`the decision model "${name}" is at TypeSafe, and pine is not signed in there: it fails until it is (Settings > Models, or: pine login typesafe)`);
 	return out;
 }

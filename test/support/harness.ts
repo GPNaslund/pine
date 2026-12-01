@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -5,7 +7,12 @@ import { after } from "node:test";
 // The scripted model server of the baseline suite: replies follow directives embedded in the prompt.
 import { mockMsg, startMock, textOf as rawTextOf } from "../../baseline/tests/mock.mjs";
 import { type Pine, startPine } from "../../src/pine.ts";
+import { sandboxAvailable } from "../../src/security.ts";
 import { createLogger } from "../../src/util.ts";
+
+// A pine in a test looks for the owner's browsers in an account that has none (src/chrome.ts), so that what a
+// test sees does not depend on the browsers of whoever runs it. A test about them names an account of its own.
+process.env.PINE_CHROME_ACCOUNT ??= path.join(os.tmpdir(), "pine-test-no-browsers");
 
 /** The notes pine puts in front of a message when the mode, the state or the day has changed. */
 const NOTE = /<pine-note>[\s\S]*?<\/pine-note>\s*/g;
@@ -81,6 +88,12 @@ export interface Harness {
 	/** Model requests whose system prompt contains `marker`. */
 	requestsFor(marker: string): any[];
 	toolResults(req?: any): string[];
+	/**
+	 * The newest tool result, in any request so far, that matches. For a result that is looked for by what it
+	 * says: positions from the end of the last request are another run's as soon as something else asks the model
+	 * meanwhile (an agent that a source has just woken), and that is a race.
+	 */
+	toolResult(what: RegExp): string | undefined;
 	toolsOffered(req: any): string[];
 	/** Everything an agent can read about one of its tools: its declaration, or, where the tool is an action of a family, what find_tools says about it. As JSON text. */
 	about(tool: string, agent?: string): Promise<string>;
@@ -95,12 +108,24 @@ after(async () => {
 	for (const h of [...open]) await h.close().catch(() => {});
 });
 
+// Windows: the temp folder by its long name (C:\\Users\\runneradmin, not RUNNER~1), as pine resolves
+// every path it compares; a test that names a folder of its own then names it as pine does.
+if (process.platform === "win32") {
+	for (const k of ["TEMP", "TMP"]) {
+		try {
+			if (process.env[k]) process.env[k] = fs.realpathSync.native(process.env[k]!);
+		} catch {
+			// as it is
+		}
+	}
+}
+
 const write = (file: string, content: string) => {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	fs.writeFileSync(file, content);
 };
 
-export async function harness(spec: { pine?: Record<string, unknown>; agents: Record<string, AgentSpec>; files?: Record<string, string>; model?: Record<string, unknown>; /** More models of the scripted server, beside "m". */ models?: Array<Record<string, unknown>>; mock?: any; mockOptions?: Record<string, unknown>; start?: boolean }): Promise<Harness> {
+export async function harness(spec: { pine?: Record<string, unknown>; agents: Record<string, AgentSpec>; files?: Record<string, string>; model?: Record<string, unknown>; /** More models of the scripted server, beside "m". */ models?: Array<Record<string, unknown>>; mock?: any; mockOptions?: Record<string, unknown>; start?: boolean; /** Read the system's own log for what a sandbox refused (macOS). Off unless a test is about exactly that: see `begin`. */ systemLog?: boolean; /** Let pine ask at a start what this computer gives rise to (src/notices.ts). Off unless a test is about exactly that. */ notices?: boolean }): Promise<Harness> {
 	const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-test-")));
 	const mock =
 		spec.mock ??
@@ -118,7 +143,13 @@ export async function harness(spec: { pine?: Record<string, unknown>; agents: Re
 	);
 	// Tests script the model, and a scripted command must not reach the account of whoever runs
 	// them: every agent works in safe mode, in its sandbox, unless a test asks for another by name.
-	const defaults = { model: "mock/m", mode: "safe", ...((spec.pine?.defaults as Record<string, unknown> | undefined) ?? {}) };
+	// Windows has no sandbox of pine's yet (docs/adr/0004-three-systems.md): there the tests' commands
+	// run in auto mode, as an agent's would whose mode nobody chose. They are the tests' own (echo,
+	// sleep, a small server), and nothing from outside.
+	const mode = process.platform === "win32" && !sandboxAvailable() ? "auto" : "safe";
+	// And no agent introduces itself (src/hatch.ts): its note would change what the mock echoes.
+	// test/hatch.test.ts turns it on.
+	const defaults = { model: "mock/m", mode, introduce: false, thinking: "off", ...((spec.pine?.defaults as Record<string, unknown> | undefined) ?? {}) };
 	// For the question pine asks itself when a call needs something outside the sandbox: a
 	// test that is not about it gets the plain refusal, which is what it is about (test/access.test.ts asks for it).
 	const security = { askAccess: false, ...((spec.pine?.security as Record<string, unknown> | undefined) ?? {}) };
@@ -138,6 +169,22 @@ export async function harness(spec: { pine?: Record<string, unknown>; agents: Re
 		logs.push(l);
 		if (process.env.PINE_TEST_LOG) process.stderr.write(`${l}\n`);
 	});
+	/**
+	 * A daemon for the test. It does not read the system's log for what a sandbox refused (macOS's
+	 * `log stream`): that is a service of the computer's own, shared with everything else on it and
+	 * as slow as it likes, and a test that waits for it is as slow and as unsure. On a runner it
+	 * cost seconds for every command. Without it macOS tells an agent what Linux tells it, so a
+	 * test reads the same on both. What pine does with the system's reports is tested on a
+	 * stand-in for them (test/access.test.ts), and the real log by the one test that asks for it.
+	 */
+	const begin = async (): Promise<Pine> => {
+		const pine = await startPine({ home, log });
+		if (!spec.systemLog) pine.agents.denials.stop();
+		// What pine asks at a start goes by the computer it runs on (is the browser of the web tools here?). A test's pine
+		// has nothing to ask, wherever it runs, unless the test is about exactly that.
+		if (!spec.notices) pine.notices.facts = async () => ({ version: "test", browser: true, chrome: { browsers: [] } });
+		return pine;
+	};
 	const h: Harness = {
 		home,
 		mock,
@@ -146,6 +193,13 @@ export async function harness(spec: { pine?: Record<string, unknown>; agents: Re
 		workspace: (agent) => h.pine.cfg.agents[agent].workspace,
 		requestsFor: (marker) => mock.state.requests.filter((r: any) => h.system(r).includes(marker)),
 		toolResults: (req = mock.state.requests.at(-1)) => req.body.messages.filter((m: any) => m.role === "tool").map((m: any) => textOf(m.content)),
+		toolResult: (what) => {
+			for (const req of [...mock.state.requests].reverse()) {
+				const found = h.toolResults(req).findLast((r) => what.test(r));
+				if (found !== undefined) return found;
+			}
+			return undefined;
+		},
 		toolsOffered: (req) => offered(req),
 		about: async (tool, agent = "main") => {
 			await h.pine.agents.run({ agent, session: "new", prompt: mockMsg([{ tools: [{ name: "find_tools", args: { names: [tool] } }] }]), trust: "owner" } as any);
@@ -157,7 +211,7 @@ export async function harness(spec: { pine?: Record<string, unknown>; agents: Re
 		},
 		restart: async () => {
 			await h.pine?.stop();
-			h.pine = await startPine({ home, log });
+			h.pine = await begin();
 			return h.pine;
 		},
 		close: async () => {
@@ -168,16 +222,33 @@ export async function harness(spec: { pine?: Record<string, unknown>; agents: Re
 		},
 	};
 	open.add(h);
-	if (spec.start !== false) h.pine = await startPine({ home, log });
+	if (spec.start !== false) h.pine = await begin();
 	return h;
 }
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/**
+ * How much longer than on a developer's computer a wait may take: GitHub's runners are slower
+ * (PINE_TEST_PATIENCE=4 there). Only how long is waited changes, never what is waited for.
+ */
+export const PATIENCE = Math.max(1, Number(process.env.PINE_TEST_PATIENCE) || 1);
+
 export async function until(fn: () => unknown, ms = 5000, what = "condition"): Promise<void> {
-	const end = Date.now() + ms;
+	const end = Date.now() + ms * PATIENCE;
 	while (Date.now() < end) {
 		if (await fn()) return;
 		await sleep(25);
 	}
 	throw new Error(`timed out waiting for ${what}`);
+}
+
+/**
+ * That only the owner can read a file (or folder): its mode on macOS and Linux (0o600, 0o700 for
+ * a folder). Windows has no mode bits: there a file in the owner's profile is the owner's (and
+ * the system's and administrators') by what it inherits, and nobody else is granted anything on it.
+ */
+export function assertPrivate(file: string, mode = fs.statSync(file).isDirectory() ? 0o700 : 0o600, what = file): void {
+	if (process.platform !== "win32") return assert.equal(fs.statSync(file).mode & 0o777, mode, what);
+	const acl = execFileSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe"), [file], { encoding: "utf8" });
+	assert.ok(!/\b(Everyone|BUILTIN\\Users|Authenticated Users|NT AUTHORITY\\INTERACTIVE)\b/i.test(acl), `${what} is open to others: ${acl}`);
 }

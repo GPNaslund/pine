@@ -27,7 +27,7 @@ const previews: Preview[] = [];
 
 /** `npm run dev:preview` with these arguments, on a port the system picks, once it has said where it answers. */
 function startPreview(args: string[] = []): Promise<Preview> {
-	const child = spawn(process.execPath, [path.join(root, "scripts", "preview.ts"), ...args], { cwd: root, env: { ...process.env, PORT: "0" }, stdio: ["ignore", "pipe", "pipe"] });
+	const child = spawn(process.execPath, [path.join(root, "scripts", "preview.ts"), ...args], { cwd: root, env: { ...process.env, PORT: "0", PINE_PREVIEW_BARE: "1" }, stdio: ["ignore", "pipe", "pipe"] });
 	let said = "";
 	child.stderr!.on("data", (d: Buffer) => (said += d.toString("utf8")));
 	return new Promise((resolve, reject) => {
@@ -151,7 +151,7 @@ test("nothing of the browser stand-in is in the built page", async () => {
 	}
 });
 
-test("stopping the preview removes the throwaway home and ends the daemon", async () => {
+test("stopping the preview removes the throwaway home and ends the daemon", { skip: process.platform === "win32" && "Windows ends a process without telling it, so a preview that is killed there cleans nothing up; it is stopped with Ctrl+C in its terminal" }, async () => {
 	assert.ok(fs.existsSync(path.join(home, "pine.json")));
 	const ended = new Promise((r) => child.once("close", r));
 	child.kill("SIGTERM");
@@ -160,9 +160,9 @@ test("stopping the preview removes the throwaway home and ends the daemon", asyn
 	await assert.rejects(fetch(`${daemon}/health`, { signal: AbortSignal.timeout(2000) }));
 });
 
-test("a preview whose starter is gone stops by itself, with its throwaway pine", async (t) => {
+test("a preview whose starter is gone stops by itself, with its throwaway pine", { skip: process.platform === "win32" && "the starter here is a POSIX shell that leaves its child behind; Windows has no such shell" }, async (t) => {
 	// The starter is a shell (as npm would be) that leaves the preview behind when it is killed.
-	const starter = spawn("/bin/sh", ["-c", `"${process.execPath}" "${path.join(root, "scripts", "preview.ts")}" & wait`], { cwd: root, env: { ...process.env, PORT: "0" }, stdio: ["ignore", "pipe", "ignore"] });
+	const starter = spawn("/bin/sh", ["-c", `"${process.execPath}" "${path.join(root, "scripts", "preview.ts")}" & wait`], { cwd: root, env: { ...process.env, PORT: "0", PINE_PREVIEW_BARE: "1" }, stdio: ["ignore", "pipe", "ignore"] });
 	t.after(() => void (starter.exitCode === null && starter.kill("SIGKILL")));
 	let said = "";
 	const where = await new Promise<RegExpExecArray>((resolve, reject) => {
@@ -197,7 +197,7 @@ const write = (file: string, content: string) => {
 function ownHome(modelServer: string, port: number): string {
 	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-preview-own-")));
 	write(path.join(dir, "models.json"), JSON.stringify({ providers: { mock: { name: "Mock", baseUrl: modelServer, api: "openai-completions", apiKey: "sk-mock", models: [{ id: "m", name: "Mock", contextWindow: 128000, maxTokens: 4096, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } } }));
-	write(path.join(dir, "pine.json"), JSON.stringify({ http: { host: "127.0.0.1", port }, main: "keeper", defaults: { model: "mock/m", mode: "safe" }, security: { askAccess: false } }));
+	write(path.join(dir, "pine.json"), JSON.stringify({ http: { host: "127.0.0.1", port }, main: "keeper", defaults: { model: "mock/m", mode: "safe", introduce: false }, security: { askAccess: false } }));
 	write(path.join(dir, "agents", "keeper", "agent.json"), JSON.stringify({}));
 	write(path.join(dir, "agents", "keeper", "workspace", "AGENTS.md"), "The only agent of this home.\n\nYou are keeper.\n");
 	return dir;

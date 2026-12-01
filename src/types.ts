@@ -1,5 +1,6 @@
 import type { Level } from "./config.ts";
 import type { CallTiming } from "./util.ts";
+import type { SentQuote } from "./quotes.ts";
 /** Where a handler's answer should go: an event on `topic` whose payload is `payload` plus `text`. */
 export interface ReplyTarget {
 	topic: string;
@@ -51,10 +52,35 @@ export interface ImageRef {
 	mimeType: string;
 }
 
+/** A question an agent asked its owner (`question`), as pine cleaned it: at most six options, a header of 12 characters. */
+export interface AskedQuestion {
+	question: string;
+	header?: string;
+	/** Two to six answers to pick from, or none: then the owner answers in words. */
+	options?: Array<{ label: string; description?: string }>;
+	/** Several options may be picked. Only with options. */
+	multiSelect?: true;
+	/** When it was asked (ms): a message of the owner's steered into the turn after this answers it, one before does not. */
+	when?: number;
+}
+
 export interface TaskMeta {
+	/**
+	 * For a task another agent handed on: the files its run gave back with give_files, as the copies
+	 * lie in the workspace of the agent that asked. Said with the answer, so that the asker finds them.
+	 */
+	handed?: string[];
+	quotes?: SentQuote[];
+	/**
+	 * What a UI shows of the message instead of `prompt`: with `quotes`, what was typed after them; without,
+	 * the owner's own words where pine wrote its own around them (the first message of a goal or a swarm),
+	 * and of a note of pine's (`notify`), what it reports without its instructions to the agent.
+	 */
+	body?: string;
 	images?: ImageRef[];
 	/** Deliver the result to this agent session as a new message when the task ends. */
 	notify?: { agent: string; session: string };
+	batch?: { ids: number[]; told?: boolean };
 	/** Agents above this task in the delegation chain, outermost first. */
 	chain?: string[];
 	/** The task at the top of this task's delegation tree (its own id for a top-level task). */
@@ -68,6 +94,8 @@ export interface TaskMeta {
 	label?: string;
 	/** This message was given to a task that was already working (that task's id) instead of becoming work of its own. */
 	steered?: number;
+	/** When the work a steered message was given to read it (ms). */
+	read?: number;
 	/** Not a message for the model: the conversation is to be shortened (its earlier part summarised). */
 	compact?: boolean;
 	/** The owner wrote this message in the Pine app, which draws a Run button on a shell code block (`via` of the control API). */
@@ -91,6 +119,22 @@ export interface TaskMeta {
 	 * the run works there, on a branch of its own, and what it did stays on that branch.
 	 */
 	worktree?: { repo: string; common: string; admin: string; path: string; branch: string; base: string; from: string; sub: string; made: number; kind: "conversation" | "task"; squashed?: string };
+	/**
+	 * The conversation ("agent:session") whose board this run works on, for a task handed to another
+	 * agent for one run: it sees the tasks and notes of the conversation that handed it on (src/boards.ts).
+	 */
+	board?: string;
+	/** The task of a board this run was started for (`pool` of subagent): its answer is recorded as that task's result. */
+	boardTask?: number;
+	/** The newest post on that board that such a run was shown with its task, so that it is not told of it again as news. */
+	boardShown?: number;
+	/**
+	 * The questions this turn asked its owner with the `question` tool, in call order; a question is
+	 * known by this task's id and its place here. The one record of what was asked: a UI shows the
+	 * open ones from it (those of a conversation's latest turn, until the owner writes again), and
+	 * the owner's answer is their next message.
+	 */
+	asked?: AskedQuestion[];
 	/** `input` is what the model server had to read anew; `cached` is what it took from its prompt cache. */
 	stats?: { input: number; output: number; cached?: number; turns: number; tools: string[]; ms: number; context?: ContextUse; timing?: CallTiming };
 }

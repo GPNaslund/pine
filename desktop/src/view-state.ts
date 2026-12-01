@@ -7,11 +7,15 @@
 // another agent, by name), what it does, the name of the tool it is in, whether it asks you, the mode
 // it runs in and whether its conversation read outside content; the ways in by name and type and who
 // listens to each; the schedules by name, when they run and whom they wake; each agent's conversations
-// as numbers (which is a branch of which, which works in a worktree, which has a goal), the skill a piece
-// of work reads if its agent has it, and how far its to-do list is.
-// Never: a prompt, a task's text, an answer, an error's text, a tool's arguments or subject (a path, a
+// as numbers (which is a branch of which, which works in a worktree, which has a goal, which has a swarm and
+// how that stands: a state, the round, whether its answer is being checked), the skill a piece
+// of work reads if its agent has it, and how far its to-do list is; the boards by number, whom each is
+// for, its name if it has one, how many of its tasks are in which state, and which work has one; of a task
+// its number, its state, who posted it (an agent's name or "you"), when, how many notes are about it and whether
+// it asked; of a piece of work its last tool calls by the tools' names, with how long each took and how it went.
+// Never: a prompt, a task's text, what stands on a board, an answer, an error's text, a tool's arguments or subject (a path, a
 // command), a question's text, a conversation's name, a folder, a model, a secret, or what an event said.
-import type { ViewAgent, ViewConversation, ViewHappening, ViewInput, ViewSchedule, ViewState, ViewTarget, ViewWork } from "../../src/view-kit.ts";
+import type { ViewAgent, ViewBoard, ViewConversation, ViewHappening, ViewInput, ViewSchedule, ViewState, ViewTarget, ViewWork } from "../../src/view-kit.ts";
 import { ENDED, type From, type Job, type TalkNews, type World } from "./view-world.ts";
 
 /** What an agent has, as the daemon's detail of it says (`holdings`): only the names are taken. */
@@ -66,8 +70,53 @@ function conversations(world: World, agent: string): ViewConversation[] {
 	return world.talksOf(agent).slice(0, 40).map((t) => {
 		const room = world.rooms.get(`${agent}:${t.session}`);
 		const goal = world.goals.get(`${agent}:${t.session}`)?.status;
-		return { id: t.n, main: t.main, ...(t.branchOf !== undefined ? { branchOf: world.talkId(agent, t.branchOf) } : {}), worktree: t.worktree, busy: Boolean(room?.busy), outside: Boolean(room?.outside), ...(goal ? { goal } : {}) };
+		// A swarm: one of five words and three numbers. Never the job, and never pine's line about it.
+		const sw = world.swarms.get(`${agent}:${t.session}`);
+		const swarm = sw ? { status: sw.status, round: sw.round, until: sw.until, checking: sw.status === "active" && sw.checking !== undefined } : undefined;
+		return { id: t.n, main: t.main, ...(t.branchOf !== undefined ? { branchOf: world.talkId(agent, t.branchOf) } : {}), worktree: t.worktree, busy: Boolean(room?.busy), outside: Boolean(room?.outside), ...(goal ? { goal } : {}), ...(swarm ? { swarm } : {}) };
 	});
+}
+
+/** What a task's state is called when pine says one changed. */
+const TASK_STATES = ["open", "taken", "blocked", "done", "failed"];
+
+/** A board's name as it is, if it is what pine makes of one: lowercase letters, digits, "-" and "_". */
+const boardName = (n: string) => (/^[a-z0-9_-]{1,40}$/.test(n) ? n : undefined);
+
+/** The boards as a view knows them: numbers. Those with work on them first. */
+function boards(world: World): ViewBoard[] {
+	return world.boards
+		.map((b) => {
+			const name = boardName(b.name);
+			const agent = b.scope !== "global" && world.places.has(b.agent) ? b.agent : undefined;
+			const talk = b.scope === "local" && agent && world.talks.has(`${agent}:${b.session}`) ? world.talkId(agent, b.session) : undefined;
+			return {
+				id: b.id,
+				scope: b.scope === "global" ? ("all" as const) : b.scope === "agent" ? ("agent" as const) : ("conversation" as const),
+				...(name ? { name } : {}),
+				...(agent ? { agent } : {}),
+				...(talk !== undefined ? { conversation: talk } : {}),
+				open: b.counts.open, taken: b.counts.taken, done: b.counts.done, failed: b.counts.failed, blocked: b.counts.blocked, notes: b.counts.notes,
+				workers: b.runs.filter((r) => world.jobs.has(r)),
+				// Each task: a number, one of six words, the numbers it comes after, and the work that has it.
+				tasks: b.tasks.map((t) => {
+					const job = t.run !== undefined ? world.jobs.get(t.run) : undefined;
+					// Who posted it is said only as a name the view knows already: an agent of pine's, or "you".
+					const by = t.by === "owner" ? "you" : world.places.has(t.by) ? t.by : undefined;
+					return {
+						id: t.id, state: t.state, after: t.after,
+						...(job ? { worker: job.id, ...(world.places.has(job.agent) ? { agent: job.agent } : {}) } : {}),
+						...(by ? { by } : {}),
+						...(t.created ? { posted: t.created - world.skew } : {}),
+						...(t.updated ? { since: t.updated - world.skew } : {}),
+						notes: t.notes,
+						...(t.asked ? { asked: t.asked } : {}),
+						outside: t.outside,
+					};
+				}),
+			};
+		})
+		.sort((a, b) => b.taken + b.open + b.blocked - (a.taken + a.open + a.blocked) || a.id - b.id);
 }
 
 function work(world: World, j: Job, holdings: Map<string, Holdings>): ViewWork {
@@ -78,6 +127,10 @@ function work(world: World, j: Job, holdings: Map<string, Holdings>): ViewWork {
 	const own = world.places.get(j.agent)?.mode;
 	const tool = j.doing === "tool" ? toolName(j.tool) : undefined;
 	const page = (t: number) => t - world.skew;
+	const board = world.boards.find((b) => b.runs.includes(j.id))?.id;
+	// Its part in a swarm: the sub-agent that checks the answer is the one the swarm names; the lead is a turn of the conversation's own.
+	const sw = talk ? world.swarms.get(`${talk.agent}:${talk.session}`) : undefined;
+	const part = !sw || sw.status !== "active" || ENDED.includes(j.doing) ? undefined : sw.checking === j.id ? ("check" as const) : j.depth === 0 && j.kind !== "subagent" ? ("lead" as const) : undefined;
 	return {
 		id: j.id,
 		agent: j.agent,
@@ -92,7 +145,13 @@ function work(world: World, j: Job, holdings: Map<string, Holdings>): ViewWork {
 		started: page(j.started),
 		...(j.finished !== undefined ? { finished: page(j.finished) } : {}),
 		tools: j.tools,
-		asking: Boolean(j.ask) && !ENDED.includes(j.doing),
+		// Its last calls by the tool's name, never what a call was about.
+		calls: j.calls.flatMap((c) => {
+			const name = toolName(c.tool);
+			return name ? [{ tool: name, ...(mcpOf(name) ? { mcp: mcpOf(name) } : {}), at: page(c.at), ...(c.ms !== undefined ? { ms: c.ms, ok: c.ok !== false } : {}) }] : [];
+		}),
+		// Waiting for an approval, or its questions open (the work itself has ended: a question holds nothing up).
+		asking: (Boolean(j.ask) && !ENDED.includes(j.doing)) || world.asksOpen(j),
 		...(mode ? { mode } : {}),
 		held: Boolean(mode && own && stricter(mode, own)),
 		outside: Boolean(world.outside(j)),
@@ -102,6 +161,8 @@ function work(world: World, j: Job, holdings: Map<string, Holdings>): ViewWork {
 		...(skill ? { skill } : {}),
 		...(j.steps ? { steps: { done: j.steps.done, total: j.steps.total } } : {}),
 		...(goal && goal.status === "active" && j.depth === 0 && !ENDED.includes(j.doing) ? { round: goal.round } : {}),
+		...(board !== undefined && !ENDED.includes(j.doing) ? { board } : {}),
+		...(part ? { swarm: part } : {}),
 	};
 }
 
@@ -117,8 +178,8 @@ export function viewStateOf(world: World, o: { colorOf: (agent: string) => strin
 		.slice(0, 200)
 		.map((s) => ({ name: s.name, ...(world.places.has(s.scope) ? { agent: s.scope } : {}), ...(whenText(s.when) ? { when: whenText(s.when) } : {}), ...(s.next !== undefined ? { next: page(s.next) } : {}), ...(s.last !== undefined ? { last: page(s.last) } : {}) }))
 		.sort((a, b) => (a.next ?? Infinity) - (b.next ?? Infinity) || a.name.localeCompare(b.name));
-	const selected = o.selected && ("agent" in o.selected ? { agent: o.selected.agent } : { work: o.selected.work });
-	return { at: Date.now(), agents, work: [...world.jobs.values()].map((j) => work(world, j, o.holdings)), inputs, schedules, ...(selected ? { selected } : {}), dark: o.dark, focused: o.focused !== false };
+	const selected = o.selected && ("agent" in o.selected ? { agent: o.selected.agent } : "work" in o.selected ? { work: o.selected.work } : { board: o.selected.board, ...(o.selected.task !== undefined ? { task: o.selected.task } : {}) });
+	return { at: Date.now(), agents, work: [...world.jobs.values()].map((j) => work(world, j, o.holdings)), inputs, schedules, boards: boards(world), ...(selected ? { selected } : {}), dark: o.dark, focused: o.focused !== false };
 }
 
 /** What a batch of the daemon's events means to a view, once the world has taken it: who started, ended, used what. */
@@ -132,8 +193,16 @@ export function happeningsOf(batch: Array<{ topic: string; payload: any; source?
 			const sc = typeof p.name === "string" ? world.schedules.find((x) => x.name === p.name) : undefined;
 			out.push({ k: "event", input: "clock" }, { k: "scheduled", ...(sc ? { name: sc.name } : {}), ...(sc && world.places.has(sc.scope) ? { agent: sc.scope } : {}) });
 		}
+		else if (e.topic === "pine/board" && typeof p.board === "number" && ["posted", "taken", "released", "settled", "removed"].includes(p.change)) out.push({ k: "board", board: p.board, change: p.change, ...(typeof p.agent === "string" && world.places.has(p.agent) ? { agent: p.agent } : {}), ...(p.kind === "task" && typeof p.item === "number" ? { task: p.item, ...(TASK_STATES.includes(p.state) ? { state: p.state } : {}) } : {}) });
 		else if (e.topic === "approval/requested" && typeof p.task === "number") out.push({ k: "asked", work: p.task, agent: String(p.agent ?? "") });
+		else if (e.topic === "question/asked" && p.at === 0 && typeof p.task === "number") out.push({ k: "asked", work: p.task, agent: String(p.agent ?? "") });
 		else if (e.topic === "approval/decided") out.push({ k: "decided", allowed: p.allow === true });
+		if (ns === "agent" && kind === "swarm" && typeof p.session === "string" && world.places.has(who)) {
+			const w = world.swarms.get(`${who}:${p.session}`);
+			const t = world.talks.get(`${who}:${p.session}`);
+			if (w) out.push({ k: "swarm", agent: who, ...(t ? { conversation: t.n } : {}), status: w.status, checking: w.status === "active" && w.checking !== undefined });
+			continue;
+		}
 		if (ns === "agent" && kind === "goal" && typeof p.session === "string" && world.places.has(who)) {
 			const g = world.goals.get(`${who}:${p.session}`);
 			const t = world.talks.get(`${who}:${p.session}`);
@@ -184,5 +253,7 @@ export function knownTarget(world: World, t: unknown): ViewTarget | undefined {
 	const x = t as Record<string, unknown>;
 	if (typeof x.agent === "string" && world.places.has(x.agent)) return { agent: x.agent };
 	if (typeof x.work === "number" && world.jobs.has(x.work)) return { work: x.work };
+	const board = typeof x.board === "number" ? world.boards.find((b) => b.id === x.board) : undefined;
+	if (board) return { board: board.id, ...(typeof x.task === "number" && board.tasks.some((t) => t.id === x.task) ? { task: x.task } : {}) };
 	return undefined;
 }

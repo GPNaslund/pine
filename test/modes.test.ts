@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { pineOwn } from "../src/actions.ts";
+import { reaches } from "../src/access.ts";
 import { loadConfig } from "../src/config.ts";
 import { audit, levelOf, rootsFor, sandboxAvailable, sandboxRecheck, shellEnv } from "../src/security.ts";
 import { harness, MCP_STUB, mockMsg, notesOf, textOf, until, refused } from "./support/harness.ts";
@@ -136,7 +137,7 @@ test("auto mode, main agent: the owner's whole account without a question, and a
 	const wide = await harness({ pine: asShipped, agents: { main: { agent: { mode: "safe" } }, helper: { agent: { mode: "auto" } }, third: {} }, start: false });
 	const cfg = loadConfig(wide.home);
 	assert.deepEqual([cfg.agents.main.level, cfg.agents.helper.level, cfg.agents.third.level], ["safe", "auto", "safe"]);
-	assert.ok(audit(cfg).some((n) => /agent helper: auto mode\. Its shell and file tools reach your whole account/.test(n)));
+	assert.ok(audit(cfg).some((n) => /agent helper: auto mode\. The agent's shell and file tools reach your whole account/.test(n)));
 	assert.ok(!audit(cfg).some((n) => /agent (main|third)/.test(n)), "an agent in its sandbox is no note");
 	await wide.close();
 	// What said this before the mode did is gone. A file that still has it does not load, and says what to write instead.
@@ -304,7 +305,7 @@ test("bypass does not survive outside content, and never applies to runs started
 	await h2.close();
 });
 
-test("the mode can be changed while the daemon runs, and a wrong mode is a configuration error", async () => {
+test("the mode can be changed while the daemon runs, and a wrong mode is a configuration error", { skip: process.platform === "win32" && "describes an agent in safe mode, which needs a sandbox Windows does not have (docs/adr/0004-three-systems.md)" }, async () => {
 	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: {} } });
 	const api = async (url: string, body?: unknown) => {
 		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}${url}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${h.pine.token}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -538,7 +539,7 @@ test("download: a server's key goes only with a link that server's own tool retu
 	// Another address on the same server was not handed out: it is fetched as before, without the
 	// key, and the refusal says which links work.
 	await run([{ tools: [call("download", { url: `${origin}/files/b.png`, path: "b.png" }), call("download", { url: `${origin}/files/a.png?x=1`, path: "a2.png" })] }]);
-	for (const out of h.toolResults().slice(-2)) assert.match(out, /HTTP 401: the server wants its key\. pine sends the key only with a link that one of this server's tools returned in this conversation/);
+	for (const out of h.toolResults().slice(-2)) assert.match(out, /HTTP 401: the server wants a key\. pine sends the key only with a link that one of this server's tools returned in this conversation/);
 	assert.ok(!fs.existsSync(path.join(ws, "b.png")) && !fs.existsSync(path.join(ws, "a2.png")));
 
 	// A link that leads on to another server takes no key with it: not this server's, and not the
@@ -613,24 +614,28 @@ test("auto mode runs a command without a sandbox, safe mode runs it in one", { s
 });
 
 test("without a sandbox, a command that names pine's own files, program or control port is not run", (t) => {
-	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-own-")));
+	// On Windows the paths as Git's bash writes them: with /, which it does not take as an escape.
+	const join = process.platform === "win32" ? path.posix.join : path.join;
+	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-own-"))).replace(/\\/g, process.platform === "win32" ? "/" : "\\");
 	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-	const home = path.join(dir, ".pine");
-	const code = path.join(dir, "opt", "pine");
-	const workspace = path.join(home, "agents", "main", "workspace");
-	for (const d of [workspace, path.join(home, "sandbox", "main"), path.join(code, "src")]) fs.mkdirSync(d, { recursive: true });
-	const o = { home, own: [workspace, path.join(home, "sandbox", "main")], code, cwd: workspace, ownerHome: dir, port: 7463 };
-	const no = (command: string, why: RegExp) => assert.match(pineOwn(command, o) ?? "", why, command);
+	const home = join(dir, ".pine");
+	const code = join(dir, "opt", "pine");
+	const workspace = join(home, "agents", "main", "workspace");
+	for (const d of [workspace, join(home, "sandbox", "main"), join(code, "src")]) fs.mkdirSync(d, { recursive: true });
+	const o = { home, own: [workspace, join(home, "sandbox", "main")], code, cwd: workspace, ownerHome: dir, port: 7463 };
+	const no = (command: string, why: RegExp) => assert.match(pineOwn(command, o) ?? "", why, `${command}\nread as: ${JSON.stringify(reaches(command, { cwd: o.cwd, shellHome: o.ownerHome, ownerHome: o.ownerHome }))}\nhome: ${o.home}`);
 	const yes = (command: string) => assert.equal(pineOwn(command, o), undefined, command);
 
 	// pine's home, however it is written: in full, from the owner's home, or from where the shell starts.
 	for (const c of [`cat ${home}/.env`, "cat ~/.pine/pine.json", `ls "$HOME/.pine/data"`, `grep -r token ${home}`, "ls ..", "cat ../agent.json", "cd ../.. && ls", `cp ${home}/data/http-token /tmp/t`]) no(c, /is part of pine itself, which is closed to every agent in every mode/);
+	// Windows does not tell paths apart by case: neither does the check.
+	if (process.platform === "win32") no(`cat ${home.toUpperCase()}/.env`, /is part of pine itself, which is closed to every agent in every mode/);
 	// The agent's own folders in it are its own, and a path with ".." after a cd is somewhere else.
 	for (const c of ["cat notes.txt", `ls ${workspace}/sub`, `echo x | tee ${home}/sandbox/main/tmp.txt`, "cd /somewhere/else && cat ../x", "ls ~ && ls ~/dev"]) yes(c);
 
 	// What the agent's event sources received lies in pine's home and is read all the same. It is
 	// not changed, what lies beside it stays closed, and without a subscription there is nothing to read.
-	const files = path.join(home, "data", "sources", "cam", "files");
+	const files = join(home, "data", "sources", "cam", "files");
 	const got = { ...o, received: [files] };
 	for (const c of [`ffmpeg -i ${files}/clip.mp4 frame.jpg`, `cp ${files}/clip.mp4 .`, `ls -la ${files}`, "file ~/.pine/data/sources/cam/files/clip.mp4"]) assert.equal(pineOwn(c, got), undefined, c);
 	for (const c of [`rm ${files}/clip.mp4`, `echo x > ${files}/clip.mp4`]) assert.match(pineOwn(c, got) ?? "", /is a file an event source received, which you can read and not change/, c);
@@ -651,7 +656,7 @@ test("without a sandbox, a command that names pine's own files, program or contr
 	assert.equal(pineOwn("curl localhost:7463", { ...o, port: undefined }), undefined, "no control API, no port to guard");
 });
 
-test("a machine without a sandbox: a mode nobody chose becomes auto, safe mode by hand has no shell, a run from outside has none either", async (t) => {
+test("a machine without a sandbox: a mode nobody chose becomes auto, safe mode by hand has no shell, a run from outside has none either", { skip: process.platform === "win32" && "it pretends to be another system, which on Windows takes Git's bash away too" }, async (t) => {
 	// A system pine has no sandbox for stands in for a container that was started without the rights for one.
 	const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 	Object.defineProperty(process, "platform", { value: "freebsd" });
@@ -670,7 +675,7 @@ test("a machine without a sandbox: a mode nobody chose becomes auto, safe mode b
 	assert.deepEqual([helper.mode, levelOf(helper), levelOf(boxed), levelOf(h.pine.cfg.agents.main)], ["safe", "auto", "safe", "auto"]);
 	const notes = audit(h.pine.cfg);
 	assert.ok(notes.some((n) => /^no sandbox on this machine: .*An agent set to safe mode gets no shell/.test(n)), notes.join("\n"));
-	assert.ok(notes.some((n) => /^agent helper: works in auto mode, with your rights and no sandbox, because this machine has no sandbox and nobody chose its mode/.test(n)), notes.join("\n"));
+	assert.ok(notes.some((n) => /^agent helper: works in auto mode, with your rights and no sandbox, because this machine has no sandbox and nobody chose a mode for the agent/.test(n)), notes.join("\n"));
 	assert.ok(!notes.some((n) => /^agent boxed: works in auto mode/.test(n)));
 
 	await h.pine.agents.run({ agent: "helper", prompt: mockMsg([{ tools: [call("bash", { command: "echo RAN-AS-THE-OWNER" })] }]), ...owner });
@@ -763,7 +768,7 @@ test("bypass paused by outside content is what a caller hands on: auto, not bypa
 	const asked = answering(h, () => true);
 	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("mcp__feed__echo", { text: "x" })] }, { tools: [call("delegate", { agent: "wide", task: "hello" })] }]), ...owner });
 	assert.equal(asked.length, 1);
-	assert.match(asked[0].why, /the other agent's answer can carry its files into it/);
+	assert.match(asked[0].why, /the other agent's answer can bring that agent's files into this conversation/);
 	assert.equal(h.pine.tasks.list({ agent: "wide" }).at(-1)!.meta.level, "auto");
 	await h.close();
 });

@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { XIcon } from "lucide-react";
-import { fn } from "storybook/test";
+import { expect, fn, within } from "storybook/test";
 import { Button } from "@/components/ui/button";
 import { AgentAvatar } from "./agent-avatar.tsx";
 import { TabMenu } from "./tab-menu.tsx";
@@ -44,5 +44,43 @@ export const PinnedLast: Story = {
 /** An agent's main conversation, the only tab: it can be closed, and Pin is there but cannot be chosen, since main always stays. */
 export const MainAlone: Story = {
 	args: { trigger: tab("scout"), pin: "main", others: false, right: false, onAction: fn() },
+	play: rightClick,
+};
+
+/** Off a Mac (Windows, Linux): the key that closes a tab is written as the system writes it, Ctrl+W. */
+export const OffMac: Story = {
+	args: { trigger: tab("scout", "the landing page"), pin: "pin", onAction: fn() },
+	beforeEach: () => {
+		const was = document.documentElement.dataset.platform;
+		document.documentElement.dataset.platform = "win32";
+		return () => {
+			if (was === undefined) delete document.documentElement.dataset.platform;
+			else document.documentElement.dataset.platform = was;
+		};
+	},
+	play: async (context) => {
+		await rightClick!(context);
+		await expect(await within(document.body).findByText("Ctrl+W")).toBeInTheDocument();
+	},
+};
+
+/** On desktop, where multiple windows are supported: Move to New Window is offered for a conversation tab. */
+export const MoveToNewWindow: Story = {
+	args: { trigger: tab("scout", "the landing page"), pin: "pin", moveToWindow: true, onAction: fn() },
+	play: async (context) => {
+		await rightClick!(context);
+		await expect(await within(document.body).findByRole("menuitem", { name: "Move to New Window" })).toBeInTheDocument();
+	},
+};
+
+/** A tab in a group with others, in a window wide enough for groups: Split Right and Split Down give it a group of its own. */
+export const Splits: Story = {
+	args: { trigger: tab("scout", "the landing page"), pin: "pin", split: true, onAction: fn() },
+	play: rightClick,
+};
+
+/** The side panel's tab: it closes and splits, and there are no other tabs of its kind to close. */
+export const Pane: Story = {
+	args: { trigger: tab("scout", "side panel"), closeMany: false, split: true, onAction: fn() },
 	play: rightClick,
 };

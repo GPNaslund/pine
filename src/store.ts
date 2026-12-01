@@ -236,6 +236,22 @@ export class TaskStore {
 		return this.db.prepare(sql).all(...args, Math.min(q.limit ?? 50, 1000)).map((r) => this.fromRow(r));
 	}
 
+	/** The latest turn of each conversation, or of one conversation: its latest top-level task that is not a message steered into running work. */
+	latestTurns(agent?: string, session?: string): Task[] {
+		const where = ["parent IS NULL", "json_extract(meta, '$.steered') IS NULL", ...(agent ? ["agent = ?"] : []), ...(session ? ["session = ?"] : [])];
+		const args = [...(agent ? [agent] : []), ...(session ? [session] : [])];
+		return this.db
+			.prepare(`SELECT * FROM tasks WHERE id IN (SELECT MAX(id) FROM tasks WHERE ${where.join(" AND ")} GROUP BY agent, session)`)
+			.all(...args)
+			.map((r) => this.fromRow(r));
+	}
+
+	/** When the latest message steered into this task came (ms), if any did. */
+	lastSteered(id: number): number | undefined {
+		const row = this.db.prepare("SELECT MAX(created) AS at FROM tasks WHERE parent IS NULL AND json_extract(meta, '$.steered') = ?").get(id) as { at: number | null } | undefined;
+		return row?.at ?? undefined;
+	}
+
 	/** Named sessions of an agent that have had tasks, most recently used first. */
 	sessions(agent: string): Array<{ session: string; tasks: number; last: number }> {
 		return (this.db.prepare("SELECT session, COUNT(*) AS tasks, MAX(created) AS last FROM tasks WHERE agent = ? AND session NOT LIKE '\\_t%' ESCAPE '\\' GROUP BY session ORDER BY last DESC").all(agent) as any[]).map((r) => ({ session: r.session, tasks: r.tasks, last: r.last }));
@@ -299,6 +315,7 @@ export class TaskStore {
 			const meta = { ...(t.meta ?? {}) } as Task["meta"];
 			if (meta.root !== undefined) meta.root = ids.get(meta.root);
 			if (meta.root === undefined) delete meta.root;
+			if (meta.quotes) meta.quotes = meta.quotes.map((q) => (!q.source || typeof q.source === "string" || !ids.has(q.source.task) ? q : { ...q, source: { ...q.source, task: ids.get(q.source.task) as number } }));
 			const parent = t.parent !== undefined ? ids.get(t.parent) : undefined;
 			const r = insert.run(t.agent, session, t.kind, t.prompt, t.status, t.priority, t.created, t.started ?? null, t.finished ?? null, t.result ?? null, t.error ?? null, t.event ?? null, t.hops, parent ?? null, t.depth, t.reply ? JSON.stringify(t.reply) : null, JSON.stringify(meta));
 			ids.set(t.id, Number(r.lastInsertRowid));
@@ -326,6 +343,26 @@ export class TaskStore {
 	/** Give a conversation's tasks another conversation name. */
 	rename(agent: string, from: string, to: string): void {
 		this.db.prepare("UPDATE tasks SET session = ? WHERE agent = ? AND session = ?").run(to, agent, from);
+		const rows = this.db.prepare("SELECT id, meta FROM tasks WHERE meta LIKE ?").all(`%"${from}"%`) as Array<{ id: number; meta: string }>;
+		const update = this.db.prepare("UPDATE tasks SET meta = ? WHERE id = ?");
+		for (const r of rows) {
+			const meta = parse(r.meta) ?? {};
+			let changed = false;
+			if (meta.notify?.agent === agent && meta.notify.session === from) (meta.notify.session = to), (changed = true);
+			if (meta.board === `${agent}:${from}`) (meta.board = `${agent}:${to}`), (changed = true);
+			if (changed) update.run(JSON.stringify(meta), r.id);
+		}
+	}
+
+	batchesOf(agent: string, sessions: string[]): number[] {
+		if (!sessions.length) return [];
+		const sql = `SELECT c.id FROM tasks c JOIN tasks p ON p.id = c.parent WHERE c.status IN ('pending', 'running') AND instr(c.meta, '"batch":') > 0 AND p.agent = ? AND p.session IN (${sessions.map(() => "?").join(", ")})`;
+		return (this.db.prepare(sql).all(agent, ...sessions) as any[]).map((r) => r.id);
+	}
+
+	recentBatches(limit: number): Task[] {
+		const sql = `SELECT * FROM (SELECT * FROM tasks ORDER BY id DESC LIMIT ?) WHERE status NOT IN ('pending', 'running') AND instr(meta, '"batch":') > 0 AND instr(meta, '"told":true') = 0`;
+		return this.db.prepare(sql).all(limit).map((r) => this.fromRow(r));
 	}
 
 	byStatus(status: TaskStatus): Task[] {
