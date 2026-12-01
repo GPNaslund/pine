@@ -1,8 +1,8 @@
-import { FolderClosedIcon, FolderIcon, FolderOpenIcon, GitBranchIcon, MessageSquarePlusIcon, PlusIcon, StarIcon } from "lucide-react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { FolderClosedIcon, FolderIcon, FolderOpenIcon, GitBranchIcon, GitBranchPlusIcon, MessageSquarePlusIcon, PlusIcon, StarIcon, StarOffIcon } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useEffect, useRef } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { SidebarGroup, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
+import { SidebarGroup, SidebarGroupAction, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { HoverTooltip } from "@/components/hover-tooltip";
@@ -86,18 +86,89 @@ function WorktreeLine({ group, inset = 0 }: { group: WorktreeGroup; inset?: numb
 	);
 }
 
+/** A project's folder split for its label: its name, and where it lies (home as ~). */
+function placeOf(folder: string) {
+	const name = baseName(folder);
+	return { name, within: tilde(folder).slice(0, -name.length).replace(/\/+$/, "") };
+}
+
+/** A new worktree of a project, named by the owner: a conversation opens in it, with the one agent picked or the one the app asks for. */
+async function newWorktree(folder: string): Promise<void> {
+	const s = store;
+	const worktree = await s.pick({ title: `Name of the new worktree in ${baseName(folder)}`, items: [], free: true, placeholder: "A short name, such as dark-mode" });
+	if (worktree?.trim()) await s.openFolder(folder, s.soleScope("projects"), worktree.trim());
+}
+
+/** What stands under a project: its conversations, then its worktrees, each a line with its conversations one step in. `inset`: the steps in of its conversations. */
+function ProjectRows({ project, inset }: { project: Project; inset: number }) {
+	const s = store;
+	const name = baseName(project.folder);
+	return (
+		<>
+			{project.entries.length ? <EntryRows label={`Conversations in ${name}`} entries={project.entries} inset={inset} showAgent={s.rowsNameAgent("projects")} /> : null}
+			{pinnedFirst(project.worktrees, (w) => worktreeKey(w.path)).map((w) => (
+				<div key={w.path} className="flex flex-col gap-1">
+					<WorktreeLine group={w} inset={inset} />
+					<EntryRows label={`Conversations in the worktree ${w.branch}`} entries={w.entries} inset={inset + 1} showAgent={s.rowsNameAgent("projects")} />
+				</div>
+			))}
+		</>
+	);
+}
+
+/**
+ * The Projects lens by folder: each project a section (`LensSection`), its folder's name for its label, with its
+ * path as the label's title, a star when it is pinned, and the group's action, a menu: a new conversation in it, a new
+ * worktree, pin. A right click on the label pins it too.
+ */
+function ProjectSection({ project }: { project: Project }) {
+	const s = store;
+	const key = projectKey(project.folder);
+	const { name } = placeOf(project.folder);
+	const pinned = s.lensPins.has(key);
+	return (
+		<LensSection
+			lens="projects"
+			name={key}
+			label={name}
+			icon={pinned ? <StarIcon className="text-faint" /> : undefined}
+			title={`${tilde(project.folder)}: ${plural(project.count, "conversation")}`}
+			onContextMenu={(e) => (e.preventDefault(), void pinMenu(key))}
+			data={{ "data-folder": project.folder, "data-pinned": pinned ? "" : undefined }}
+			action={
+				<DropdownMenu>
+					<HoverTooltip>
+						<TooltipTrigger render={<DropdownMenuTrigger render={<SidebarGroupAction data-project-action="menu" className="aria-expanded:bg-sidebar-accent md:opacity-0 group-hover/collapsible:opacity-100 group-focus-within/collapsible:opacity-100 aria-expanded:opacity-100" aria-label={`New in ${name}`} />} />}>
+							<PlusIcon />
+						</TooltipTrigger>
+						<TooltipContent>{`New in ${name}`}</TooltipContent>
+					</HoverTooltip>
+					<DropdownMenuContent align="end" className="w-fit min-w-56">
+						<DropdownMenuGroup>
+							<DropdownMenuItem data-project-action="conversation" onClick={() => void s.openFolder(project.folder, s.soleScope("projects"))}><MessageSquarePlusIcon />{`New conversation in ${name}`}</DropdownMenuItem>
+							<DropdownMenuItem data-project-action="worktree" onClick={() => void newWorktree(project.folder)}><GitBranchPlusIcon />{`New worktree in ${name}…`}</DropdownMenuItem>
+						</DropdownMenuGroup>
+						<DropdownMenuSeparator />
+						<DropdownMenuGroup>
+							<DropdownMenuItem data-project-action="pin" onClick={() => s.toggleLensPin(key)}>{pinned ? <StarOffIcon /> : <StarIcon />}{pinned ? "Unpin" : "Pin"}</DropdownMenuItem>
+						</DropdownMenuGroup>
+					</DropdownMenuContent>
+				</DropdownMenu>
+			}
+		>
+			<ProjectRows project={project} inset={0} />
+		</LensSection>
+	);
+}
+
+/** A project as a row that folds, in an agent's section of the Projects lens by agent, where a section in a section would be one level too many. */
 function ProjectGroup({ project }: { project: Project }) {
 	const s = store;
 	const key = projectKey(project.folder);
 	const open = !s.folded.has(key);
-	const name = baseName(project.folder);
-	const within = tilde(project.folder).slice(0, -name.length).replace(/\/+$/, "");
+	const { name, within } = placeOf(project.folder);
 	const pinned = s.lensPins.has(key);
 	const Icon = pinned ? StarIcon : open ? FolderOpenIcon : FolderClosedIcon;
-	const inWorktree = async () => {
-		const worktree = await s.pick({ title: `Name of the new worktree in ${name}`, items: [], free: true, placeholder: "A short name, such as dark-mode" });
-		if (worktree?.trim()) await s.openFolder(project.folder, s.soleScope("projects"), worktree.trim());
-	};
 	return (
 		<div data-slot="project" data-folder={project.folder} data-state={open ? "open" : "closed"} data-pinned={pinned || undefined} className="flex flex-col gap-1">
 			<Collapsible open={open} onOpenChange={() => s.toggleFold(key)}>
@@ -108,18 +179,12 @@ function ProjectGroup({ project }: { project: Project }) {
 							<span data-slot="project-name" className="truncate">{name}</span>
 							<span className="min-w-0 flex-1 truncate text-muted-foreground">{within}</span>
 						</CollapsibleTrigger>
-						<HoverTooltip><TooltipTrigger render={<SidebarMenuAction showOnHover data-project-action="worktree" onClick={() => void inWorktree()} aria-label={`New worktree in ${name}`} />}><PlusIcon /></TooltipTrigger><TooltipContent>{`New worktree in ${name}`}</TooltipContent></HoverTooltip>
+						<HoverTooltip><TooltipTrigger render={<SidebarMenuAction showOnHover data-project-action="worktree" onClick={() => void newWorktree(project.folder)} aria-label={`New worktree in ${name}`} />}><PlusIcon /></TooltipTrigger><TooltipContent>{`New worktree in ${name}`}</TooltipContent></HoverTooltip>
 					</SidebarMenuItem>
 				</SidebarMenu>
 				<CollapsibleContent>
 					<div className="flex flex-col gap-1">
-						{project.entries.length ? <EntryRows label={`Conversations in ${name}`} entries={project.entries} inset={1} showAgent={s.rowsNameAgent("projects")} /> : null}
-						{pinnedFirst(project.worktrees, (w) => worktreeKey(w.path)).map((w) => (
-							<div key={w.path} className="flex flex-col gap-1">
-								<WorktreeLine group={w} inset={1} />
-								<EntryRows label={`Conversations in the worktree ${w.branch}`} entries={w.entries} inset={2} showAgent={s.rowsNameAgent("projects")} />
-							</div>
-						))}
+						<ProjectRows project={project} inset={1} />
 					</div>
 				</CollapsibleContent>
 			</Collapsible>
@@ -135,7 +200,7 @@ export function ProjectsBody() {
 		if (!reveal) return;
 		const folder = s.consumeProjectReveal();
 		if (!folder) return;
-		listRef.current?.querySelector(`[data-slot=project][data-folder="${CSS.escape(folder)}"]`)?.scrollIntoView({ block: "nearest" });
+		listRef.current?.querySelector(`[data-folder="${CSS.escape(folder)}"]`)?.scrollIntoView({ block: "nearest" });
 	}, [reveal]);
 
 	if (s.agents.length > 0 && s.conversations.size === 0) return <SidebarGroup className="gap-1"><ConversationsSkeleton /></SidebarGroup>;
@@ -146,16 +211,12 @@ export function ProjectsBody() {
 	return (
 		<div ref={listRef} data-slot="lens-list" data-lens="projects" data-group-by={by} className="flex flex-col">
 			{listed ? null : <LensEmpty title="No projects">{any ? "No project matches the filters above." : "Open a folder with an agent, and its conversations show here by folder."}</LensEmpty>}
-			{/* By agent, an agent's section is a label over its projects, which stand where they stand by folder: no step in. */}
+			{/* By folder each project is a section; by agent each agent is one, and its projects are rows that fold, so that no section holds a section. */}
 			{by === "agent" ? sections.map((x) => (
-				<LensSection key={x.agent} name={`agent:${x.agent}`} label={x.agent} agent={x.agent}>
+				<LensSection key={x.agent} lens="projects" name={`agent:${x.agent}`} label={x.agent} agent={x.agent}>
 					{x.projects.map((p) => <ProjectGroup key={p.folder} project={p} />)}
 				</LensSection>
-			)) : listed ? (
-				<SidebarGroup className="gap-1" data-slot="lens-projects">
-					{sections[0].projects.map((p) => <ProjectGroup key={p.folder} project={p} />)}
-				</SidebarGroup>
-			) : null}
+			)) : sections[0].projects.map((p) => <ProjectSection key={p.folder} project={p} />)}
 		</div>
 	);
 }

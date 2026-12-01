@@ -1,15 +1,16 @@
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
-import { FolderIcon, GitBranchIcon, MessageSquareIcon, StarIcon, Trash2Icon } from "lucide-react";
-import { type ComponentProps, type CSSProperties, type DragEvent, type ReactNode, type RefObject, useRef, useState } from "react";
+import { ChevronRightIcon, FolderIcon, GitBranchIcon, MessageSquareIcon, StarIcon, Trash2Icon } from "lucide-react";
+import { type ComponentProps, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, type RefObject, useRef, useState } from "react";
 import { useResizeObserver } from "usehooks-ts";
 import { AvatarBadge } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { cn } from "cn";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { DropdownMenuGroup, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "@/components/ui/dropdown-menu";
-import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
+import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AgentAvatar } from "@/components/agent-avatar";
@@ -209,7 +210,7 @@ function Row({ agent, c, depth = 0, inset = 0, across = false, showAgent = false
 			{showAgent || c.tasks ? (
 				<SidebarMenuBadge data-slot="row-trail" className="gap-2">
 					{showAgent ? <AgentAvatar agent={s.agent(agent) ?? { id: agent }} size="sm" role="img" aria-label={agent} className="data-[size=sm]:size-4" /> : null}
-					<span data-slot="row-time" className={cn("w-12 text-right whitespace-nowrap tabular-nums", !main && "group-hover/menu-item:invisible group-focus-within/menu-item:invisible max-md:invisible")}>{c.tasks ? shortAgo(c.last) : null}</span>
+					<span data-slot="row-time" className={cn("w-11 whitespace-nowrap tabular-nums", !main && "group-hover/menu-item:invisible group-focus-within/menu-item:invisible max-md:invisible")}>{c.tasks ? shortAgo(c.last) : null}</span>
 				</SidebarMenuBadge>
 			) : null}
 			{main ? null : (
@@ -357,22 +358,38 @@ export function LensScopeRow({ lens }: { lens: Lens }) {
 }
 
 /**
- * A section of a lens's list: the stock group with its label, at the stock gap. Every lens and every way of grouping
- * draws its sections with this. Without a label it is the whole list, in the same group, so nothing moves between
- * ways. With `agent`, the label leads with that agent's avatar; with `every`, with the All agents one.
+ * A section of a lens's list: the stock collapsible group, its label the trigger that folds it (its chevron turns), at
+ * the stock gap. Every lens and every way of grouping draws its sections with this. Folded or open is the store's, by
+ * lens and name (`sectionOpen`, `setSectionOpen`). Without a label it is the whole list, in the same group, so nothing
+ * moves between ways, and there is nothing to fold. With `agent`, the label leads with that agent's avatar; with
+ * `every`, with the All agents one; with `icon`, with that. `action` is the group's own action (stock
+ * `SidebarGroupAction`), drawn after the label; `title` and `onContextMenu` are the label's; `data` lands on the group.
  */
-export function LensSection({ name, label, agent, every, count, children }: { name: string; label?: string; agent?: string; every?: boolean; count?: number; children: ReactNode }) {
+export function LensSection({ lens, name, label, agent, every, icon, count, title, action, onContextMenu, data, children }: { lens: Lens; name: string; label?: string; agent?: string; every?: boolean; icon?: ReactNode; count?: number; title?: string; action?: ReactNode; onContextMenu?: (e: MouseEvent) => void; data?: Record<`data-${string}`, string | undefined>; children: ReactNode }) {
+	const s = store;
+	if (label === undefined) {
+		return (
+			<SidebarGroup className="gap-1" data-slot="lens-section" data-section={name} {...data}>
+				{children}
+			</SidebarGroup>
+		);
+	}
+	const open = s.sectionOpen(lens, name);
 	return (
-		<SidebarGroup className="gap-1" data-slot="lens-section" data-section={name}>
-			{label === undefined ? null : (
-				<SidebarGroupLabel className="gap-2">
-					{agent ? <AgentAvatar agent={store.agent(agent) ?? { id: agent }} size="sm" className="data-[size=sm]:size-4" /> : every ? <EveryAgentAvatar size="sm" className="data-[size=sm]:size-4" /> : null}
-					<span className="min-w-0 flex-1 truncate">{label}</span>
+		<Collapsible open={open} onOpenChange={(to) => s.setSectionOpen(lens, name, to)} className="group/collapsible">
+			<SidebarGroup className="gap-1" data-slot="lens-section" data-section={name} data-state={open ? "open" : "closed"} {...data}>
+				<SidebarGroupLabel render={<CollapsibleTrigger />} title={title} onContextMenu={onContextMenu} className={cn("gap-2 [-webkit-app-region:no-drag]", action && "pr-8")}>
+					{agent ? <AgentAvatar agent={s.agent(agent) ?? { id: agent }} size="sm" className="data-[size=sm]:size-4" /> : every ? <EveryAgentAvatar size="sm" className="data-[size=sm]:size-4" /> : icon}
+					<span className="min-w-0 flex-1 truncate text-left">{label}</span>
 					{count === undefined ? null : <span className="tabular-nums">{count}</span>}
+					<ChevronRightIcon className="transition-transform group-data-open/collapsible:rotate-90" />
 				</SidebarGroupLabel>
-			)}
-			{children}
-		</SidebarGroup>
+				{action}
+				<CollapsibleContent>
+					<SidebarGroupContent className="flex flex-col gap-1">{children}</SidebarGroupContent>
+				</CollapsibleContent>
+			</SidebarGroup>
+		</Collapsible>
 	);
 }
 
@@ -380,9 +397,9 @@ export function LensSection({ name, label, agent, every, count, children }: { na
 const listName = (s: Section) => (s.agent ? `Conversations with ${s.agent}` : s.name === "pinned" ? "Pinned conversations" : s.label ? `Conversations, ${s.label.toLowerCase()}` : "Conversations");
 
 /** A lens's conversations in their sections (`sections` in lenses.ts), one stock group each. */
-export function EntrySections({ sections, showAgent }: { sections: Section[]; showAgent: boolean }) {
+export function EntrySections({ lens, sections, showAgent }: { lens: Lens; sections: Section[]; showAgent: boolean }) {
 	return sections.map((section) => (
-		<LensSection key={section.name} name={section.name} label={section.label} agent={section.agent}>
+		<LensSection key={section.name} lens={lens} name={section.name} label={section.label} agent={section.agent}>
 			<EntryRows label={listName(section)} entries={section.entries} showAgent={showAgent} />
 		</LensSection>
 	));

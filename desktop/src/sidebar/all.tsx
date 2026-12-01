@@ -143,7 +143,7 @@ function ByAgent() {
 		);
 	}
 	return s.groupsAgents().map((id) => (
-		<LensSection key={id} name={`agent:${id}`} label={id} agent={id}>
+		<LensSection key={id} lens="all" name={`agent:${id}`} label={id} agent={id}>
 			<AgentConversations agent={id} />
 		</LensSection>
 	));
@@ -158,7 +158,7 @@ export function AllBody() {
 	return (
 		<div data-slot="lens-list" data-lens="all" data-group-by={by} className="flex flex-col">
 			{empty ? <LensEmpty title="No conversations">{entries.length ? "None matches the filters above." : "What you say to an agent shows here, the newest first."}</LensEmpty> : null}
-			{by === "agent" ? <ByAgent /> : <EntrySections sections={s.allSections()} showAgent={s.rowsNameAgent("all")} />}
+			{by === "agent" ? <ByAgent /> : <EntrySections lens="all" sections={s.allSections()} showAgent={s.rowsNameAgent("all")} />}
 		</div>
 	);
 }

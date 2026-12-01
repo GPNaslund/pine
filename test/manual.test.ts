@@ -54,6 +54,7 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 		["show all conversations of all agents in one list sorted by time in the app", /^desktop#(the-window|lens)/],
 		["where in the app's side bar do I see the worktrees of a project", /^desktop#(the-window|lens)/],
 		["group the side bar's conversations by project folder", /^desktop#(the-window|lens)/],
+		["hide the Yesterday conversations in the side bar by collapsing that heading", /^desktop#the-window$/],
 		["add a schedule or a source from the app's side bar without opening Settings", /^desktop#(the-window|lens)/],
 		["in the app's side bar show only the conversations that need me", /^desktop#(the-window|lens|the-agent-picker)/],
 		["group the conversations in the app's side bar by agent with my own groups", /^desktop#(the-window|group-by|lens)/],

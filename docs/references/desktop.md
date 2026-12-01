@@ -166,7 +166,7 @@ Conversations. Drag the edge to resize.
 | Lens | What it shows | Filter | Group by | Its `+` |
 |---|---|---|---|---|
 | `Conversations` | The conversations of the agents picked | `Unread` (waits for you, a new answer or a failed run), `Working`, `Pinned` | `Agent` (`Groups` with one agent picked), `Time`, `None` | New conversation with…, New Group…; with one agent, Sort by Last Used or Name |
-| `Projects` | Their conversations by folder, a repository's worktrees under it; a click on a worktree offers to merge, update or discard it. Conversations in no folder are not listed here | `Unread`, `Working`, `Pinned` (also every conversation of a pinned project or worktree); a project stays while one of its conversations passes | `Folder`, `Agent` (not with one agent picked) | Open a folder with…, New conversation in… a project. The `+` on a project's line starts a conversation in a new worktree of it |
+| `Projects` | Their conversations by folder, a repository's worktrees under it; a click on a worktree offers to merge, update or discard it. Conversations in no folder are not listed here | `Unread`, `Working`, `Pinned` (also every conversation of a pinned project or worktree); a project stays while one of its conversations passes | `Folder`, `Agent` (not with one agent picked) | Open a folder with…, New conversation in… a project. A project's `+` offers a new conversation, a new worktree, Pin |
 | `Automations` | Their sources, schedules and routes, and those of all agents, with whom each wakes, when a source last reported and when a schedule runs next; a click opens it. Recently woke: the conversations they wake | `With errors` (sources whose last look or connection failed) | `Kind`, `Agent` (not with one agent picked), `None` | New source for…, New schedule for…, New route for…, with All agents |
 
 Each item of a `+` is for the agent picked; with several or all, it opens a list of them. A
@@ -208,9 +208,11 @@ picked. Where one agent picked does not offer it, the list is drawn by the defau
 |---|---|
 | `Agent` | A section for each agent, with its name and avatar (none with one agent picked). In Conversations its conversations as you grouped them: its own conversation (`main conversation`) in no group, then its groups, pinned ones, then the rest by last use or name; drag a conversation onto a group. In Automations, first `All agents`, then each agent with what is for it |
 | `Time` | Pinned, Today, Yesterday, This week, Earlier, each row with its agent's avatar |
-| `Folder` | Projects by folder |
+| `Folder` | A section per project |
 | `Kind` | Sources, Schedules, Routes |
 | `None` | One list |
+
+Its label folds a section, until one of its conversations is in front.
 
 A conversation's right click: Open, Pin, Rename, Branch, Move to Group…, Open in New Window, Remove
 (Start over for an agent's own). Agents made or removed elsewhere (by the main agent, `pine agent add`, the terminal UI) show up or

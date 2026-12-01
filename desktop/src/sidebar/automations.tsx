@@ -158,11 +158,11 @@ export function AutomationsBody() {
 			{nothing ? <LensEmpty title="Nothing runs by itself">Add one above, or ask an agent to watch something or to do something at a time: “watch ~/Scans”, “every morning at 7, read my mail”.</LensEmpty> : null}
 			{/* By kind each section counts its rows; by agent the label is the agent, each row's icon says its kind. */}
 			{automationSections(items, by, scope).map((x) => (
-				<LensSection key={x.name} name={x.name} label={x.label} agent={x.agent} every={x.every} count={by === "kind" ? x.items.length : undefined}>
+				<LensSection key={x.name} lens="automations" name={x.name} label={x.label} agent={x.agent} every={x.every} count={by === "kind" ? x.items.length : undefined}>
 					<SidebarMenu>{x.items.map((i) => i.row)}</SidebarMenu>
 				</LensSection>
 			))}
-			{woke.length ? <LensSection name="woke" label="Recently woke"><EntryRows label="Conversations that sources, schedules and routes wake" entries={woke} showAgent /></LensSection> : null}
+			{woke.length ? <LensSection lens="automations" name="woke" label="Recently woke"><EntryRows label="Conversations that sources, schedules and routes wake" entries={woke} showAgent /></LensSection> : null}
 		</div>
 	);
 }

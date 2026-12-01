@@ -212,7 +212,7 @@ function waiting(agent: string): Tab {
 	return tab;
 }
 
-function Side({ conversations, working = [], lens = "all", filters, tabs = [] }: { conversations: Record<string, Conversation[]>; working?: string[]; lens?: Lens; filters?: Partial<LensFilters>; tabs?: Tab[] }) {
+function Side({ conversations, working = [], lens = "all", filters, tabs = [], folded = [] }: { conversations: Record<string, Conversation[]>; working?: string[]; lens?: Lens; filters?: Partial<LensFilters>; tabs?: Tab[]; folded?: string[] }) {
 	store.local = true;
 	store.service = { status: "ready", mode: "started here", started: true, home: "~/.pine", version: "0.23.0" } as typeof store.service;
 	store.connected = true;
@@ -223,6 +223,7 @@ function Side({ conversations, working = [], lens = "all", filters, tabs = [] }:
 	store.groups = new Map([["books", { order: "recent", groups: conversations.books?.some((c) => c.group) ? [{ name: "Taxes", conversations: 2 }] : [] }]]);
 	store.busy = new Map(working.map((key) => [key, new Set([1])]));
 	store.folded = new Set();
+	store.foldedSections = new Set(folded);
 	store.tabs = tabs;
 	store.lens = lens;
 	store.lensFilters = { ...defaultLensFilters(), ...filters };
@@ -465,19 +466,55 @@ export const LensAllTwoAgents: Story = {
 	},
 };
 
+/**
+ * Projects by folder: each project a section, as every lens draws its sections, named after its folder, with its
+ * menu (new conversation, new worktree, pin) as the group's action; its worktrees and conversations under it.
+ */
 export const LensProjects: Story = {
 	...side,
 	render: () => <Side lens="projects" conversations={MANY} />,
 	play: async () => {
-		await waitFor(() => expect(document.querySelectorAll("[data-slot=project]")).toHaveLength(3));
-		await expect(document.querySelector('[data-slot=project][data-folder=""]')).toBeNull();
-		await expect(document.querySelectorAll('[data-slot=project][data-folder="/home/me/dev/pine"] [data-slot=worktree-line]')).toHaveLength(2);
+		const projects = () => [...document.querySelectorAll("[data-slot=lens-section][data-folder]")];
+		await waitFor(() => expect(projects()).toHaveLength(3));
+		await expect(document.querySelector("[data-slot=project]")).toBeNull();
+		await expect(document.querySelector('[data-slot=lens-section][data-folder=""]')).toBeNull();
+		await expect(projects().map((x) => x.querySelector("[data-slot=sidebar-group-label]")?.textContent)).toEqual(["pine", "zen-ext", "finance"]);
+		await expect(document.querySelector('[data-folder="/home/me/dev/pine"] [data-slot=sidebar-group-label]')).toHaveAttribute("title", "/home/me/dev/pine: 3 conversations");
+		await expect(document.querySelectorAll('[data-folder="/home/me/dev/pine"] [data-slot=worktree-line]')).toHaveLength(2);
+		await expect(document.querySelectorAll("[data-slot=lens-section][data-folder] [data-slot=sidebar-group-action]")).toHaveLength(3);
 		await expect(document.querySelector("[data-slot=lens-scope]")).not.toBeNull();
-		await expect(document.querySelector("[data-slot=lens-chips]")).toBeNull();
 		await expect(document.querySelector("[data-slot=lens-toolbar] [data-lens-action=filter]")).not.toBeNull();
-		// A project opens and folds as a folder does; the conversations in it are messages, not folders again.
-		await expect(document.querySelectorAll("[data-slot=project] .lucide-folder-open")).toHaveLength(3);
-		await expect(document.querySelector("[data-slot=project] [data-session] .lucide-folder")).toBeNull();
+		// The conversations in a project are messages, not folders again.
+		await expect(document.querySelector("[data-slot=lens-list] [data-session] .lucide-folder")).toBeNull();
+	},
+};
+
+/** A project's section folded by its label (Enter where the keyboard is on it): its rows go, its label stays; Enter again brings them back. */
+export const LensProjectsFolded: Story = {
+	...side,
+	render: () => <Side lens="projects" conversations={MANY} />,
+	play: async ({ userEvent }) => {
+		const label = await waitFor(() => document.querySelector<HTMLElement>('[data-folder="/home/me/dev/pine"] [data-slot=sidebar-group-label]') ?? Promise.reject(new Error("no project label")));
+		await expect(label).toHaveAttribute("aria-expanded", "true");
+		label.focus();
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(label).toHaveAttribute("aria-expanded", "false"));
+		await expect(document.querySelector('[data-folder="/home/me/dev/pine"] [data-slot=worktree-line]')).toBeNull();
+		await expect(document.querySelectorAll("[data-slot=lens-section][data-folder] [data-slot=worktree-line]")).toHaveLength(1);
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(document.querySelectorAll('[data-folder="/home/me/dev/pine"] [data-slot=worktree-line]')).toHaveLength(2));
+	},
+};
+
+/** Conversations by time with Today folded: its label with a chevron, nothing under it; the other days as they were. */
+export const LensAllFolded: Story = {
+	...side,
+	render: () => <Side lens="all" conversations={MANY} folded={["all|today"]} />,
+	play: async () => {
+		await waitFor(() => expect(document.querySelector("[data-slot=lens-section][data-section=today]")).toHaveAttribute("data-state", "closed"));
+		await expect(document.querySelector("[data-section=today] [data-slot=sidebar-group-label]")).toHaveAttribute("aria-expanded", "false");
+		await expect(document.querySelector("[data-section=today] [data-session]")).toBeNull();
+		await expect(document.querySelector("[data-section=pinned]")).toHaveAttribute("data-state", "open");
 	},
 };
 
@@ -549,7 +586,7 @@ export const LensProjectsWorking: Story = {
 	...side,
 	render: () => <Side lens="projects" conversations={MANY} working={["books:payroll"]} filters={{ projects: { agents: [], filters: ["working"] } }} />,
 	play: async () => {
-		await waitFor(() => expect([...document.querySelectorAll("[data-slot=project]")].map((x) => x.getAttribute("data-folder"))).toEqual(["/home/me/Documents/finance"]));
+		await waitFor(() => expect([...document.querySelectorAll("[data-slot=lens-section][data-folder]")].map((x) => x.getAttribute("data-folder"))).toEqual(["/home/me/Documents/finance"]));
 		await expect([...document.querySelectorAll("[data-slot=lens-list] [data-session]")].map((x) => x.getAttribute("data-session"))).toContain("payroll");
 	},
 };

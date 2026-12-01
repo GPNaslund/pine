@@ -513,6 +513,11 @@ export class Store extends Model {
 	lensFilters: LensFilters = defaultLensFilters();
 	/** Whether the agent picker of the lens in front is open (`showScopePicker`). */
 	scopePicker = false;
+	/**
+	 * The sections of the side bar's lenses folded away ("<lens>|<section>", `setSectionOpen`). In memory only: every
+	 * section is open at a start.
+	 */
+	foldedSections = new Set<string>();
 	/** Pinned projects and worktrees in the Projects lens ("project:<folder>", "worktree:<path>"). */
 	lensPins = new Set<string>(JSON.parse(localStorage.getItem("pine.lensPins") ?? "[]"));
 	/** Project folder waiting to be scrolled into view in the Projects lens. */
@@ -1814,6 +1819,37 @@ export class Store extends Model {
 		this.touch();
 	}
 
+	/** Whether a section of a lens's list is open: every one is, until the owner folds it. */
+	sectionOpen(lens: Lens, section: string): boolean {
+		return !this.foldedSections.has(`${lens}|${section}`);
+	}
+
+	/** A section of a lens's list opened or folded by the owner (its label). Kept for the lens, by the section's name, while the page lives. */
+	setSectionOpen(lens: Lens, section: string, open: boolean): void {
+		const key = `${lens}|${section}`;
+		if (this.foldedSections.has(key) !== open) return;
+		if (open) this.foldedSections.delete(key);
+		else this.foldedSections.add(key);
+		this.touch();
+	}
+
+	/**
+	 * A conversation that comes to the front opens the folded sections that hold it, whatever way its lens is grouped:
+	 * its agent's (`agent:<id>`), its day or Pinned (Conversations by Time), its project (Projects by Folder). A section
+	 * folded while it holds the conversation in front stays folded: that is the owner's word.
+	 */
+	private revealSections(agent: string, session: string): void {
+		if (!this.foldedSections.size) return;
+		const c = this.conversations.get(agent)?.find((x) => x.session === session);
+		const names = [`agent:${agent}`];
+		if (c) {
+			names.push(...sections([{ agent, c }], "time", Date.now()).map((x) => x.name));
+			const folder = c.worktree?.repo ?? c.folder;
+			if (folder) names.push(projectKey(folder));
+		}
+		for (const lens of ["all", "projects"] as const) for (const name of names) this.foldedSections.delete(`${lens}|${name}`);
+	}
+
 	toggleLensPin(key: string): void {
 		if (this.lensPins.has(key)) this.lensPins.delete(key);
 		else this.lensPins.add(key);
@@ -1826,6 +1862,7 @@ export class Store extends Model {
 		this.sidebar = true;
 		this.lensFilters = { ...this.lensFilters, projects: { ...this.lensFilters.projects, agents: [], filters: [] } };
 		if (this.folded.delete(projectKey(folder)) && typeof bridge.windowLayout !== "function") localStorage.setItem("pine.folded", JSON.stringify([...this.folded]));
+		this.foldedSections.delete(`projects|${projectKey(folder)}`);
 		this.pendingProjectReveal = folder;
 		if (this.lens === "projects") {
 			this.reportLayout();
@@ -2291,7 +2328,7 @@ export class Store extends Model {
 		if (!tab) return;
 		this.active = tab;
 		tab.unread = false;
-		if (tab.kind === "chat") ((this.chatLast = tab), this.ended.delete(`${tab.agent}:${tab.session}`));
+		if (tab.kind === "chat") ((this.chatLast = tab), this.ended.delete(`${tab.agent}:${tab.session}`), this.revealSections(tab.agent, tab.session));
 		this.placeNoModelNotice(tab);
 		this.place(tab);
 		this.dock = dock.setFront(this.dock, tab.item);

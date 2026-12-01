@@ -350,6 +350,58 @@ test("Projects by folder or by agent: a section of each agent's projects; with o
 	assert.equal(p.store.groupByOf("all"), "time");
 });
 
+test("a section folds and opens by its label, for its lens alone and by name; every section is open at a start, and a conversation brought to the front opens the sections that hold it", async (t) => {
+	const p = await openPage({ agents: { main: {}, scout: SCOUT } });
+	t.after(() => p.close());
+	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-lens-fold-")));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	await p.store.openFolder(dir, "scout");
+	const inFolder = p.tab();
+	await p.store.submit(inFolder, "hello in a folder");
+	await p.until(() => p.answers(inFolder).length === 1 && !inFolder.busy, "the answer in the folder");
+	await p.store.newConversation("main");
+	const other = p.tab();
+	await p.store.submit(other, "hello elsewhere");
+	await p.until(() => p.answers(other).length === 1 && !other.busy, "the other answer");
+	await p.store.refreshConversations();
+
+	// Open until folded; the same name in another lens is another section.
+	assert.equal(p.store.sectionOpen("all", "agent:scout"), true);
+	p.store.setSectionOpen("all", "agent:scout", false);
+	assert.equal(p.store.sectionOpen("all", "agent:scout"), false);
+	assert.equal(p.store.sectionOpen("projects", "agent:scout"), true);
+	assert.equal(p.store.sectionOpen("automations", "agent:scout"), true);
+	p.store.setSectionOpen("all", "agent:scout", true);
+	assert.equal(p.store.sectionOpen("all", "agent:scout"), true);
+
+	// Projects by folder: each project is a section of its own, named after its folder's key, folded by the same method.
+	assert.equal(p.store.groupByOf("projects"), "folder");
+	assert.deepEqual(p.store.projectSections()[0].projects.map((x) => x.folder), [dir]);
+	p.store.setSectionOpen("projects", projectKey(dir), false);
+	assert.equal(p.store.sectionOpen("projects", projectKey(dir)), false);
+	assert.equal(p.store.sectionOpen("all", projectKey(dir)), true);
+	// Changing how a lens is grouped and back keeps what was folded.
+	p.store.setGroupBy("projects", "agent");
+	p.store.setGroupBy("projects", "folder");
+	assert.equal(p.store.sectionOpen("projects", projectKey(dir)), false);
+	// Showing a project (from a conversation's folder) opens its section.
+	p.store.showProject(dir);
+	assert.equal(p.store.sectionOpen("projects", projectKey(dir)), true);
+
+	// Folded while it holds the conversation in front, a section stays folded: that is the owner's word.
+	p.store.activate(inFolder);
+	const day = p.store.allSections().find((x) => x.entries.some((e) => e.c.session === inFolder.session))!.name;
+	for (const [lens, name] of [["all", "agent:scout"], ["all", day], ["projects", projectKey(dir)], ["projects", "agent:scout"]] as const) p.store.setSectionOpen(lens, name, false);
+	p.store.setSectionOpen("all", "agent:main", false);
+	assert.equal(p.store.sectionOpen("all", "agent:scout"), false);
+	// Another conversation brought to the front opens what holds it and nothing else; this one back opens its own.
+	p.store.activate(other);
+	assert.equal(p.store.sectionOpen("all", "agent:main"), true);
+	assert.equal(p.store.sectionOpen("projects", projectKey(dir)), false);
+	p.store.activate(inFolder);
+	for (const [lens, name] of [["all", "agent:scout"], ["all", day], ["projects", projectKey(dir)], ["projects", "agent:scout"]] as const) assert.equal(p.store.sectionOpen(lens, name), true, `${lens} ${name}`);
+});
+
 test("Projects' filters keep the projects with a conversation that passes, and in them only those; Pinned also keeps a pinned project whole", async (t) => {
 	const p = await openPage({ agents: { main: {}, scout: SCOUT } });
 	t.after(() => p.close());
