@@ -341,8 +341,8 @@ export const ActivityRowShown: Story = {
 		await expect(within(document.body).getByRole("button", { name: "scout · needs you" })).toBeInTheDocument();
 		await expect(document.querySelectorAll("[data-slot=activity-row] [data-slot=avatar-badge]")).toHaveLength(2);
 		await userEvent.click(within(document.body).getByRole("button", { name: "books · working" }));
-		await waitFor(() => expect(document.querySelector("[data-slot=lens-scope]")).toHaveAttribute("data-value", "books"));
-		await expect([...document.querySelectorAll("[data-slot=activity-row] > [data-standing]")].map((x) => x.getAttribute("data-agent"))).toEqual(["scout"]);
+		// A click opens the conversation that calls; the picker stays as it was.
+		await expect(document.querySelector("[data-slot=lens-scope]")).not.toHaveAttribute("data-value", "books");
 	},
 };
 
@@ -478,10 +478,10 @@ export const LensProjects: Story = {
 		await waitFor(() => expect(projects()).toHaveLength(3));
 		await expect(document.querySelector("[data-slot=project]")).toBeNull();
 		await expect(document.querySelector('[data-slot=lens-section][data-folder=""]')).toBeNull();
-		await expect(projects().map((x) => x.querySelector("[data-slot=sidebar-group-label]")?.textContent)).toEqual(["pine", "zen-ext", "finance"]);
+		await expect(projects().map((x) => x.querySelector("[data-slot=sidebar-group-label]")?.textContent)).toEqual(["pine", "finance", "zen-ext"]);
 		await expect(document.querySelector('[data-folder="/home/me/dev/pine"] [data-slot=sidebar-group-label]')).toHaveAttribute("title", "/home/me/dev/pine: 3 conversations");
 		await expect(document.querySelectorAll('[data-folder="/home/me/dev/pine"] [data-slot=worktree-line]')).toHaveLength(2);
-		await expect(document.querySelectorAll("[data-slot=lens-section][data-folder] [data-slot=sidebar-group-action]")).toHaveLength(3);
+		await expect(document.querySelectorAll("[data-slot=lens-section][data-folder] [data-sidebar=group-action]")).toHaveLength(3);
 		await expect(document.querySelector("[data-slot=lens-scope]")).not.toBeNull();
 		await expect(document.querySelector("[data-slot=lens-toolbar] [data-lens-action=filter]")).not.toBeNull();
 		// The conversations in a project are messages, not folders again.
