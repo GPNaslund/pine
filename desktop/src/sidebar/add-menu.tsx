@@ -44,7 +44,7 @@ export function ForAgent({ action, icon: Icon, label, asks, bare, every, onPick 
 					{every ? <DropdownMenuItem data-agent={EVERY} onClick={() => onPick()}><BotsIcon />All agents</DropdownMenuItem> : null}
 					{s.agentsActivityFirst().map((a) => (
 						<DropdownMenuItem key={a.id} data-agent={a.id} onClick={() => onPick(a.id)}>
-							<AgentAvatar agent={a} size="sm" className="data-[size=sm]:size-4" />
+							<AgentAvatar agent={a} size="xs" />
 							{a.id}
 						</DropdownMenuItem>
 					))}

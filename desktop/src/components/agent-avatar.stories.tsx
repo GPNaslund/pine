@@ -29,5 +29,17 @@ export const AgentAvatarPresets: Story = {
 	),
 };
 
+/** Inline icon size (`xs`, 16px), with its matching skeleton. */
+export const AgentAvatarInline: Story = {
+	args: { agent: { id: "scout", color: "#e0805a" }, size: "xs" },
+	render: () => (
+		<div className="flex items-center gap-2">
+			<Avatar agent={{ id: "main", main: true }} size="xs" />
+			<Avatar agent={{ id: "scout", color: "#e0805a" }} size="xs" />
+			<Avatar skeleton size="xs" />
+		</div>
+	),
+};
+
 /** While it loads: its own shape, from stock Skeleton blocks. */
 export const AgentAvatarSkeleton: Story = { args: { skeleton: true } as never };

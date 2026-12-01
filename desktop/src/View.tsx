@@ -582,7 +582,7 @@ function NeedsYou({ pick }: { pick: (s: Sel) => void }) {
 				<Item key={j.id} size="xs" className="py-1">
 					<ItemContent className="min-w-0">
 						<ItemTitle className="w-full min-w-0">
-							<AgentAvatar agent={{ id: j.agent, color: colorOf(j.agent), main: store.agent(j.agent)?.main }} size="sm" className="size-4" />
+							<AgentAvatar agent={{ id: j.agent, color: colorOf(j.agent), main: store.agent(j.agent)?.main }} size="xs" />
 							<button type="button" className="truncate text-start" onClick={() => pick({ k: "job", id: j.id })}>
 								<b>{j.agent}</b> asks you: {j.ask!.summary}
 							</button>
@@ -597,7 +597,7 @@ function NeedsYou({ pick }: { pick: (s: Sel) => void }) {
 				<Item key={j.id} size="xs" className="py-1">
 					<ItemContent className="min-w-0">
 						<ItemTitle className="w-full min-w-0">
-							<AgentAvatar agent={{ id: j.agent, color: colorOf(j.agent), main: store.agent(j.agent)?.main }} size="sm" className="size-4" />
+							<AgentAvatar agent={{ id: j.agent, color: colorOf(j.agent), main: store.agent(j.agent)?.main }} size="xs" />
 							<button type="button" className="truncate text-start" onClick={() => pick({ k: "job", id: j.id })}>
 								<b>{j.agent}</b> asks you {j.questions === 1 ? "a question" : `${j.questions} questions`}
 							</button>

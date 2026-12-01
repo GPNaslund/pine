@@ -105,7 +105,7 @@ function ProjectSection({ project }: { project: Project }) {
 				<>
 					<Icon />
 					<span data-slot="project-name" className="truncate" title={`${project.folder}: ${plural(project.count, "conversation")}`}>{name}</span>
-					<span className="min-w-0 flex-1 truncate">{within}</span>
+					{within ? <span className="min-w-0 flex-1 truncate">{within}</span> : null}
 				</>
 			}
 			action={
@@ -135,7 +135,7 @@ function ProjectGroup({ project }: { project: Project }) {
 						<CollapsibleTrigger render={<SidebarMenuButton title={`${project.folder}: ${plural(project.count, "conversation")}`} />}>
 							<span className="grid size-4 flex-none place-items-center">{mark ? <StatusMark standing={mark} /> : <Icon className="text-faint" />}</span>
 							<span data-slot="project-name" className="truncate">{name}</span>
-							<span className="min-w-0 flex-1 truncate text-muted-foreground">{within}</span>
+							{within ? <span className="min-w-0 flex-1 truncate text-muted-foreground">{within}</span> : null}
 						</CollapsibleTrigger>
 						<HoverTooltip><TooltipTrigger render={<SidebarMenuAction showOnHover data-project-action="worktree" onClick={() => void inWorktree()} aria-label={`New worktree in ${name}`} />}><PlusIcon /></TooltipTrigger><TooltipContent>{`New worktree in ${name}`}</TooltipContent></HoverTooltip>
 					</SidebarMenuItem>

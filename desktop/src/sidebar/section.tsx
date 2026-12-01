@@ -29,8 +29,8 @@ type LensSectionProps = {
  * A section of a lens, the same in every lens and mode: the stock side-bar group in a collapsible, its label the
  * trigger with a chevron that turns, open until it is folded (`store.sectionOpen`, by the lens and `name`). Folded,
  * its header shows what its rows call for (`standing`); open, only that one waits, since its rows show the rest.
- * `action` is the section's own button, a `SidebarGroupAction`, shown with the pointer or the keyboard on the section.
- * Without a label (one list, one agent's own) it is the group alone, which nothing folds.
+ * `action` is the section's own button, a `SidebarGroupAction`, taking the chevron's place with the pointer or the
+ * keyboard on the section. Without a label (one list, one agent's own) it is the group alone, which nothing folds.
  */
 export function LensSection({ name, label, standing, onLabelMenu, action, children, className, ...props }: LensSectionProps) {
 	const s = store;
@@ -41,12 +41,12 @@ export function LensSection({ name, label, standing, onLabelMenu, action, childr
 		<Collapsible
 			open={open}
 			onOpenChange={() => s.toggleSection(name)}
-			render={<SidebarGroup data-slot="lens-section" data-section={name} data-state={open ? "open" : "closed"} className={cn("group/section py-0 *:data-[slot=sidebar-group-action]:top-1.5 data-[state=open]:pb-3", className)} {...props} />}
+			render={<SidebarGroup data-slot="lens-section" data-section={name} data-state={open ? "open" : "closed"} className={cn("group/section py-0 *:data-[sidebar=group-action]:top-1.5 *:data-[sidebar=group-action]:right-3 *:data-[sidebar=group-action]:[-webkit-app-region:no-drag] data-[state=open]:pb-3", className)} {...props} />}
 		>
-			<SidebarGroupLabel render={<CollapsibleTrigger />} className={cn("group/section-label gap-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [-webkit-app-region:no-drag]", action && "pr-8")} onContextMenu={onLabelMenu && ((e) => (e.preventDefault(), onLabelMenu()))}>
+			<SidebarGroupLabel render={<CollapsibleTrigger />} className="group/section-label gap-2 pr-1.5 text-left hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [-webkit-app-region:no-drag]" onContextMenu={onLabelMenu && ((e) => (e.preventDefault(), onLabelMenu()))}>
 				{label}
 				{mark ? <StatusMark standing={mark} className="ml-auto" /> : null}
-				<ChevronRightIcon className={cn(!mark && "ml-auto", "transition-transform group-data-panel-open/section-label:rotate-90")} />
+				<ChevronRightIcon className={cn(!mark && "ml-auto", "transition-transform group-data-panel-open/section-label:rotate-90", Boolean(action) && UNDER_SECTION_ACTION)} />
 			</SidebarGroupLabel>
 			{action}
 			<CollapsibleContent>
@@ -61,7 +61,7 @@ export function AgentLabel({ id }: { id: string }) {
 	if (id === EVERY) return <><BotsIcon />All agents</>;
 	return (
 		<>
-			<AgentAvatar agent={store.agent(id) ?? { id }} size="sm" className="data-[size=sm]:size-4" />
+			<AgentAvatar agent={store.agent(id) ?? { id }} size="xs" />
 			<span className="truncate">{id}</span>
 		</>
 	);
@@ -69,3 +69,6 @@ export function AgentLabel({ id }: { id: string }) {
 
 /** How a section's own button shows: with the pointer or the keyboard on the section, and always where there is no hover. */
 export const SHOW_ON_SECTION = "md:opacity-0 group-hover/section:opacity-100 group-focus-within/section:opacity-100 aria-expanded:opacity-100";
+
+/** Hides the header chevron while `SHOW_ON_SECTION` reveals the section's own action in its slot, keeping its room. */
+const UNDER_SECTION_ACTION = "max-md:invisible group-hover/section:invisible group-focus-within/section:invisible in-[:has(>[data-sidebar=group-action][aria-expanded=true])]:invisible";

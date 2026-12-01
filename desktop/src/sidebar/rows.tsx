@@ -173,11 +173,11 @@ function Row({ agent, c, depth = 0, inset = 0, showAgent = false }: { agent: str
 				<span className="grid size-4 flex-none place-items-center">{standing ? <StatusMark standing={standing} /> : main || c.pinned ? <StarIcon className="text-faint" /> : depth || c.worktree ? <GitBranchIcon className="text-faint" /> : <MessageSquareIcon className="text-faint" />}</span>
 				<span className="min-w-0 flex-1 truncate"><Title agent={agent} session={c.session} /></span>
 			</SidebarMenuButton>
-			{/* The avatar stands last, flush with the right edge, so every row's avatar lines up without an empty time column; the remove button takes the last place. */}
+			{/* The avatar stands last, aligned on the remove button's own 20px slot (`right-1` + `pr-0.5` = 6px inset, the same center as a 16px icon inside `SidebarMenuAction` and the section header's chevron); the remove button takes the last place. */}
 			{time || showAgent ? (
-				<SidebarMenuBadge className="gap-2">
+				<SidebarMenuBadge className={cn("gap-2", showAgent && "pr-0.5")}>
 					{time ? <span data-slot="row-time" className={cn("whitespace-nowrap tabular-nums", !showAgent && !main && UNDER_ACTIONS)}>{time}</span> : null}
-					{showAgent ? <AgentAvatar agent={s.agent(agent) ?? { id: agent }} size="sm" className={cn("data-[size=sm]:size-4", !main && UNDER_ACTIONS)} aria-label={agent} /> : null}
+					{showAgent ? <AgentAvatar agent={s.agent(agent) ?? { id: agent }} size="xs" className={cn(!main && UNDER_ACTIONS)} aria-label={agent} /> : null}
 				</SidebarMenuBadge>
 			) : null}
 			{main ? null : (
