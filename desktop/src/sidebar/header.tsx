@@ -65,7 +65,7 @@ function AgentScope({ picking, setPicking }: { picking: boolean; setPicking: (op
 						<AgentNameInput id={sole.id} className="h-8" onDone={(to) => ((focusPickerUntil = Date.now() + 3000), setRenaming(false), to && void s.renameAgent(sole.id, to))} />
 					</div>
 				) : (
-					<AgentPicker agents={s.agents} scope={s.lensViews[s.lens].scope} standing={(id) => s.standing(id)} onPick={pick} onToggle={(id) => s.toggleScope(id)} onNewAgent={() => ((s.newAgent = true), s.touch())} onClosed={closed} returnFocus={!next} open={picking} onOpenChange={setPicking}>
+					<AgentPicker agents={s.agents} scope={s.scope} standing={(id) => s.standing(id)} onPick={pick} onToggle={(id) => s.toggleScope(id)} onNewAgent={() => ((s.newAgent = true), s.touch())} onClosed={closed} returnFocus={!next} open={picking} onOpenChange={setPicking}>
 						{sole ? (close) => <AgentActions a={sole} close={close} onAction={setNext} /> : undefined}
 					</AgentPicker>
 				)}
@@ -99,7 +99,7 @@ function LensToolbar() {
 				<Add />
 				<div className="flex items-center gap-1">
 					<FilterMenu options={FILTERS[lens].map((f) => ({ value: f, label: FILTER_LABEL[f] }))} active={view.filters} count={counts} onToggle={(f) => s.toggleLensFilter(f)} onClear={() => s.clearLensFilters()} />
-					<GroupByMenu options={groupByOptions(lens, view.scope)} value={group} changed={group !== defaultGroupBy(lens, view.scope)} onChange={(g) => s.setGroupBy(g)} />
+					<GroupByMenu options={groupByOptions(lens, s.scope)} value={group} changed={group !== defaultGroupBy(lens, s.scope)} onChange={(g) => s.setGroupBy(g)} />
 				</div>
 			</SidebarMenuItem>
 		</SidebarMenu>

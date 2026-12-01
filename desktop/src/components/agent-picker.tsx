@@ -18,7 +18,7 @@ type Agent = { id: string; color?: string; main?: boolean; description?: string;
 const held = (e: { metaKey: boolean; ctrlKey: boolean }) => (macKeys() ? e.metaKey : e.ctrlKey);
 
 /**
- * Which agents a lens shows (`scope`, none for all of them), and the way to others, as shadcn's sidebar switches
+ * Which agents the side bar shows (`scope`, none for all of them), and the way to others, as shadcn's sidebar switches
  * teams: shadcn's searchable picker (Popover with Command): "All agents", then every agent in the order given, with
  * what it calls for (`standing`). A click on a row shows that agent alone; its trailing button, a
  * ⌘-click (Ctrl elsewhere) or ⌘Return adds it or takes it away and leaves the picker open. Under the list, `children`
@@ -119,7 +119,7 @@ function Shown({ agents, picked }: { agents: Agent[]; picked: Agent[] }) {
 }
 
 /**
- * An agent in the picker. Its trailing button adds it to what the lens shows or takes it away, without closing the
+ * An agent in the picker. Its trailing button adds it to what the side bar shows or takes it away, without closing the
  * picker: shown where the row is hovered or highlighted, and always on a touch screen, where it takes the place of
  * the stock check. It is no stop of the Tab key, and keeps the keyboard in the field, so that cmdk's keys work on.
  */

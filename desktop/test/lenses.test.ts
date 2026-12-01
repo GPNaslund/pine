@@ -73,9 +73,9 @@ test("Conversations group by agent for one agent and by time otherwise, until th
 	assert.equal(defaultGroupBy("all", []), "time");
 	assert.equal(defaultGroupBy("all", ["scout"]), "agent");
 	assert.equal(defaultGroupBy("all", ["scout", "main"]), "time");
-	assert.equal(groupByOf("all", { scope: ["scout"], filters: [] }), "agent");
-	assert.equal(groupByOf("all", { scope: ["scout"], group: "none", filters: [] }), "none");
-	assert.equal(groupByOf("all", { scope: [], group: "agent", filters: [] }), "agent");
+	assert.equal(groupByOf("all", ["scout"]), "agent");
+	assert.equal(groupByOf("all", ["scout"], "none"), "none");
+	assert.equal(groupByOf("all", [], "agent"), "agent");
 	// For one agent, the Agent mode shows its groups, and is called so.
 	assert.deepEqual(groupByOptions("all", ["scout"]), [{ value: "agent", label: "Groups" }, { value: "time", label: "Time" }, { value: "none", label: "None" }]);
 	assert.deepEqual(groupByOptions("all", []).map((o) => o.label), ["Agent", "Time", "None"]);
@@ -84,10 +84,10 @@ test("Conversations group by agent for one agent and by time otherwise, until th
 test("Projects and Automations offer no Agent mode for one agent, draw as Folder and Kind then, and keep the choice for a wider scope", () => {
 	assert.equal(defaultGroupBy("projects", ["scout"]), "folder");
 	assert.equal(defaultGroupBy("automations", []), "kind");
-	assert.equal(groupByOf("projects", { scope: ["scout"], group: "agent", filters: [] }), "folder");
-	assert.equal(groupByOf("projects", { scope: ["scout", "main"], group: "agent", filters: [] }), "agent");
-	assert.equal(groupByOf("automations", { scope: ["scout"], group: "agent", filters: [] }), "kind");
-	assert.equal(groupByOf("automations", { scope: ["scout"], group: "none", filters: [] }), "none");
+	assert.equal(groupByOf("projects", ["scout"], "agent"), "folder");
+	assert.equal(groupByOf("projects", ["scout", "main"], "agent"), "agent");
+	assert.equal(groupByOf("automations", ["scout"], "agent"), "kind");
+	assert.equal(groupByOf("automations", ["scout"], "none"), "none");
 	assert.deepEqual(groupByOptions("projects", ["scout"]).map((o) => o.value), ["folder"]);
 	assert.deepEqual(groupByOptions("projects", []).map((o) => o.value), ["folder", "agent"]);
 	assert.deepEqual(groupByOptions("automations", ["scout"]).map((o) => o.value), ["kind", "none"]);

@@ -27,8 +27,8 @@ export function AddMenu({ label, children }: { label: string; children: ReactNod
 }
 
 /**
- * An item of a "+" menu that acts on an agent: it names the agent when the lens shows one alone, and is otherwise a
- * submenu of the agents it shows, those that call for something first (`agentsActivityFirst`); with `every`, "All
+ * An item of a "+" menu that acts on an agent: it names the agent when the side bar shows one alone, and is otherwise a
+ * submenu of the agents shown, those that call for something first (`agentsActivityFirst`); with `every`, "All
  * agents" before them (`onPick` is then given no agent). `asks` marks an item that asks for more before it acts, and
  * `bare` one whose label does not name the agent (New Group…).
  */

@@ -163,7 +163,8 @@ at the left and Filter and Group by at the right. Events, Settings, the Manual a
 the foot are the same in every lens. Drag the edge to resize.
 
 **Lenses.** The lens bar picks what the side bar lists. A window starts in `Conversations` and keeps
-its lens. Each lens keeps its own agents shown, filters and group-by while the window is open.
+its lens. The agents shown in the picker hold across every lens; each lens keeps its own filters and
+group-by while the window is open.
 
 | Lens | What it shows | Group by | Filter | Its `+` |
 |---|---|---|---|---|
@@ -184,7 +185,7 @@ that removes it takes the time's place.
 
 | In the agent picker | What it does |
 |---|---|
-| The picker | The agents the lens shows: All agents, one agent with what it is for, or several. Opens a list: All agents, then every agent with its mark |
+| The picker | The agents the side bar shows: All agents, one agent with what it is for, or several. Opens a list: All agents, then every agent with its mark |
 | `Find an agent` | The field at the top of the agent picker's list: type part of a name. Only the list of agents scrolls; the actions below stay in reach |
 | An agent, All agents | Shows it alone, or all of them, and closes the list |
 | `+` and `−` at the end of a row, `⌘`-click, `⌘↩` | Adds the agent to those shown or takes it away; the list stays open. A row shown has a check |
@@ -193,8 +194,8 @@ that removes it takes the time's place.
 | New agent… | Name, instructions, model; its conversation opens in a tab |
 
 **Activity.** Under the picker, a line of avatars: every agent that needs you, then those that
-work, failed or have a new answer, each with a dot (red for needs you and failed). The one agent a
-lens shows alone is left out. A click opens its conversation that calls for it, and changes no agent
+work, failed or have a new answer, each with a dot (red for needs you and failed). The one agent
+shown alone is left out. A click opens its conversation that calls for it, and changes no agent
 shown. As many as fit, then `+N`, which opens the picker. With nothing going on there is no line.
 
 | Mark | What it means |

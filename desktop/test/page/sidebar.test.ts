@@ -233,7 +233,7 @@ test("removing an agent asks first and how, and removed it is gone with its fold
 	assert.equal(await removed, true);
 	assert.equal(p.store.agent("spare"), undefined);
 	assert.ok(!p.store.tabs.some((x) => x.agent === "spare"), "its tabs are gone");
-	assert.deepEqual(p.store.lensViews.all.scope, [], "the lens shows all agents again");
+	assert.deepEqual(p.store.scope, [], "the side bar shows all agents again");
 	assert.ok(!fs.existsSync(folder), "the removed agent's folder is gone");
 	assert.ok(!((await p.call("GET", "/agents")) as Array<{ id: string }>).some((a) => a.id === "spare"));
 });
