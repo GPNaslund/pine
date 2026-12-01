@@ -45,7 +45,7 @@ import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { LensBar } from "@/components/lens-bar";
-import { LENS_VIEW, Title } from "./sidebar/index.tsx";
+import { ActivityRow, LENS_VIEW, Title } from "./sidebar/index.tsx";
 import { StatusMark } from "@/components/status-mark";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Kbd } from "@/components/ui/kbd";
@@ -258,7 +258,7 @@ export function Sidebar() {
 	const update = s.updatePhase;
 	const older = s.service.status === "ready" && s.service.olderThan ? s.service : undefined;
 	const { isMobile } = useSidebar();
-	const { Header, Add, Body } = LENS_VIEW[s.lens];
+	const { Header, Add, Body, View } = LENS_VIEW[s.lens];
 	// shadcn's stock Sidebar. In a wide window it is fixed in its place (the panel around it sets its width),
 	// its background left to the window behind it, which is the system's material on a Mac, and where nothing
 	// is to click it moves the window, like the bar along the top. In a narrow one it is stock's own sheet over
@@ -267,18 +267,24 @@ export function Sidebar() {
 		<SidebarRoot collapsible={isMobile ? "offcanvas" : "none"} className="w-full min-w-0 bg-transparent text-sm [-webkit-app-region:drag]">
 			<SidebarHeader className="h-11 flex-none flex-row items-center gap-1 py-0 pr-2 pl-window-buttons [-webkit-app-region:drag]">
 				<HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="ml-1.5 flex-none [-webkit-app-region:no-drag]" aria-label="Hide the sidebar" />} /><TooltipContent>Hide the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>
+				{/* Search is the same in every lens: beside the side bar's own button, at its size. */}
+				<HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon" data-slot="sidebar-search" className="flex-none [-webkit-app-region:no-drag]" aria-label="Search" onClick={() => void s.command("palette")} />}><SearchIcon /></TooltipTrigger><TooltipContent>Search<Kbd>{shortcut("⌘K")}</Kbd></TooltipContent></HoverTooltip>
 				<LensBar lens={s.lens} onChange={(lens) => s.setLens(lens)} />
 			</SidebarHeader>
 			<SidebarHeader className="pt-0">
 				<Header />
+				<ActivityRow lens={s.lens} />
 			</SidebarHeader>
 			<SidebarContent>
 				<ScrollArea className="flex min-h-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade *:data-[slot=scroll-area-scrollbar]:opacity-0 *:data-[slot=scroll-area-scrollbar]:transition-opacity *:data-[slot=scroll-area-scrollbar]:data-hovering:opacity-100 *:data-[slot=scroll-area-scrollbar]:data-scrolling:opacity-100">
 					<SidebarGroup className="pt-1 pb-0">
 						<SidebarMenu>
-							<SidebarMenuItem className="flex items-center gap-1 [-webkit-app-region:no-drag]">
+							{/* The lens's toolbar: what it makes at the start, how its list is filtered and grouped at the end. */}
+							<SidebarMenuItem data-slot="lens-toolbar" className="flex items-center justify-between gap-1 [-webkit-app-region:no-drag]">
 								<Add />
-								<HoverTooltip><TooltipTrigger render={<SidebarMenuButton data-slot="sidebar-search" className="min-w-0" onClick={() => void s.command("palette")} />}><SearchIcon /><span className="min-w-0 flex-1">Search</span><Kbd>{shortcut("⌘K")}</Kbd></TooltipTrigger><TooltipContent>Find a conversation by name or content, or a command, an agent or a settings page</TooltipContent></HoverTooltip>
+								<div className="flex items-center gap-1">
+									<View />
+								</div>
 							</SidebarMenuItem>
 						</SidebarMenu>
 					</SidebarGroup>

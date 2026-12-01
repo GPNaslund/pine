@@ -90,6 +90,14 @@ export function ago(ts: number, now = Date.now()): string {
 	return d < 30 ? `${d} d ago` : new Date(ts).toLocaleDateString();
 }
 
+/** `ago` for a row's narrow time slot: "now", "5 min", "3 h", "2 d", then "Nov 12". */
+export function shortAgo(ts: number, now = Date.now()): string {
+	const s = Math.max(0, Math.round((now - ts) / 1000));
+	if (s < 60) return "now";
+	if (s < 2_592_000) return ago(ts, now).replace(" ago", "");
+	return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
 export function until(ts: number, now = Date.now()): string {
 	const s = Math.round((ts - now) / 1000);
 	if (s <= 0) return "soon";

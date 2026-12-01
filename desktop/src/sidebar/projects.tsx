@@ -1,53 +1,71 @@
-import { FolderClosedIcon, FolderOpenIcon, GitBranchIcon, PlusIcon, StarIcon } from "lucide-react";
+import { FolderClosedIcon, FolderIcon, FolderOpenIcon, GitBranchIcon, MessageSquarePlusIcon, PlusIcon, StarIcon } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useEffect, useRef } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { SidebarGroup, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { HoverTooltip } from "@/components/hover-tooltip";
-import { FilterChips, type LensScope } from "@/components/lens-bar";
-import { type Project, projectKey, projects, type WorktreeGroup, worktreeKey } from "../lenses.ts";
+import { GroupByMenu } from "@/components/lens-bar";
+import { defaultGroupBy, groupings, groupLabel, type Project, projects, projectKey, type WorktreeGroup, worktreeKey } from "../lenses.ts";
 import { store } from "../model.ts";
 import { baseName, plural, tilde } from "../text.ts";
-import { ConversationsSkeleton, EntryRows, INDENT, LensEmpty, pinnedFirst, pinMenu } from "./rows.tsx";
-
-const PROJECT_CHIPS = [{ id: "pinned", label: "Pinned" }] as const;
+import { ConversationsSkeleton, EntryRows, INDENT, LensEmpty, ForAgentItem, LensScopeRow, LensSection, pinnedFirst, pinMenu, RowFilterMenu } from "./rows.tsx";
 
 export function ProjectsHeader() {
-	const s = store;
-	const f = s.lensFilters.projects;
-	const scope: LensScope = {
-		every: "All agents",
-		label: "Show one agent's conversations",
-		value: f.agent,
-		options: s.agents.map((a) => ({ value: a.id, label: a.id })),
-		onChange: (agent) => s.updateProjectsFilter({ agent }),
-	};
-	return (
-		<FilterChips
-			scope={scope}
-			chips={PROJECT_CHIPS}
-			pressed={f.pinned ? ["pinned"] : []}
-			onChange={(values) => s.updateProjectsFilter({ pinned: values.includes("pinned") })}
-		/>
-	);
+	return <LensScopeRow lens="projects" />;
 }
 
+/**
+ * The `+` of the Projects lens: a folder opened for a conversation, and a new conversation in one of the projects
+ * listed; each for the one agent picked, else from a submenu of the agents picked (`ForAgentItem`) or, for a project,
+ * the app's question of which agent.
+ */
 export function ProjectsAdd() {
 	const s = store;
-	const agent = s.lensFilters.projects.agent;
-	const label = agent ? `Open a folder with ${agent}` : "Open a folder";
-	const pickFolder = async () => {
+	const sole = s.soleScope("projects");
+	const label = sole ? `Open a folder or a project with ${sole}` : "Open a folder or a project";
+	const listed = s.projectsOf(s.scopedEntries("projects"));
+	const pickFolder = async (agent: string | undefined) => {
 		const dir = await s.chooseFolder(agent ? `Choose a folder for a conversation with ${agent}` : "Choose a folder for a conversation");
 		if (dir) await s.openFolder(dir, agent);
 	};
 	return (
-		<HoverTooltip>
-			<TooltipTrigger render={<SidebarMenuButton data-actions="lens" data-lens-action="folder" className="w-8 flex-none" aria-label={label} aria-busy={s.choosingFolder || undefined} disabled={s.choosingFolder} onClick={() => void pickFolder()} />}>
-				{s.choosingFolder ? <Spinner /> : <PlusIcon />}
-			</TooltipTrigger>
-			<TooltipContent>{label}</TooltipContent>
-		</HoverTooltip>
+		<DropdownMenu>
+			<HoverTooltip>
+				<TooltipTrigger render={<DropdownMenuTrigger render={<SidebarMenuButton data-actions="lens" data-lens-action="folder" className="w-8 flex-none aria-expanded:bg-sidebar-accent" aria-label={label} aria-busy={s.choosingFolder || undefined} disabled={s.choosingFolder} />} />}>
+					{s.choosingFolder ? <Spinner /> : <PlusIcon />}
+				</TooltipTrigger>
+				<TooltipContent>{label}</TooltipContent>
+			</HoverTooltip>
+			<DropdownMenuContent align="start" className="w-fit min-w-56">
+				<DropdownMenuGroup>
+					<ForAgentItem lens="projects" action="open-folder" icon={<FolderIcon />} label={(id) => `Open a folder with ${id}…`} many="Open a folder with…" onPick={(id) => void pickFolder(id)} />
+					{listed.length ? (
+						<DropdownMenuSub>
+							<DropdownMenuSubTrigger data-lens-action="in-project"><MessageSquarePlusIcon />New conversation in…</DropdownMenuSubTrigger>
+							<DropdownMenuSubContent className="w-fit min-w-40">
+								<DropdownMenuGroup>
+									{listed.map((pr) => <DropdownMenuItem key={pr.folder} data-folder={pr.folder} title={tilde(pr.folder)} onClick={() => void s.openFolder(pr.folder, sole)}><FolderIcon />{baseName(pr.folder)}</DropdownMenuItem>)}
+								</DropdownMenuGroup>
+							</DropdownMenuSubContent>
+						</DropdownMenuSub>
+					) : null}
+				</DropdownMenuGroup>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
+/** The end of the Projects lens's toolbar: its Filter menu, then how it is grouped: by folder (its default) or by agent, which one agent in scope does not offer. */
+export function ProjectsView() {
+	const s = store;
+	const scope = s.lensFilters.projects.agents;
+	return (
+		<>
+			<RowFilterMenu lens="projects" />
+			<GroupByMenu value={s.groupByOf("projects")} options={groupings("projects", scope)} fallback={defaultGroupBy("projects", scope)} label={(by) => groupLabel("projects", by, scope)} onChange={(by) => s.setGroupBy("projects", by)} />
+		</>
 	);
 }
 
@@ -78,7 +96,7 @@ function ProjectGroup({ project }: { project: Project }) {
 	const Icon = pinned ? StarIcon : open ? FolderOpenIcon : FolderClosedIcon;
 	const inWorktree = async () => {
 		const worktree = await s.pick({ title: `Name of the new worktree in ${name}`, items: [], free: true, placeholder: "A short name, such as dark-mode" });
-		if (worktree?.trim()) await s.openFolder(project.folder, s.lensFilters.projects.agent, worktree.trim());
+		if (worktree?.trim()) await s.openFolder(project.folder, s.soleScope("projects"), worktree.trim());
 	};
 	return (
 		<div data-slot="project" data-folder={project.folder} data-state={open ? "open" : "closed"} data-pinned={pinned || undefined} className="flex flex-col gap-1">
@@ -95,11 +113,11 @@ function ProjectGroup({ project }: { project: Project }) {
 				</SidebarMenu>
 				<CollapsibleContent>
 					<div className="flex flex-col gap-1">
-						{project.entries.length ? <EntryRows label={`Conversations in ${name}`} entries={project.entries} inset={1} /> : null}
+						{project.entries.length ? <EntryRows label={`Conversations in ${name}`} entries={project.entries} inset={1} showAgent={s.rowsNameAgent("projects")} /> : null}
 						{pinnedFirst(project.worktrees, (w) => worktreeKey(w.path)).map((w) => (
 							<div key={w.path} className="flex flex-col gap-1">
 								<WorktreeLine group={w} inset={1} />
-								<EntryRows label={`Conversations in the worktree ${w.branch}`} entries={w.entries} inset={2} />
+								<EntryRows label={`Conversations in the worktree ${w.branch}`} entries={w.entries} inset={2} showAgent={s.rowsNameAgent("projects")} />
 							</div>
 						))}
 					</div>
@@ -121,22 +139,23 @@ export function ProjectsBody() {
 	}, [reveal]);
 
 	if (s.agents.length > 0 && s.conversations.size === 0) return <SidebarGroup className="gap-1"><ConversationsSkeleton /></SidebarGroup>;
-	const f = s.lensFilters.projects;
-	const entries = s.allEntries();
-	const allProjects = projects(entries);
-	const scoped = f.agent ? projects(entries.filter((e) => e.agent === f.agent)) : allProjects;
-	const ordered = pinnedFirst(scoped, (p) => projectKey(p.folder));
-	const pinnedOf = (p: Project): Project[] => {
-		if (s.lensPins.has(projectKey(p.folder))) return [p];
-		const worktrees = p.worktrees.filter((w) => s.lensPins.has(worktreeKey(w.path)));
-		return worktrees.length ? [{ ...p, entries: [], worktrees }] : [];
-	};
-	const listed = f.pinned ? ordered.flatMap(pinnedOf) : ordered;
+	const by = s.groupByOf("projects");
+	const sections = s.projectSections();
+	const any = s.filtering("projects") || projects(s.allEntries()).length > 0;
+	const listed = sections.some((x) => x.projects.length);
 	return (
-		<div ref={listRef} data-slot="lens-list" data-lens="projects" className="flex flex-col">
-			<SidebarGroup className="gap-1" data-slot="lens-projects">
-				{listed.length ? listed.map((p) => <ProjectGroup key={p.folder} project={p} />) : <LensEmpty title="No projects">{allProjects.length ? "No project matches the filters above." : "Open a folder with an agent, and its conversations show here by folder."}</LensEmpty>}
-			</SidebarGroup>
+		<div ref={listRef} data-slot="lens-list" data-lens="projects" data-group-by={by} className="flex flex-col">
+			{listed ? null : <LensEmpty title="No projects">{any ? "No project matches the filters above." : "Open a folder with an agent, and its conversations show here by folder."}</LensEmpty>}
+			{/* By agent, an agent's section is a label over its projects, which stand where they stand by folder: no step in. */}
+			{by === "agent" ? sections.map((x) => (
+				<LensSection key={x.agent} name={`agent:${x.agent}`} label={x.agent} agent={x.agent}>
+					{x.projects.map((p) => <ProjectGroup key={p.folder} project={p} />)}
+				</LensSection>
+			)) : listed ? (
+				<SidebarGroup className="gap-1" data-slot="lens-projects">
+					{sections[0].projects.map((p) => <ProjectGroup key={p.folder} project={p} />)}
+				</SidebarGroup>
+			) : null}
 		</div>
 	);
 }
