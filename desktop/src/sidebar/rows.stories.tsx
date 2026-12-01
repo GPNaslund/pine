@@ -60,7 +60,7 @@ export const WithAgents: Story = {
 		const avatars = [...canvasElement.querySelectorAll("[data-slot=sidebar-menu-badge] [data-agent]")];
 		const times = [...canvasElement.querySelectorAll("[data-slot=row-time]")];
 		await expect(times).toHaveLength(ENTRIES.filter((e) => e.c.tasks > 0).length);
-		// Every avatar stands in one column flush against the row's right edge, with any time immediately to its left.
+		// Every avatar stands in one column flush against the row's right edge, centered on the remove action's icon, with any time immediately to its left.
 		const avatarRights = avatars.map((a) => Math.round(a.getBoundingClientRect().right));
 		await expect(new Set(avatarRights).size).toBe(1);
 		const rowRight = Math.round(items[0]!.getBoundingClientRect().right);
@@ -68,6 +68,12 @@ export const WithAgents: Story = {
 		for (const item of items) {
 			const titleRect = item.querySelector("[data-sidebar=menu-button] > span:last-child")!.getBoundingClientRect();
 			const avatarRect = item.querySelector("[data-slot=sidebar-menu-badge] [data-agent]")!.getBoundingClientRect();
+			const actionEl = item.querySelector("[data-sidebar=menu-action]");
+			if (actionEl) {
+				const actionRect = actionEl.getBoundingClientRect();
+				await expect(Math.round((avatarRect.left + avatarRect.right) / 2)).toBe(Math.round((actionRect.left + actionRect.right) / 2));
+				await expect(Math.round((avatarRect.top + avatarRect.bottom) / 2)).toBe(Math.round((actionRect.top + actionRect.bottom) / 2));
+			}
 			const timeEl = item.querySelector("[data-slot=row-time]");
 			if (timeEl) {
 				const timeRect = timeEl.getBoundingClientRect();

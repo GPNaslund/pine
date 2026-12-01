@@ -1,7 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { FolderOpenIcon, MessageSquareIcon, PlusIcon } from "lucide-react";
 import { expect, waitFor } from "storybook/test";
+import { HoverTooltip } from "@/components/hover-tooltip";
 import { SidebarGroupAction, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider } from "@/components/ui/sidebar";
+import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { AgentInfo } from "../api.ts";
 import { EVERY } from "../lenses.ts";
 import { store, useModel } from "../model.ts";
@@ -31,9 +33,16 @@ function Sections() {
 			<LensSection name="agent:books" label={<AgentLabel id="books" />} standing="waits"><Rows /></LensSection>
 			<LensSection name={`agent:${EVERY}`} label={<AgentLabel id={EVERY} />}><Rows /></LensSection>
 			<LensSection
-				name="project:/home/me/dev/pine"
-				label={<><FolderOpenIcon /><span className="truncate">pine</span><span className="min-w-0 flex-1 truncate">~/dev</span></>}
-				action={<SidebarGroupAction className={SHOW_ON_SECTION} aria-label="New worktree in pine"><PlusIcon /></SidebarGroupAction>}
+				name="project:/home/me/pine-dev"
+				label={<><FolderOpenIcon /><span data-slot="project-name" className="truncate">pine-dev</span><span data-slot="project-within" className="min-w-0 flex-1 truncate">~</span></>}
+				action={
+					<HoverTooltip>
+						<TooltipTrigger render={<SidebarGroupAction data-project-action="worktree" className={SHOW_ON_SECTION} aria-label="New worktree in pine-dev" />}>
+							<PlusIcon />
+						</TooltipTrigger>
+						<TooltipContent>New worktree in pine-dev</TooltipContent>
+					</HoverTooltip>
+				}
 			>
 				<Rows />
 			</LensSection>
@@ -70,6 +79,22 @@ export const Kinds: Story = {
 		await expect(section("today").querySelector("[data-slot=status-mark]")).toBeNull();
 		await expect(section("agent:books").querySelector("[data-slot=status-mark]")).toHaveAttribute("data-standing", "waits");
 		await expect(section("all")).not.toHaveAttribute("data-state");
+		// A project section's action (wrapped in TooltipTrigger) takes the chevron's exact slot on hover/focus, and its path aligns left after the name.
+		const proj = section("project:/home/me/pine-dev");
+		const headerRect = proj.querySelector("[data-sidebar=group-label]")!.getBoundingClientRect();
+		const projChevronEl = proj.querySelector("[data-sidebar=group-label] svg:last-of-type")!;
+		const projChevronRect = projChevronEl.getBoundingClientRect();
+		const actionEl = proj.querySelector("[data-sidebar=group-action]")!;
+		const actionRect = actionEl.getBoundingClientRect();
+		await expect(Math.round((actionRect.top + actionRect.bottom) / 2)).toBe(Math.round((headerRect.top + headerRect.bottom) / 2));
+		await expect(getComputedStyle(proj.querySelector("[data-slot=project-within]")!).textAlign).toBe("left");
+		const todayChevron = section("today").querySelector("[data-sidebar=group-label] svg:last-of-type")!.getBoundingClientRect();
+		await expect(Math.round((projChevronRect.left + projChevronRect.right) / 2)).toBe(Math.round((todayChevron.left + todayChevron.right) / 2));
+		await expect(Math.round((actionRect.left + actionRect.right) / 2)).toBe(Math.round((todayChevron.left + todayChevron.right) / 2));
+		await expect(getComputedStyle(projChevronEl).visibility).toBe("visible");
+		await userEvent.hover(proj);
+		await waitFor(() => expect(getComputedStyle(projChevronEl).visibility).toBe("hidden"));
+		await userEvent.unhover(proj);
 		// The label folds its section, and the fold is the store's.
 		await userEvent.click(section("today").querySelector("[aria-expanded]")!);
 		await waitFor(() => expect(section("today")).toHaveAttribute("data-state", "closed"));
