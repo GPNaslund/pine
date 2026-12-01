@@ -30,8 +30,9 @@ There is no Play Store version.
 ### On an iPhone, from TestFlight
 
 TestFlight is Apple's app for trying apps before the App Store. Pine is there, signed by pine's
-maintainer, for anybody with the public link. You install it on the iPhone itself: no computer, no
-cable, no certificate to trust, no Developer Mode, no renewal every 7 days.
+maintainer, for anybody with the public link. To install pine on an iPhone or an iPad this way, you
+need the device alone: no computer, no cable, no certificate to trust, no Developer Mode, no
+renewal every 7 days.
 
 1. On the iPhone or iPad, open the TestFlight link from the page of the latest release.
 2. Install TestFlight from the App Store when the page asks for it, then come back to the link.
@@ -44,8 +45,9 @@ replaces it before then. An update keeps your machines and your key. There is no
 
 ### On an iPhone, sideloaded
 
-For whoever prefers to sign the app themselves: you sign the IPA with your own Apple ID (a free one
-will do) as you install it, with a sideloading tool on a computer.
+For whoever prefers to sign the app themselves: to install pine on an iPhone this way, you sign the
+IPA with your own Apple ID (a free one will do) as you install it, with a sideloading tool on a
+computer.
 
 - AltStore (altstore.io): install AltServer on your Mac or PC and AltStore on the iPhone from it,
   then open the IPA in AltStore (My Apps, +).
