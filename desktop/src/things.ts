@@ -30,12 +30,6 @@ export const whenShort = (x: Schedule) => (x.every ? `every ${x.every}` : x.at ?
 export const LISTS = new Model();
 export const changed = () => LISTS.touch();
 
-/** A line of a source's subscribers ("books", "books/side", "books (a fresh conversation …)") as the agent and conversation it is. */
-export const subscriber = (who: string) => {
-	const agent = who.split(/[/ ]/)[0];
-	return { agent, session: who.includes("/") ? who.slice(agent.length + 1) : who.includes("(") ? "new" : "main" };
-};
-
 // A time in milliseconds as pine.json writes it: 5m, 30s, 2h.
 export const span = (ms: number) => (ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : ms % 60_000 === 0 ? `${ms / 60_000}m` : ms % 1000 === 0 ? `${ms / 1000}s` : `${ms}ms`);
 
