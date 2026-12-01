@@ -38,6 +38,13 @@ export class Model {
 	}
 }
 
+/**
+ * Says that one of the lists changed (sources, schedules, routes, skills...), so that every list on screen asks
+ * again: a page and its "Agents' own", the Automations lens. Touched by the page's own changes and by pine's word
+ * that the automations changed by another hand (`pine/automations`).
+ */
+export const LISTS = new Model();
+
 /** Draw again whenever the model says it changed. */
 export function useModel<T extends Model>(model: T): T {
 	useSyncExternalStore(model.subscribe, model.version);
@@ -4072,6 +4079,8 @@ export class Store extends Model {
 		}
 		// A theme chosen in another UI, or by the main agent: the window follows.
 		// The model agents run on: whether it can answer is in what is said about each agent (modelProblem).
+		// A source, schedule or route added or taken away, by an agent, another UI or the CLI: the lists that show them ask again.
+		if (e.topic === "pine/automations") return void LISTS.touch();
 		if (e.topic === "pine/skills") return void this.checkSkills();
 		if (e.topic === "pine/settings") return void (p.key === "ui.theme" ? this.refreshThemes() : p.key === "ui.view" ? this.refreshViews() : p.key === "ui.toolCalls" ? this.refreshToolCalls() : p.key === "defaults.model" && this.refreshAgents());
 		if (ns !== "agent") return;
