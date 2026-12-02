@@ -103,7 +103,7 @@ export class Notices {
 				id: "worktrees",
 				kind: "news",
 				title: left === 1 ? "A worktree was left behind" : `${left} worktrees were left behind`,
-				text: `${left === 1 ? "A conversation that worked in a worktree was removed, and its work was not merged, so the worktree" : `${left} conversations that worked in a worktree were removed, and their work was not merged, so the worktrees`} stayed in your repository. pine removes ${left === 1 ? "it" : "each"} once that work is merged. Until then you can fold ${left === 1 ? "it" : "one"} (what is open is committed on its branch and the folder goes) or discard it under Settings > Storage, and set there after how many days pine folds one by itself.`,
+				text: `${left === 1 ? "A conversation was deleted while its worktree still had unmerged work, so the worktree is still in your repository." : `${left} conversations were deleted while their worktrees still had unmerged work, so the worktrees are still in your repository.`} pine deletes a worktree once the work is merged. After the number of days set in General > Cleanup, it commits any open changes to the branch and deletes the folder. To do that now, or to throw the work away, open Settings > Storage.`,
 				action: { do: "storage", label: "Show storage" },
 				terminal: "pine storage",
 			});

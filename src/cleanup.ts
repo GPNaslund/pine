@@ -126,23 +126,29 @@ function realFolder(base: string, dir: string): boolean {
 	return real === realish(base) || isInside(realish(base), real);
 }
 
+/** A path as `find -path` takes it literally: its pattern characters escaped. */
+const literal = (p: string) => p.replace(/[[\]*?\\]/g, "\\$&");
+
 /**
  * Remove the files (and links) under `dir` that were not written for `days`, and the folders that
  * are empty then; `dir` itself stays. `base` is the folder the removal is held to (the agent's
- * temp folder, its workspace); `keep` names files that stay whatever their age. Returns how many
- * files went.
+ * temp folder, its workspace); `keep` names files and folders that stay whatever their age, with
+ * everything in them. Returns how many files went.
  */
 export async function removeOld(base: string, dir: string, days: number, keep: string[] = []): Promise<number> {
 	if (!(days > 0) || !realFolder(base, dir)) return 0;
 	const root = realish(dir);
-	const kept = new Set(keep.map((k) => path.resolve(k)));
+	const kept = [...new Set(keep.map((k) => path.resolve(k)))];
+	// A folder inside a kept one is not looked at at all.
+	if (kept.some((k) => k === root || isInside(k, root))) return 0;
 	const minutes = Math.max(1, Math.ceil(days * 1440));
-	const not = [...kept].flatMap((k) => ["!", "-path", k]);
+	// (Not -prune: -delete works from the deepest entry up, and -prune does nothing then.)
+	const not = kept.flatMap((k) => ["!", "-path", literal(k), "!", "-path", `${literal(k)}/*`]);
 	const run = boxed(realish(base), [bin("find"), root, "-mindepth", "1", ...not, "(", "-type", "f", "-o", "-type", "l", ")", "-mmin", `+${minutes}`, "-print0", "-delete"]);
 	if (run) {
 		const done = await run;
 		// (-delete works from the deepest entry up; a folder that is in use stays, which is no error.)
-		await boxed(realish(base), [bin("find"), root, "-mindepth", "1", "-depth", "-type", "d", "-empty", "-delete"]);
+		await boxed(realish(base), [bin("find"), root, "-mindepth", "1", ...not, "-depth", "-type", "d", "-empty", "-delete"]);
 		return done.lines;
 	}
 	// No sandbox on this system: the same in this process, never through a link.
@@ -158,13 +164,17 @@ export async function removeOld(base: string, dir: string, days: number, keep: s
 		let left = 0;
 		for (const e of entries) {
 			const full = path.join(d, e.name);
+			if (kept.some((k) => k === full || isInside(k, full))) {
+				left++;
+				continue;
+			}
 			if (e.isDirectory()) {
 				if (walk(full)) fs.rmdirSync(full);
 				else left++;
 				continue;
 			}
 			try {
-				if (!kept.has(full) && fs.lstatSync(full).mtimeMs < before) {
+				if (fs.lstatSync(full).mtimeMs < before) {
 					fs.unlinkSync(full);
 					gone++;
 				} else left++;

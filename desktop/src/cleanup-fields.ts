@@ -7,20 +7,20 @@ export type CleanupKey = "conversationDays" | "runDays" | "scratchDays" | "cache
 
 /** How a workspace is tidied, as the page offers it. */
 export const TIDY: Array<{ value: Tidy; label: string; about: string }> = [
-	{ value: "auto", label: "Automatic", about: "Nobody is asked. A file goes only when the agent itself said it no longer needs it and nothing has written or used it for a while. It waits in the trash first." },
-	{ value: "ask", label: "Ask me", about: "You see each list of files and confirm it. With nobody there to answer, nothing is removed." },
-	{ value: "off", label: "Off", about: "Nothing is taken out of this agent's workspace." },
+	{ value: "auto", label: "Automatic", about: "No confirmation needed. Only files the agent marked as no longer needed, and that haven't been used for a while, move to the trash." },
+	{ value: "ask", label: "Ask me", about: "You confirm each list of files. If you aren't around to answer, nothing is removed." },
+	{ value: "off", label: "Off", about: "Files in this workspace are never removed." },
 ];
 
-/** An agent's own numbers, in the order the page lists them. `zero` says what 0 means. */
+/** An agent's own numbers, in the order the page lists them. `zero` says what 0 does. */
 export const CLEANUP_FIELDS: Array<{ key: CleanupKey; label: string; about: string; zero: string }> = [
-	{ key: "conversationDays", label: "Keep unused conversations (days)", about: "A conversation nobody has written in for this long is removed. The main conversation, and one that is pinned, in a group, open in a tab, subscribed or scheduled, always stays.", zero: "never removed" },
-	{ key: "runDays", label: "Keep sub-agent records (days)", about: "How long you can look at what a sub-agent did step by step after it ended. Its answer stays in the conversation.", zero: "kept as long as the conversation" },
-	{ key: "scratchDays", label: "Keep temp files (days)", about: "A file in the agent's temp folder is deleted this long after it was last written.", zero: "never deleted" },
-	{ key: "cacheMb", label: "Largest caches (MB)", about: "What npm, pip and other programs downloaded and can download again. Above this size the oldest caches are deleted.", zero: "no limit" },
-	{ key: "idleDays", label: "Tidy files unused for (days)", about: "With automatic tidying, a file goes only when nothing has written or used it for this long.", zero: "no waiting" },
-	{ key: "trashDays", label: "Keep tidied files (days)", about: "Files tidied out of this agent's workspace wait in its trash this long before they are deleted for good.", zero: "deleted at once" },
-	{ key: "receivedDays", label: "Keep received files (days)", about: "A file one of this agent's event sources received, such as a mail attachment or a picture sent on Telegram, is deleted after this long.", zero: "never deleted" },
+	{ key: "conversationDays", label: "Delete unused conversations after (days)", about: "Counted from the last message. Main, pinned, grouped and scheduled conversations are always kept, and so are open tabs and conversations subscribed to a source.", zero: "Set to 0 to keep them forever." },
+	{ key: "runDays", label: "Keep sub-agent history for (days)", about: "The step-by-step record of sub-agents and delegated tasks. Their final answers stay in the conversation.", zero: "Set to 0 to keep it as long as the conversation." },
+	{ key: "scratchDays", label: "Delete temp files after (days)", about: "Counted from when a file in the agent's temp folder last changed. Output of a background command that is still running is kept.", zero: "Set to 0 to keep them forever." },
+	{ key: "cacheMb", label: "Cache size limit (MB)", about: "Downloads from npm, pip and similar tools, which can be fetched again. Past the limit, the oldest caches are deleted first.", zero: "Set to 0 for no limit." },
+	{ key: "idleDays", label: "Unused for at least (days)", about: "With automatic tidying, a file is removed only after going this long without being changed, opened or mentioned by the agent.", zero: "Set to 0 to skip the wait." },
+	{ key: "trashDays", label: "Empty trash after (days)", about: "Tidied files wait this long in the agent's trash folder, and can be restored until then.", zero: "Set to 0 to delete them immediately." },
+	{ key: "receivedDays", label: "Delete received files after (days)", about: "Files the agent's event sources receive, such as email attachments and pictures sent on Telegram.", zero: "Set to 0 to keep them forever." },
 ];
 
 /** The most each takes, as pine checks it. */
@@ -62,6 +62,14 @@ export function foldersChange(text: string, own: Record<string, number>): { valu
 	if (!read) return { invalid: true };
 	const same = Object.keys(read).length === Object.keys(own).length && Object.entries(read).every(([name, days]) => own[name] === days);
 	return same ? {} : { value: read };
+}
+
+/** What typed protected paths mean as a change: the whole new list, or nothing when it is the list as it was. */
+export function protectChange(text: string, own: string[]): { value?: string[]; invalid?: true } {
+	const list = text.split(",").map((p) => p.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
+	if (list.some((p) => p.split("/").some((x) => x === "." || x === ".." || x === ""))) return { invalid: true };
+	const unique = [...new Set(list)];
+	return unique.length === own.length && unique.every((p, i) => p === own[i]) ? {} : { value: unique };
 }
 
 /** "3.2 GB", "410 MB", "12 KB": a size for a person to read. Nothing under a kilobyte is told apart. */

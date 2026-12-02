@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CLEANUP_FIELDS, TIDY, foldersChange, foldersText, numberChange, readFolders, sizeText } from "../src/cleanup-fields.ts";
+import { CLEANUP_FIELDS, TIDY, protectChange, foldersChange, foldersText, numberChange, readFolders, sizeText } from "../src/cleanup-fields.ts";
 
 test("cleanup fields: a typed number is a change only when it says something new; empty goes back to the setting for all agents", () => {
 	assert.deepEqual(numberChange("conversationDays", "", undefined), {}, "nothing set, nothing typed");
@@ -24,6 +24,10 @@ test("cleanup fields: folders and their days are read as they are typed, and wri
 	assert.deepEqual(foldersChange("audio: 3", { audio: 2 }), { value: { audio: 3 } });
 	assert.deepEqual(foldersChange("", { audio: 2 }), { value: {} }, "emptied: they are all taken away");
 	assert.deepEqual(foldersChange("audio", {}), { invalid: true });
+	assert.deepEqual(protectChange("projects, /contacts.csv/, projects", []), { value: ["projects", "contacts.csv"] });
+	assert.deepEqual(protectChange("projects", ["projects"]), {}, "as it was");
+	assert.deepEqual(protectChange("", ["projects"]), { value: [] });
+	assert.deepEqual(protectChange("../x", []), { invalid: true });
 });
 
 test("cleanup fields: a size is said in the unit a person would use", () => {

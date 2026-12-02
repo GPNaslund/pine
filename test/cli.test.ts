@@ -72,7 +72,7 @@ test("the command line drives a running daemon", async (t) => {
 	assert.equal(JSON.parse(await pine("task", "1")).result, "ECHO[hello from the shell]");
 	assert.equal(await pine("approvals"), "nothing waits for approval");
 	// What pine's home holds, what goes by itself, and an agent's own number.
-	assert.match(await pine("agent", "update", "main", "--cleanup", '{"cacheMb": 50}'), /Largest caches per agent \(MB\): 1024 \(pine's setting\) -> 50/);
+	assert.match(await pine("agent", "update", "main", "--cleanup", '{"cacheMb": 50}'), /Cache size limit: 1024 MB \(default\) -> 50 MB/);
 	const storage = await pine("storage");
 	assert.match(storage, /^pine's home holds \d/);
 	assert.match(storage, /main {2}\S+ \S+\n {4}conversations .* caches .*\n {4}removed by itself: conversations after 7 days · runs after 7 · temp after 7 · caches above 50\* MB · trash after 7 · received files after 7\n {4}its workspace is tidied: without a question, what it released and nothing used for 14 days/);

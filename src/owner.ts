@@ -436,7 +436,8 @@ export class OwnerApi {
 		}
 		// The main agent goes through the agents' workspaces with them, now: what pine starts by itself every cleanup.reviewDays.
 		if (at === "storage/review") {
-			const task = await manager.startReview();
+			// The owner's own press: they are there, so an agent whose tidying asks them is gone through too.
+			const task = await manager.startReview({ attended: true });
 			return task === undefined ? { started: false } : { started: true, task };
 		}
 		// One of an agent's places that hold nothing it relies on, emptied by the owner's hand.
