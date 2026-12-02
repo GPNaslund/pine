@@ -78,7 +78,7 @@ and pine undoes a change that its own loader cannot read back.
 | Tool | Does |
 |---|---|
 | `agents` [`id`] | Lists the agents with purpose, model, mode, reach and what each has. With `id`, one in full |
-| `update_agent` `id` [`color`] [`scroll`] [`instructions`] [`soul`] [`tooling`] [`model`] [`thinking`] [`mode`] [`tools`] [`delegates`] [`network`] [`read`] [`write`] [`forget`] [`listen`] [`subagentWait`] | Changes only what is given, after you confirm. `listen`: the topics of your own that the agent's routes may hear ([events.md](events.md), "The `listen` list"). `subagentWait`: `agent`, `always`, `never` (the agent's `subagents.wait`), or `default` to follow `defaults.subagentWait`. See "Changing and removing an agent" |
+| `update_agent` `id` [`color`] [`initials`] [`scroll`] [`instructions`] [`soul`] [`tooling`] [`model`] [`thinking`] [`mode`] [`tools`] [`delegates`] [`network`] [`read`] [`write`] [`forget`] [`listen`] [`subagentWait`] | Changes only what is given, after you confirm. `listen`: the topics of your own that the agent's routes may hear ([events.md](events.md), "The `listen` list"). `subagentWait`: `agent`, `always`, `never` (the agent's `subagents.wait`), or `default` to follow `defaults.subagentWait`. See "Changing and removing an agent" |
 | `rename_agent` `id` `to` | Gives an agent another id ("Renaming an agent") |
 | `remove_agent` `id` [`keep_files`] | Deletes an agent for good; `keep_files` keeps its folder |
 | `settings` | Lists what `set_setting` can change, with current values |
@@ -108,6 +108,7 @@ it read a folder. It changes only the values given:
 | Value | What it is |
 |---|---|
 | `color` | Its color in the Pine app, `#rrggbb`, or `"none"`; other values are refused |
+| `initials` | What its avatar shows in the Pine app in place of the first letter of its name: one or two characters, such as initials (`"AB"`), or `"none"`; other values are refused. Its name does not change |
 | `scroll` | `top` (the default: your message moves to the top) or `follow` (it stays at the bottom and the answer is followed, as in a terminal) |
 | `instructions` | The whole new `AGENTS.md`, replacing the old one (read it first with `agents`) |
 | `soul` | The whole new `SOUL.md`: its character, tone and personality |

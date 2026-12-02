@@ -5,7 +5,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AgentAvatar } from "@/components/agent-avatar";
-import { AgentColorPicker, AgentNameInput } from "@/components/agent-identity";
+import { AgentAvatarPicker, AgentNameInput } from "@/components/agent-identity";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { contextMenu } from "@/components/page-menu";
 import { StatusMark } from "@/components/status-mark";
@@ -155,7 +155,7 @@ export function AgentSection({ a, sessions }: { a: AgentInfo; sessions?: string[
 	const line = (
 		<SidebarMenu>
 			<SidebarMenuItem {...drop} className={cn(DROP_TARGET, "[-webkit-app-region:no-drag]")} onContextMenu={(e) => (e.preventDefault(), void menu())}>
-				<AgentColorPicker agent={a} open={editing === "color"} onOpenChange={(now) => now || s.doneEditingAgent()} onChange={(c) => void s.colorAgent(a.id, c)} nativeButton={false} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-1 left-8 size-6" />} />
+				<AgentAvatarPicker agent={a} open={editing === "color"} onOpenChange={(now) => now || s.doneEditingAgent()} onChange={(c) => void s.colorAgent(a.id, c)} onInitials={(i) => void s.initialsAgent(a.id, i)} nativeButton={false} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-1 left-8 size-6" />} />
 				{editing === "rename" ? (
 					<div className="flex h-8 items-center gap-2 px-2">
 						<span aria-hidden className="size-4 flex-none" />

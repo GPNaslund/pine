@@ -47,7 +47,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { type Look, type ThemeEntry } from "./theme.ts";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { ModelNotice } from "@/components/model-notice";
-import { AgentColorPicker, AgentNameInput } from "@/components/agent-identity";
+import { AgentAvatarPicker, AgentNameInput } from "@/components/agent-identity";
 import { BrowserAccess } from "./BrowserAccess.tsx";
 import { Control, CONTROL, LIST, Page, Section, Wrapped } from "./settings-parts.tsx";
 import { subscriber } from "./lenses.ts";
@@ -501,16 +501,16 @@ const TOOL_ABOUT: Record<string, string> = {
 
 /**
  * An agent's avatar and name at the top of its page, each the place where it is changed: the avatar
- * opens its color, the name turns into a field that renames it. Both are saved at once, apart from
+ * opens its color and initials, the name turns into a field that renames it. Both are saved at once, apart from
  * the page's other changes.
  */
-function AgentHeading({ id, color }: { id: string; color?: string }) {
+function AgentHeading({ id, color, initials }: { id: string; color?: string; initials?: string }) {
 	const [editing, setEditing] = useState(false);
 	return (
 		<span className="flex items-center gap-2">
-			<AgentColorPicker agent={{ id, color, main: store.agent(id)?.main }} onChange={(c) => void store.colorAgent(id, c)} trigger={<Button variant="ghost" size="icon" className="rounded-full" data-action="agent-color" aria-label={`Color of ${id}`} title="Change the agent's color" />}>
-				<AgentAvatar agent={{ id, color, main: store.agent(id)?.main }} />
-			</AgentColorPicker>
+			<AgentAvatarPicker agent={{ id, color, initials, main: store.agent(id)?.main }} onChange={(c) => void store.colorAgent(id, c)} onInitials={(i) => void store.initialsAgent(id, i)} trigger={<Button variant="ghost" size="icon" className="rounded-full" data-action="agent-color" aria-label={`Avatar of ${id}`} title="Change the agent's avatar" />}>
+				<AgentAvatar agent={{ id, color, initials, main: store.agent(id)?.main }} />
+			</AgentAvatarPicker>
 			{editing ? (
 				<AgentNameInput id={id} className="max-w-60" onDone={(to) => (setEditing(false), to && void store.renameAgent(id, to))} />
 			) : (
@@ -626,7 +626,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 	return (
 		<Page
 			back={{ label: "Agents", onClick: back }}
-			title={<AgentHeading id={d.id} color={(store.agent(d.id) ?? d).color} />}
+			title={<AgentHeading id={d.id} color={(store.agent(d.id) ?? d).color} initials={(store.agent(d.id) ?? d).initials} />}
 			lead={d.main ? "The main agent. It sets up pine for you and can delegate tasks to all other agents." : d.description || `Works in ${tilde(d.workspace)}.`}
 			actions={<Button variant="outline" data-action="open-conversation" onClick={() => void store.openTab(id, "main")}><MessageSquareIcon data-icon="inline-start" />Open conversation</Button>}
 		>

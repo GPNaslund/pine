@@ -149,7 +149,7 @@ export function AgentView({ tab }: { tab: Tab }) {
 				<header className="flex flex-col gap-2">
 					<Item size="xs">
 						<ItemMedia>
-							<AgentAvatar agent={{ id, color: info.color, main: info.main }} size="lg" />
+							<AgentAvatar agent={{ id, color: info.color, initials: info.initials, main: info.main }} size="lg" />
 						</ItemMedia>
 						<ItemContent className="min-w-0">
 							<ItemTitle>{id}</ItemTitle>

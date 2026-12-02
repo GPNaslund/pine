@@ -90,6 +90,8 @@ export interface AgentInfo {
 	description: string;
 	/** Its own color (`#rrggbb`), where it has one: the source of its avatar's scheme. */
 	color?: string;
+	/** What its avatar shows in place of its initial, where it has one: one or two characters, such as initials. */
+	initials?: string;
 	/** Where its conversations go when the owner sends a message (`Scroll`). A pine older than it says nothing: top, as it did then. */
 	scroll?: Scroll;
 	workspace: string;
@@ -361,6 +363,7 @@ export interface AgentDetail {
 	main: boolean;
 	description: string;
 	color?: string;
+	initials?: string;
 	scroll?: Scroll;
 	workspace: string;
 	dir: string;

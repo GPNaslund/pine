@@ -19,7 +19,7 @@ export function agentItems(a: AgentInfo): MenuEntry[] {
 		{ id: "group", label: "New Group…" },
 		{ id: "sep-own", label: "", separator: true },
 		{ id: "rename", label: "Rename…" },
-		{ id: "color", label: "Color…" },
+		{ id: "color", label: "Avatar…" },
 		{ id: "settings", label: "Agent Settings…" },
 		// The main agent administers pine and stays.
 		...(a.main ? [] : [{ id: "sep-remove", label: "", separator: true }, { id: "remove", label: `Remove ${a.id}…`, danger: true }]),

@@ -190,7 +190,7 @@ even when open). Folds, pins and the names you gave folders are kept with the wi
 |---|---|
 | The plus | A new conversation there: with that agent, in that group, in that folder |
 | The folder button, the branch button | A conversation with that agent in a folder you choose; one in a new worktree of that folder. On a worktree's line, the merge button: merge, update or discard it |
-| More (⋯) or a right click, on an agent | The agent's menu: New Conversation, Open a Folder…, New Group…, Rename…, Color…, Agent Settings…, Remove… (not the main agent). Also on its row in the agent picker, and on the picker while it shows that agent alone |
+| More (⋯) or a right click, on an agent | The agent's menu: New Conversation, Open a Folder…, New Group…, Rename…, Avatar…, Agent Settings…, Remove… (not the main agent). Also on its row in the agent picker, and on the picker while it shows that agent alone |
 | More (⋯) or a right click, on a folder | New Conversation, New Worktree…, Rename… (a name of your own in the side bar; the folder keeps its name), Pin or Unpin: pinned, it goes first and has a star. A worktree is pinned the same way |
 
 More (⋯) on any line or row is its right click's menu. A conversation's row: its mark (else a house
@@ -204,7 +204,7 @@ Agent). Under the pointer, More takes the last place.
 | `Find an agent` | The field at the top of the agent picker's list: type part of a name. Only the list of agents scrolls; the actions below stay in reach |
 | An agent, All agents | Shows it alone, or all of them, and closes the list |
 | The check box at the end of a row, `⌘`-click, `⌘↩` | Adds the agent to those shown or takes it away; the list stays open. A row shown has a check |
-| New group…, Rename…, Color…, Agent settings…, Remove… | With one agent shown: for that agent |
+| New group…, Rename…, Avatar…, Agent settings…, Remove… | With one agent shown: for that agent |
 | New agent… | Name, instructions, model; its conversation opens in a tab |
 
 **Activity.** Under the picker, a line of avatars: every agent that needs you, then those that
@@ -709,7 +709,7 @@ form shows (a command, two actions) opens read only.
 | Page | What you do there | By command or the main agent |
 |---|---|---|
 | General | **This app**: theme, updates, notifications. **pine**: version, started or attached, sandbox, Show log, Restart, Keep pine running after the app quits, the `pine` command, the web tools' browser, your own browser ([mcp.md](mcp.md), "Your own browser"), the home folder. **Worth a look**: what `pine check` says. **Defaults for agents**, **Limits**, **Security**: starting model, reasoning and mode, whether agents wait for their sub-agents (**Wait for sub-agents**: Agent decides, Always wait, Never wait; `defaults.subagentWait`), time limits, how many agents work at once, what pine asks. **Conversations**: how a turn's tool calls show while an agent works (`ui.toolCalls`: `compact`, `standard`, `extended`; [tui.md](tui.md), "The tool calls of a turn"). Hover a name for its key. Model-server tuning goes into `pine.json` by hand ([setup.md](setup.md), "pine's settings") | `set_setting`; `pine check`; `pine browser-install` |
-| Agents | Every agent and **New agent**. An agent's page edits its color, name, model and reasoning, "When you send a message", **Wait for sub-agents** (`subagents.wait`: **Use the global setting** with what Settings > General has now, or Agent decides, Always wait, Never wait; not shown for an agent without sub-agents), instructions (`AGENTS.md`, `SOUL.md`, `TOOLS.md`; `MEMORY.md`, and your rules when there are some, shown), permissions (mode, shell network, built-in tools, delegates, and for every agent but the main one **Events its routes can react to**: the `listen` list of [events.md](events.md)), folders outside the workspace (read only or read and write); lists its own skills (with **Add skill folder** for a folder of its workspace whose skills it edits itself, and each such folder with **Remove**), MCP servers, sources (and the sources for all agents it listens to, with **Listen to**), schedules and routes (its own, and those that wake it); opens its conversations; and removes it. **Instructions for all agents**: `AGENTS.md`, `TOOLS.md`, `USER.md` of pine's home | `create_agent`, `update_agent`, `rename_agent`, `remove_agent`; `pine agent …` |
+| Agents | Every agent and **New agent**. An agent's page edits its avatar (color, and initials in place of its first letter), name, model and reasoning, "When you send a message", **Wait for sub-agents** (`subagents.wait`: **Use the global setting** with what Settings > General has now, or Agent decides, Always wait, Never wait; not shown for an agent without sub-agents), instructions (`AGENTS.md`, `SOUL.md`, `TOOLS.md`; `MEMORY.md`, and your rules when there are some, shown), permissions (mode, shell network, built-in tools, delegates, and for every agent but the main one **Events its routes can react to**: the `listen` list of [events.md](events.md)), folders outside the workspace (read only or read and write); lists its own skills (with **Add skill folder** for a folder of its workspace whose skills it edits itself, and each such folder with **Remove**), MCP servers, sources (and the sources for all agents it listens to, with **Listen to**), schedules and routes (its own, and those that wake it); opens its conversations; and removes it. **Instructions for all agents**: `AGENTS.md`, `TOOLS.md`, `USER.md` of pine's home | `create_agent`, `update_agent`, `rename_agent`, `remove_agent`; `pine agent …` |
 | Models | What is missing and why, **Default model** (`defaults.model`), subscriptions and API keys (sign in by browser or key, sign out), your model servers with how many agents may use each model at once (`limits.models`, else `limits.maxConcurrentRuns`) and **Connect a server**, and **Decision models** for routes' typed questions ([events.md](events.md), "Typed questions") | `add_model_server`, `add_model`, `configure_model`, `remove_model`, `add_decision_model`; `pine model …`, `pine login`, `pine logout` |
 | MCP servers | **Web search**: the engine agents search with when they name none (`defaults.search`), and an API key for Brave and for Keenable (**API key**, **Remove key**; pine tries a key with one search before it keeps it). Servers for all agents, whether each connects. **Add server**: an https address or a program on this computer, for all agents or one; browser sign-in for remote ones | `sign_in brave`, `set_setting`, `add_mcp_server`; `pine login brave`, `pine mcp …` |
 | Skills | Skills for all agents: open one to read, change or remove it; add one for all or one agent. One in a folder your configuration names, or in an agent's skill folder, is read only here | `add_skill`, `remove_skill`; `pine skills` |
@@ -759,8 +759,10 @@ pine's own colors as `#rrggbb` or `#rrggbbaa`:
 | `code-<kind>` | Code: `text`, `comment`, `meta`, `keyword`, `control`, `definition`, `modifier`, `string`, `regexp`, `literal`, `null`, `name`, `attribute`, `function`, `call`, `type`, `namespace`, `tag`, `operator`, `punctuation`, `heading`, `emphasis`, `link`, `inserted`, `deleted`, `gutter`, `gutter-active`, `active-line`, `cursor`, `match`, `match-line`; `code-meta-style` and `code-attribute-style` are `italic` or `normal` |
 | `term-0` … `term-15`, `term-bg`, `term-fg`, `term-cursor`, `term-select` | The terminal's sixteen colors, background, text, cursor and selection |
 
-An agent's own color (its Settings page, Color in the side bar, or "make scout blue" to the main
-agent) colors only its avatar, in every theme.
+An agent's own color (its Settings page, Avatar in the side bar, or "make scout blue" to the main
+agent) colors only its avatar, in every theme. In the same place, **Initials** puts one or
+two characters (`initials`) on the avatar in place of the first letter of its name, which
+stays as it is.
 
 ## Environments: the pine of another machine
 

@@ -157,6 +157,7 @@ The main agent changes them with `update_agent`, you with `pine agent update`
 |---|---|---|
 | `description` | empty | What other agents read about it when its `AGENTS.md` does not open with its purpose. Nothing writes it. |
 | `color` | none | Give an agent its own color in the Pine app (`#rrggbb`) for its avatar: in the app, with `pine agent update <id> --color #e0805a` (`none` removes it), or by asking the main agent. |
+| `initials` | none | What an agent's avatar shows in the Pine app in place of the first letter of its name: one or two characters, such as initials (`"AB"`, `"7"`), as written. The name stays as it is. In the app (click the avatar: **Initials**), with `pine agent update <id> --initials AB` (`none` removes it), or by asking the main agent. |
 | `scroll` | `top` | When you send a message in the Pine app, `top` moves it to the top with the answer below; `follow` keeps it at the bottom and follows the answer, like a terminal. Also in Settings > Agents or `--scroll follow`. |
 | `workspace` | `agents/<id>/workspace` | The agent's working folder; it must exist. |
 | `context` | `[]` | Further instruction files read into its prompt. |

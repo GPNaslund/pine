@@ -212,6 +212,24 @@ test("any other color can be set for an agent, what is no color is refused, and 
 	assert.equal(p.store.agent("books")!.color, undefined);
 });
 
+test("an agent's initials are kept in its agent.json as written and are what the page has for them, what is not valid is refused, and none takes it away", async (t) => {
+	const p = await openPage({ agents: { main: {}, books: {} } });
+	t.after(() => p.close());
+	assert.equal(p.store.agent("books")!.initials, undefined);
+	await p.store.initialsAgent("books", "🦊");
+	assert.deepEqual([read(p, "agents", "books", "agent.json").initials, p.store.agent("books")!.initials], ["🦊", "🦊"]);
+	await p.store.initialsAgent("books", "Ab");
+	assert.deepEqual([read(p, "agents", "books", "agent.json").initials, p.store.agent("books")!.initials], ["Ab", "Ab"]);
+	// The name is not what changed.
+	assert.ok(p.store.agent("books"));
+	await p.store.initialsAgent("books", "abc");
+	assert.equal(errors(p).length, 1);
+	assert.equal(p.store.agent("books")!.initials, "Ab");
+	await p.store.initialsAgent("books", "none");
+	assert.equal("initials" in read(p, "agents", "books", "agent.json"), false);
+	assert.equal(p.store.agent("books")!.initials, undefined);
+});
+
 test("the page says that the browser of the web tools is missing, and that it is there once it was fetched some other way", async (t) => {
 	// Where Playwright keeps its browsers is a variable of its own: a folder of the test's, empty at the start.
 	const was = process.env.PLAYWRIGHT_BROWSERS_PATH;
