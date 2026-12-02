@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CLEANUP_FIELDS, foldersChange, foldersText, numberChange, readFolders, sizeText } from "../src/cleanup-fields.ts";
+import { CLEANUP_FIELDS, TIDY, foldersChange, foldersText, numberChange, readFolders, sizeText } from "../src/cleanup-fields.ts";
 
 test("cleanup fields: a typed number is a change only when it says something new; empty goes back to the setting for all agents", () => {
 	assert.deepEqual(numberChange("conversationDays", "", undefined), {}, "nothing set, nothing typed");
@@ -10,7 +10,8 @@ test("cleanup fields: a typed number is a change only when it says something new
 	assert.deepEqual(numberChange("trashDays", "0", undefined), { value: 0 }, "0 is a value of its own");
 	assert.deepEqual(numberChange("cacheMb", "0.5", undefined), { value: 0.5 });
 	for (const bad of ["-1", "three", "1e3", "3 days", "4000"]) assert.deepEqual(numberChange("trashDays", bad, undefined), { invalid: true }, bad);
-	assert.deepEqual(CLEANUP_FIELDS.map((f) => f.key), ["conversationDays", "runDays", "scratchDays", "cacheMb", "trashDays"]);
+	assert.deepEqual(CLEANUP_FIELDS.map((f) => f.key), ["conversationDays", "runDays", "scratchDays", "cacheMb", "idleDays", "trashDays", "receivedDays"]);
+	assert.deepEqual(TIDY.map((t) => t.value), ["auto", "ask", "off"]);
 });
 
 test("cleanup fields: folders and their days are read as they are typed, and written back the same way", () => {

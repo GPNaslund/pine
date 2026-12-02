@@ -54,7 +54,7 @@ import { subscriber } from "./lenses.ts";
 import { changed, DECIDE_ANSWERS, goTo, LISTS, OPENED, openThing, routeOf, routeSaid, span, wakes } from "./things.ts";
 import { type Entry, entries, GROUPS, LABELS, type Lists, search } from "./settings-index.ts";
 import { providerAbout, providerName, providerWords, SUBSCRIPTIONS } from "./providers.ts";
-import { CLEANUP_FIELDS, type CleanupKey, foldersChange, foldersText, numberChange, sizeText } from "./cleanup-fields.ts";
+import { CLEANUP_FIELDS, type CleanupKey, foldersChange, foldersText, numberChange, sizeText, TIDY } from "./cleanup-fields.ts";
 import { NearbyComputers, PairLinkField } from "./Pairing.tsx";
 
 const SECTIONS: Array<{ id: string; label: string; icon: LucideIcon }> = (
@@ -626,6 +626,17 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 	};
 	const cleanText = (key: CleanupKey | "folders") => cleaning[key] ?? (key === "folders" ? foldersText(ownCleanup.folders) : ownCleanup[key] === undefined ? "" : String(ownCleanup[key]));
 	const cleanBad = (key: CleanupKey | "folders") => (key === "folders" ? foldersChange(cleanText(key), ownCleanup.folders) : numberChange(key, cleanText(key), ownCleanup[key])).invalid === true;
+	// How its workspace is tidied: its own way, or the one for all agents.
+	const tidyAll = TIDY.find((x) => x.value === (d.defaultCleanup?.tidy ?? "auto"));
+	const tidyChange = (change.cleanup as Record<string, unknown> | undefined)?.tidy as string | undefined;
+	const ownTidy = tidyChange === "default" ? "" : (tidyChange ?? ownCleanup.tidy ?? "");
+	const tidyItems = [{ value: "", label: `Use the setting for all agents (${tidyAll?.label})` }, ...TIDY.map((x) => ({ value: x.value, label: x.label }))];
+	const setTidy = (v: string) => {
+		const { tidy: omit, ...kept } = (change.cleanup as Record<string, unknown>) ?? {};
+		const next = (v || undefined) === ownCleanup.tidy ? kept : { ...kept, tidy: v || "default" };
+		const { cleanup: gone, ...rest } = change;
+		setChange(Object.keys(next).length ? { ...rest, cleanup: next } : rest);
+	};
 	// The folders it has, and those added since the last save: one list, each saying which it is.
 	const folders = [
 		...d.read.map((p) => ({ p, write: false, added: false })),
@@ -791,6 +802,13 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 			<FieldSeparator />
 			<Section title="Cleanup" data-find="agent-cleanup" about="What pine deletes by itself for this agent. An empty field uses the setting for all agents (Settings > General > Cleanup).">
 				<FieldGroup>
+					<Field orientation="responsive" data-find="agent-tidy">
+						<FieldContent className="min-w-0">
+							<FieldLabel htmlFor={`${field}-tidy`}>Tidy the workspace</FieldLabel>
+							<FieldDescription>{TIDY.find((x) => x.value === (ownTidy || tidyAll?.value))?.about}</FieldDescription>
+						</FieldContent>
+						{select(`${field}-tidy`, tidyItems, ownTidy, setTidy)}
+					</Field>
 					{CLEANUP_FIELDS.map((f) => {
 						const all = d.defaultCleanup?.[f.key];
 						return (
@@ -998,6 +1016,12 @@ function StoragePage() {
 		store.flash(went ? "Tidied. What was due is gone." : "Nothing was due to go.", "good", 3500);
 		storage.reload();
 	};
+	const review = async () => {
+		setBusy(true);
+		const done = await store.attempt(() => api.reviewWorkspaces());
+		setBusy(false);
+		if (done) store.flash(done.started ? "The main agent is going through the agents' workspaces with them." : "Nothing to go through: no workspace holds a file old enough.", "good", 5000);
+	};
 	const clear = async () => {
 		if (!clearing) return;
 		const done = await store.attempt(() => api.clearStorage(clearing.agent, clearing.what.what));
@@ -1021,9 +1045,12 @@ function StoragePage() {
 		<Page
 			title="Storage"
 			lead="What pine keeps on this computer and how much room it takes. What is deleted by itself, and after how long, is set under General > Cleanup and on each agent's page."
-			actions={<Button variant="outline" disabled={busy} data-action="tidy" onClick={() => void tidy()}>{busy ? <Spinner data-icon="inline-start" /> : null}Tidy now</Button>}
+			actions={<>
+				<Button variant="outline" disabled={busy} data-action="review" onClick={() => void review()}>Review workspaces</Button>
+				<Button variant="outline" disabled={busy} data-action="tidy" onClick={() => void tidy()}>{busy ? <Spinner data-icon="inline-start" /> : null}Tidy now</Button>
+			</>}
 		>
-			<Section title="Agents" data-find="storage-agents" about={st ? `${sizeText(st.total)} in all. Workspace files are never deleted by a rule: ask the main agent to tidy an agent's workspace, and you confirm what goes.` : undefined}>
+			<Section title="Agents" data-find="storage-agents" about={st ? `${sizeText(st.total)} in all. Review workspaces has the main agent go through each agent's files with it; pine also does that by itself every few days (General > Cleanup).` : undefined}>
 				{st ? (
 					<ItemGroup>
 						{/* The largest first: that is what the page is opened for. */}

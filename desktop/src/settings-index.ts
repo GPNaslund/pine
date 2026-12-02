@@ -56,7 +56,7 @@ export const GROUPS: Array<{ prefix: string; title: string; about: string }> = [
 	{ prefix: "defaults.", title: "Defaults for agents", about: "Used by all agents unless an agent's own page says otherwise." },
 	{ prefix: "limits.", title: "Limits", about: "How much work runs at the same time, and how large a download may be." },
 	{ prefix: "security.", title: "Security", about: "When pine asks you before an agent continues." },
-	{ prefix: "cleanup.", title: "Cleanup", about: "What pine deletes by itself, and after how long. An agent's own page can set its own numbers. 0 turns a rule off." },
+	{ prefix: "cleanup.", title: "Cleanup", about: "What pine deletes by itself, and after how long, and how the workspaces of agents are tidied. An agent's own page can set its own. 0 turns a rule off." },
 	{ prefix: "ui.toolCalls", title: "Conversations", about: "How a conversation shows an agent's work, in this app, the terminal UI and the web client." },
 ];
 
@@ -117,7 +117,7 @@ export const AGENT_PLACES: Array<{ id: string; path: string; title: string; word
 	{ id: "delegates", path: "Permissions", title: "Can delegate to", words: "hand tasks other agents" },
 	{ id: "listen", path: "Permissions", title: "Events its routes can react to", words: "listen topics routes hear webhook hook emit own events", main: false },
 	{ id: "folders", path: "Folders outside the workspace", title: "Folders outside the workspace", words: "read write access directory" },
-	{ id: "cleanup", path: "Cleanup", title: "Cleanup", words: "tidy delete remove old days cache temp trash storage disk space conversations folders" },
+	{ id: "cleanup", path: "Cleanup", title: "Cleanup", words: "tidy delete remove old days cache temp trash storage disk space conversations folders workspace automatic ask off unused received" },
 	{ id: "skills", path: "Skills", title: "Skills", words: "recipe how-to own" },
 	{ id: "extensions", path: "Extensions", title: "Extensions", words: "plugin plugins package pi addon own" },
 	{ id: "mcp", path: "MCP servers", title: "MCP servers", words: "tools connect integration own" },
