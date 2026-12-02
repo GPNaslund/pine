@@ -2436,11 +2436,11 @@ const ROUTE_DOES = {
 	decide: { label: "Make a decision", about: "Asks a question about the event and gets a value instead of text: how likely a yes is, which option fits, or which level applies. The answer is published as a new event, in payload.answers.", takes: ["publish_topic"] },
 } as const;
 
-// How often a route fires: every event, one and then a pause (throttle), or the last of a burst (debounce).
+// How often a route fires: every event, at most once per pause with what came meanwhile (throttle), or a burst at its end (debounce).
 const ROUTE_PACE = {
 	every: { label: "Each event", time: "", about: "" },
-	throttle: { label: "Limit how often", time: "At most one per", about: "After one event, later ones are ignored for this long. Useful for an alarm that repeats." },
-	debounce: { label: "Wait for a burst to end", time: "Once quiet for", about: "Waits until no event has arrived for this long, then handles the last one. Useful for a camera that uploads five pictures." },
+	throttle: { label: "Limit how often", time: "At most one per", about: "The first event is handled right away. Any that come in the next stretch wait, and are handled together when it is over. Useful for an alarm that repeats." },
+	debounce: { label: "Wait for a burst to end", time: "Once quiet for", about: "Waits until no event has arrived for this long, then handles the whole burst at once. Useful for a camera that uploads five pictures." },
 } as const;
 
 /**

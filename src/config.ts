@@ -149,9 +149,9 @@ export interface SubscriptionConfig {
 	note?: string;
 	/** Only events that match (same filter as routes; keys such as "event" and "payload.x"). */
 	when?: Record<string, unknown>;
-	/** Wait for quiet, then handle only the last event. */
+	/** Wait for quiet, then handle the whole burst at once. */
 	debounceMs?: number;
-	/** Handle one event, then ignore the source for this long. Default 10 s, so a chatty device cannot keep a model busy. */
+	/** Handle at most once in this long: the first event at once, what follows together when it is over. Default 10 s, so a chatty device cannot keep a model busy. */
 	throttleMs: number;
 	/** Whether that is the default, as opposed to something the subscription said. A source somebody writes through is not held back by the default: every message counts. */
 	throttleDefault?: boolean;
@@ -187,9 +187,9 @@ export interface RouteConfig {
 	name: string;
 	on: string[];
 	when?: Record<string, unknown>;
-	/** Wait for this long without a new matching event, then handle only the last one. */
+	/** Wait for this long without a new matching event, then handle all of them at once. */
 	debounceMs?: number;
-	/** Handle the first event, then ignore matching events for this long. */
+	/** Handle the first event at once, then at most once in this long, with what came meanwhile. */
 	throttleMs?: number;
 	/**
 	 * Without a `prompt`: show the agent the whole event, also when it has a `text`. Otherwise an

@@ -798,7 +798,7 @@ Event `line`: `{ host, app?, severity, facility, message, from, time?, dropped? 
 sender, `message` up to 2000 characters. RFC 3164 and RFC 5424 are read; other lines get severity
 `notice`. TCP: 20 connections, 8 KB lines. Linux: rsyslog `*.warn @<address>:5514` (`@@` for TCP).
 MikroTik: `/system logging action set remote remote=<address> remote-port=5514`. Set a `throttle`
-("5m") on the subscription so a burst wakes the agent once.
+("5m") on the subscription so that a burst wakes the agent at most once in five minutes.
 
 ### onvif
 

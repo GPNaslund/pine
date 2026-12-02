@@ -219,7 +219,7 @@ app has releases only.
 | `kill: Operation not permitted` for a program the agent started | Use the agent's `stop_program`, or `■ stop` in the code pane. |
 | `git` complains about identity | The sandboxed shell has an empty home: set `git config` once through the agent. |
 | A command needs the network | `sandbox.network: true`, or an MCP `commands` tool. |
-| A source reported now and then without waking the agent | The subscription ignores a source for ten seconds after it woke the agent (not Telegram). Subscribe with `throttle: "0s"` (`pine subscribe ... --throttle 0s`). |
+| A source reported something and the agent was woken for it only later, together with more | The subscription wakes the agent at most once in ten seconds (not Telegram), and what comes in that time waits until it is over. Subscribe with `throttle: "0s"` (`pine subscribe ... --throttle 0s`). |
 | The Telegram bot does not react | Check `pine sources`, pair a new bot with the code it sends, and make sure no other program reads the same token. |
 | An event arrives but no task starts | See "When nothing happens" in [events.md](events.md) and [sources.md](sources.md). |
 | The agent stops after every step and asks whether to go on | Give it a goal: `/goal <what should be reached>` ([agents.md](agents.md), "Goal mode"). |

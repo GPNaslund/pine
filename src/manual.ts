@@ -46,7 +46,7 @@ const SYNONYMS: string[][] = [
 	// What an agent's own routes may hear.
 	["listen", "hear", "react", "topic", "topics"],
 	// How often a subscription wakes: what somebody says who has not read "throttle" or "debounce".
-	["debounce", "burst", "bursts", "settle", "quiet", "batch", "coalesce", "repeatedly", "flood", "spam"],
+	["debounce", "burst", "bursts", "settle", "quiet", "batch", "coalesce", "aggregate", "storm", "together", "repeatedly", "flood", "spam"],
 	["throttle", "pause", "cooldown", "often", "frequency", "limit", "repeatedly", "flood", "spam"],
 	["introduce", "introduction", "hello", "hatch", "greet", "greeting", "welcome", "onboarding", "meet"],
 	// Onboarding: what a newcomer says who has just installed pine.

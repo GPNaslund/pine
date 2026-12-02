@@ -53,7 +53,7 @@ export function routeSaid(r: Route): { when: string; then: string } {
 		r.on.join(" or "),
 		r.when ? `only if ${JSON.stringify(r.when)}` : "",
 		r.throttleMs ? `at most one per ${span(r.throttleMs)}` : "",
-		r.debounceMs ? `the last of a burst, after ${span(r.debounceMs)} without another` : "",
+		r.debounceMs ? `a burst all at once, after ${span(r.debounceMs)} without another` : "",
 	].filter(Boolean).join(", ");
 	const then = [
 		r.set ? `set ${Object.entries(r.set).map(([k, v]) => `${k} to ${JSON.stringify(v)}`).join(" and ")}` : "",

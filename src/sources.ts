@@ -544,8 +544,8 @@ export class SourceHost {
 			on: [`source/${key}/#`],
 			when: sub.when,
 			debounceMs: sub.debounceMs,
-			// A subscription that waits for quiet is not held back by the default as well: the throttle comes first and
-			// drops what follows an event, so the wait would end with the first event of a burst and never see the last.
+			// A subscription that waits for quiet is not held back by the default as well: a burst that ended would
+			// then wait out a pause too before it reached the agent.
 			throttleMs: (type?.talks || sub.debounceMs) && sub.throttleDefault ? undefined : sub.throttleMs || undefined,
 			// One bucket per subscription, whatever the event is called.
 			key: "subscription",
@@ -554,7 +554,7 @@ export class SourceHost {
 			prompt: sub.prompt,
 			// A report about a message (a mail, a line in a channel) is shown whole: who wrote it and where is not in its text.
 			whole: Boolean(type && !type.talks),
-			preface: `[You are subscribed to the event source "${name}" (${what}), and it has just reported the event below.${sub.note ? ` Your note for this subscription: ${sub.note}` : " Act on it as your instructions say."} If nothing needs doing, say so in one line.]`,
+			preface: `[You are subscribed to the event source "${name}" (${what}), and what it has just reported is below.${sub.note ? ` Your note for this subscription: ${sub.note}` : " Act on it as your instructions say."} If nothing needs doing, say so in one line.]`,
 			label: `${name}: {{topic}}`,
 			...talk,
 			// Where an answer goes is the event's to say: a source that can send asks for it, the others do not.

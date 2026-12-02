@@ -145,8 +145,8 @@ Set shared state, Publish an event, Ask a model, Make a decision).
 | `name` | For logs and errors. Default `route<n>`. |
 | `on` | A topic pattern or a list of them. |
 | `when` | A filter. Every entry must hold ("Filters"). |
-| `debounceMs` | Handle the last of a burst, once matching events stop for this long. |
-| `throttleMs` | Handle one event, then ignore matching ones for this long. |
+| `debounceMs` | Handle a burst once, when matching events stop for this long, with all of its events. |
+| `throttleMs` | Handle at most once in this long: the first event at once, what comes in that time together when it is over. |
 | `key` | What counts as "the same" for debounce and throttle. Default `{{topic}}`. |
 | `set` | Write shared state. `null`, or exactly one `{{path}}` that finds nothing, deletes the key. |
 | `publish` | Publish another event: `{ "topic": "...", "payload": {...} }` (default payload below). |
@@ -190,6 +190,10 @@ that says where it came from and that it is data. Such a run has fewer tools
 | `topic`, `source`, `id`, `ts`, `time` | Event fields. `time` is local, `YYYY-MM-DD HH:MM:SS` |
 | `state.<key>` | Shared state, for example `{{state.house/mode}}` |
 | `result`, `answers.<name>`, `output` | The route's `call` answer, the answer to its question of that name, and what its `run` printed |
+| `count`, `events` | How many events this handling stands for (1, or more with `throttleMs` or `debounceMs`), and the last of them (at most 20), oldest first. The other paths are the last event's |
+
+An agent's `prompt` is rendered for each event of several, and the agent gets them together,
+with how many there were.
 
 A value that is exactly one `{{path}}` keeps its type. Inside longer text, objects become JSON and
 missing values become empty.
@@ -247,7 +251,8 @@ a light, writes a file, or updates a page after a click.
 ```
 
 The script gets one line of JSON on stdin: `topic`, `payload`, `trust`, `ts`, `elapsedMs` (since
-the event arrived), and `answers` after `ask` or `result` after `call`. What it prints is
+the event arrived), `count` and `events` (each with `topic`, `payload`, `ts`) when it stands for
+several, and `answers` after `ask` or `result` after `call`. What it prints is
 `{{output}}` (parsed when it is JSON).
 
 The command is fixed text: nothing of the event goes into it. It runs in the sandbox and

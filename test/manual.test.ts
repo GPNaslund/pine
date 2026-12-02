@@ -46,6 +46,7 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 		["one save in my editor wakes the agent several times, how do I make it act once when I am done", /^sources#how-often-the-agent-is-woken/],
 		["should I use throttle or debounce for a folder that many files are copied into", /^sources#(how-often-the-agent-is-woken|in-the-configuration\/(throttle|debounce))/],
 		["the agent misses clicks, every second event is lost", /^sources#(how-often-the-agent-is-woken|in-the-configuration\/throttle)/],
+		["five alerts fired at once from a webhook, does the agent see all of them or only one", /^sources#(how-often-the-agent-is-woken|in-the-configuration\/(throttle|debounce)|what-the-agent-is-woken-with)/],
 		["where can I read the documentation myself in the app", /^desktop#the-manual$/],
 		["save a half written message for later and write something else first", /^desktop#stashing-a-message$/],
 		["the app's side bar only lists one agent, how do I see another agent's conversations", /^desktop#the-window/],
