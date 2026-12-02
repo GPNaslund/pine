@@ -2460,6 +2460,74 @@ export class AgentManager {
 		return { session: to, tasks: ids.size, outside: marks.taint, ...(worktree ? { worktree } : {}) };
 	}
 
+	/**
+	 * Move a conversation to another agent. Like a branch it is the owner's alone (the control API):
+	 * no agent has a tool for it, and it is how the owner hands a conversation on, not a way for one
+	 * agent to reach another's.
+	 *
+	 * It is a copy made for the other agent, and then the original removed, on the paths a branch
+	 * and a removal take. So what goes along is what a branch takes: what was said, the folder the
+	 * owner opened for it (where the other agent may work there) and the outside-content mark,
+	 * never less, with its pin. What does not go along is everything that was the first agent's or
+	 * given to it there: what the owner allowed in the conversation (asked again when needed), the
+	 * yes to change that agent's own instructions, its group, and what was set up for the
+	 * conversation alone (event sources, MCP servers, skills, schedules, its goal), which is
+	 * removed with the original as a removal removes it. The other agent begins it with its own
+	 * instructions.
+	 *
+	 * An agent's own conversation is the agent itself and stays. One that works, one that works in
+	 * a worktree (merge or discard it first) and one of an outside run stay where they are.
+	 */
+	async moveSession(agentId: string, session: string, toAgent: string): Promise<{ agent: string; session: string; tasks: number; outside?: string; unsubscribed: string[]; sources: string[]; servers: string[] }> {
+		const agent = this.cfg.agents[agentId];
+		const target = this.cfg.agents[toAgent];
+		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		if (!target) throw new Error(`unknown agent "${toAgent}"`);
+		if (agentId === toAgent) throw new Error(`that conversation is with ${toAgent} already`);
+		if (session.endsWith("~u")) throw new Error("this conversation holds what came from outside and stays where it is");
+		const from = sessionKey(session);
+		if (from === "main") throw new Error("the main conversation is the agent itself and stays with it");
+		for (const key of this.keysOf(session)) if (this.lives.get(`${agentId}:${key}`)?.current) throw new Error(`the conversation ${from} of ${agentId} is working; move it when it is done`);
+		if (this.worktreeOf(agentId, from)) throw new Error(`the conversation ${from} works in a worktree of ${agentId}'s; merge or discard the worktree first`);
+		const rows = this.tasks.list({ agent: agentId, session: from, limit: 1000 }).reverse();
+		if (rows.some((t) => t.status === "pending" || t.status === "running")) throw new Error(`the conversation ${from} of ${agentId} still has work to do; move it when it is done`);
+
+		const root = path.join(target.dir, "sessions");
+		const taken = (k: string) => k === "main" || k === "new" || fs.existsSync(path.join(root, k)) || fs.existsSync(path.join(root, `${k}~u`)) || this.tasks.sessions(toAgent).some((s) => s.session.replace(/~u$/, "") === k);
+		let to = from;
+		for (let n = 2; taken(to); n++) to = `${from}-${n}`;
+		// Where the other agent will work in it: the folder the owner opened for it, where that agent may work there, else its own workspace.
+		const opened = this.kv.get<string>(`folder:${agentId}:${from}`);
+		const folder = opened && !this.folderProblem(target, opened) ? opened : undefined;
+		const copied = branchFile(sessionFile(path.join(agent.dir, "sessions", from)), undefined, path.join(root, to), folder ?? target.workspace);
+		if (!copied) throw new Error(`nothing was said in the conversation ${from} yet, so there is nothing to move`);
+		const ids = this.tasks.copy(rows, to, toAgent);
+		// The pictures a tool returned are kept by task number: the copies get theirs.
+		const media = path.join(this.cfg.dataDir, "media", "tool");
+		for (const name of fs.existsSync(media) ? fs.readdirSync(media) : []) {
+			const was = Number(name.split("-")[0]);
+			if (ids.has(was)) fs.copyFileSync(path.join(media, name), path.join(media, `${ids.get(was)}${name.slice(String(was).length)}`));
+		}
+		// The mark goes along, never less. The yes to change the first agent's own files (`keep:`) was about that agent, and does not.
+		const outside = this.outsideMark(agentId, from);
+		if (outside) this.kv.set(`taint:${toAgent}:${to}`, outside);
+		if (folder) this.kv.set(`folder:${toAgent}:${to}`, folder);
+		const bookmarks = remapBookmarks(this.bookmarksOf(agentId, from), ids);
+		if (bookmarks.length) this.kv.set(`bookmarks:${toAgent}:${to}`, bookmarks);
+		const pinned = this.pinned().includes(`${agentId}:${from}`);
+		let gone: Awaited<ReturnType<AgentManager["removeSession"]>>;
+		try {
+			gone = await this.removeSession(agentId, from);
+		} catch (e) {
+			// The original could not be removed: the copy is taken back, so that the conversation is in one place.
+			await this.removeSession(toAgent, to).catch(() => {});
+			throw e;
+		}
+		if (pinned) this.pinSession(toAgent, to, true);
+		this.log.info(`the conversation ${from} of ${agentId} was moved to ${toAgent} as ${to}${outside ? " (it holds outside content)" : ""}`);
+		return { agent: toAgent, session: to, tasks: ids.size, outside, unsubscribed: gone.unsubscribed, sources: gone.sources, servers: gone.servers };
+	}
+
 	/** The conversation a branch was made from, and after which message, while that one is there. */
 	branchOf(agentId: string, session: string): { from: string; at?: number } | undefined {
 		return this.kv.get<{ from: string; at?: number }>(`branch:${agentId}:${sessionKey(session.replace(/~u$/, ""))}`) ?? undefined;

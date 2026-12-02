@@ -9,7 +9,7 @@ import { mainAgentId, type PineConfig, purposeOf, RESERVED_TOPICS } from "./conf
 import { type Approvals, timingSafeEqual } from "./security.ts";
 import type { Bus, State, TaskStore } from "./store.ts";
 import { addServer, listServers, removeServer } from "./mcp-config.ts";
-import { changes, diffOf, listDir, MAX_EDIT, readText, findFiles, grepFiles } from "./workspace-view.ts";
+import { changes, diffOf, listDir, MAX_EDIT, readText, findFiles, grepFiles, homeFile, homeTree } from "./workspace-view.ts";
 import { type LoginRunner, OwnerApi, Refusal, settleModel } from "./owner.ts";
 import type { Router } from "./router.ts";
 import type { SourceHost } from "./sources.ts";
@@ -279,6 +279,13 @@ export class HttpServer {
 					if (!found) throw new HttpError(404, "nothing there");
 					return send(200, found);
 				}
+				// pine's home, read-only, for the owner's file browser: a folder, a file. What holds a secret is listed, never shown.
+				if (parts[0] === "home" && parts.length === 2 && (parts[1] === "tree" || parts[1] === "file")) {
+					const rel = q.get("path") ?? "";
+					const found = parts[1] === "tree" ? homeTree(this.cfg.home, rel) : homeFile(this.cfg.home, rel, q.has("max") ? Math.max(1, Math.min(MAX_EDIT, Math.floor(num("max") || 0))) : undefined);
+					if (!found) throw new HttpError(404, "nothing there");
+					return send(200, found);
+				}
 				if (parts[0] === "tasks" && parts.length === 2) {
 					const t = this.tasks.get(Number(parts[1]));
 					return t ? send(200, t) : send(404, { error: "no such task" });
@@ -497,10 +504,15 @@ export class HttpServer {
 				}
 				throw new HttpError(400, 'action: "add" or "remove"');
 			}
-			if (parts[0] === "agents" && ["remove", "rename", "pin"].includes(parts[2]) && parts.length === 3) {
+			if (parts[0] === "agents" && ["remove", "rename", "pin", "move"].includes(parts[2]) && parts.length === 3) {
 				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
 				if (typeof body.session !== "string" || !body.session) throw new HttpError(400, "session: the conversation's name");
 				try {
+					// The owner hands a conversation to another agent (`to`): no agent has a tool for it.
+					if (parts[2] === "move") {
+						if (typeof body.to !== "string" || !this.cfg.agents[body.to]) throw new HttpError(400, "to: the agent the conversation goes to");
+						return send(200, await this.manager.moveSession(parts[1], body.session, body.to));
+					}
 					if (parts[2] === "pin") return send(200, { pinned: this.manager.pinSession(parts[1], body.session, body.pinned !== false) });
 					if (parts[2] === "rename") return send(200, await this.manager.renameSession(parts[1], body.session, String(body.to ?? "")));
 					return send(200, await this.manager.removeSession(parts[1], body.session));

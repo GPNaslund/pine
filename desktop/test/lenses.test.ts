@@ -8,21 +8,23 @@ import {
 	agentOrder,
 	automationKey,
 	automationSections,
+	compareBy,
 	conversationSections,
 	dayOf,
 	defaultGroupBy,
 	type Entry,
 	filterProjects,
+	folderView,
 	groupByOf,
 	groupByOptions,
 	isEmptyBody,
 	isLens,
+	isPinned,
 	mostStanding,
 	oneList,
 	projectEntries,
 	projectKey,
 	projects,
-	projectSections,
 	sectionStanding,
 	timeSections,
 	toggledIn,
@@ -43,23 +45,27 @@ const keys = (entries: Entry[]) => entries.map((e) => `${e.agent}:${e.c.session}
 const sessions = (rows: Array<{ c: Conversation }>) => rows.map((r) => r.c.session);
 const AGENTS = [{ id: "scout" }, { id: "main", main: true }, { id: "books" }];
 
-test("a lens is one of the three names and nothing else, and the Agents lens is no longer one", () => {
+test("a lens is one of the two names and nothing else: folders are a way to group the Agents lens, not a lens", () => {
 	assert.equal(isLens("all"), true);
-	assert.equal(isLens("projects"), true);
 	assert.equal(isLens("automations"), true);
+	assert.equal(isLens("projects"), false);
 	assert.equal(isLens("agents"), false);
-	assert.equal(isLens("Projects"), false);
+	assert.equal(isLens("Automations"), false);
 	assert.equal(isLens(null), false);
 });
 
-test("by time, what is pinned comes first, then each day's conversations of every agent, the newest first; with None, one list", () => {
+test("by time, each day's conversations of every agent, the newest first; with None, one list", () => {
 	assert.equal(dayOf(NOW - HOUR, NOW), "today");
 	assert.equal(dayOf(NOW - 20 * HOUR, NOW), "yesterday");
 	assert.equal(dayOf(NOW - 4 * 24 * HOUR, NOW), "week");
 	assert.equal(dayOf(NOW - 30 * 24 * HOUR, NOW), "earlier");
-	const entries = [said("main", "old", 300), said("scout", "kept", 50, { pinned: true }), said("main", "first", 1), said("scout", "second", 2), said("books", "evening", 20)];
-	assert.deepEqual(timeSections(entries, NOW).map((s) => [s.key, keys(s.entries)]), [["pinned", ["scout:kept"]], ["today", ["main:first", "scout:second"]], ["yesterday", ["books:evening"]], ["earlier", ["main:old"]]]);
-	assert.deepEqual(oneList(entries).map((s) => keys(s.entries)), [["main:first", "scout:second", "books:evening", "scout:kept", "main:old"]]);
+	assert.equal(dayOf(0, NOW), "never", "nothing was said in it yet: no day");
+	assert.deepEqual(timeSections([said("main", "used", 1), { agent: "scout", c: conv("main", 0, { tasks: 0, last: 0 }) }], NOW).map((s) => [s.key, keys(s.entries)]), [["today", ["main:used"]], ["never", ["scout:main"]]]);
+	const entries = [said("main", "old", 300), said("scout", "week", 50), said("main", "first", 1), said("scout", "second", 2), said("books", "evening", 20)];
+	assert.deepEqual(timeSections(entries, NOW).map((s) => [s.key, keys(s.entries)]), [["today", ["main:first", "scout:second"]], ["yesterday", ["books:evening"]], ["week", ["scout:week"]], ["earlier", ["main:old"]]]);
+	assert.deepEqual(oneList(entries).map((s) => keys(s.entries)), [["main:first", "scout:second", "books:evening", "scout:week", "main:old"]]);
+	// What is pinned is a section above every grouping, and an agent's own conversation is never one of it.
+	assert.deepEqual([isPinned(conv("kept", 1, { pinned: true })), isPinned(conv("main", 1, { pinned: true })), isPinned(conv("loose", 1))], [true, false, false]);
 	assert.deepEqual(oneList([]), []);
 });
 
@@ -72,29 +78,28 @@ test("a scope is a list of agents: empty is all of them, an agent is added and t
 	assert.deepEqual(agentOrder(AGENTS, ["gone", "books"]), ["books"], "an agent that is no more has no section");
 });
 
-test("Conversations group by agent for one agent and by time otherwise, until the owner chooses, and the choice sticks whatever the scope", () => {
-	assert.equal(defaultGroupBy("all", []), "time");
-	assert.equal(defaultGroupBy("all", ["scout"]), "agent");
-	assert.equal(defaultGroupBy("all", ["scout", "main"]), "time");
+test("the Agents lens groups by agent whatever the scope, until the owner chooses, and offers Agent, Folder, Time and None", () => {
+	assert.equal(defaultGroupBy("all"), "agent");
+	assert.equal(groupByOf("all", []), "agent");
 	assert.equal(groupByOf("all", ["scout"]), "agent");
+	assert.equal(groupByOf("all", ["scout", "main"]), "agent");
 	assert.equal(groupByOf("all", ["scout"], "none"), "none");
-	assert.equal(groupByOf("all", [], "agent"), "agent");
-	// The default mode is always the first offered; for one agent, the Agent mode shows its groups and is called so.
-	assert.deepEqual(groupByOptions("all", ["scout"]), [{ value: "agent", label: "Groups" }, { value: "time", label: "Time" }, { value: "none", label: "None" }]);
-	assert.deepEqual(groupByOptions("all", []).map((o) => o.label), ["Time", "Agent", "None"]);
-	assert.deepEqual(groupByOptions("all", ["scout", "main"]).map((o) => o.label), ["Time", "Agent", "None"]);
+	assert.equal(groupByOf("all", [], "folder"), "folder");
+	// The default is the first offered, and the same four whatever the scope.
+	for (const scope of [[], ["scout"], ["scout", "main"]]) assert.deepEqual(groupByOptions("all", scope).map((o) => o.value), ["agent", "folder", "time", "none"]);
+	// With one agent shown there are no agents to group by: the mode is that agent's own groups, and says so.
+	assert.deepEqual(groupByOptions("all", ["scout"]).map((o) => o.label), ["Groups", "Folder", "Time", "None"]);
+	assert.deepEqual(groupByOptions("all", []).map((o) => o.label), ["Agent", "Folder", "Time", "None"]);
+	assert.deepEqual(groupByOptions("all", ["scout", "main"]).map((o) => o.label), ["Agent", "Folder", "Time", "None"]);
 });
 
-test("Projects and Automations offer no Agent mode for one agent, draw as Folder and Kind then, and keep the choice for a wider scope", () => {
-	assert.equal(defaultGroupBy("projects", ["scout"]), "folder");
-	assert.equal(defaultGroupBy("automations", []), "kind");
-	assert.equal(groupByOf("projects", ["scout"], "agent"), "folder");
-	assert.equal(groupByOf("projects", ["scout", "main"], "agent"), "agent");
+test("Automations offers no Agent mode for one agent, draws by kind then, and keeps the choice for a wider scope", () => {
+	assert.equal(defaultGroupBy("automations"), "kind");
 	assert.equal(groupByOf("automations", ["scout"], "agent"), "kind");
+	assert.equal(groupByOf("automations", ["scout", "main"], "agent"), "agent");
 	assert.equal(groupByOf("automations", ["scout"], "none"), "none");
-	assert.deepEqual(groupByOptions("projects", ["scout"]).map((o) => o.value), ["folder"]);
-	assert.deepEqual(groupByOptions("projects", []).map((o) => o.value), ["folder", "agent"]);
 	assert.deepEqual(groupByOptions("automations", ["scout"]).map((o) => o.value), ["kind", "none"]);
+	assert.deepEqual(groupByOptions("automations", []).map((o) => o.value), ["kind", "agent", "none"]);
 });
 
 test("the activity lists the agents that call for something, the weightiest first (needs you, working, failed, new answer), and leaves out the one agent in scope", () => {
@@ -141,6 +146,32 @@ test("an agent's body is its own conversation with its branches, its groups, the
 	assert.deepEqual(agentBody(rows, { ...grouping, order: "name" }, (s) => s).groups.map((g) => g.name), ["Empty", "Spare", "Taxes"]);
 });
 
+test("the list has one order, by last use or by name and either way, for an agent's conversations and groups, a flat list, and folders", () => {
+	const rows = [conv("main", 9), conv("beta", 1), conv("alpha", 5), conv("delta", 3, { group: "Zoo" }), conv("gamma", 2, { group: "Ant" })];
+	const grouping = { order: "recent" as const, groups: [{ name: "Zoo", conversations: 1 }, { name: "Ant", conversations: 1 }] };
+	const shape = (sort: { by: "last" | "name"; up: boolean }) => {
+		const body = agentBody(rows, grouping, (s) => s, undefined, sort);
+		return [sessions(body.head), body.groups.map((g) => g.name), sessions(body.rest)];
+	};
+	// An agent's own conversation stays first whatever the order.
+	assert.deepEqual(shape({ by: "last", up: false }), [["main"], ["Ant", "Zoo"], ["beta", "alpha"]]);
+	assert.deepEqual(shape({ by: "last", up: true }), [["main"], ["Zoo", "Ant"], ["alpha", "beta"]]);
+	assert.deepEqual(shape({ by: "name", up: true }), [["main"], ["Ant", "Zoo"], ["alpha", "beta"]]);
+	assert.deepEqual(shape({ by: "name", up: false }), [["main"], ["Zoo", "Ant"], ["beta", "alpha"]]);
+
+	const entries = [said("main", "beta", 1), said("scout", "alpha", 5), said("books", "gamma", 3)];
+	const byName = compareBy<Entry>({ by: "name", up: true }, (e) => e.c.last, (e) => e.c.session);
+	assert.deepEqual(oneList(entries, byName).map((s) => keys(s.entries)), [["scout:alpha", "main:beta", "books:gamma"]]);
+	assert.deepEqual(oneList(entries).map((s) => keys(s.entries)), [["main:beta", "books:gamma", "scout:alpha"]], "without an order, the last used first");
+
+	const inFolders = [said("main", "b", 1, { folder: "/x/zeta" }), said("main", "a", 2, { folder: "/x/zeta" }), said("scout", "c", 5, { folder: "/x/alpha" })];
+	const view = folderView(inFolders, { filters: [], standing: () => undefined, pins: new Set(), sort: { by: "name", up: true }, titleOf: (e) => e.c.session, nameOf: (folder) => folder.split("/").pop() ?? folder });
+	assert.deepEqual(view.projects.map((p) => [p.folder, keys(p.entries)]), [["/x/alpha", ["scout:c"]], ["/x/zeta", ["main:a", "main:b"]]]);
+	// A pinned folder still comes first.
+	const pinned = folderView(inFolders, { filters: [], standing: () => undefined, pins: new Set([projectKey("/x/zeta")]), sort: { by: "name", up: true }, nameOf: (folder) => folder });
+	assert.deepEqual(pinned.projects.map((p) => p.folder), ["/x/zeta", "/x/alpha"]);
+});
+
 test("by agent, Conversations has a section per agent in order, and none for an agent the filters leave empty", () => {
 	const bodies: Record<string, ReturnType<typeof agentBody>> = {
 		main: agentBody([conv("main", 1)], { order: "recent", groups: [] }, (s) => s),
@@ -151,7 +182,7 @@ test("by agent, Conversations has a section per agent in order, and none for an 
 	assert.deepEqual(conversationSections("none", { entries: [said("main", "a", 1)], now: NOW, order: [], bodyOf: (a) => bodies[a] }).map((s) => s.key), ["all"]);
 });
 
-test("Projects groups by folder across agents, a worktree under its repository, and leaves out what has no folder", () => {
+test("projects are folders across agents, a worktree under its repository, without what works in no folder", () => {
 	const list = projects([
 		said("main", "main", 1),
 		said("main", "notes", 9, { folder: "/dev/pine" }),
@@ -170,7 +201,7 @@ test("a worktree has one line, with every conversation that works in it", () => 
 	assert.deepEqual(groups.map((g) => [g.branch, keys(g.entries)]), [["pine/x", ["scout:b", "main:a"]], ["pine/y", ["main:c"]]]);
 });
 
-test("Projects filters its rows: a project stays while one row passes, and Pinned keeps every row of a pinned project or worktree", () => {
+test("the filters on projects: a project stays while one row passes, and Pinned keeps every row of a pinned project or worktree", () => {
 	const list = projects([
 		said("main", "busy", 1, { folder: "/a" }),
 		said("main", "quiet", 2, { folder: "/a" }),
@@ -189,11 +220,19 @@ test("Projects filters its rows: a project stays while one row passes, and Pinne
 	assert.equal(filterProjects(list, [], standing, none), list, "no filter, nothing is left out");
 });
 
-test("Projects by agent has a section per agent holding its projects, pinned ones first", () => {
-	const entries = [said("main", "a", 1, { folder: "/a" }), said("scout", "b", 2, { folder: "/b" }), said("scout", "c", 3, { folder: "/c" })];
-	const input = { entries, order: ["scout", "main", "books"], filters: [], standing: () => undefined, pins: new Set([projectKey("/c")]) };
-	assert.deepEqual(projectSections("agent", input).map((s) => [s.key, s.projects.map((p) => p.folder)]), [["agent:scout", ["/c", "/b"]], ["agent:main", ["/a"]]]);
-	assert.deepEqual(projectSections("folder", input).map((s) => s.projects.map((p) => p.folder)), [["/c", "/a", "/b"]]);
+test("by folder, the list is every folder with pinned ones first, then what works in no folder, the newest first, both with the filters applied", () => {
+	const entries = [said("main", "a", 1, { folder: "/a" }), said("scout", "b", 2, { folder: "/b" }), said("scout", "c", 3, { folder: "/c" }), said("main", "main", 6), said("books", "chat", 4), said("books", "kept", 9, { pinned: true })];
+	const standing = (e: Entry): Standing | undefined => (e.c.session === "b" || e.c.session === "chat" ? "working" : undefined);
+	const pins = new Set([projectKey("/c")]);
+	const all = folderView(entries, { filters: [], standing, pins });
+	assert.deepEqual(all.projects.map((p) => p.folder), ["/c", "/a", "/b"]);
+	assert.deepEqual(keys(all.loose), ["books:chat", "main:main", "books:kept"]);
+	const working = folderView(entries, { filters: ["working"], standing, pins });
+	assert.deepEqual(working.projects.map((p) => p.folder), ["/b"]);
+	assert.deepEqual(keys(working.loose), ["books:chat"]);
+	const pinned = folderView(entries, { filters: ["pinned"], standing, pins });
+	assert.deepEqual(pinned.projects.map((p) => p.folder), ["/c"], "a pinned folder keeps its rows");
+	assert.deepEqual(keys(pinned.loose), ["books:kept"]);
 });
 
 const source = (name: string, scope: string, subscribers: string[], more: Partial<SourceInfo> = {}): SourceInfo => ({ name, scope, type: "http", trust: "untrusted", running: true, subscribers, topic: `source/${name}`, events: 0, ...more });

@@ -268,6 +268,35 @@ export function readText(root: string, rel: string, max = 256 * 1024): { text?: 
 }
 
 /**
+ * What in pine's home holds a secret, by its path there: the keys of `.env`, sign-ins (`auth.json`, the MCP sign-ins
+ * pi keeps under `data/pi`), the control API's token, the words of the browser's doors, the model servers' keys and
+ * key files of any kind. The home's file browser lists them and never shows what is in them: the page that draws the
+ * file is the one that draws outside content, and holds no secret (rule 10).
+ */
+export function homeSecret(rel: string): boolean {
+	const parts = rel.split(/[\\/]+/).filter((p) => p && p !== ".");
+	if (!parts.length) return false;
+	const top = parts.join("/");
+	if (/^(data\/(pi|chrome|browser-view)|chrome)(\/|$)/.test(top) || top === "data/http-token") return true;
+	const name = parts[parts.length - 1].toLowerCase();
+	return name.startsWith(".env") || name === "auth.json" || /^models.*\.(json|bak)$/.test(name) || /\.(pem|key|p12|pfx|keystore|jks)$/.test(name) || /^id_(rsa|ed25519|ecdsa|dsa)/.test(name) || /^\.?(netrc|npmrc|git-credentials|pgpass)$/.test(name) || /(token|secret|credential|password)/.test(name);
+}
+
+/** A folder of pine's home for its file browser: as `listDir`, each entry marked where it holds a secret. */
+export function homeTree(home: string, rel: string): { entries: Array<Entry & { secret?: true }>; more: boolean } | undefined {
+	const read = listDir(home, rel);
+	if (!read) return undefined;
+	return { ...read, entries: read.entries.map((e) => (homeSecret(rel ? `${rel}/${e.name}` : e.name) ? { ...e, secret: true as const } : e)) };
+}
+
+/** A file of pine's home for its file browser: as `readText`, without the text of a file that holds a secret. */
+export function homeFile(home: string, rel: string, max?: number): { text?: string; size: number; binary: boolean; truncated: boolean; secret?: true } | undefined {
+	const read = readText(home, rel, max);
+	if (!read) return undefined;
+	return homeSecret(rel) ? { size: read.size, binary: read.binary, truncated: false, secret: true } : read;
+}
+
+/**
  * Write a file's text: what the owner changed in an editor of a UI. The one place here that
  * does not only read, and the owner's alone (the control API; no tool reaches it).
  *

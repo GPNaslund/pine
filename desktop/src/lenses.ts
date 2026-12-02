@@ -5,21 +5,18 @@ import { DEFAULT_LENS, isLens, LENSES, type Lens } from "../electron/window-layo
 export { DEFAULT_LENS, isLens, LENSES, type Lens };
 
 export const LENS_LABEL: Record<Lens, string> = {
-	all: "Conversations",
-	projects: "Projects",
+	all: "Agents",
 	automations: "Automations",
 };
 
 export const LENS_ABOUT: Record<Lens, string> = {
-	all: "The conversations of the agents you pick, by agent, by time or in one list",
-	projects: "Conversations by folder, with each repository's worktrees",
+	all: "Your agents and their conversations",
 	automations: "Sources, schedules and routes, and the conversations they wake",
 };
 
-/** How each lens can cut its list into sections, the first being the default (for one agent in Conversations, see `defaultGroupBy`). */
+/** How each lens can cut its list into sections, the first being the default. */
 export const GROUP_BY = {
-	all: ["time", "agent", "none"],
-	projects: ["folder", "agent"],
+	all: ["agent", "folder", "time", "none"],
 	automations: ["kind", "agent", "none"],
 } as const satisfies Record<Lens, readonly string[]>;
 
@@ -30,7 +27,6 @@ const GROUP_BY_LABEL: Record<GroupBy, string> = { agent: "Agent", time: "Time", 
 /** What each lens can be filtered by. Several at once: the state ones (unread, working) widen each other, the others narrow. */
 export const FILTERS = {
 	all: ["unread", "working", "pinned"],
-	projects: ["unread", "working", "pinned"],
 	automations: ["errors"],
 } as const satisfies Record<Lens, readonly string[]>;
 
@@ -44,12 +40,39 @@ export const FILTER_LABEL: Record<Filter, string> = { unread: "Unread", working:
  */
 export interface LensView {
 	group?: GroupBy;
+	/** How the conversations are ordered, where the owner chose (the Agents lens): one order for the whole list, in every grouping. */
+	sort?: Sort;
 	filters: Filter[];
 }
 
+/** What a list of conversations is ordered by, and which way: `up` is ascending (the oldest first, A before Z). */
+export interface Sort {
+	by: SortBy;
+	up: boolean;
+}
+
+export const SORT_BY = ["last", "name"] as const;
+
+export type SortBy = (typeof SORT_BY)[number];
+
+export const SORT_LABEL: Record<SortBy, string> = { last: "Last used", name: "Name" };
+
+/** The order a list has while the owner chose none: the last used first. */
+export const DEFAULT_SORT: Sort = { by: "last", up: false };
+
+export const isSort = (value: unknown): value is Sort => Boolean(value) && typeof value === "object" && (SORT_BY as readonly unknown[]).includes((value as Sort).by) && typeof (value as Sort).up === "boolean";
+
+/** Compares two things by a sort: by when each was last used, or by what each is called. */
+export function compareBy<T>(sort: Sort, last: (x: T) => number, name: (x: T) => string): (x: T, y: T) => number {
+	const way = sort.up ? 1 : -1;
+	return sort.by === "name" ? (x, y) => way * name(x).localeCompare(name(y)) : (x, y) => way * (last(x) - last(y));
+}
+
+/** An order of conversations across agents; without one, the last used first. */
+export type EntryOrder = (x: Entry, y: Entry) => number;
+
 export const freshLensViews = (): Record<Lens, LensView> => ({
 	all: { filters: [] },
-	projects: { filters: [] },
 	automations: { filters: [] },
 });
 
@@ -68,27 +91,26 @@ export function agentOrder(agents: Array<{ id: string; main?: boolean }>, scope:
 
 // ---- group by -------------------------------------------------------------------------------------------
 
-/** The group-by a lens has while the owner chose none: by agent when it shows one agent, by time otherwise. */
-export function defaultGroupBy(lens: Lens, scope: string[]): GroupBy {
-	if (lens === "all") return scope.length === 1 ? "agent" : "time";
+/** The group-by a lens has while the owner chose none: each agent with its conversations, each kind of automation. */
+export function defaultGroupBy(lens: Lens): GroupBy {
 	return GROUP_BY[lens][0];
 }
 
-/** Projects and Automations have no Agent sections for one agent alone: they draw as their first mode then, and keep the choice for a wider scope. */
+/** Automations has no Agent sections for one agent alone: it draws by kind then, and keeps the choice for a wider scope. */
 const agentOffered = (lens: Lens, scope: string[]) => lens === "all" || scope.length !== 1;
 
 /** The group-by a lens draws with. */
 export function groupByOf(lens: Lens, scope: string[], group?: GroupBy): GroupBy {
-	const chosen = group ?? defaultGroupBy(lens, scope);
+	const chosen = group ?? defaultGroupBy(lens);
 	return chosen === "agent" && !agentOffered(lens, scope) ? GROUP_BY[lens][0] : chosen;
 }
 
-/** The modes the group-by menu offers, the default first. For one agent, Conversations' Agent mode shows its groups and is named so. */
+/**
+ * The modes the view menu offers, the default first. With one agent shown there are no agents to group by: the same
+ * mode is then that agent's own list, in the groups it keeps its conversations in, and is called Groups.
+ */
 export function groupByOptions(lens: Lens, scope: string[]): Array<{ value: GroupBy; label: string }> {
-	const first = defaultGroupBy(lens, scope);
-	const offered = GROUP_BY[lens].filter((g) => g !== "agent" || agentOffered(lens, scope));
-	const ordered = [first, ...offered.filter((g) => g !== first)];
-	return ordered.map((g) => ({ value: g, label: g === "agent" && lens === "all" && scope.length === 1 ? "Groups" : GROUP_BY_LABEL[g] }));
+	return GROUP_BY[lens].filter((g) => g !== "agent" || agentOffered(lens, scope)).map((g) => ({ value: g, label: g === "agent" && lens === "all" && scope.length === 1 ? "Groups" : GROUP_BY_LABEL[g] }));
 }
 
 // ---- activity -------------------------------------------------------------------------------------------
@@ -146,24 +168,30 @@ export interface Entry {
 /** A conversation among several agents' conversations: a row's value in its list, a key in a set. */
 export const conversationKey = (agent: string, session: string) => `${agent}:${session}`;
 
+/** Whether a conversation is in the Pinned section: pinned by the owner. An agent's own conversation is always kept, and stays with its agent. */
+export const isPinned = (c: Conversation) => c.pinned && c.session !== "main";
+
 const DAY_MS = 86_400_000;
 
 const newestFirst = (x: Entry, y: Entry) => y.c.last - x.c.last;
 
 const newest = (entries: Entry[]) => Math.max(0, ...entries.map((e) => e.c.last));
 
-export type Day = "today" | "yesterday" | "week" | "earlier";
+export type Day = "today" | "yesterday" | "week" | "earlier" | "never";
 
-export const DAYS: readonly Day[] = ["today", "yesterday", "week", "earlier"];
+export const DAYS: readonly Day[] = ["today", "yesterday", "week", "earlier", "never"];
 
 export const DAY_LABEL: Record<Day, string> = {
 	today: "Today",
 	yesterday: "Yesterday",
 	week: "This week",
 	earlier: "Earlier",
+	never: "Not used yet",
 };
 
 export function dayOf(ts: number, now: number): Day {
+	// A conversation nothing was said in yet (an agent's own one, before its first message) has no day.
+	if (ts <= 0) return "never";
 	const midnight = new Date(now);
 	midnight.setHours(0, 0, 0, 0);
 	const start = midnight.getTime();
@@ -185,26 +213,22 @@ export function passes(filters: readonly Filter[], pinned: boolean, standing: St
 	return standing === "working" ? working : standing !== undefined && unread;
 }
 
-/** A section of conversation rows across agents: Pinned and a day each by time, or the one list. */
+/** A section of conversation rows across agents: Pinned, a day by time, or the one list. */
 export interface EntrySection {
 	key: string;
 	label?: string;
 	entries: Entry[];
 }
 
-/** By time: what is pinned first, then each day, the newest first in each. Empty sections are left out. */
-export function timeSections(entries: Entry[], now: number): EntrySection[] {
-	const sorted = [...entries].sort(newestFirst);
-	const loose = sorted.filter((e) => !e.c.pinned);
-	return [
-		{ key: "pinned", label: "Pinned", entries: sorted.filter((e) => e.c.pinned) },
-		...DAYS.map((day) => ({ key: day, label: DAY_LABEL[day], entries: loose.filter((e) => dayOf(e.c.last, now) === day) })),
-	].filter((s) => s.entries.length > 0);
+/** By time: each day, from today back, in the order given in each (the newest first without one). Empty days are left out. (What is pinned is above every grouping: `Store.pinnedEntries`.) */
+export function timeSections(entries: Entry[], now: number, order: EntryOrder = newestFirst): EntrySection[] {
+	const sorted = [...entries].sort(order);
+	return DAYS.map((day) => ({ key: day, label: DAY_LABEL[day], entries: sorted.filter((e) => dayOf(e.c.last, now) === day) })).filter((s) => s.entries.length > 0);
 }
 
-/** One list, the newest first, without a label; nothing when there is nothing. */
-export function oneList(entries: Entry[]): EntrySection[] {
-	return entries.length ? [{ key: "all", entries: [...entries].sort(newestFirst) }] : [];
+/** One list in the order given (the newest first without one), without a label; nothing when there is nothing. */
+export function oneList(entries: Entry[], order: EntryOrder = newestFirst): EntrySection[] {
+	return entries.length ? [{ key: "all", entries: [...entries].sort(order) }] : [];
 }
 
 /** A conversation in an agent's list, and how many steps it stands under the one it was branched from. */
@@ -243,9 +267,10 @@ export interface AgentBody {
 
 /**
  * An agent's body from all its conversations (the main one among them). Groups are listed even when empty, as they
- * are kept so; with `keep` (filters on) only the conversations it keeps are, and a group left empty is not.
+ * are kept so; with `keep` (filters on) only the conversations it keeps are, and a group left empty is not. `sort` is
+ * the side bar's order, for the conversations and for the groups; without it, the order the agent keeps (`grouping.order`).
  */
-export function agentBody(rows: Conversation[], grouping: GroupList, titleOf: (session: string) => string, keep?: (c: Conversation) => boolean): AgentBody {
+export function agentBody(rows: Conversation[], grouping: GroupList, titleOf: (session: string) => string, keep?: (c: Conversation) => boolean, sort: Sort = { by: grouping.order === "name" ? "name" : "last", up: grouping.order === "name" }): AgentBody {
 	const names = grouping.groups.map((g) => g.name);
 	const from = new Map(rows.map((c) => [c.session, c.branch?.from]));
 	const ownThread = (session: string) => {
@@ -258,13 +283,14 @@ export function agentBody(rows: Conversation[], grouping: GroupList, titleOf: (s
 	};
 	const kept = keep ? rows.filter(keep) : rows;
 	const groupOf = (c: Conversation) => (!ownThread(c.session) && c.group && names.includes(c.group) ? c.group : undefined);
-	const byName = grouping.order === "name";
-	const sort = (cs: Conversation[]) => [...cs].sort((x, y) => Number(y.session === "main") - Number(x.session === "main") || Number(y.pinned) - Number(x.pinned) || (byName ? titleOf(x.session).localeCompare(titleOf(y.session)) : y.last - x.last));
+	const inOrder = compareBy<Conversation>(sort, (c) => c.last, (c) => titleOf(c.session));
+	// In every list the agent's own conversation first, then what is pinned, then the order.
+	const ordered = (cs: Conversation[]) => [...cs].sort((x, y) => Number(y.session === "main") - Number(x.session === "main") || Number(y.pinned) - Number(x.pinned) || inOrder(x, y));
 	const members = (name: string) => kept.filter((c) => groupOf(c) === name);
 	const latest = (name: string) => Math.max(-1, ...members(name).map((c) => c.last));
-	const order = byName ? [...names].sort((x, y) => x.localeCompare(y)) : [...names].sort((x, y) => latest(y) - latest(x));
-	const groups = order.map((name) => ({ name, rows: threaded(sort(members(name))) })).filter((g) => !keep || g.rows.length);
-	const loose = threaded(sort(kept.filter((c) => !groupOf(c))));
+	const order = [...names].sort(compareBy<string>(sort, latest, (name) => name));
+	const groups = order.map((name) => ({ name, rows: threaded(ordered(members(name))) })).filter((g) => !keep || g.rows.length);
+	const loose = threaded(ordered(kept.filter((c) => !groupOf(c))));
 	const next = loose.findIndex((r, i) => i > 0 && r.depth === 0);
 	const own = loose[0]?.c.session !== "main" ? 0 : next < 0 ? loose.length : next;
 	return { head: loose.slice(0, own), groups, rest: loose.slice(own) };
@@ -272,17 +298,18 @@ export function agentBody(rows: Conversation[], grouping: GroupList, titleOf: (s
 
 export const isEmptyBody = (body: AgentBody) => !body.head.length && !body.groups.length && !body.rest.length;
 
-/** A section of the Conversations lens: rows across agents (Time, None), or one agent's body (Agent). */
+/** A section of the Agents lens: rows across agents (Time, None), or one agent's body (Agent). By folder, see `folderView`. */
 export type ConversationSection = EntrySection | { key: string; agent: string; body: AgentBody };
 
 /**
- * The Conversations lens's sections for its group-by. `entries` are those in scope that pass the filters; `order` the
- * agents in scope in section order, and `bodyOf` an agent's body with the filters applied. Empty sections are left out.
+ * The Agents lens's sections by agent, by time or in one list. `entries` are those in scope that pass the filters and are not pinned;
+ * `order` the agents in scope in section order, and `bodyOf` an agent's body with the filters applied. Empty sections
+ * are left out.
  */
-export function conversationSections(group: GroupBy, input: { entries: Entry[]; now: number; order: string[]; bodyOf: (agent: string) => AgentBody }): ConversationSection[] {
+export function conversationSections(group: GroupBy, input: { entries: Entry[]; now: number; order: string[]; bodyOf: (agent: string) => AgentBody; sorted?: EntryOrder }): ConversationSection[] {
 	if (group === "agent") return input.order.map((agent) => ({ key: `agent:${agent}`, agent, body: input.bodyOf(agent) })).filter((s) => !isEmptyBody(s.body));
-	if (group === "none") return oneList(input.entries);
-	return timeSections(input.entries, input.now);
+	if (group === "none") return oneList(input.entries, input.sorted);
+	return timeSections(input.entries, input.now, input.sorted);
 }
 
 // ---- projects -------------------------------------------------------------------------------------------
@@ -360,23 +387,27 @@ export function filterProjects(list: Project[], filters: readonly Filter[], stan
 	});
 }
 
-/** A section of the Projects lens: every project (Folder), or one agent's (Agent). */
-export interface ProjectSection {
-	key: string;
-	agent?: string;
+/** The Agents lens by folder: each project with its worktrees, then the conversations that work in no folder. */
+export interface FolderView {
 	projects: Project[];
+	loose: Entry[];
 }
 
 /**
- * The Projects lens's sections for its group-by, from the entries in scope; projects and their worktrees pinned
- * first. Empty sections are left out.
+ * The entries in scope by folder: projects and their worktrees, pinned ones first, with the filters applied
+ * (`filterProjects`); then what works in no folder and passes the filters, the newest first.
  */
-export function projectSections(group: GroupBy, input: { entries: Entry[]; order: string[]; filters: readonly Filter[]; standing: (e: Entry) => Standing | undefined; pins: ReadonlySet<string> }): ProjectSection[] {
-	const { filters, standing, pins } = input;
-	const build = (entries: Entry[]) =>
-		pinnedFirst(filterProjects(projects(entries), filters, standing, pins), (p) => projectKey(p.folder), pins).map((p) => ({ ...p, worktrees: pinnedFirst(p.worktrees, (w) => worktreeKey(w.path), pins) }));
-	const sections: ProjectSection[] = group === "agent" ? input.order.map((agent) => ({ key: `agent:${agent}`, agent, projects: build(input.entries.filter((e) => e.agent === agent)) })) : [{ key: "projects", projects: build(input.entries) }];
-	return sections.filter((s) => s.projects.length > 0);
+export function folderView(entries: Entry[], input: { filters: readonly Filter[]; standing: (e: Entry) => Standing | undefined; pins: ReadonlySet<string>; sort?: Sort; titleOf?: (e: Entry) => string; nameOf?: (folder: string) => string }): FolderView {
+	const { filters, standing, pins, sort = DEFAULT_SORT, titleOf = (e) => e.c.session, nameOf = (folder) => folder } = input;
+	// The side bar's order, for the folders, the worktrees in each and the conversations in each; what is pinned still comes first.
+	const rows = compareBy<Entry>(sort, (e) => e.c.last, titleOf);
+	const folders = compareBy<Project>(sort, (p) => p.last, (p) => nameOf(p.folder));
+	const trees = compareBy<WorktreeGroup>(sort, (w) => w.last, (w) => w.branch);
+	const inOrder = filterProjects(projects(entries), filters, standing, pins)
+		.map((p) => ({ ...p, entries: [...p.entries].sort(rows), worktrees: pinnedFirst([...p.worktrees].sort(trees).map((w) => ({ ...w, entries: [...w.entries].sort(rows) })), (w) => worktreeKey(w.path), pins) }))
+		.sort(folders);
+	const loose = entries.filter((e) => !e.c.folder && !e.c.worktree && passes(filters, e.c.pinned, standing(e))).sort(rows);
+	return { projects: pinnedFirst(inOrder, (p) => projectKey(p.folder), pins), loose };
 }
 
 // ---- automations ----------------------------------------------------------------------------------------

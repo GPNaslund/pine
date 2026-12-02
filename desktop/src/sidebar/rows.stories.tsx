@@ -60,7 +60,7 @@ export const WithAgents: Story = {
 		const avatars = [...canvasElement.querySelectorAll("[data-slot=sidebar-menu-badge] [data-agent]")];
 		const times = [...canvasElement.querySelectorAll("[data-slot=row-time]")];
 		await expect(times).toHaveLength(ENTRIES.filter((e) => e.c.tasks > 0).length);
-		// Every avatar stands in one column flush against the row's right edge, centered on the remove action's icon, with any time immediately to its left.
+		// Every avatar stands in one column flush against the row's right edge, centered on the More button's icon, with any time immediately to its left.
 		const avatarRights = avatars.map((a) => Math.round(a.getBoundingClientRect().right));
 		await expect(new Set(avatarRights).size).toBe(1);
 		const rowRight = Math.round(items[0]!.getBoundingClientRect().right);

@@ -304,11 +304,12 @@ export class TaskStore {
 	}
 
 	/**
-	 * Copies of tasks under new numbers in another conversation, for a branch. A copy points at
-	 * no task outside the copies (`parent`, `meta.root`), so that removing the conversation it
-	 * came from does not take the branch's history with it.
+	 * Copies of tasks under new numbers in another conversation, for a branch; with `agent`, in a
+	 * conversation of another agent, for one that is moved there. A copy points at no task outside
+	 * the copies (`parent`, `meta.root`), so that removing the conversation it came from does not
+	 * take the copy's history with it.
 	 */
-	copy(rows: Task[], session: string): Map<number, number> {
+	copy(rows: Task[], session: string, agent?: string): Map<number, number> {
 		const ids = new Map<number, number>();
 		const insert = this.db.prepare("INSERT INTO tasks (agent, session, kind, prompt, status, priority, created, started, finished, result, error, event, hops, parent, depth, reply, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
 		for (const t of [...rows].sort((a, b) => a.id - b.id)) {
@@ -317,7 +318,7 @@ export class TaskStore {
 			if (meta.root === undefined) delete meta.root;
 			if (meta.quotes) meta.quotes = meta.quotes.map((q) => (!q.source || typeof q.source === "string" || !ids.has(q.source.task) ? q : { ...q, source: { ...q.source, task: ids.get(q.source.task) as number } }));
 			const parent = t.parent !== undefined ? ids.get(t.parent) : undefined;
-			const r = insert.run(t.agent, session, t.kind, t.prompt, t.status, t.priority, t.created, t.started ?? null, t.finished ?? null, t.result ?? null, t.error ?? null, t.event ?? null, t.hops, parent ?? null, t.depth, t.reply ? JSON.stringify(t.reply) : null, JSON.stringify(meta));
+			const r = insert.run(agent ?? t.agent, session, t.kind, t.prompt, t.status, t.priority, t.created, t.started ?? null, t.finished ?? null, t.result ?? null, t.error ?? null, t.event ?? null, t.hops, parent ?? null, t.depth, t.reply ? JSON.stringify(t.reply) : null, JSON.stringify(meta));
 			ids.set(t.id, Number(r.lastInsertRowid));
 		}
 		return ids;

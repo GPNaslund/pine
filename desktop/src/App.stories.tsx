@@ -32,8 +32,8 @@ const meta = {
 	parameters: { layout: "padded" },
 	// What a story sets on the store is put back after it: the next story starts from the store as it was.
 	beforeEach: () => {
-		const { local, service, prefs, connected, agents, conversations, groups, busy, folded, titled, openHosts, sidebar, scope, lens, lensViews, lensPins, foldedSections } = store;
-		return () => void Object.assign(store, { local, service, prefs, connected, agents, conversations, groups, busy, folded, titled, openHosts, sidebar, scope, lens, lensViews, lensPins, foldedSections });
+		const { local, service, prefs, connected, agents, conversations, groups, busy, folded, titled, openHosts, sidebar, scope, lens, lensViews, lensPins, editingAgent } = store;
+		return () => void Object.assign(store, { local, service, prefs, connected, agents, conversations, groups, busy, folded, titled, openHosts, sidebar, scope, lens, lensViews, lensPins, editingAgent });
 	},
 	// Opened, so that the snapshot shows the list of machines.
 	play: async ({ canvas, userEvent }) => await userEvent.click(canvas.getByRole("button", { name: /The pine this app uses/ })),
@@ -203,7 +203,7 @@ function Opened() {
 }
 
 /** The side bar on a lens; `view` sets the side bar's scope (one agent, main, by default) and that lens's group-by and filters, `folded` its folded sections ("<lens>:<key>"). */
-function Side({ conversations, working = [], lens = "all", view = { scope: ["main"], filters: [] }, folded = [] }: { conversations: Record<string, Conversation[]>; working?: string[]; lens?: Lens; view?: LensView & { scope: string[] }; folded?: string[] }) {
+function Side({ conversations, working = [], lens = "all", view = { scope: ["main"], filters: [] }, folded = [], editing }: { conversations: Record<string, Conversation[]>; working?: string[]; lens?: Lens; view?: LensView & { scope: string[] }; folded?: string[]; editing?: typeof store.editingAgent }) {
 	const { scope, ...lensView } = view;
 	store.local = true;
 	store.service = { status: "ready", mode: "started here", started: true, home: "~/.pine", version: "0.23.0" } as typeof store.service;
@@ -214,12 +214,12 @@ function Side({ conversations, working = [], lens = "all", view = { scope: ["mai
 	store.titled = true;
 	store.groups = new Map([["books", { order: "recent", groups: conversations.books?.some((c) => c.group) ? [{ name: "Taxes", conversations: 2 }] : [] }]]);
 	store.busy = new Map(working.map((key) => [key, new Set([1])]));
-	store.folded = new Set();
+	store.folded = new Set(folded.map((key) => `section:${key}`));
 	store.scope = scope;
 	store.lens = lens;
 	store.lensViews = { ...freshLensViews(), [lens]: lensView };
 	store.lensPins = new Set();
-	store.foldedSections = new Set(folded);
+	store.editingAgent = editing;
 	return (
 		<SidebarProvider className="h-140 min-h-0 w-72 rounded-lg border bg-sidebar">
 			<Opened />
@@ -271,6 +271,7 @@ export const PickerOpen: Story = {
 		await waitFor(() => expect(document.querySelectorAll("[data-slot=agent-option]")).toHaveLength(4));
 		await expect(document.querySelector("[data-slot=agent-option][data-agent=scout]")).toHaveAttribute("data-standing", "working");
 		await expect(document.querySelector("[data-agent-action=rename]")).not.toBeNull();
+		await expect(document.querySelector("[data-agent-action=group]")).not.toBeNull();
 		await expect(document.querySelector("[data-agent-action=remove]")).toBeNull();
 	},
 };
@@ -281,13 +282,35 @@ const MANY = {
 	books: [said("main", 50), said("vat 2026", 3, { group: "Taxes" }), said("receipts", 26, { group: "Taxes" }), said("payroll", 8, { folder: "/home/me/Documents/finance" })],
 };
 
+/** Every agent, as a window starts: each agent's line with its own conversation, its groups and the rest under it, rows without an avatar. */
 export const LensAll: Story = {
 	...side,
 	render: () => <Side conversations={MANY} working={["books:vat 2026"]} view={{ scope: [], filters: [] }} />,
 	play: async () => {
-		await waitFor(() => expect(document.querySelector("[data-slot=lens-section][data-section=pinned]")).not.toBeNull());
-		await expect(document.querySelectorAll("[data-slot=lens-list] [data-slot=sidebar-menu-item][data-session]")).toHaveLength(11);
+		await waitFor(() => expect([...document.querySelectorAll("[data-slot=agent-section]")].map((s) => s.getAttribute("data-agent"))).toEqual(["main", "books", "scout"]));
+		await expect(document.querySelectorAll("[data-slot=agent-section] [data-agent-action=new]")).toHaveLength(3);
+		await expect(document.querySelectorAll("[data-slot=lens-section][data-section=pinned] [data-session]")).toHaveLength(1);
+		await expect(document.querySelectorAll("[data-slot=conversation-group]")).toHaveLength(1);
+		await expect(document.querySelectorAll("[data-slot=lens-list] [data-slot=sidebar-menu-badge] [data-agent]")).toHaveLength(0);
 		await expect(document.querySelector("[data-slot=agent-picker]")).toHaveAttribute("data-scope", "");
+	},
+};
+
+/** An agent's name turned into a field on its own line, from Rename… in its menu. */
+export const AgentRenamed: Story = {
+	...side,
+	render: () => <Side conversations={MANY} view={{ scope: [], filters: [] }} editing={{ id: "books", what: "rename" }} />,
+	play: async () => {
+		await waitFor(() => expect(document.querySelector("[data-slot=agent-section][data-agent=books] [data-field=rename]")).not.toBeNull());
+	},
+};
+
+/** An agent that has no line in the list (by time) is renamed at the picker. */
+export const AgentRenamedAtPicker: Story = {
+	...side,
+	render: () => <Side conversations={MANY} view={{ scope: [], group: "time", filters: [] }} editing={{ id: "books", what: "rename" }} />,
+	play: async () => {
+		await waitFor(() => expect(document.querySelector("[data-slot=sidebar-header] [data-field=rename]")).not.toBeNull());
 	},
 };
 
@@ -296,35 +319,35 @@ export const LensAllWorking: Story = {
 	render: () => <Side conversations={MANY} working={["books:vat 2026"]} view={{ scope: [], filters: ["working"] }} />,
 	play: async () => {
 		await waitFor(() => expect(document.querySelectorAll("[data-slot=lens-list] [data-slot=sidebar-menu-item][data-session]")).toHaveLength(1));
+		await expect(document.querySelectorAll("[data-slot=agent-section]")).toHaveLength(1);
 	},
 };
 
-/** Conversations of every agent, by agent: each agent's own list in a section labelled with its avatar, rows without it. */
-export const LensAllByAgent: Story = {
+/** By time: Pinned, then each day, every row with its agent's avatar. */
+export const LensAllByTime: Story = {
 	...side,
-	render: () => <Side conversations={MANY} working={["books:vat 2026"]} view={{ scope: [], group: "agent", filters: [] }} />,
+	render: () => <Side conversations={MANY} working={["books:vat 2026"]} view={{ scope: [], group: "time", filters: [] }} />,
 	play: async () => {
-		await waitFor(() => expect([...document.querySelectorAll("[data-slot=lens-section]")].map((s) => s.getAttribute("data-section"))).toEqual(["agent:main", "agent:books", "agent:scout"]));
-		await expect(document.querySelectorAll("[data-slot=conversation-group]")).toHaveLength(1);
-		await expect(document.querySelectorAll("[data-slot=lens-list] [data-slot=sidebar-menu-badge] [data-agent]")).toHaveLength(0);
+		await waitFor(() => expect(document.querySelector("[data-slot=lens-section][data-section=pinned]")).not.toBeNull());
+		await expect(document.querySelectorAll("[data-slot=lens-list] [data-slot=sidebar-menu-item][data-session]")).toHaveLength(12);
 	},
 };
 
-/** Conversations in one list, the newest first: no section header, each row with its agent's avatar. */
+/** In one list, the newest first: no header but Pinned's, each row with its agent's avatar. */
 export const LensAllOneList: Story = {
 	...side,
 	render: () => <Side conversations={MANY} view={{ scope: [], group: "none", filters: [] }} />,
 	play: async () => {
-		await waitFor(() => expect(document.querySelectorAll("[data-slot=lens-list] [data-slot=sidebar-menu-item][data-session]")).toHaveLength(11));
-		await expect(document.querySelectorAll("[data-slot=lens-section][data-state]")).toHaveLength(0);
-		await expect(document.querySelectorAll("[data-slot=lens-list] [data-slot=sidebar-menu-badge] [data-agent]")).toHaveLength(11);
+		await waitFor(() => expect(document.querySelectorAll("[data-slot=lens-list] [data-slot=sidebar-menu-item][data-session]")).toHaveLength(12));
+		await expect([...document.querySelectorAll("[data-slot=lens-section][data-state]")].map((s) => s.getAttribute("data-section"))).toEqual(["pinned"]);
+		await expect(document.querySelectorAll("[data-slot=lens-list] [data-slot=sidebar-menu-badge] [data-agent]")).toHaveLength(12);
 	},
 };
 
 /** By time with Today folded: its rows are put away, the other days stay open. */
 export const LensAllFolded: Story = {
 	...side,
-	render: () => <Side conversations={MANY} view={{ scope: [], filters: [] }} folded={["all:today"]} />,
+	render: () => <Side conversations={MANY} view={{ scope: [], group: "time", filters: [] }} folded={["all:today"]} />,
 	play: async () => {
 		await waitFor(() => expect(document.querySelector("[data-slot=lens-section][data-section=today]")).toHaveAttribute("data-state", "closed"));
 		await expect(document.querySelector("[data-slot=lens-section][data-section=today] [data-session]")).toBeNull();
@@ -332,24 +355,16 @@ export const LensAllFolded: Story = {
 	},
 };
 
-/** Projects by folder: each project a section, its worktrees and their conversations inside. */
-export const LensProjects: Story = {
+/** By folder: each folder's line with its conversations and its worktrees under it, then what works in no folder. */
+export const LensAllByFolder: Story = {
 	...side,
-	render: () => <Side lens="projects" conversations={MANY} view={{ scope: [], filters: [] }} />,
+	render: () => <Side conversations={MANY} view={{ scope: [], group: "folder", filters: [] }} />,
 	play: async () => {
-		await waitFor(() => expect(document.querySelectorAll("[data-slot=lens-section][data-folder]")).toHaveLength(3));
-		await expect(document.querySelector('[data-folder=""]')).toBeNull();
-		await expect(document.querySelectorAll('[data-slot=lens-section][data-folder="/home/me/dev/pine"] [data-slot=worktree-line]')).toHaveLength(2);
-	},
-};
-
-/** Projects by agent: each agent's projects in its section, as groups that fold. */
-export const LensProjectsByAgent: Story = {
-	...side,
-	render: () => <Side lens="projects" conversations={MANY} view={{ scope: [], group: "agent", filters: [] }} />,
-	play: async () => {
-		await waitFor(() => expect([...document.querySelectorAll("[data-slot=lens-section]")].map((s) => s.getAttribute("data-section"))).toEqual(["agent:main", "agent:books", "agent:scout"]));
-		await expect(document.querySelectorAll("[data-slot=project]")).toHaveLength(4);
+		await waitFor(() => expect(document.querySelectorAll("[data-slot=project]")).toHaveLength(3));
+		await expect(document.querySelectorAll("[data-slot=project] [data-project-action=new]")).toHaveLength(3);
+		await expect(document.querySelector("[data-slot=lens-section][data-section=pinned]")).not.toBeNull();
+		await expect(document.querySelectorAll('[data-slot=project][data-folder="/home/me/dev/pine"] [data-slot=worktree-line]')).toHaveLength(2);
+		await expect(document.querySelector("[data-slot=lens-section][data-section=no-folder]")).not.toBeNull();
 	},
 };
 
@@ -397,53 +412,21 @@ export const LensAutomationsOneList: Story = {
 	},
 };
 
-/** Opens a lens's "+" and, with `sub`, the submenu of that item. */
-const openAdd = async (userEvent: { click: (e: Element) => Promise<void>; hover: (e: Element) => Promise<void> }, sub?: string) => {
+/** Opens a lens's menu of what it starts. */
+const openAdd = async (userEvent: { click: (e: Element) => Promise<void> }) => {
 	await userEvent.click(await waitFor(() => document.querySelector("[data-actions=lens]")!));
-	if (sub) await userEvent.hover(await waitFor(() => document.querySelector(`[data-lens-action=${sub}]`)!));
 };
 
-/** Conversations' "+" for several agents: each item a submenu of the agents, those at work first. */
-export const AddConversations: Story = {
-	...side,
-	render: () => <Side conversations={MANY} working={["books:vat 2026"]} view={{ scope: [], filters: [] }} />,
-	play: async ({ userEvent }) => {
-		await openAdd(userEvent, "conversation");
-		await waitFor(() => expect([...document.querySelectorAll("[role=menu] [role=menuitem][data-agent]")].map((a) => a.getAttribute("data-agent"))).toEqual(["books", "main", "scout"]));
-	},
-};
-
-/** Conversations' "+" for one agent: both items act on it, the new conversation naming it. */
-export const AddConversationsOneAgent: Story = {
-	...side,
-	render: () => <Side conversations={MANY} view={{ scope: ["books"], filters: [] }} />,
-	play: async ({ userEvent }) => {
-		await openAdd(userEvent);
-		await waitFor(() => expect([...document.querySelectorAll("[data-lens-action]")].map((a) => a.getAttribute("data-agent"))).toEqual(["books", "books"]));
-		await expect(document.querySelector("[data-lens-action=group]")).toHaveTextContent("New Group…");
-	},
-};
-
-/** Projects' "+": open a folder with an agent, or a new conversation in one of the projects. */
-export const AddProjects: Story = {
-	...side,
-	render: () => <Side lens="projects" conversations={MANY} view={{ scope: [], filters: [] }} />,
-	play: async ({ userEvent }) => {
-		await openAdd(userEvent, "in-project");
-		await waitFor(() => expect(document.querySelectorAll("[role=menu] [data-folder]")).toHaveLength(3));
-	},
-};
-
-/** Automations' "+": a source for all agents or one of them. */
+/** Automations' menu of what it starts: a source, a schedule, a route, each asking for which agent. */
 export const AddAutomations: Story = {
 	...automations("kind"),
 	play: async ({ userEvent }) => {
-		await openAdd(userEvent, "source");
-		await waitFor(() => expect(document.querySelector("[role=menu] [role=menuitem][data-agent]")).toHaveAttribute("data-agent", "all agents"));
+		await openAdd(userEvent);
+		await waitFor(() => expect(document.querySelectorAll("[role=menu] [data-lens-action]")).toHaveLength(3));
 	},
 };
 
-/** Conversations when nothing was said yet: icon, foreground title, description, direct actions, and disabled Filter/Group-by. */
+/** When nothing was said yet: icon, foreground title, description, direct actions, and the view menu disabled. */
 export const LensAllEmpty: Story = {
 	...side,
 	render: () => <Side conversations={{}} view={{ scope: [], filters: [] }} />,
@@ -451,33 +434,20 @@ export const LensAllEmpty: Story = {
 		await waitFor(() => expect(document.querySelector("[data-slot=lens-empty] [data-slot=empty-icon]")).not.toBeNull());
 		await expect(document.querySelector("[data-slot=lens-empty] [data-empty-action=new-conversation]")).not.toBeNull();
 		await expect(document.querySelector("[data-slot=lens-empty] [data-empty-action=open-agent]")).not.toBeNull();
-		await expect(document.querySelector("[data-slot=filter-menu]")).toBeDisabled();
-		await expect(document.querySelector("[data-slot=group-by-menu]")).toBeDisabled();
+		await expect(document.querySelector("[data-slot=view-menu]")).toBeDisabled();
 	},
 };
 
-/** Conversations when active filters match nothing: Filter stays enabled while Group-by is disabled, and Clear filters resets them. */
+/** When active filters match nothing: the view menu stays enabled, and Clear filters resets them. */
 export const LensAllFilteredEmpty: Story = {
 	...side,
 	render: () => <Side conversations={MANY} view={{ scope: ["scout"], filters: ["pinned"] }} />,
 	play: async ({ userEvent }) => {
 		const clear = await waitFor(() => document.querySelector("[data-slot=lens-empty] [data-empty-action=clear-filters]")!);
-		await expect(document.querySelector("[data-slot=filter-menu]")).toBeEnabled();
-		await expect(document.querySelector("[data-slot=group-by-menu]")).toBeDisabled();
+		await expect(document.querySelector("[data-slot=view-menu]")).toBeEnabled();
 		await expect(document.querySelector("[data-slot=lens-empty] [data-empty-action=all-agents]")).not.toBeNull();
 		await userEvent.click(clear);
 		await waitFor(() => expect(store.lensViews.all.filters).toEqual([]));
-	},
-};
-
-/** Projects when no conversation works in a folder yet: Open a folder directly from the empty state, toolbar menus disabled. */
-export const LensProjectsEmpty: Story = {
-	...side,
-	render: () => <Side lens="projects" conversations={{ main: [said("main", 2)] }} view={{ scope: [], filters: [] }} />,
-	play: async () => {
-		await waitFor(() => expect(document.querySelector("[data-slot=lens-empty] [data-empty-action=open-folder]")).not.toBeNull());
-		await expect(document.querySelector("[data-slot=filter-menu]")).toBeDisabled();
-		await expect(document.querySelector("[data-slot=group-by-menu]")).toBeDisabled();
 	},
 };
 
@@ -493,14 +463,13 @@ export const LensAutomationsEmpty: Story = {
 	render: () => <Side lens="automations" conversations={{}} view={{ scope: [], filters: [] }} />,
 	play: async ({ userEvent }) => {
 		const btn = await waitFor(() => document.querySelector("[data-slot=lens-empty] [data-empty-action=new-automation]")!);
-		await expect(document.querySelector("[data-slot=filter-menu]")).toBeDisabled();
-		await expect(document.querySelector("[data-slot=group-by-menu]")).toBeDisabled();
+		await expect(document.querySelector("[data-slot=view-menu]")).toBeDisabled();
 		await userEvent.click(btn);
 		await waitFor(() => expect(document.querySelectorAll("[role=menu] [data-lens-action]")).toHaveLength(3));
 	},
 };
 
-/** Automations when With errors finds no failing source: Filter stays enabled, Group-by is disabled, and Clear filters resets it. */
+/** Automations when With errors finds no failing source: the view menu stays enabled, and Clear filters resets it. */
 export const LensAutomationsFilteredEmpty: Story = {
 	...side,
 	beforeEach: () => {
@@ -512,8 +481,7 @@ export const LensAutomationsFilteredEmpty: Story = {
 	render: () => <Side lens="automations" conversations={MANY} view={{ scope: [], filters: ["errors"] }} />,
 	play: async () => {
 		await waitFor(() => expect(document.querySelector("[data-slot=lens-empty] [data-empty-action=clear-filters]")).not.toBeNull());
-		await expect(document.querySelector("[data-slot=filter-menu]")).toBeEnabled();
-		await expect(document.querySelector("[data-slot=group-by-menu]")).toBeDisabled();
+		await expect(document.querySelector("[data-slot=view-menu]")).toBeEnabled();
 	},
 };
 
@@ -532,7 +500,7 @@ export const SidebarScrollbarHidesOnShrink: Story = {
 				...MANY,
 				main: [...MANY.main, said("a conversation whose title is far too long to fit inside the sidebar without truncating", 4)],
 			}}
-			view={{ scope: [], filters: [] }}
+			view={{ scope: [], group: "time", filters: [] }}
 		/>
 	),
 	play: async ({ userEvent }) => {
@@ -550,15 +518,11 @@ export const SidebarScrollbarHidesOnShrink: Story = {
 		await waitFor(() => expect(viewport.scrollHeight).toBeLessThanOrEqual(viewport.clientHeight));
 		await waitFor(() => expect(scrollbar()).toBeNull());
 
-		// Unfolding restores scrolling, Projects is scrollable too, and switching to empty Automations hides the scrollbar again.
+		// Unfolding restores scrolling, and switching to empty Automations hides the scrollbar again.
 		for (const trigger of [...document.querySelectorAll("[data-slot=lens-section][data-state=closed] [aria-expanded]")]) {
 			await userEvent.click(trigger);
 		}
 		await waitFor(() => expect(scrollbar()).not.toBeNull());
-		await userEvent.click(document.querySelector("[data-slot=lens-bar] [data-lens=projects]")!);
-		await waitFor(() => expect(document.querySelector("[data-slot=lens-list][data-lens=projects]")).not.toBeNull());
-		await waitFor(() => expect(scrollbar()).not.toBeNull());
-		await expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth);
 		await userEvent.click(document.querySelector("[data-slot=lens-bar] [data-lens=automations]")!);
 		await waitFor(() => expect(document.querySelector("[data-slot=lens-empty]")).not.toBeNull());
 		await waitFor(() => expect(viewport.scrollHeight).toBeLessThanOrEqual(viewport.clientHeight));

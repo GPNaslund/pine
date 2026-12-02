@@ -148,8 +148,8 @@ needs something new says so: update pine and restart it.
 
 ## The window
 
-The side bar at the left lists the conversations, projects or automations of the agents you pick, with
-the event log, Settings, the Manual and whether pine answers at its foot. Tabs hold conversations, Settings, the event log, the side
+The side bar at the left lists the agents you pick with their conversations, or their automations, with
+the event log, Files, Settings, the Manual and whether pine answers at its foot. Tabs hold conversations, Settings, the event log, the files of pine's home, the side
 panel (a conversation's files, terminal and browser) and the view.
 
 On Linux and Windows the menu button (☰) at the right of the tab bar replaces the menu bar, and
@@ -158,46 +158,58 @@ type `Pine <folder>` in a terminal, for a conversation that works in it. The ico
 conversations that wait for you.
 
 **The side bar.** Its top line: the button that hides it (`⌘B`), Search (`⌘K`) and the lens bar.
-Under it, every lens has the same head: the agent picker, the activity row, and a toolbar with `+`
-at the left and Filter and Group by at the right. Events, Settings, the Manual and the machine at
-the foot are the same in every lens. Drag the edge to resize.
+Under it, in every lens: the agent picker, the activity row, and a toolbar: what the lens starts,
+and one menu for how its list is grouped, ordered and filtered (Group by, Sort by, Show, Reset to defaults). The foot is
+one line, the same in every lens: the machine, then icons for Events, Files, Settings and the Manual (rows with their
+names in a phone-wide window). Drag the edge to resize.
 
-**Lenses.** The lens bar picks what the side bar lists. A window starts in `Conversations` and keeps
-its lens. The agents shown in the picker hold across every lens; each lens keeps its own filters and
-group-by while the window is open.
+**Lenses.** The lens bar picks what the side bar lists. A window starts in `Agents` and keeps its
+lens. The agents shown in the picker hold in both. The agents shown, each lens's grouping and
+filters, and the order are kept with the window: after a restart the side bar is as you left it.
 
-| Lens | What it shows | Group by | Filter | Its `+` |
+| Lens | What it shows | Group by | Show only | Its toolbar starts |
 |---|---|---|---|---|
-| `Conversations` | The conversations of the agents shown that something was said in | `Time`: Pinned, Today, Yesterday, This week, Earlier (the default with more than one agent shown). `Agent`: each agent's own conversation, its groups, then the rest, an agent a section (`Groups` with one agent shown, and the default then). `None`: one list, the newest first | `Unread` (needs you, failed or a new answer), `Working`, `Pinned` | New conversation with…, New Group… |
-| `Projects` | Conversations by folder, each project a section. A repository's worktrees are under it, each with its conversations; a click on a worktree offers to merge, update or discard it. Conversations in no folder are not listed here | `Folder` (the default), `Agent`: each agent's projects (not offered with one agent shown) | `Unread`, `Working`, `Pinned`: a project shows while one of its conversations matches; `Pinned` keeps all of a pinned project or worktree | Open a folder with…, New conversation in… (a project). The `+` on a project's line starts a conversation in a new worktree of it, which you name |
-| `Automations` | Sources, schedules and routes with whom each wakes, when a source last reported and when a schedule runs next; a click opens it. Recently woke, always last: the conversations they wake, the newest first | `Kind`: Sources, Schedules, Routes (the default). `Agent`: All agents first, then a source under each agent it wakes, a route under its agent or else main (not offered with one agent shown). `None` | `With errors`: sources that fail | New source for…, New schedule for… (both also for All agents), New route for… |
+| `Agents` | The agents shown, with their conversations | Agent (the default), Folder, Time, None | `Unread` (needs you, failed or a new answer), `Working`, `Pinned` | New conversation, or one in a folder you choose: with the one agent shown, else from a menu of the agents |
+| `Automations` | Sources, schedules and routes with whom each wakes, when a source last reported and when a schedule runs next; a click opens it. Recently woke, always last: the conversations they wake, the newest first | `Kind`: Sources, Schedules, Routes (the default). `Agent`: All agents first, then a source under each agent it wakes, a route under its agent or else main (not offered with one agent shown). `None` | `With errors`: sources that fail | New automation: a source or a schedule (both also for All agents), or a route, each a submenu of the agents shown |
 
-With one agent shown, an item of `+` names it; otherwise it opens a list of the agents shown, those
-that call for something first. Group by and Filter are lit when not at their default; the button of
-Filter counts what is on, its menu says how many each keeps and has Clear filters. A section folds
-by its title; folded, its title shows the mark of what is inside (and `!` even when open). A right
-click on a project or a worktree pins it: it goes first in its list and has a
-star. Folds and pins are kept with the window.
+| Agents, grouped by | The list |
+|---|---|
+| Agent | A line per agent, and under it its own conversation, its groups, then the rest. An agent with only its own conversation is one line, which opens it. One agent shown alone has none (the picker is its line), and the menu calls this Groups |
+| Folder | A line per folder, like an agent's, with the conversations that work in it, a repository's worktrees under it (a click on one offers to merge, update or discard it), then No folder. The filter Pinned keeps all of a pinned folder or worktree |
+| Time | Today, Yesterday, This week, Earlier, then Not used yet: conversations nothing was said in, such as a new agent's own |
+| None | One list, the newest first |
 
-A conversation's row: its mark (else a star for the agent's own one or a pinned one, a branch for a
-branch or a worktree), its name, how long ago it was used (`now`, `5 min`, `3 h`, `2 d`, `Nov 12`,
+In every grouping the list starts with Pinned: the pinned conversations of the agents shown. It is
+a way to them; each is still where it belongs in the list below. Sort by (Last used or Name,
+Descending or Ascending) orders the whole list, in every grouping. The menu's button is lit while
+the list is not at its default, and counts the filters that are on. A click on a line or a title folds
+what is under it (the chevron at its start); folded, it shows the mark of what is inside (and `!`
+even when open). Folds, pins and the names you gave folders are kept with the window too.
+
+| On a line | What it does |
+|---|---|
+| The plus | A new conversation there: with that agent, in that group, in that folder |
+| The folder button, the branch button | A conversation with that agent in a folder you choose; one in a new worktree of that folder. On a worktree's line, the merge button: merge, update or discard it |
+| More (⋯) or a right click, on an agent | The agent's menu: New Conversation, Open a Folder…, New Group…, Rename…, Color…, Agent Settings…, Remove… (not the main agent). Also on its row in the agent picker, and on the picker while it shows that agent alone |
+| More (⋯) or a right click, on a folder | New Conversation, New Worktree…, Rename… (a name of your own in the side bar; the folder keeps its name), Pin or Unpin: pinned, it goes first and has a star. A worktree is pinned the same way |
+
+More (⋯) on any line or row is its right click's menu. A conversation's row: its mark (else a house
+for the agent's own one, a star for a pinned one, a branch for a branch or a worktree), its name, how long ago it was used (`now`, `5 min`, `3 h`, `2 d`, `Nov 12`,
 none before anything was said) and its agent's avatar (not with one agent shown or grouped by
-Agent). Under the pointer, the button that removes it takes the last place.
+Agent). Under the pointer, More takes the last place.
 
 | In the agent picker | What it does |
 |---|---|
 | The picker | The agents the side bar shows: All agents, one agent with what it is for, or several. Opens a list: All agents, then every agent with its mark |
 | `Find an agent` | The field at the top of the agent picker's list: type part of a name. Only the list of agents scrolls; the actions below stay in reach |
 | An agent, All agents | Shows it alone, or all of them, and closes the list |
-| `+` and `−` at the end of a row, `⌘`-click, `⌘↩` | Adds the agent to those shown or takes it away; the list stays open. A row shown has a check |
-| **Rename…**, **Color…**, Agent settings… | In Conversations with one agent shown: its name, turned into a field; its color, over its avatar; its page in Settings |
-| **Remove…** | Same place, not the main agent; asks whether to keep its folder |
+| The check box at the end of a row, `⌘`-click, `⌘↩` | Adds the agent to those shown or takes it away; the list stays open. A row shown has a check |
+| New group…, Rename…, Color…, Agent settings…, Remove… | With one agent shown: for that agent |
 | New agent… | Name, instructions, model; its conversation opens in a tab |
 
 **Activity.** Under the picker, a line of avatars: every agent that needs you, then those that
 work, failed or have a new answer, each with a dot (red for needs you and failed). The one agent
-shown alone is left out. A click opens its conversation that calls for it, and changes no agent
-shown. As many as fit, then `+N`, which opens the picker. With nothing going on there is no line.
+shown alone is left out. A click opens its conversation that calls for it. As many as fit, then `+N`, which opens the picker. With nothing going on there is no line.
 
 | Mark | What it means |
 |---|---|
@@ -208,15 +220,32 @@ shown. As many as fit, then `+N`, which opens the picker. With nothing going on 
 
 The marks of a run that ended are kept while the window is open; reloading it clears them.
 
-A conversation's right click: Open, Pin, Rename, Branch, Move to Group…, Open in New Window, Remove
-(Start over for an agent's own). Agents made or removed elsewhere (by the main agent, `pine agent add`, the terminal UI) show up or
+A conversation's right click: Open, Pin, Rename, Branch, Move to Group and Move to Agent (submenus),
+Select, Open in New Window, Remove (Start over for an agent's own). Agents made or removed elsewhere (by the main agent, `pine agent add`, the terminal UI) show up or
 go within seconds.
 
-**Groups of conversations** ([agents.md](agents.md#groups-of-conversations)) show in Conversations
-grouped by Agent; New Group… is in its `+`. The agent's own conversation and its branches are in no
-group: they stay at the top. Drag a conversation onto a group, or among the conversations in no group to take it out; its
-branches go along. Without a mouse: Move to Group…, or `Move conversation to group` in the palette
+**Groups of conversations** ([agents.md](agents.md#groups-of-conversations)) show in Agents
+grouped by Agent; New Group… is in the agent's menu. The agent's own conversation and its branches are in no
+group: they stay at the top. Without a mouse: Move to Group, or `Move conversation to group` in the palette
 (`/group`). A group's Remove Group… asks, then removes the group and all its conversations for good.
+
+**Several at once.** `⌘`-click a conversation to select it or take it out; click one, then
+`⇧`-click another, to select all between, as in an editor's file list. The toolbar's place then
+says how many, with Pin, Remove and `✕` (`esc`). The right click of a selected row is for all of
+them: Pin, Move to Group, Move to Agent, and Remove, which asks once and removes them all; what is
+for one conversation is greyed out. An agent's own conversation among them is started over, not
+removed: an agent always has one.
+
+**Dragging.** Drag a conversation, the selection, or a group by its line (it takes its
+conversations): onto a group of the same agent, onto the agent's line to take them out of their
+group, or onto Pinned to pin them. Dropped on another agent (its line, one of its groups), they are
+handed to that agent, after one question ([agents.md](agents.md#moving-a-conversation-to-another-agent)).
+Where it can be dropped shows a ring; near the list's top or bottom the list scrolls along. An
+agent's own conversation is not dragged.
+
+**The tab in front.** The side bar follows it: its agent is shown (in place of the one agent
+shown), whatever holds its row is unfolded, the row is highlighted, and the list scrolls to it if
+it is out of sight. Filters stay as you set them.
 
 **Tabs.** A tab shows the same dot and `!` as the side bar, and `★` for a conversation kept for
 good. `⌄` after a row lists its tabs. Drag a tab to reorder it, into another group or window. Its
@@ -226,9 +255,9 @@ side bar. With no tab open, `⌘W` closes the window. Close Others and the like 
 for your answer, and an approval with no tab open opens the agent's main conversation.
 
 **With the keyboard.** In the side bar, Tab moves through the top line (in the lens bar arrows move,
-Enter or Space picks a lens), the agent picker, the activity row, `+`, Filter and Group by, then
-the list: each section's title, then its rows. Arrows move and Enter opens. A row of tabs is one Tab stop (arrows, then Enter or Space). A row's
-buttons (a group's `+`, remove) show on hover or keyboard focus, always in a narrow window, and are
+Enter or Space picks a lens), the agent picker, the activity row, the toolbar, then
+the list: each line or title, then its rows. Arrows move and Enter opens. A row of tabs is one Tab stop (arrows, then Enter or Space). A row's
+buttons (`⋯`, the folder button) show on hover or keyboard focus, always in a narrow window, and are
 Tab stops after their row. The toolbar always shows.
 
 **A conversation.** An empty one shows its agent: purpose, model, mode, whom it delegates to, and
@@ -241,9 +270,9 @@ its text returns to the input: [coding.md](coding.md), "Taking a message back"),
 right click on the message offers it) and **Copy**.
 A wavy line above your last message always shows **Undo**, and `⇧⌘Z` does the same. Scrolled up, the view holds still, and a
 button brings you back to the end. The top line shows the conversation (`main / notes`), its folder and how full
-its context is (hover: cache share, speed). Your sent message moves to the top with the answer
-below it, unless the agent follows the answer ("When you send a message" in Settings > Agents):
-then your message stays at the bottom, as in a terminal.
+its context is (hover: cache share, speed). When you send a message, the conversation jumps: your
+message goes to the top with the answer below it, unless the agent follows the answer ("When you
+send a message" in Settings > Agents, `scroll`): then your message stays at the bottom, as in a terminal.
 
 **The input.**
 
@@ -265,6 +294,16 @@ from the right, one at a time. Below 768 pixels the side bar becomes a sheet fro
 button or `⌘B`). Below 640 pixels a sheet takes the whole width. `esc`, a click beside a sheet, `×`
 or picking a conversation puts it away. Below about 720 pixels Settings shows its pages as a row
 along the top. Zoom with `⌘+`, `⌘-`, `⌘0`.
+
+### The file browser: pine's home folder
+
+Files at the foot of the side bar (or `Files` in the palette) opens pine's home folder in a
+tab: its folders as a tree on the left, the file you pick on the right, with its lines numbered and
+colored. It shows what is there and changes nothing: settings, agents and their workspaces, themes,
+views, skills, pine's data and log. **Read the folders again** at the top of the tree reads them anew,
+and the button beside a file's name shows it in Finder. A file that holds secrets (`.env`,
+`auth.json`, `models.json`, key and token files, the sign-ins pine keeps under `data/`) shows a lock and
+never its text: change keys and sign-ins in Settings. In a narrow tab the tree and the file take turns.
 
 ### Groups of tabs
 
@@ -716,8 +755,8 @@ agent) colors only its avatar, in every theme.
 ## Environments: the pine of another machine
 
 The app can use the pine of a machine you reach over SSH, beside or instead of this computer's.
-Each window picks its own pine; the side bar's foot names it
-(`pine 0.23.0 · started here`, `pine 0.23.0 · server`). `pine --ssh <host>` does the same for the terminal UI ([tui.md](tui.md#the-pine-of-another-machine));
+Each window picks its own pine; the side bar's foot names it: pine's version on this computer (`pine 0.23.0`), the
+machine's name on another (`server`). Point at it for the whole line (`pine 0.23.0 · started here`, `pine 0.23.0 · server`). `pine --ssh <host>` does the same for the terminal UI ([tui.md](tui.md#the-pine-of-another-machine));
 on Windows, pine in WSL is reached this way ([operations.md](operations.md), "On Windows").
 
 | What | How |

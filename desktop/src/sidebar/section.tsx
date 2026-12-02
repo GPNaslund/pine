@@ -1,4 +1,4 @@
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "cn";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -17,22 +17,18 @@ type LensSectionProps = {
 	label?: ReactNode;
 	/** What the section's rows call for; shown when folded, or when one waits. */
 	standing?: Standing;
-	/** Context menu handler on the section header. */
-	onLabelMenu?: () => void;
-	/** Optional `SidebarGroupAction` rendered beside the header. */
-	action?: ReactNode;
 	/** Section body rows. */
 	children: ReactNode;
 } & ComponentProps<"div">;
 
 /**
- * A section of a lens, the same in every lens and mode: the stock side-bar group in a collapsible, its label the
- * trigger with a chevron that turns, open until it is folded (`store.sectionOpen`, by the lens and `name`). Folded,
- * its header shows what its rows call for (`standing`); open, only that one waits, since its rows show the rest.
- * `action` is the section's own button, a `SidebarGroupAction`, taking the chevron's place with the pointer or the
- * keyboard on the section. Without a label (one list, one agent's own) it is the group alone, which nothing folds.
+ * A section under a title (a day, Pinned, a kind of automation), the same in every lens and grouping: the stock
+ * side-bar group in a collapsible, its label the trigger. It folds as an agent's and a folder's line fold: the chevron
+ * comes first and points down while it is open (`store.sectionOpen`, by the lens and `name`). Folded, its header shows
+ * what its rows call for (`standing`); open, only that one waits, since its rows show the rest. Without a label (one
+ * list, one agent's own) it is the group alone, which nothing folds.
  */
-export function LensSection({ name, label, standing, onLabelMenu, action, children, className, ...props }: LensSectionProps) {
+export function LensSection({ name, label, standing, children, className, ...props }: LensSectionProps) {
 	const s = store;
 	if (!label) return <SidebarGroup data-slot="lens-section" data-section={name} className={cn("gap-1 pt-0", className)} {...props}>{children}</SidebarGroup>;
 	const open = s.sectionOpen(name);
@@ -41,14 +37,13 @@ export function LensSection({ name, label, standing, onLabelMenu, action, childr
 		<Collapsible
 			open={open}
 			onOpenChange={() => s.toggleSection(name)}
-			render={<SidebarGroup data-slot="lens-section" data-section={name} data-state={open ? "open" : "closed"} className={cn("group/section py-0 *:data-[sidebar=group-action]:top-1.5 *:data-[sidebar=group-action]:right-3 *:data-[sidebar=group-action]:[-webkit-app-region:no-drag] data-[state=open]:pb-3", className)} {...props} />}
+			render={<SidebarGroup data-slot="lens-section" data-section={name} data-state={open ? "open" : "closed"} className={cn("py-0 data-[state=open]:pb-3", className)} {...props} />}
 		>
-			<SidebarGroupLabel render={<CollapsibleTrigger />} className="group/section-label gap-2 pr-1.5 text-left hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [-webkit-app-region:no-drag]" onContextMenu={onLabelMenu && ((e) => (e.preventDefault(), onLabelMenu()))}>
+			<SidebarGroupLabel render={<CollapsibleTrigger />} className="gap-2 text-left hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [-webkit-app-region:no-drag]">
+				{open ? <ChevronDownIcon /> : <ChevronRightIcon />}
 				{label}
 				{mark ? <StatusMark standing={mark} className="ml-auto" /> : null}
-				<ChevronRightIcon className={cn(!mark && "ml-auto", "transition-transform group-data-panel-open/section-label:rotate-90", Boolean(action) && UNDER_SECTION_ACTION)} />
 			</SidebarGroupLabel>
-			{action}
 			<CollapsibleContent>
 				<SidebarGroupContent className="flex flex-col gap-1">{children}</SidebarGroupContent>
 			</CollapsibleContent>
@@ -66,9 +61,3 @@ export function AgentLabel({ id }: { id: string }) {
 		</>
 	);
 }
-
-/** How a section's own button shows: with the pointer or the keyboard on the section, and always where there is no hover. */
-export const SHOW_ON_SECTION = "md:opacity-0 group-hover/section:opacity-100 group-focus-within/section:opacity-100 aria-expanded:opacity-100";
-
-/** Hides the header chevron while `SHOW_ON_SECTION` reveals the section's own action in its slot, keeping its room. */
-const UNDER_SECTION_ACTION = "max-md:invisible group-hover/section:invisible group-focus-within/section:invisible in-[:has(>[data-sidebar=group-action][aria-expanded=true])]:invisible";

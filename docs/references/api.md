@@ -44,6 +44,7 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 | `GET /agents/<id>/groups` | Groups (`name`, `conversations`) and `order` (`recent` or `name`) ([agents.md](agents.md#groups-of-conversations)) |
 | `POST /agents/<id>/group` `{ session, group }` | Moves a conversation and its branches into a group; `null` takes it out; 409 for a branch alone |
 | `POST /agents/<id>/groups` `{ action, name?, to? }` | `add`, `rename` (`to`), `remove` (with its conversations but `main`; 409 while one works), `order` (`to`: `recent` or `name`) |
+| `POST /agents/<id>/move` `{ session, to }` | Hands the conversation to the agent `to`: a copy for that agent, and the original removed. Answers `agent`, `session` (its name there), `outside`, and what was removed with the original (`unsubscribed`, `sources`, `servers`). Not an agent's own conversation, not while it works or in a worktree ([agents.md](agents.md#moving-a-conversation-to-another-agent)) |
 | `POST /agents/<id>/branch` `{ session, at?, to?, worktree? }` | Branches after your message `at` (a task number; default all) into `to`. Answers `session`, `tasks`, `outside`, `worktree`. Not while it works ([agents.md](agents.md#branching-a-conversation)) |
 | `POST /agents/<id>/compact` `{ session? }` | Summarises the earlier part; queued like a message, answers the task id |
 | `POST /agents/<id>/reset` `{ session? }` | Starts over; the conversation's own subscriptions end |
@@ -97,6 +98,7 @@ password) needs `values: { <name>: "..." }`. An agent's `question` is no approva
 | `POST /agents/<id>/worktree/remove` `{ session, keepBranch? }` | Discards the worktree and, unless `keepBranch`, its branch |
 | `GET /worktrees` | All of pine's worktrees; `orphan` marks one no conversation holds |
 | `GET /agents/<id>/view/changes?session=`, `/view/diff?session=&path=`, `/view/tree?session=&path=`, `/view/file?session=&path=`, `/view/find?session=&q=`, `/view/grep?session=&q=` | Read-only views of the folder (or workspace): git changes, a diff, a folder, a file (256 KB; `&max=` up to 2 MB), file names, contents |
+| `GET /home/tree?path=`, `/home/file?path=` | pine's home, read-only, for the app's Files tab: a folder (folders first; `secret: true` on what holds a secret), a file (256 KB; `&max=` up to 2 MB). A file that holds a secret comes with `secret: true` and without its text |
 | `POST /agents/<id>/view/files` `{ session?, op, … }` | `op`: `folder`, `file`, `rename`, `copy`, `move`, `delete` in that folder ([coding.md](coding.md)) |
 | `POST /agents/<id>/view/write` `{ session?, path, text }` | Saves one text file of the folder (or workspace), at most 2 MB, into an existing folder, never outside ([coding.md](coding.md), "From a script") |
 | `GET /agents/<id>/view/turn?session=`, `/view/turndiff?session=&path=` | What your last message changed (what `/undo` takes back): `{ task, prompt, root, files, more, note? }`, at most 300 files; one file's diff |

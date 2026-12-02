@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef, useState } from "react";
-import { ChevronsUpDownIcon, MinusIcon, PlusIcon } from "lucide-react";
+import { ChevronsUpDownIcon, PlusIcon, SquareCheckIcon, SquareIcon } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
@@ -22,13 +22,14 @@ const held = (e: { metaKey: boolean; ctrlKey: boolean }) => (macKeys() ? e.metaK
  * Which agents the side bar shows (`scope`, none for all of them), and the way to others, as shadcn's sidebar switches
  * teams: shadcn's searchable picker (Popover with Command): "All agents", then every agent in the order given, with
  * what it calls for (`standing`). A click on a row shows that agent alone; its trailing button, a
- * ⌘-click (Ctrl elsewhere) or ⌘Return adds it or takes it away and leaves the picker open. Under the list, `children`
+ * ⌘-click (Ctrl elsewhere) or ⌘Return adds it or takes it away and leaves the picker open; its right click is the
+ * agent's own menu (`onMenu`). Under the list, `children`
  * (handed the way to close the picker: `CommandGroup`s whose `CommandItem`s are `forceMount`, so that finding an agent
  * keeps them) and New agent. Put it in a `SidebarMenuItem`. `open` and `onOpenChange` let another part open it ("+N"
  * of the activity row). `onClosed` comes once it is gone, for an action that opens something of its own in its place;
  * such an action sets `returnFocus` to false, so that the focus given back does not take it from that thing.
  */
-export function AgentPicker({ agents, scope, standing, onPick, onToggle, onNewAgent, onClosed, returnFocus = true, open, onOpenChange, children }: { agents: Agent[]; scope: string[]; standing: (id: string) => Standing | undefined; onPick: (scope: string[]) => void; onToggle: (id: string) => void; onNewAgent: () => void; onClosed?: () => void; returnFocus?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; children?: (close: () => void) => ReactNode }) {
+export function AgentPicker({ agents, scope, standing, onPick, onToggle, onMenu, onNewAgent, onClosed, returnFocus = true, open, onOpenChange, children }: { agents: Agent[]; scope: string[]; standing: (id: string) => Standing | undefined; onPick: (scope: string[]) => void; onToggle: (id: string) => void; onMenu?: (id: string) => void; onNewAgent: () => void; onClosed?: () => void; returnFocus?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; children?: (close: () => void) => ReactNode }) {
 	const [own, setOwn] = useState(false);
 	const shown = open ?? own;
 	const show = (to: boolean) => (onOpenChange ? onOpenChange(to) : setOwn(to));
@@ -63,7 +64,7 @@ export function AgentPicker({ agents, scope, standing, onPick, onToggle, onNewAg
 										<Avatar size="sm"><AvatarFallback><BotsIcon /></AvatarFallback></Avatar>
 										<span className="min-w-0 flex-1 truncate">All agents</span>
 									</CommandItem>
-									{agents.map((a) => <AgentRow key={a.id} agent={a} standing={standing(a.id)} picked={scope.includes(a.id)} onPick={() => (close(), onPick([a.id]))} onToggle={() => onToggle(a.id)} />)}
+									{agents.map((a) => <AgentRow key={a.id} agent={a} standing={standing(a.id)} picked={scope.includes(a.id)} onPick={() => (close(), onPick([a.id]))} onToggle={() => onToggle(a.id)} onMenu={onMenu && (() => onMenu(a.id))} />)}
 								</CommandGroup>
 							</ScrollContent>
 						</ScrollArea>
@@ -122,13 +123,13 @@ function Shown({ agents, picked }: { agents: Agent[]; picked: Agent[] }) {
 }
 
 /**
- * An agent in the picker. Its trailing button adds it to what the side bar shows or takes it away, without closing the
- * picker: shown where the row is hovered or highlighted, and always on a touch screen, where it takes the place of
+ * An agent in the picker. Its trailing button, a check box (a plus is a new thing everywhere in the side bar, never
+ * this), adds it to what the side bar shows or takes it away, without closing the picker: shown where the row is hovered or highlighted, and always on a touch screen, where it takes the place of
  * the stock check. It is no stop of the Tab key, and keeps the keyboard in the field, so that cmdk's keys work on.
  */
-function AgentRow({ agent, standing, picked, onPick, onToggle }: { agent: Agent; standing?: Standing; picked: boolean; onPick: () => void; onToggle: () => void }) {
+function AgentRow({ agent, standing, picked, onPick, onToggle, onMenu }: { agent: Agent; standing?: Standing; picked: boolean; onPick: () => void; onToggle: () => void; onMenu?: () => void }) {
 	const [over, setOver] = useState(false);
-	const label = `${picked ? "Remove" : "Add"} ${agent.id}`;
+	const label = picked ? `Stop showing ${agent.id}` : `Show ${agent.id} too`;
 	const toggle = (e: MouseEvent) => (e.stopPropagation(), onToggle());
 	return (
 		<CommandItem
@@ -140,6 +141,7 @@ function AgentRow({ agent, standing, picked, onPick, onToggle }: { agent: Agent;
 			onSelect={onPick}
 			// cmdk takes the row's click for itself: with the key held, it is caught on the way down.
 			onClickCapture={(e) => held(e) && toggle(e)}
+			onContextMenu={onMenu && ((e) => (e.preventDefault(), onMenu()))}
 			className="hover:*:[svg]:last:hidden data-selected:*:[svg]:last:hidden pointer-coarse:*:[svg]:last:hidden"
 		>
 			<AgentAvatar agent={agent} size="sm" />
@@ -157,7 +159,7 @@ function AgentRow({ agent, standing, picked, onPick, onToggle }: { agent: Agent;
 				onPointerDown={(e) => e.preventDefault()}
 				onClick={toggle}
 			>
-				{picked ? <MinusIcon /> : <PlusIcon />}
+				{picked ? <SquareCheckIcon /> : <SquareIcon />}
 			</Button>
 		</CommandItem>
 	);
