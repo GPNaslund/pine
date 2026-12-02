@@ -15,6 +15,7 @@ import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { useEffect, useRef } from "react";
+import { lineBreakOf, textWith } from "./line-breaks.ts";
 
 // The editor says what a token is and what it looks like. The colors are tokens of index.css
 // (`--code-*`), so light and dark differ there and nowhere else.
@@ -86,7 +87,12 @@ export function Editor({ file, text, readOnly, onChange, onSave }: { file: strin
 	const lock = useRef(new Compartment());
 	const live = useRef({ onChange, onSave });
 	live.current = { onChange, onSave };
+	// The line break the file uses, which what is typed keeps (line-breaks.ts); and whether the text in the editor
+	// is being replaced by the one it was handed, which is no edit of the owner's and is not told as one.
+	const lineBreak = useRef<string>("\n");
+	const loading = useRef(false);
 	useEffect(() => {
+		lineBreak.current = lineBreakOf(text) ?? "\n";
 		const v = new EditorView({
 			parent: host.current!,
 			state: EditorState.create({
@@ -107,7 +113,7 @@ export function Editor({ file, text, readOnly, onChange, onSave }: { file: strin
 					EditorView.lineWrapping,
 					keymap.of([{ key: "Mod-s", run: () => (live.current.onSave?.(), true) }, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
 					lock.current.of([EditorState.readOnly.of(Boolean(readOnly)), EditorView.editable.of(!readOnly)]),
-					EditorView.updateListener.of((u) => u.docChanged && live.current.onChange?.(u.state.doc.toString())),
+					EditorView.updateListener.of((u) => u.docChanged && !loading.current && live.current.onChange?.(textWith(u.state.doc, lineBreak.current))),
 				],
 			}),
 		});
@@ -118,7 +124,15 @@ export function Editor({ file, text, readOnly, onChange, onSave }: { file: strin
 	}, [file]);
 	useEffect(() => {
 		const v = view.current;
-		if (v && v.state.doc.toString() !== text) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } });
+		lineBreak.current = lineBreakOf(text) ?? lineBreak.current;
+		// The same lines with other line breaks are the same text: \r\n in a file is no change to put in.
+		if (!v || v.state.doc.eq(v.state.toText(text))) return;
+		loading.current = true;
+		try {
+			v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } });
+		} finally {
+			loading.current = false;
+		}
 	}, [text]);
 	useEffect(() => {
 		view.current?.dispatch({ effects: lock.current.reconfigure([EditorState.readOnly.of(Boolean(readOnly)), EditorView.editable.of(!readOnly)]) });
