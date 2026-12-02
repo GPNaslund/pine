@@ -12,12 +12,14 @@ computer, SSH runs inside a direct connection between the two devices.
 ## Getting it
 
 Releases of pine are at <https://github.com/pmndre/pine/releases/latest>. Every release carries the
-Android app, and its page gives the TestFlight link for an iPhone or an iPad. The unsigned IPA to
-sideload is built by hand for now: a release that carries it lists it there too.
+Android app, and its page gives the TestFlight link for an iPhone or an iPad. On an iPhone or an
+iPad the app is also in the App Store, as Pine Remote: <https://apps.apple.com/app/id6841558109>.
+The unsigned IPA to sideload is built by hand for now: a release that carries it lists it there too.
 
 | What | For |
 |---|---|
 | `Pine-<version>.apk` | Android 8 or later, phone or tablet |
+| Pine Remote in the App Store | An iPhone or an iPad with iOS 17 or later: nothing but the device (see "On an iPhone, from the App Store") |
 | The TestFlight link | An iPhone or an iPad with iOS 17 or later: nothing but the device (see "On an iPhone, from TestFlight") |
 | `Pine-<version>.ipa` | An iPhone or an iPad with iOS 17 or later, sideloaded with your own Apple ID (see "On an iPhone, sideloaded") |
 
@@ -26,6 +28,13 @@ sideload is built by hand for now: a release that carries it lists it there too.
 Open the file on the phone, and allow the app you opened it with (the browser, Files) to install
 apps when Android asks. A later version installs over this one and keeps your machines and key.
 There is no Play Store version.
+
+### On an iPhone, from the App Store
+
+Search the App Store for Pine Remote, or open <https://apps.apple.com/app/id6841558109> on the
+iPhone or iPad, and tap Get. The app is free. It is the same app as in TestFlight, signed by pine's
+maintainer, but a new version reaches the App Store only after Apple reviewed it, so it can be a few
+releases behind. TestFlight gets every release.
 
 ### On an iPhone, from TestFlight
 
@@ -41,7 +50,7 @@ renewal every 7 days.
 Every later release comes as an update in TestFlight, which says what changed ("What to Test"). A
 release reaches TestFlight after Apple's review of that build, which can take a day after it
 appears on GitHub. A TestFlight build stops opening 90 days after its upload; a newer release
-replaces it before then. An update keeps your machines and your key. There is no App Store version.
+replaces it before then. An update keeps your machines and your key.
 
 ### On an iPhone, sideloaded
 
@@ -81,7 +90,7 @@ The app signs in with this key only: no password, no imported key.
 On an iPhone the key belongs to the Apple ID that signed the app: a reinstall under another Apple
 ID (or bundle ID) makes a new key. So does a switch between TestFlight and a sideloaded install, in
 either direction: the TestFlight app is signed by pine's maintainer, a sideloaded one by your own
-Apple ID, and the two never read each other's key. An update within TestFlight keeps the key. Add the new key to your servers' `authorized_keys` and remove
+Apple ID, and the two never read each other's key. An update within TestFlight or the App Store keeps the key. The App Store and the TestFlight app are signed alike and share it. Add the new key to your servers' `authorized_keys` and remove
 the old line. A paired
 computer then says "This phone is no longer known": pair again, and remove the old entry in the
 Pine app (Settings > Browser access).
@@ -205,8 +214,7 @@ way.
 The app runs no daemon, and has no "This Mac", restart of pine, `pine` command, terminal or Run
 button, dictation, folder picker or app updates (install a new APK). No notifications while it is
 closed: use Telegram ([source-types.md](source-types.md)). No `~/.ssh/config` names, ssh-agent,
-jump hosts or password. No App Store version: the iPhone app comes from TestFlight or is
-sideloaded (see "Getting it").
+jump hosts or password.
 
 The Android back button closes the open dialog, sheet or menu, then leaves the app. On an iPhone,
 close a sheet with its own button.
@@ -228,7 +236,7 @@ The app collects no data about you. It sends nothing to pine's maintainer, to Ap
 itself does for any app, or to anybody else: no analytics, no crash reports, no account, no
 advertising identifier. What it keeps stays on the phone: the machines you added, their host keys
 and the phone's SSH key. What it shows comes from the pine of the machine you added, over SSH, and
-goes nowhere else. The TestFlight version is the same app. The privacy policy says it in full:
+goes nowhere else. The App Store and TestFlight versions are the same app. The privacy policy says it in full:
 [privacy.md](../privacy.md).
 
 Building the apps, their tests and releases: [docs/dev/mobile.md](../dev/mobile.md).
