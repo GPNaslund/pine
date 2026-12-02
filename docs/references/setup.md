@@ -78,10 +78,13 @@ and pine undoes a change that its own loader cannot read back.
 | Tool | Does |
 |---|---|
 | `agents` [`id`] | Lists the agents with purpose, model, mode, reach and what each has. With `id`, one in full |
-| `update_agent` `id` [`color`] [`initials`] [`scroll`] [`instructions`] [`soul`] [`tooling`] [`model`] [`thinking`] [`mode`] [`tools`] [`delegates`] [`network`] [`read`] [`write`] [`forget`] [`listen`] [`subagentWait`] | Changes only what is given, after you confirm. `listen`: the topics of your own that the agent's routes may hear ([events.md](events.md), "The `listen` list"). `subagentWait`: `agent`, `always`, `never` (the agent's `subagents.wait`), or `default` to follow `defaults.subagentWait`. See "Changing and removing an agent" |
+| `update_agent` `id` [`color`] [`initials`] [`scroll`] [`instructions`] [`soul`] [`tooling`] [`model`] [`thinking`] [`mode`] [`tools`] [`delegates`] [`network`] [`read`] [`write`] [`forget`] [`listen`] [`subagentWait`] [`cleanup`] | Changes only what is given, after you confirm. `listen`: the topics of your own that the agent's routes may hear ([events.md](events.md), "The `listen` list"). `subagentWait`: `agent`, `always`, `never` (the agent's `subagents.wait`), or `default` to follow `defaults.subagentWait`. See "Changing and removing an agent" |
 | `rename_agent` `id` `to` | Gives an agent another id ("Renaming an agent") |
 | `remove_agent` `id` [`keep_files`] | Deletes an agent for good; `keep_files` keeps its folder |
 | `settings` | Lists what `set_setting` can change, with current values |
+| `storage` | What pine's home holds and what goes by itself, per agent ([cleanup.md](cleanup.md)) |
+| `workspace_files` [`agent`] [`folder`] [`ask`] | Lists an agent's workspace by name, with sizes, ages and what pine knows of each file. With `ask`, the agent first says itself what it no longer needs. Marks the conversation as having read outside content |
+| `clean_workspace` [`agent`] `remove` [`why`] [`ask`] | Takes the named files out of an agent's workspace into its trash. By the agent's `cleanup.tidy` nobody is asked (then only what the agent released and nothing used goes) or you confirm ([cleanup.md](cleanup.md), "Tidying a workspace") |
 | `set_setting` `key` `value` | Changes one setting in `pine.json`; `"default"` removes the entry |
 | `agent`, `conversation` (parameters) | Make the tools for sources, MCP servers, skills and schedules act for another agent (as in its main conversation) or one of its conversations |
 

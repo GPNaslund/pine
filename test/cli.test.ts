@@ -71,6 +71,15 @@ test("the command line drives a running daemon", async (t) => {
 	await until(async () => /#2 .* done .* main\/side/.test(await pine("tasks")), 5000, "task 2 in the task list");
 	assert.equal(JSON.parse(await pine("task", "1")).result, "ECHO[hello from the shell]");
 	assert.equal(await pine("approvals"), "nothing waits for approval");
+	// What pine's home holds, what goes by itself, and an agent's own number.
+	assert.match(await pine("agent", "update", "main", "--cleanup", '{"cacheMb": 50}'), /Largest caches per agent \(MB\): 1024 \(pine's setting\) -> 50/);
+	const storage = await pine("storage");
+	assert.match(storage, /^pine's home holds \d/);
+	assert.match(storage, /main {2}\S+ \S+\n {4}conversations .* caches .*\n {4}removed by itself: conversations after 7 days · runs after 7 · temp after 7 · caches above 50\* MB · trash after 7 · received files after 7\n {4}its workspace is tidied: without a question, what it released and nothing used for 14 days/);
+	assert.equal(await pine("storage", "review"), "Nothing to go through: no workspace that is tidied automatically holds a file old enough.");
+	assert.match(await pine("storage", "tidy"), /^Tidied: 0 conversations/);
+	assert.match(await pine("storage", "clear", "main", "temp"), /^Cleared /);
+	await assert.rejects(() => pine("storage", "clear", "main", "workspace"), /usage: pine storage clear/);
 	assert.deepEqual(JSON.parse(await pine("reset", "main")), { reset: true });
 	await assert.rejects(() => pine("send", "nobody", "x"), /unknown agent "nobody"/);
 

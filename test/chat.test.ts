@@ -1203,7 +1203,7 @@ test("slack, matrix and discord by asking: ids are checked, tokens are typed int
 				`It will: connect to ${slack.api} as your app (Socket Mode) and report what is written there: everything ${BOSS} writes; direct messages; the channels ${OPS}, #dev, there only messages that mention ${ME}`,
 				"also what other apps and integrations post there (alerts, GitHub, a bot), never what this app posts itself",
 				'also report who puts which emoji on which message, or takes it away; the slash commands of your app, each answered with "Passed on."',
-				"with a token, fetch the files that come with a message, up to 10 MB each, and keep them for 7 days where the agent can read them",
+				"with a token, fetch the files that come with a message, up to 10 MB each, and keep them for as long as your cleanup settings say (7 days unless you changed it) where the agent can read them",
 				"with a token, let the agent read what was written earlier where it listens (a channel, a direct conversation, a thread), so that it understands what it is told; an answer in a thread comes with the messages it answers",
 				"with a token, after a time without a connection (the machine asleep, the network gone, pine not running), ask Slack for what was written there meanwhile and report it late",
 				`let the agent post messages and files to ${OPS} and put emoji on messages there, and write to ${ANNA} directly, where other people read them.`,

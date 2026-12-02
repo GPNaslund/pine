@@ -92,6 +92,8 @@ export interface TaskMeta {
 	model?: string;
 	thinking?: string;
 	label?: string;
+	/** A run pine started by itself, with nobody there to answer (the weekly tidying): nothing in it asks the owner. */
+	unattended?: boolean;
 	/** This message was given to a task that was already working (that task's id) instead of becoming work of its own. */
 	steered?: number;
 	/** When the work a steered message was given to read it (ms). */

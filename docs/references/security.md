@@ -413,7 +413,7 @@ caps it. A run started from outside does not have it.
 - Media are decoded without network and without write access outside temp. "Open in player" hands a
   file to the system's player only on your click.
 - Pictures a tool returned are kept in `data/media/tool` (mode 600) as long as the event log
-  (`limits.eventRetentionDays`).
+  (`cleanup.eventDays`).
 - A program in the sandbox that opens a web page (a server's sign-in) hands it to pine, which opens
   it in your browser: an `http(s)` address only, and after outside content or in manual mode only
   after your yes, since an address can carry what the conversation read to the site
@@ -498,6 +498,31 @@ reports configuration files and a home that other users can read.
 Delegation depth and loops, event hops, queue length, task and shell time, prompt size for
 untrusted events and goal or swarm rounds are limited ([configuration.md](configuration.md)). Each
 webhook takes 120 requests a minute.
+
+### What pine removes
+
+pine deletes by rule only where a file lies and how old it is say so, by settings that are yours
+([cleanup.md](cleanup.md)): an agent's temp folder, its caches, and the workspace folders you named
+for it. Every such deletion is done by a program in a sandbox that may write in that one folder
+and nowhere else, so a link an agent put there leads nowhere. Nothing an agent says decides it.
+
+A workspace is tidied without a question only where three things meet, and you can switch it off
+for an agent (`cleanup.tidy`: `auto`, `ask`, `off`). The agent itself said the file can go
+(`release_files`, noted by pine under the agent's name, where the agent cannot write, so the main
+agent's word that "it agreed" is never taken for it). The main agent named it (`clean_workspace`,
+which refuses a name that is not there, the agent's own files, its skill folders and what the
+agent keeps). And nothing wrote or used it for `cleanup.idleDays`. What goes waits in the
+workspace's trash for `cleanup.trashDays`.
+
+Outside content cannot widen that. `workspace_files` shows the main agent names, sizes and ages,
+reads no file, and marks its conversation, since a name can come from a page or a mail. When pine
+asks an agent to go through its files, the question is pine's own words and that agent's own file
+names: nothing of the main agent's conversation reaches it. What an agent released in a
+conversation that had read outside content goes only with your yes. With `ask`, every list is put
+to you instead.
+
+Unused is a guess: pine cannot see every read of a file ([cleanup.md](cleanup.md), "How pine knows
+a file is unused"). The agent's own release and the trash are what stand against a wrong guess.
 
 ## Work that goes on in your name
 

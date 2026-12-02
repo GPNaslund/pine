@@ -117,8 +117,7 @@ settings").
 | `limits.maxEventChars` | `20000` | Longest untrusted event text in a prompt (at least 1000); your messages and delegated tasks may be ten times as long. |
 | `limits.modelHeadersTimeoutMs` | `10m` | How long a model server may take to start answering. |
 | `limits.modelStreamIdleMs` | `5m` | How long a started answer may go silent before the request is dropped. |
-| `limits.eventRetentionDays` | `30` | Older events and copies of reset conversations are deleted. |
-| `limits.conversationDays` | `7` | An unused conversation is removed after this, unless it is main, pinned, grouped, open in a tab, subscribed or scheduled. `0`: never. |
+| `cleanup` | see [cleanup.md](cleanup.md) | What pine removes by itself and after how long: `conversationDays` (7), `runDays` (7), `scratchDays` (7), `cacheMb` (1024), `tidy` (`auto`), `idleDays` (14), `trashDays` (7), `receivedDays` (7), `reviewDays` (7), `worktreeDays` (7), `eventDays` (30), `logMb` (10). An agent's `agent.json` takes the first eight and `folders`. `limits.conversationDays` and `limits.eventRetentionDays` are the old names of two of them, still read. |
 | `limits.goalRounds` | `20` | Goal mode: rounds (whole turns) before a goal waits for `/goal resume`, which gives as many again. |
 | `limits.goalIdleRounds` | `3` | Goal mode: rounds in a row "not met" without a tool call before the goal pauses. `0`: never. |
 | `limits.goalJudgeTimeout` | `90s` | Goal mode: how long the judge may take; longer pauses the goal. |
@@ -183,7 +182,7 @@ The main agent changes them with `update_agent`, you with `pine agent update`
 
 | Key | Default | Meaning |
 |---|---|---|
-| `delegates` | `["*"]` | Agents it may hand tasks to; `*` is all but the main one, which you name to include. `[]`: no `delegate` tool. The task runs in the stricter of the two modes. |
+| `delegates` | `["*"]` | Agents it may hand tasks to; `*` is all but the main one, which you name to include. `[]`: no `delegate` tool. The task runs in the stricter of the two modes. A new agent, or a change to the list, counts from the next `delegate` call on, also in a conversation that is working. |
 | `subagents` | on, `limits.maxSubagents` (4) at a time, `defaults.subagentWait` | `false`, or `{ "maxParallel": 4, "tools": [...], "mcp": true, "wait": "agent" }`: `tools` narrows theirs, `mcp: false` takes MCP servers away, `wait` (`agent`, `always`, `never`) is this agent's own `defaults.subagentWait`, left out to follow it: in the app, the agent's page, **Wait for sub-agents** (**Use the global setting** leaves it out), `update_agent` with `subagentWait`, or `pine agent update <id> --subagent-wait agent\|always\|never\|default`. It holds from the agent's next message on. |
 | `publish` | `[]` | Topic patterns `publish_event` may publish on; empty: no such tool. |
 | `listen` | `[]` | Topic patterns of events that are nobody's (your own, a webhook's `hook/<name>`) which routes of this agent's own may listen to. No topic of pine's own ([events.md](events.md), "The `listen` list"). |

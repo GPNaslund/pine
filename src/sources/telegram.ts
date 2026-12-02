@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Lexer, type Token } from "marked";
 import { Type } from "typebox";
+import { pruneFiles } from "../mime.ts";
 import type { SourceType } from "../source-types.ts";
 import type { SourceApi } from "../sources.ts";
 import { errText, sleep, truncate, unfolded } from "../util.ts";
@@ -63,6 +64,7 @@ export const type: SourceType = {
 				ids.length ? `listen only to the Telegram user${ids.length === 1 ? "" : "s"} ${ids.join(", ")}` : "listen to nobody until you have paired your own account: the bot sends a code to the account that writes to it, and you type that code into pine",
 				"take what that account writes as coming from you, with everything your agents may do for you",
 				"send answers back to that chat, and nowhere else",
+				"keep the pictures you send there where the agent can read them, for as long as your cleanup settings say (7 days unless you changed it)",
 				...(o.approvals === false ? [] : ["send approval requests there too, with buttons, and agents' questions from runs started outside a UI"]),
 			],
 			tell: ids.length ? "Your owner can write to the bot now." : "Tell your owner to open the bot in Telegram and write anything to it. The bot answers with a six-digit code, and pine asks for that code here. Once they have typed it, that account is the only one the bot listens to.",
@@ -224,6 +226,12 @@ export default async function telegram(source: SourceApi): Promise<void> {
 	const mediaDir = path.join(source.dataDir, "media");
 	fs.mkdirSync(mediaDir, { recursive: true });
 	source.media(mediaDir);
+	// What the owner sent as a picture is kept for as long as the owner's cleanup settings say, like what the other
+	// types receive. How long is no option of the source: it is nothing the agent that sets one up has to think of.
+	pruneFiles(mediaDir, source.keepMs());
+	const pruner = setInterval(() => pruneFiles(mediaDir, source.keepMs()), 6 * 3_600_000);
+	pruner.unref?.();
+	source.onStop(() => clearInterval(pruner));
 
 	// ---- who is heard ------------------------------------------------------------------------------
 	const fixed: number[] = (Array.isArray(o.allow) ? o.allow : []).map(Number).filter(Number.isFinite);

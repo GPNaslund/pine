@@ -98,6 +98,9 @@ export class Scheduler {
 	private handles: NodeJS.Timeout[] = [];
 	private routes: string[] = [];
 	private crons = new Map<string, (d: Date) => boolean>();
+	/** What pine does itself every so many days (`chore`), and the clock that looks whether one is due. */
+	private chores: Array<{ key: string; days: () => number; run: () => void }> = [];
+	private choreClock?: NodeJS.Timeout;
 
 	constructor(cfg: PineConfig, bus: Bus, kv: Kv, log: Logger, router?: Router) {
 		this.cfg = cfg;
@@ -143,9 +146,40 @@ export class Scheduler {
 	 */
 	started(): void {
 		for (const e of this.all()) if (e.s.start) this.fire(e, Date.now(), false);
+		// And what pine does itself every so many days: looked at now, and every hour from here on.
+		this.choresDue();
+		this.choreClock = setInterval(() => this.choresDue(), 3_600_000);
+		this.choreClock.unref?.();
+	}
+
+	/**
+	 * Something pine does itself every `days` days, by the owner's setting (0: never): the tidying of the
+	 * agents' workspaces. When it was last done is kept, so it does not go by how long this pine has been
+	 * running: it is looked at when pine has started and every hour, and one whose time passed while pine
+	 * was off is done then. Seen for the first time, it counts from now.
+	 */
+	chore(key: string, days: () => number, run: () => void): void {
+		this.chores.push({ key, days, run });
+	}
+
+	private choresDue(now = Date.now()): void {
+		for (const c of this.chores) {
+			const days = c.days();
+			if (!(days > 0)) continue;
+			const last = this.kv.get<number>(`chore:${c.key}`);
+			if (last !== undefined && now - last < days * 86_400_000) continue;
+			this.kv.set(`chore:${c.key}`, now);
+			if (last === undefined) continue;
+			try {
+				c.run();
+			} catch (e) {
+				this.log.warn(`could not start ${c.key}: ${e instanceof Error ? e.message : String(e)}`);
+			}
+		}
 	}
 
 	stop(): void {
+		clearInterval(this.choreClock);
 		for (const h of this.handles) clearTimeout(h);
 		this.handles = [];
 		for (const name of this.routes) this.router?.remove(name);

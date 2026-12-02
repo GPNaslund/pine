@@ -397,8 +397,24 @@ export interface AgentDetail {
 	network: boolean;
 	read: string[];
 	write: string[];
+	/** What pine removes by itself that this agent sets differently, and the folders of its workspace swept by age. */
+	cleanup?: { conversationDays?: number; runDays?: number; scratchDays?: number; cacheMb?: number; trashDays?: number; idleDays?: number; receivedDays?: number; tidy?: Tidy; folders: Record<string, number> };
+	/** The settings for all agents, which hold where it sets nothing. */
+	defaultCleanup?: { conversationDays: number; runDays: number; scratchDays: number; cacheMb: number; trashDays: number; idleDays: number; receivedDays: number; tidy: Tidy };
 	holdings: { conversations: string[]; sources: string[]; servers: string[]; schedules: string[]; skills: string[]; routes: string[]; files: number; outside: boolean };
 	files: { instructions?: string; soul?: string; tooling?: string; memory?: string; rules?: string };
+}
+
+/** How an agent's workspace is tidied when the main agent proposes it: without a question, with the owner's yes, or never. */
+export type Tidy = "auto" | "ask" | "off";
+
+/** What pine's home holds, in bytes, by what it is (GET /storage). */
+export interface Storage {
+	total: number;
+	pine: { database: number; log: number; media: number; snapshots: number; sources: number };
+	agents: Array<{ id: string; conversations: number; runs: number; workspace: number; trash: number; scratch: number; caches: number; home: number }>;
+	/** Worktrees no conversation works in any more. */
+	orphans: Array<{ path: string; branch: string; repo: string; bytes: number; left?: number }>;
 }
 
 /** An extension installed in pine: a pi extension or a pi package that carries some. */
@@ -792,6 +808,11 @@ export const api = {
 	ownBrowser: () => get<OwnBrowser>("/chrome"),
 	connectOwnBrowser: (connect: boolean) => post<OwnBrowser>("/chrome", { connect }),
 	settings: () => get<Setting[]>("/settings"),
+	storage: () => get<Storage>("/storage"),
+	tidy: () => post<Record<string, number>>("/storage/tidy"),
+	reviewWorkspaces: () => post<{ started: boolean; task?: number }>("/storage/review"),
+	clearStorage: (agent: string, what: "caches" | "scratch" | "trash") => post<{ freed: number }>("/storage/clear", { agent, what }),
+	removeOrphan: (path: string, how: "fold" | "discard") => post<{ branch?: string }>("/worktrees/remove", { path, how }),
 	setSetting: (key: string, value: unknown) => post<{ key: string; now: string; live: boolean }>("/settings", { key, value }),
 	// The themes of pine's home, as colors (theme.ts), and the one in force. A pine older than themes has none: an empty list.
 	themes: () => get<{ theme: string; chosen: string | null; themes: ThemeEntry[] }>("/themes"),

@@ -52,6 +52,7 @@ The manual has six parts. Each chapter is one file in `references/`.
 | [Extensions](references/extensions.md) | pi extensions and packages: installing, updating, removing, where they are kept |
 | [Teams of agents: boards and swarms](references/boards.md) | Agents and sub-agents sharing a job on a board; swarms |
 | [Working on code](references/coding.md) | Folders and worktrees, the code pane, programs left running, `/undo` |
+| [Cleanup and storage](references/cleanup.md) | What pine removes by itself and after how long, what takes how much disk space, tidying an agent's workspace, worktrees nobody works in |
 | [MCP servers, web search and the browser](references/mcp.md) | Adding MCP servers; web search, page reading and the bundled browser |
 | [Operating apps on the computer](references/computer.md) | Reading windows, clicking, typing; who may |
 
@@ -120,6 +121,8 @@ holds for all agents goes into pine's home, which only the main agent writes
 | `/goal`, `/swarm` | Work until something is reached, or a job led on a board. Only your owner types these | [agents.md](references/agents.md) |
 | `mcp__computer__` | Something in an app on their computer, if you have these tools | [computer.md](references/computer.md) |
 | `add_route` | A rule that acts on events without waking you | [events.md](references/events.md) |
+| `release_files` | You are asked to go through your files: say what you no longer need and what you rely on. It deletes nothing | [cleanup.md](references/cleanup.md) |
+| `storage`, `workspace_files`, `clean_workspace` | Main agent: disk space looked at, an agent's workspace tidied with that agent | [cleanup.md](references/cleanup.md) |
 
 Main agent only: `create_agent`; `update_agent`, `rename_agent`, `remove_agent` (removed for good,
 with its folder); `sign_in` to a model provider; `add_model_server`; `set_setting`;

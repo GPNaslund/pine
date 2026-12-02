@@ -13,6 +13,8 @@
 // - needed: this pine lacks something until it is done. "Not now" holds until pine is another version.
 // - offer:  something the owner may want. "Not now" holds for good; Settings still has it.
 // - news:   something changed. It goes when the owner has seen it.
+// A worktree that was left behind (a conversation was removed while its work was not merged) is news of
+// that kind, told with a number and nothing else: no path and no name, which a conversation chose.
 import fs from "node:fs";
 import path from "node:path";
 import { browserReady } from "./browser-build.ts";
@@ -27,7 +29,7 @@ export interface Notice {
 	title: string;
 	text: string;
 	/** What a yes does, by a name the UIs know, and what its button says. */
-	action?: { do: "fetch-browser" | "own-browser" | "views"; label: string; url?: string };
+	action?: { do: "fetch-browser" | "own-browser" | "views" | "storage"; label: string; url?: string };
 	/** What does the same in a terminal. */
 	terminal?: string;
 	/** Only a UI on the computer pine runs on can do it: it is about that computer. */
@@ -42,9 +44,10 @@ export interface NoticeFacts {
 	chrome: Pick<ChromeState, "browsers" | "connected" | "store">;
 }
 
-const IDS = ["browser", "own-browser", "views"] as const;
+const IDS = ["browser", "own-browser", "views", "worktrees"] as const;
 const LATER = "notice:later:";
 const VIEWS = "notice:news:views";
+const WORKTREES = "notice:news:worktrees";
 
 const names = (list: string[]) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
 
@@ -94,6 +97,17 @@ export class Notices {
 			for (const k of views.kept ?? []) said.push(`pine's view ${k.view} was updated. You had changed it, so your version is kept as ${k.as}.`);
 			out.push({ id: "views", kind: "news", title: views.added?.length ? "New views" : "A view of yours was kept", text: `${said.join(" ")} You choose the view in the view's panel in the Pine app.`, action: { do: "views", label: "Show the view" } });
 		}
+		const left = this.kv.get<number>(WORKTREES);
+		if (left) {
+			out.push({
+				id: "worktrees",
+				kind: "news",
+				title: left === 1 ? "A worktree was left behind" : `${left} worktrees were left behind`,
+				text: `${left === 1 ? "A conversation that worked in a worktree was removed, and its work was not merged, so the worktree" : `${left} conversations that worked in a worktree were removed, and their work was not merged, so the worktrees`} stayed in your repository. pine removes ${left === 1 ? "it" : "each"} once that work is merged. Until then you can fold ${left === 1 ? "it" : "one"} (what is open is committed on its branch and the folder goes) or discard it under Settings > Storage, and set there after how many days pine folds one by itself.`,
+				action: { do: "storage", label: "Show storage" },
+				terminal: "pine storage",
+			});
+		}
 		return out;
 	}
 
@@ -105,8 +119,19 @@ export class Notices {
 		if (!(IDS as readonly string[]).includes(id)) throw new Error(`there is no notice "${id}". There are: ${IDS.join(", ")}`);
 		if (answer !== "later" && answer !== "seen") throw new Error('answer is "later" or "seen"');
 		if (id === "views") this.kv.forget(VIEWS);
+		else if (id === "worktrees") this.kv.forget(WORKTREES);
 		else this.kv.set(LATER + id, (await this.facts()).version);
 		return this.open();
+	}
+
+	/** A conversation was removed and its worktree stayed, since its work is not merged: told until the owner has seen it. */
+	worktreeLeft(): void {
+		this.kv.set(WORKTREES, (this.kv.get<number>(WORKTREES) ?? 0) + 1);
+	}
+
+	/** No worktree is nobody's any more: there is nothing left to tell. */
+	worktreesSettled(): void {
+		if (this.kv.get<number>(WORKTREES)) this.kv.forget(WORKTREES);
 	}
 
 	/** A start gave this home views or moved one of the owner's aside: told until the owner has seen it. */

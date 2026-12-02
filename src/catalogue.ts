@@ -41,10 +41,10 @@ export const DECLARED_SERVERS = ["web"];
  * was two calls of one tool, and a model sends two calls of one tool in two answers about half the
  * time; as two tools it sends them in one, as it does when every tool is declared by itself.
  */
-const LISTS = ["sources", "schedules", "mcp_servers", "skills", "models", "agents", "settings", "routes", "conversations", "boards", "extensions"];
+const LISTS = ["sources", "schedules", "mcp_servers", "skills", "models", "agents", "settings", "routes", "conversations", "boards", "extensions", "storage"];
 
 const GROUPS: Array<[id: string, name: string, about: string, tools: string[]]> = [
-	["lists", "pine_list", "What there is: the lists of what you have and of what pine has. Use it when your owner asks what you are watching, what is scheduled, which servers, skills, models, agents or conversations there are, or how pine is set up", LISTS],
+	["lists", "pine_list", "What there is: the lists of what you have and of what pine has. Use it when your owner asks what you are watching, what is scheduled, which servers, skills, models, agents or conversations there are, how pine is set up, or how much disk space it uses", LISTS],
 	[
 		"sources",
 		"pine_sources",
@@ -55,7 +55,7 @@ const GROUPS: Array<[id: string, name: string, about: string, tools: string[]]> 
 	["mcp", "pine_mcp", "MCP servers: connect and remove servers that give you more tools, and sign in to one that needs it.", ["add_mcp_server", "remove_mcp_server", "sign_in_mcp_server", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]],
 	["skills", "pine_skills", "Skills: written-down ways of doing something, which you follow later. Two kinds: one that pine keeps as written, and a folder of skills in your workspace that you edit yourself.", ["add_skill", "remove_skill"]],
 	["extensions", "pine_extensions", "Extensions: programs installed into pine that give agents more tools or change what they are told (pi extensions and pi packages, also called plugins). Install, update and remove them.", ["add_extension", "update_extension", "remove_extension"]],
-	["agents", "pine_agents", "pine's agents: create, change, rename and remove them.", ["create_agent", "update_agent", "rename_agent", "remove_agent"]],
+	["agents", "pine_agents", "pine's agents: create, change, rename and remove them, and tidy an agent's workspace (look at what lies there, then take away what can go).", ["create_agent", "update_agent", "rename_agent", "remove_agent", "workspace_files", "clean_workspace"]],
 	[
 		"settings",
 		"pine_settings",
@@ -68,7 +68,7 @@ const GROUPS: Array<[id: string, name: string, about: string, tools: string[]]> 
 		"Boards: the tasks of a job that several work on (you and your sub-agents, or several agents). One takes a task at a time. pine_list says which boards there are (boards).",
 		["board_read", "board_post", "board_claim", "board_done", "board_answer", "board_remove"],
 	],
-	["other", "pine_other", "Other tools of pine.", ["request_access", "give_files", "stop_program", "state_get", "state_set"]],
+	["other", "pine_other", "Other tools of pine.", ["request_access", "give_files", "release_files", "stop_program", "state_get", "state_set"]],
 	[
 		"conversations",
 		"pine_conversations",
@@ -119,11 +119,15 @@ const BRIEF: Record<string, string> = {
 	remove_skill: 'with "name": remove a skill that pine keeps (to change one: add it again under the same name). With "folder": stop using a skill folder; its files stay',
 	agents: "pine's agents: what each is for, the model, mode, reach and what each has; with \"id\", one agent in full with the instructions",
 	create_agent: "create a new agent when your owner asks for one: it has a separate job, workspace and instructions, and exists at once. Never for sub-agents: those are copies of an agent for one task, started with subagent, and are not created. The job goes into the agent's instructions and belongs to that agent from then on: do not start on it yourself",
-	update_agent: "change an agent when your owner asks: color, scroll, instructions (the first paragraph is what the agent is for), model, reasoning, mode, tools, whom it may hand work to, reach, whether it waits for its sub-agents. Give only what changes",
+	update_agent: "change an agent when your owner asks: color, scroll, instructions (the first paragraph is what the agent is for), model, reasoning, mode, tools, whom it may hand work to, reach, whether it waits for its sub-agents, what pine removes by itself for it (cleanup). Give only what changes",
 	rename_agent: "give an agent another id when your owner asks; everything that names it follows",
 	remove_agent: "remove an agent for good, with everything it has and the agent's folders",
+	workspace_files: 'what lies in an agent\'s workspace, by name, with sizes, ages and what pine knows of each: the first step of tidying one. With "ask": true the agent itself first says what it still needs and what can go. Its result counts as outside content',
+	clean_workspace: "take files out of an agent's workspace: names exactly as workspace_files lists them, and only what the agent said can go. By your owner's setting for that agent nobody is asked (then only what the agent released and nothing used for a while goes), or your owner confirms. They wait in the workspace's trash before they are deleted",
+	release_files: 'say which files in your own workspace you no longer need ("remove") and which you rely on ("keep"), when you are asked to go through your files. It deletes nothing: pine notes it, and tidies a released file away later',
+	storage: "how much disk space pine uses and where, per agent, with what pine removes by itself and after how long; and worktrees nobody works in",
 	settings: "pine's settings with what is in force: the answer to how pine is set up",
-	set_setting: "change one of pine's settings; key as settings lists it, e.g. defaults.model, defaults.bashTimeoutSec",
+	set_setting: "change one of pine's settings; key as settings lists it, e.g. defaults.model, defaults.bashTimeoutSec, cleanup.conversationDays",
 	routes: "pine's routes: rules for what happens when an event arrives. What agents subscribe to is not here (that is sources)",
 	add_route: 'add a rule for arriving events, only for what a subscription or a schedule cannot do: run a script on each event with no model (run_command, the fast way to react), write shared state from an event (set), publish another event, wake an agent only when a condition holds (when). For an agent to react to a source, add_source or subscribe with "agent" instead. An agent that is not the main one makes routes on what is its own to hear: its sources, shared state it may read, its own tasks (agent/<its id>/done, /failed), its schedules (timer/<name>@<its id>), boards, pine/started, and topics its owner listed; such a route acts within that agent',
 	remove_route: "remove a route",
@@ -234,6 +238,16 @@ const ARG_HINT: Record<string, string> = {
 	"update_agent.read": "folders outside the agent's workspace it may read, full paths",
 	"update_agent.write": "folders outside the agent's workspace it may change, full paths",
 	"update_agent.forget": "folders to take away from it again",
+	"update_agent.cleanup": 'what pine removes by itself for this agent, as JSON with only what changes, e.g. {"conversationDays": 3, "cacheMb": 500, "folders": {"audio": 2}}; "default" as a value takes pine\'s setting again',
+	"workspace_files.agent": "whose workspace; leave out for your own",
+	"workspace_files.folder": "a folder in it, to list what is inside",
+	"workspace_files.ask": "true: the agent first says itself what it still needs and what can go",
+	"release_files.remove": "what you no longer need, names from the top of your workspace",
+	"release_files.keep": "what you rely on and want left alone",
+	"clean_workspace.ask": "true: put the list to your owner, when they are there and asked for it",
+	"clean_workspace.agent": "whose workspace; leave out for your own",
+	"clean_workspace.remove": "the names to take away, exactly as workspace_files lists them",
+	"clean_workspace.why": "one sentence on why these can go",
 	"update_agent.subagentWait": 'whether it waits for its sub-agents: agent (it decides), always, never; "default" for the setting defaults.subagentWait',
 	"rename_agent.to": "the new id: lowercase letters, digits, - and _",
 	"remove_agent.keep_files": "true to keep the agent's folder",

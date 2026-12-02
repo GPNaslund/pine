@@ -46,6 +46,7 @@ export const LABELS: Record<string, string> = {
 	skills: "Skills",
 	extensions: "Extensions",
 	events: "Events",
+	storage: "Storage",
 	environments: "Environments",
 	access: "Browser access",
 };
@@ -55,6 +56,7 @@ export const GROUPS: Array<{ prefix: string; title: string; about: string }> = [
 	{ prefix: "defaults.", title: "Defaults for agents", about: "Used by all agents unless an agent's own page says otherwise." },
 	{ prefix: "limits.", title: "Limits", about: "How much work runs at the same time, and how large a download may be." },
 	{ prefix: "security.", title: "Security", about: "When pine asks you before an agent continues." },
+	{ prefix: "cleanup.", title: "Cleanup", about: "What pine deletes by itself, and after how long, and how the workspaces of agents are tidied. An agent's own page can set its own. 0 turns a rule off." },
 	{ prefix: "ui.toolCalls", title: "Conversations", about: "How a conversation shows an agent's work, in this app, the terminal UI and the web client." },
 ];
 
@@ -97,6 +99,8 @@ export const PLACES: Static[] = [
 	{ id: "add-machine", section: "environments", title: "Add a machine", about: "Use the pine of another machine over SSH.", words: "ssh remote server host computer", find: at("add-machine") },
 	{ id: "machine-needs", section: "environments", title: "Machine requirements", words: "ssh key authorized_keys setup", find: at("machine-needs") },
 
+	{ id: "storage-agents", section: "storage", title: "What each agent takes", about: "Conversations, workspace, temp files, caches and trash, per agent.", words: "disk space size room full cache trash temp clear tidy clean", find: at("storage-agents") },
+	{ id: "storage-pine", section: "storage", title: "What pine itself takes", words: "database log events pictures undo disk space size", find: at("storage-pine") },
 	{ id: "access-computer", section: "access", title: "Browser access on this computer", about: "Reach this computer's pine from a browser or a phone.", words: "remote phone mobile web pair qr", find: at("access-computer"), when: (s) => s.access },
 	{ id: "access-devices", section: "access", title: "Paired devices", words: "phone browser pair qr code remove", find: at("access-devices"), when: (s) => s.access },
 	{ id: "access-relay", section: "access", title: "Relay server (TURN)", words: "turn stun nat network mobile", find: "[data-setting=access-relay]", when: (s) => s.access },
@@ -113,6 +117,7 @@ export const AGENT_PLACES: Array<{ id: string; path: string; title: string; word
 	{ id: "delegates", path: "Permissions", title: "Can delegate to", words: "hand tasks other agents" },
 	{ id: "listen", path: "Permissions", title: "Events its routes can react to", words: "listen topics routes hear webhook hook emit own events", main: false },
 	{ id: "folders", path: "Folders outside the workspace", title: "Folders outside the workspace", words: "read write access directory" },
+	{ id: "cleanup", path: "Cleanup", title: "Cleanup", words: "tidy delete remove old days cache temp trash storage disk space conversations folders workspace automatic ask off unused received" },
 	{ id: "skills", path: "Skills", title: "Skills", words: "recipe how-to own" },
 	{ id: "extensions", path: "Extensions", title: "Extensions", words: "plugin plugins package pi addon own" },
 	{ id: "mcp", path: "MCP servers", title: "MCP servers", words: "tools connect integration own" },

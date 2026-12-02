@@ -12,7 +12,8 @@ import type { CompleteOptions } from "./router.ts";
 import { Router } from "./router.ts";
 import { SourceHost } from "./sources.ts";
 import { Approvals, audit, findTools, Redactor } from "./security.ts";
-import { Bus, Kv, openDb, State, TaskStore } from "./store.ts";
+import { Bus, compact, Kv, openDb, State, TaskStore } from "./store.ts";
+import { rollLog } from "./cleanup.ts";
 import { Scheduler } from "./timers.ts";
 import { refreshChrome } from "./chrome.ts";
 import { Notices } from "./notices.ts";
@@ -153,26 +154,40 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 	const router = new Router({ cfg, bus, state, manager: agents, complete, log: log.child("router"), mediaRoots: () => sources.mediaRoots });
 	sources = new SourceHost({ cfg, bus, kv, redactor, router, log: log.child("sources"), http: Boolean(cfg.http && opts.http !== false), approvals, questions: agents });
 	agents.sources = sources;
+	agents.notices = notices;
 	agents.router = router;
 	router.start();
 	await sources.start();
 	const timers = new Scheduler(cfg, bus, kv, log.child("timers"), router);
 	agents.schedules = timers;
 	timers.start();
-	const pruned = bus.prune(cfg.limits.eventRetentionDays * 86_400_000);
-	if (pruned) log.info(`removed ${pruned} events older than ${cfg.limits.eventRetentionDays} days`);
-	agents.pruneMedia(cfg.limits.eventRetentionDays * 86_400_000);
-	const tidy = () =>
+	// The tidying, at the start and every few hours (src/cleanup.ts): the event log and the log file keep to
+	// their window, and then what conversations and agents left behind goes by the owner's settings.
+	const tidy = () => {
+		const window = cfg.cleanup.eventDays * 86_400_000;
+		const pruned = bus.prune(window);
+		if (pruned) log.info(`removed ${pruned} events older than ${cfg.cleanup.eventDays} days`);
+		if (compact(db)) log.info("the database was compacted");
+		agents.pruneMedia(window);
+		if (opts.logFile && rollLog(opts.logFile, cfg.cleanup.logMb)) log.info(`the log held more than ${cfg.cleanup.logMb} MB: its older half was dropped`);
 		void agents
-			.pruneConversations()
-			.then((n) => n && log.info(`removed ${n} conversation${n === 1 ? "" : "s"} not used for ${cfg.limits.conversationDays} days`))
-			.catch((e) => log.warn(`could not tidy conversations: ${errText(e)}`));
+			.tidy()
+			.then((t) => {
+				const said = [
+					t.conversations && `${t.conversations} conversation${t.conversations === 1 ? "" : "s"} not used for their time`,
+					t.runs && `what ${t.runs} sub-agent run${t.runs === 1 ? "" : "s"} did step by step`,
+					t.scratch && `${t.scratch} old temp file${t.scratch === 1 ? "" : "s"}`,
+					t.caches && `${Math.round(t.caches / 1024 / 1024)} MB of caches`,
+					t.folders && `${t.folders} old file${t.folders === 1 ? "" : "s"} in swept workspace folders`,
+					t.trash && `${t.trash} batch${t.trash === 1 ? "" : "es"} of trash`,
+					t.worktrees && `${t.worktrees} worktree${t.worktrees === 1 ? "" : "s"} no conversation worked in`,
+				].filter(Boolean);
+				if (said.length) log.info(`tidied: ${said.join(", ")}`);
+			})
+			.catch((e) => log.warn(`could not tidy: ${errText(e)}`));
+	};
 	tidy();
-	const pruner = setInterval(() => {
-		bus.prune(cfg.limits.eventRetentionDays * 86_400_000);
-		agents.pruneMedia(cfg.limits.eventRetentionDays * 86_400_000);
-		tidy();
-	}, 6 * 3_600_000);
+	const pruner = setInterval(tidy, 6 * 3_600_000);
 	pruner.unref();
 
 	let http: HttpServer | undefined;
@@ -188,6 +203,8 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 	const warnings = audit(cfg);
 	for (const w of warnings) log.warn(`security: ${w}`);
 	bus.publish("pine/started", { agents: Object.keys(cfg.agents) }, { source: "pine" });
+	// Every so many days the main agent goes through the agents' workspaces with them (`cleanup.reviewDays`).
+	timers.chore("review", () => cfg.cleanup.reviewDays, () => void agents.startReview().catch((e) => log.warn(`could not start the tidying of the workspaces: ${errText(e)}`)));
 	// What was scheduled for the start (a schedule with `start`) fires now that everything is up.
 	timers.started();
 	const src = sources.list();

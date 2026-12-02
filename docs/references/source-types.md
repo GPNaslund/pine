@@ -149,7 +149,7 @@ A small FTP server for devices that "upload to FTP". It accepts uploads and noth
 | `user`, `password` | `"device"`, made by pine | Filled in when an agent sets it up; in a file you write, give both. The password has 8 characters or more and is kept in `.env`. |
 | `allow` | everyone | Only these clients: an address (`"192.168.1.40"`) or a prefix ending in a dot (`"192.168.2."`). |
 | `pasvPorts` | any | `[from, to]` for data connections, if a firewall must know them. |
-| `maxFileMb`, `keepDays` | `50`, `7` | Largest file accepted, in MB. Files are kept this many days. |
+| `maxFileMb`, `keepDays` | `50`, `cleanup.receivedDays` | Largest file accepted, in MB. Days files are kept, to differ from your cleanup settings. |
 
 Event `upload`: `{ file, path, size, from, images? }`. `file` is the device's name for it, `path`
 where it lies (`data/sources/<name>/files/`). A picture is shown to the agent. A video is not: the
@@ -494,7 +494,7 @@ attachments. It only reads: nothing is marked as read, moved or deleted.
 | `mailbox` | `"INBOX"` | The folder, as the server spells it (`"[Gmail]/All Mail"`). |
 | `from` | everyone | Only mail claiming to be from an address or `@domain`. A filter, not a proof. |
 | `subject` | | Only subjects this regular expression finds. Case doesn't matter. |
-| `maxMb`, `keepDays` | `10`, `7` | Attachments are kept up to this size in MB (50 at most), for this many days. |
+| `maxMb`, `keepDays` | `10`, `cleanup.receivedDays` | Attachments are kept up to this size in MB (50 at most). Days they are kept, to differ from your cleanup settings. |
 | `sendTo`, `smtpHost`, `smtpPort`, `sender` | none, , `465`, `user` | For sending: the addresses an agent may write to, the SMTP server, its port (`587` uses STARTTLS), the From address. |
 | `insecureTls` | `false` | Accept a self-made certificate. |
 | `local` | `false` | A local address whose name doesn't show it. |
@@ -587,7 +587,7 @@ account. What you write yourself is not reported, unless `from` lists `"me"`.
 | `perMinute` | `60` | 1 to 600. The rest are counted in `dropped`. |
 | `history` | `true` | With a `token`: `read_source`, thread `context`, and catching up after a disconnect. |
 | `context` | `3` | Earlier thread messages that come with an answer in a thread, 0 to 10. |
-| `maxMb`, `keepDays` | `10`, `7` | Files are fetched up to this size in MB (50 at most) and kept this many days. |
+| `maxMb`, `keepDays` | `10`, `cleanup.receivedDays` | Files are fetched up to this size in MB (50 at most). Days they are kept, to differ from your cleanup settings. |
 | `apiBase` | `https://slack.com/api` | A compatible server: https, or on this machine. |
 
 A person's id is under "Copy member ID" in their profile; a channel's is the end of its link. Pick
@@ -770,7 +770,7 @@ a UPS. Each mail becomes an event.
 | `allow` | everyone who logs in | Client address prefixes: `["192.168.1.40", "192.168.2."]`. |
 | `host` | `"0.0.0.0"` | Where to listen. |
 | `to` | any | Recipients accepted, others refused. They need not exist. |
-| `maxMb`, `keepDays` | `10`, `7` | Largest message in MB (50 at most). Attachments are kept this many days. |
+| `maxMb`, `keepDays` | `10`, `cleanup.receivedDays` | Largest message in MB (50 at most). Days attachments are kept, to differ from your cleanup settings. |
 
 Event `mail`: `{ from, fromName?, to, subject, text, attachments, images?, client }`, `client` the
 address it really came from. In the device: this computer as SMTP server, the port, no

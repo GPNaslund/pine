@@ -2170,6 +2170,7 @@ export class Store extends Model {
 			// pine is made known to the browsers here, and the extension's page opens in the owner's browser.
 			if ((await this.attempt(() => api.connectOwnBrowser(true))) && n.action.url) await bridge.open(n.action.url);
 		} else if (n.action?.do === "views" && this.hasView) this.open("view");
+		else if (n.action?.do === "storage") this.openSettings("storage");
 	}
 
 	/** Fetch the browser build with the pine this app runs; what it prints is shown as it comes. */

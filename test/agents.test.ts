@@ -178,6 +178,28 @@ test("by default every agent hands work to every other but the main one; naming 
 	await h.close();
 });
 
+test("an agent the main agent makes in a turn takes work from it in the same turn, also when it is the first other agent", async () => {
+	const h = await harness({ pine: { main: "main" }, agents: { main: {} } });
+	h.pine.bus.subscribe("approval/requested", (e) => {
+		h.pine.approvals.decide((e.payload as any).id, true, "test");
+	});
+	const r = await h.pine.agents.run({
+		agent: "main",
+		prompt: mockMsg([
+			{ tools: [{ name: "delegate", args: { agent: "books", task: "too early" } }] },
+			{ tools: [{ name: "create_agent", args: { id: "books", instructions: "You are BOOKS. You keep the books." } }] },
+			{ tools: [{ name: "delegate", args: { agent: "books", task: "BOOKS-TASK" } }] },
+			{ text: "handed" },
+		]),
+		...owner,
+	});
+	assert.equal(r.text, "handed");
+	const [early, , handed] = h.toolResults().slice(-3);
+	assert.match(early, /cannot delegate to "books": there is no agent you may hand work to/);
+	assert.match(handed, /^\[books\] .*BOOKS-TASK/s);
+	await h.close();
+});
+
 test("sub-agents run on the model and at the reasoning level their conversation chose, and only the owner's conversations choose", async () => {
 	const thinks = { reasoning: true, compat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: true, thinkingFormat: "openai", maxTokensField: "max_tokens" } };
 	const h = await harness({ models: [{ id: "eyes", ...thinks }, { id: "quick" }], agents: { main: { agent: { untrusted: { tools: ["read"], subagents: true } }, files: { "seen.txt": "IN-THE-WORKSPACE\n" } } } });

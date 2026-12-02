@@ -13,7 +13,7 @@ import { addRoute, applyAgentChange, replaceRoute, applyModelLimit, applySetting
 import { AGENT_TOOLS } from "./agent-admin.ts";
 import type { AgentManager } from "./agents.ts";
 import { browserReady } from "./browser-build.ts";
-import { type AgentConfig, loadConfig, mainAgentId, ownText, PINE_ROOT, type PineConfig, purposeOf, SHARED_FILES, WORKSPACE_FILES } from "./config.ts";
+import { type AgentConfig, CLEANUP_KEYS, loadConfig, mainAgentId, ownText, PINE_ROOT, type PineConfig, purposeOf, SHARED_FILES, WORKSPACE_FILES } from "./config.ts";
 import { login, logout, type Prompter } from "./login.ts";
 import { findServer, piMcp, serverStates } from "./mcp-config.ts";
 import { isKeyed, KEYED, searchState, signInSearch, signOutSearch } from "./search.ts";
@@ -317,6 +317,8 @@ export class OwnerApi {
 				return { key, title: s.title, about: s.about, kind: s.kind, ...(s.labels ? { labels: s.labels } : {}), now, live: s.live, ...(next !== now ? { saved: next } : {}) };
 			});
 		}
+		// What pine's home holds, by what it is, with what is removed by itself for each agent (src/cleanup.ts).
+		if (at === "storage") return this.manager.storage();
 		if (parts[0] === "agents" && parts[2] === "detail" && parts.length === 3) {
 			const a = this.agent(parts[1]);
 			// What pine once put into a file nobody wrote in is shown as what it is: an empty file.
@@ -325,7 +327,7 @@ export class OwnerApi {
 			return {
 				id: a.id, main: a.id === mainAgentId(cfg), description: purposeOf(a), ...(a.color ? { color: a.color } : {}), ...(a.initials ? { initials: a.initials } : {}), scroll: a.scroll, workspace: a.workspace, dir: a.dir,
 				...(a.model ? { model: a.model } : {}), defaultModel: cfg.defaults.model, thinking: a.thinking, mode: a.mode,
-				tools: a.tools ?? AGENT_TOOLS, allTools: AGENT_TOOLS, delegates: a.delegates, listen: a.listen, subagents: a.subagents.enabled, ...(a.subagents.ownWait ? { subagentWait: a.subagents.ownWait } : {}), defaultSubagentWait: cfg.defaults.subagentWait, network: a.sandbox.network === true, read: a.sandbox.read, write: a.sandbox.write,
+				tools: a.tools ?? AGENT_TOOLS, allTools: AGENT_TOOLS, delegates: a.delegates, listen: a.listen, subagents: a.subagents.enabled, ...(a.subagents.ownWait ? { subagentWait: a.subagents.ownWait } : {}), defaultSubagentWait: cfg.defaults.subagentWait, cleanup: a.cleanup, defaultCleanup: { ...Object.fromEntries(CLEANUP_KEYS.map((k) => [k, cfg.cleanup[k]])), tidy: cfg.cleanup.tidy }, network: a.sandbox.network === true, read: a.sandbox.read, write: a.sandbox.write,
 				holdings: { ...this.manager.holdings(a.id), routes: cfg.routes.filter((r) => r.agent === a.id).map((r) => r.name) },
 				files: Object.fromEntries(Object.entries(files).filter(([, text]) => text !== undefined)),
 			};
@@ -402,7 +404,7 @@ export class OwnerApi {
 	/** A POST request. Undefined: not one of these. `long` is called by a request that takes as long as a person does. */
 	async post(parts: string[], body: any, long: () => void = () => {}): Promise<unknown | undefined> {
 		const at = parts.join("/");
-		const mine = ["settings", "shared", "home/write", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login", "search/key", "search/key/remove"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
+		const mine = ["settings", "storage/tidy", "storage/clear", "storage/review", "worktrees/remove", "shared", "home/write", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login", "search/key", "search/key/remove"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
 		if (!mine) return undefined;
 		try {
 			return await this.change(at, parts, body ?? {}, long);
@@ -425,6 +427,38 @@ export class OwnerApi {
 			manager.settingChanged(checked.key);
 			this.log.info(`setting ${checked.key} set to ${checked.text} through the control API`);
 			return { key: checked.key, now: checked.setting.live ? checked.setting.now(cfg) : checked.text, live: checked.setting.live };
+		}
+
+		// The tidying, now: what goes by the settings goes (the same pass pine makes every few hours).
+		if (at === "storage/tidy") {
+			long();
+			return manager.tidy();
+		}
+		// The main agent goes through the agents' workspaces with them, now: what pine starts by itself every cleanup.reviewDays.
+		if (at === "storage/review") {
+			const task = await manager.startReview();
+			return task === undefined ? { started: false } : { started: true, task };
+		}
+		// One of an agent's places that hold nothing it relies on, emptied by the owner's hand.
+		if (at === "storage/clear") {
+			const agent = this.agent(body.agent);
+			if (!["caches", "scratch", "trash"].includes(body.what)) throw new Refusal(400, 'what: "caches", "scratch" (the temp folder) or "trash"');
+			long();
+			try {
+				return { freed: await manager.clearStorage(agent.id, body.what) };
+			} catch (e) {
+				throw new Refusal(409, errText(e));
+			}
+		}
+		// A worktree no conversation works in any more: folded (its work committed on its branch, the folder gone) or discarded.
+		if (at === "worktrees/remove") {
+			if (typeof body.path !== "string" || !["fold", "discard"].includes(body.how)) throw new Refusal(400, 'path and how required: the worktree\'s folder, and "fold" or "discard"');
+			long();
+			try {
+				return await manager.removeOrphan(body.path, body.how);
+			} catch (e) {
+				throw new Refusal(409, errText(e));
+			}
 		}
 
 		// A file of pine's home, changed in the app's file browser: only what `homeEdit` lists as the owner's to change by hand.
