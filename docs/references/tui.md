@@ -123,7 +123,7 @@ Type `/` for the list; keep typing to narrow it.
 | `/agent [id] [session]` | Opens a tab with an agent; alone, a list |
 | `/sessions [name]` | Opens one of this agent's conversations; alone, the list |
 | `/tab <n>`, `/close` | Switch to, or close, a tab |
-| `/rename <name>` | Renames this conversation and its tab, keeping everything, running work included. Not for a main conversation |
+| `/rename <name>` | Renames this conversation and its tab to any text, keeping everything, running work included. Not for a main conversation |
 | `/branch [--worktree] [name]` | A new conversation from one of your messages, picked from a list (with a name: all of it). `--worktree` (`-w`) gives it its own worktree ([agents.md](agents.md#branching-a-conversation)) |
 | `/pin`, `/unpin` | Keep this conversation however long it is unused, or stop |
 | `/group [name\|-]` | Puts this conversation and its branches into a group, made if new; `-` takes it out ([agents.md](agents.md#groups-of-conversations)) |
