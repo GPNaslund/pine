@@ -66,6 +66,11 @@ interface Base {
 	id: number;
 	/** Counts up when the item changes, so that only what changed is drawn again. */
 	v: number;
+	/**
+	 * A message (and what was sent with it) that waits for the work going on to end: it stays below that work, which
+	 * goes on above it, until its own turn starts. The task it waits as, or `true` until that task is known.
+	 */
+	waits?: number | true;
 }
 
 export type Item = Base &
@@ -334,8 +339,16 @@ export class Tab extends Model {
 
 	add<T extends Item["t"]>(item: Omit<Of<T>, "id" | "v"> & { t: T }): Of<T> {
 		const made = { ...item, id: uid(), v: 0 } as unknown as Of<T>;
-		this.items.push(made);
+		// What the work going on does comes in above the messages that wait for it; a message that waits goes last.
+		let at = this.items.length;
+		if (!made.waits) while (at > 0 && this.items[at - 1].waits) at--;
+		this.items.splice(at, 0, made);
 		return made;
+	}
+
+	/** The last item that does not wait: where the work going on stands. */
+	get tail(): Item | undefined {
+		return this.items.findLast((it) => !it.waits);
 	}
 
 	note(text: string, tone: Tone = "muted", more: Partial<Of<"note">> = {}): Of<"note"> {
@@ -2949,6 +2962,20 @@ export class Store extends Model {
 	/** A picture shown with a message of the owner's, until the history shows both. */
 	private sentWith = new WeakMap<Item, Of<"user">>();
 
+	/** The owner's message that waits (and the pictures sent with it) is known now as the task it waits as. */
+	private waitAs(tab: Tab, mine: Of<"user">, task: number): void {
+		for (const it of tab.items) if (it.waits === true && (it === mine || this.sentWith.get(it) === mine)) (it.waits = task), it.v++;
+	}
+
+	/** A message that waited (with what was sent with it) is in the conversation where it stands: its turn started, or never will. */
+	private unwait(tab: Tab, mine: Item): void {
+		for (const it of tab.items) if (it.waits && (it === mine || this.sentWith.get(it) === mine)) (it.waits = undefined), it.v++;
+	}
+
+	private unwaitTask(tab: Tab, task: number): void {
+		for (const it of tab.items) if (it.waits === task) (it.waits = undefined), it.v++;
+	}
+
 	/**
 	 * Questions shown in another tab before this one knew its tasks (the window shows before the tabs are
 	 * filled): those of this tab's conversation come over to it.
@@ -2979,12 +3006,14 @@ export class Store extends Model {
 	}
 
 	private past(tab: Tab, t: Task): void {
-		if (t.meta?.compact) return void tab.note(t.status === "done" ? (t.result ?? "The earlier part of the conversation was summarised.") : `Shortening the conversation: ${t.status}${t.error ? ` (${t.error})` : ""}`);
-		if (t.kind === "event" && t.meta?.label) tab.add({ t: "event", label: t.meta.label, body: eventBody(t.prompt) });
-		else if (isGoalRound(t.kind, t.meta?.label)) tab.note(`↻ ${t.meta.label}`);
-		else if (t.kind === "notify") tab.add(pineNote(t.meta?.label, t.meta?.body));
-		else tab.add({ t: "user", ...ownerText({ prompt: t.prompt, quotes: t.meta?.quotes, body: t.meta?.body }), from: t.kind === "prompt" ? undefined : t.kind, task: t.kind === "prompt" && t.meta?.trust === "owner" && t.meta?.steered === undefined ? t.id : undefined, at: t.created, steer: t.meta?.steered === undefined ? undefined : { task: t.id, into: t.meta.steered, read: t.meta.read, at: t.created } });
-		(t.meta?.images ?? []).forEach((_, i) => tab.add({ t: "media", kind: "image", name: `attached picture ${i + 1}`, url: media.task(t.id, i) }));
+		// One that has not started waits for the work before it, below it (`waits`).
+		const waits = t.status === "pending" ? { waits: t.id } : {};
+		if (t.meta?.compact) return void tab.note(t.status === "done" ? (t.result ?? "The earlier part of the conversation was summarised.") : `Shortening the conversation: ${t.status}${t.error ? ` (${t.error})` : ""}`, "muted", waits);
+		if (t.kind === "event" && t.meta?.label) tab.add({ t: "event", label: t.meta.label, body: eventBody(t.prompt), ...waits });
+		else if (isGoalRound(t.kind, t.meta?.label)) tab.note(`↻ ${t.meta.label}`, "muted", waits);
+		else if (t.kind === "notify") tab.add({ ...pineNote(t.meta?.label, t.meta?.body), ...waits });
+		else tab.add({ t: "user", ...ownerText({ prompt: t.prompt, quotes: t.meta?.quotes, body: t.meta?.body }), from: t.kind === "prompt" ? undefined : t.kind, task: t.kind === "prompt" && t.meta?.trust === "owner" && t.meta?.steered === undefined ? t.id : undefined, at: t.created, steer: t.meta?.steered === undefined ? undefined : { task: t.id, into: t.meta.steered, read: t.meta.read, at: t.created }, ...waits });
+		(t.meta?.images ?? []).forEach((_, i) => tab.add({ t: "media", kind: "image", name: `attached picture ${i + 1}`, url: media.task(t.id, i), ...waits }));
 		// It was read by work that was already running; the answer is that work's.
 		if (t.meta?.steered !== undefined) return;
 		if (t.meta?.asked?.length) tab.add({ t: "questions", task: t.id, agent: t.agent, asked: [...t.meta.asked] });
@@ -3581,8 +3610,10 @@ export class Store extends Model {
 		const text = withQuotes(sent ?? [], typed);
 		const files = alone ? [] : tab.attachments.splice(0);
 		if (!alone) tab.draft = "";
-		const mine = tab.add({ t: "user", text: typed, files: files.map((f) => f.name), quotes: sent, at: Date.now() });
-		for (const f of files) if (f.preview) this.sentWith.set(tab.add({ t: "media", kind: "image", name: f.name, url: f.preview }), mine);
+		// Sent while work goes on, it waits below that work until the daemon says it was given to it (steered).
+		const waits = tab.busy ? { waits: true as const } : {};
+		const mine = tab.add({ t: "user", text: typed, files: files.map((f) => f.name), quotes: sent, at: Date.now(), ...waits });
+		for (const f of files) if (f.preview) this.sentWith.set(tab.add({ t: "media", kind: "image", name: f.name, url: f.preview, ...waits }), mine);
 		tab.awaiting.push(text);
 		tab.touch();
 		// What it answered is no longer open: the tab's mark and the app's icon say so at once.
@@ -3598,6 +3629,9 @@ export class Store extends Model {
 			const aside = this.openChoice(tab) ? undefined : this.hiddenChoice(tab);
 			if (aside) void this.decide(aside.req.id, false, false, undefined, true);
 			if (steered === undefined) (mine.task = task), mine.v++;
+			// Queued: it goes on waiting, now as its task, until that starts. Given to the work: it is part of it.
+			if (steered === undefined) this.waitAs(tab, mine, task);
+			else this.unwait(tab, mine);
 			if (steered !== undefined) {
 				// When it came, until the daemon's event says it on its own clock.
 				mine.steer ??= { task, into: steered, at: Date.now() };
@@ -3658,6 +3692,8 @@ export class Store extends Model {
 			tab.draft = r.quotes?.length ? (r.body ?? "") : r.prompt;
 			tab.quotes = (r.quotes ?? []).map((q) => ({ id: quoteId(), text: q.text, tab: tab.key, source: q.source, ...(q.reply ? { reply: q.reply } : {}) }));
 			tab.replying = undefined;
+			// Later messages that had not started went with it, and nothing brings them back: they wait as stashes, newest first as stashes are.
+			for (const w of r.withdrawn ?? []) tab.stashes.unshift({ id: ++stashIds, at: Date.now(), draft: w.quotes?.length ? (w.body ?? "") : w.prompt, attachments: [], quotes: (w.quotes ?? []).map((q) => ({ id: quoteId(), text: q.text, tab: tab.key, source: q.source, ...(q.reply ? { reply: q.reply } : {}) })) });
 			// The text is back to be edited: the input takes the focus, as it does after a click on a message.
 			this.ask_("focus-input");
 		} else if (tab.draft === (r.quotes?.length ? (r.body ?? "") : r.prompt)) {
@@ -4606,7 +4642,7 @@ export class Store extends Model {
 				// Ours: the bubble on screen gets its line now, before the answer to the request comes.
 				const text = tab.awaiting.splice(i, 1)[0];
 				const mine = tab.items.findLast((it): it is Of<"user"> => it.t === "user" && said(it) === text && !it.steer && it.task === undefined);
-				if (mine) ((mine.steer = steer), mine.v++);
+				if (mine) ((mine.steer = steer), mine.v++, this.unwait(tab, mine));
 			} else {
 				this.endWork(tab);
 				tab.add({ t: "user", ...ownerText(p), from: p.kind === "prompt" ? "elsewhere" : p.kind, steer: p.kind === "prompt" ? steer : undefined });
@@ -4629,8 +4665,13 @@ export class Store extends Model {
 				return;
 			}
 			const i = tab.awaiting.findIndex((x) => ownMessage(p.prompt, x));
+			// Its turn has started: what waited as it goes into the conversation, below the work it waited for.
+			this.unwaitTask(tab, Number(p.task));
 			if (i >= 0) {
-				tab.awaiting.splice(i, 1);
+				const text = tab.awaiting.splice(i, 1)[0];
+				// It started before the answer to its request came (the work before it ended meanwhile).
+				const mine = tab.items.find((it): it is Of<"user"> => it.t === "user" && it.waits === true && said(it) === text);
+				if (mine) this.unwait(tab, mine);
 				// It waited behind work that was just stopped: the next stop is not meant for it.
 				if (tab.stopped && tab.stopped.waiting > 0 && Date.now() - tab.stopped.at < STOP_GRACE) {
 					tab.stopped.waiting--;
@@ -4713,7 +4754,7 @@ export class Store extends Model {
 
 	/** The work of the turn that is going on: one block for as long as nothing else comes in between. */
 	private workOf(tab: Tab): Of<"work"> {
-		if (tab.work && tab.items.at(-1) === tab.work) return tab.work;
+		if (tab.work && tab.tail === tab.work) return tab.work;
 		this.endWork(tab);
 		tab.work = tab.add({ t: "work", parts: [], done: false, startedAt: Date.now() });
 		return tab.work;
@@ -4753,8 +4794,8 @@ export class Store extends Model {
 		if (tab.kind !== "chat" || said?.task !== task) return;
 		tab.said = undefined;
 		// Only where nothing came after them.
-		if (tab.items.at(-1) !== said.item) return;
-		tab.items.pop();
+		if (tab.tail !== said.item) return;
+		tab.remove(said.item);
 		tab.answers.delete(task);
 		this.did(tab, { p: "words", text: said.item.text });
 	}
@@ -4947,6 +4988,8 @@ export class Store extends Model {
 					if (!tab.busy && ![...tab.children.values()].some((c) => c.running)) this.endWork(tab);
 					break;
 				}
+				// One that ended without starting (taken back, stopped while it waited) waits no more.
+				this.unwaitTask(tab, Number(p.task));
 				tab.running.delete(p.task);
 				// A step "in work" is at work only while the conversation is: stopped, it stands still.
 				if (!tab.busy && tab.steps) tab.steps.v++;

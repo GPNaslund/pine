@@ -103,6 +103,8 @@ const working: Made[] = [
 	// Messages given to the work while it runs: one it read, one it has not read yet.
 	{ t: "user", text: "keep the config folder", steer: { task: 8, into: 7, read: now } },
 	{ t: "user", text: "how far along are you?", steer: { task: 9, into: 7 } },
+	// One queued for after the work (⌥↩): it stays below the work until its turn starts.
+	{ t: "user", text: "then update the changelog", task: 10, at: now, waits: 10 },
 ];
 export const Working: Story = { args: { items: working, running: [7] } };
 

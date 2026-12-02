@@ -279,7 +279,7 @@ send a message" in Settings > Agents, `scroll`): then your message stays at the 
 | Key or part | What it does |
 |---|---|
 | `↩` | Sends. While the agent works, the message goes into that work, marked "not read yet" or "read 14:03"; **send now** stops the current step so it is read at once ([agents.md](agents.md#a-message-while-the-agent-works)) |
-| `⌥↩` | Sends a message that waits its turn |
+| `⌥↩` | Sends a message that waits its turn: it stays below the work going on, marked "queued", until its turn starts. **Go back to before this message** withdraws it (and any queued after it, which are kept as stashes) |
 | `⇧↩`, `↑`, `esc` | A new line; earlier inputs; stops the agent |
 | `/`, `@` | Commands; the folder's files |
 | The bar under the input | `+` attaches files (or drop up to 10, 20 MB each; a dropped folder is opened for the conversation), stash (puts the message aside: "Stashing a message", below), the microphone, model, reasoning, mode and folder. `outside content` shows once the conversation has read something from outside |

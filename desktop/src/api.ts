@@ -306,6 +306,8 @@ export interface UndoResult {
 	more: boolean;
 	/** Going back to an earlier message (`to`): how many messages were taken back, it and every later one. */
 	taken?: number;
+	/** Later messages that still waited their turn and were withdrawn with it, oldest first: nothing brings them back but the owner. */
+	withdrawn?: Array<{ prompt: string; quotes?: SentQuote[]; body?: string }>;
 }
 
 export interface SourceInfo {

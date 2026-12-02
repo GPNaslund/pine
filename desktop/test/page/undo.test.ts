@@ -175,3 +175,27 @@ test("a whole conversation is branched: the new one holds everything said so far
 	assert.deepEqual(p.answers(branch), ["answer to ALL-ONE", "answer to ALL-TWO"]);
 	assert.equal(p.store.tabs.length, 3, "the original stays open");
 });
+
+test("going back to a queued message withdraws the later queued ones with it, and keeps what they said as stashes", undoes, async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const tab = p.tab();
+	await p.until(() => tab.loaded, "the conversation to be read");
+	let go = false;
+	t.after(() => void (go = true));
+	p.h.mock.state.scripts.held = [{ until: () => go, text: "HELD-DONE" }];
+	const asked = p.h.mock.state.requests.length;
+	await p.store.submit(tab, "@@REF:held@@ HELD ");
+	await p.until(() => tab.busy && p.h.mock.state.requests.length > asked, "the work to be with the model");
+	await p.store.submit(tab, "QUEUED-OLDER later", "queue");
+	await p.store.submit(tab, "QUEUED-NEWER later", "queue");
+	await p.store.undo(tab, false, turn(tab, "QUEUED-OLDER").task);
+	assert.deepEqual(words(tab), ["@@REF:held@@"], "both queued messages left the conversation");
+	assert.equal(tab.draft, "QUEUED-OLDER later", "the one gone back to is in the input");
+	assert.deepEqual(tab.stashes.map((s) => s.draft), ["QUEUED-NEWER later"], "the later one is kept aside, not lost");
+	const note = tab.items.find((i) => i.t === "note" && i.kind === "undo");
+	assert.ok(note?.t === "note" && note.more?.some((m) => m.includes("1 later message")), "the owner is told that it went too");
+	go = true;
+	await p.until(() => p.answers(tab).includes("HELD-DONE") && !tab.busy, "the work before them to end");
+	assert.equal(p.h.mock.state.requests.length, asked + 1, "neither queued message reached the model");
+});

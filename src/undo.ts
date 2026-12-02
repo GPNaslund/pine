@@ -102,6 +102,11 @@ export interface UndoResult {
 	 * `stopped` and `restored` then count over all of them (a file that two of them changed counts twice).
 	 */
 	taken?: number;
+	/**
+	 * With `to`: the later messages that still waited their turn and were withdrawn with it, oldest first. Nothing
+	 * a redo brings back holds them, so they are handed back to the owner here, as they wrote them.
+	 */
+	withdrawn?: Array<{ prompt: string; quotes?: SentQuote[]; body?: string }>;
 }
 
 export interface TurnView {
@@ -494,6 +499,7 @@ export async function undoTo(h: UndoHost, agentId: string, key: string, to: numb
 	let stopped = 0;
 	let restored: Restored | undefined;
 	const notes = new Set<string>();
+	const withdrawn: NonNullable<UndoResult["withdrawn"]> = [];
 	for (;;) {
 		let r: UndoResult;
 		try {
@@ -511,7 +517,9 @@ export async function undoTo(h: UndoHost, agentId: string, key: string, to: numb
 			restored = restored ? { root: restored.root, changed: restored.changed + r.restored.changed, removed: restored.removed + r.restored.removed, back: restored.back + r.restored.back, files, left } : r.restored;
 		}
 		// The newest message is taken first, so `to` comes last; one older than it would be a step too far.
-		if (r.task <= to) return { ...r, stopped, restored, note: notes.size ? [...notes].join("; ") : undefined, taken };
+		if (r.task <= to) return { ...r, stopped, restored, note: notes.size ? [...notes].join("; ") : undefined, taken, withdrawn: withdrawn.length ? withdrawn : undefined };
+		// A later message that had not started is kept nowhere a redo looks: it goes back to the owner with the answer.
+		if (r.waiting) withdrawn.unshift({ prompt: r.prompt, ...(r.quotes ? { quotes: r.quotes, body: r.body } : {}) });
 	}
 }
 

@@ -428,6 +428,24 @@ test("undo: a message that still waits its turn is withdrawn, and what runs befo
 	await h.close();
 });
 
+test("undo: going back to a message that waits withdraws the later ones that wait too, and hands back what they said", mac, async () => {
+	const h = await harness({ agents: { main: {} } });
+	let undone = false;
+	h.mock.state.scripts.busy = [{ until: () => undone, text: "busy done" }];
+	const first = h.pine.agents.submit({ agent: "main", session: "main", prompt: "BUSY @@REF:busy@@", trust: "owner", kind: "prompt", priority: 10 });
+	await until(() => h.pine.agents.status().running.length === 1, 3000, "the first message to be worked on");
+	const older = h.pine.agents.submit({ agent: "main", session: "main", prompt: "OLDER waits", trust: "owner", kind: "prompt", priority: 10 });
+	h.pine.agents.submit({ agent: "main", session: "main", prompt: "NEWER waits", trust: "owner", kind: "prompt", priority: 10 });
+	h.pine.agents.submit({ agent: "main", session: "main", prompt: "NEWEST waits", trust: "owner", kind: "prompt", priority: 10 });
+	const r = await h.pine.agents.undo("main", "main", older.id);
+	undone = true;
+	assert.deepEqual([r.prompt, r.waiting, r.taken], ["OLDER waits", true, 3]);
+	// Nothing a redo brings back holds them: the owner gets them back, oldest first.
+	assert.deepEqual(r.withdrawn?.map((w) => w.prompt), ["NEWER waits", "NEWEST waits"]);
+	assert.equal((await h.pine.agents.wait(first.id)).text, "busy done", "the work before them went on");
+	await h.close();
+});
+
 test("snapshots: nothing in the folder or in the owner's git settings makes git run a program or change a byte", mac, async (t) => {
 	const dir = project(t);
 	const elsewhere = project(t);

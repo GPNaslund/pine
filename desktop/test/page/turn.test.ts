@@ -230,3 +230,37 @@ test("how a command of an answer went in the terminal is told to the agent as a 
 	await p.until(() => p.tab().loaded, "the conversation to be read again");
 	shown(p.tab());
 });
+
+test("a message queued while work goes on stays below that work, also after a load, until its own turn starts", async (t) => {
+	let p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const tab = p.tab();
+	await p.until(() => tab.loaded, "the conversation to be read");
+	let go = false;
+	t.after(() => void (go = true));
+	// The work calls a tool and answers only after the message was queued: both come in after it.
+	p.h.mock.state.scripts.held = [{ until: () => go, tools: [call("bash", { command: "echo HELD-STEP" })] }, { text: "FIRST-DONE" }];
+	const asked = p.h.mock.state.requests.length;
+	await p.store.submit(tab, "@@REF:held@@ first");
+	await p.until(() => tab.busy && p.h.mock.state.requests.length > asked, "the work to be with the model");
+	// ⌥↩: after the work, not into it.
+	await p.store.submit(tab, "QUEUED-SECOND", "queue");
+	const order = (tab: Tab) => tab.items.flatMap((i) => (i.t === "user" ? [`you: ${i.text}`] : i.t === "answer" ? [`answer: ${i.text}`] : []));
+	const queued = (tab: Tab) => tab.items.find((i): i is Of<"user"> => i.t === "user" && i.text === "QUEUED-SECOND");
+	await p.until(() => typeof queued(tab)?.waits === "number", "the message to be known as queued");
+	// A page loaded while it waits shows it waiting too.
+	p = await p.reload();
+	const again = p.tab();
+	await p.until(() => again.loaded && again.busy, "the conversation to be read again, still at work");
+	assert.equal(typeof queued(again)?.waits, "number", "it still waits after a load");
+	go = true;
+	await p.until(() => p.answers(again).includes("ECHO[QUEUED-SECOND]") && !again.busy, "both messages to be answered");
+	// The work it waited for came in above it, its own turn below it: as the record has them.
+	assert.deepEqual(order(again), ["you: @@REF:held@@ first", "answer: FIRST-DONE", "you: QUEUED-SECOND", "answer: ECHO[QUEUED-SECOND]"]);
+	assert.equal(queued(again)?.waits, undefined, "it waits no more");
+	const work = again.items.findIndex((i) => i.t === "work");
+	assert.ok(work >= 0 && work < again.items.indexOf(queued(again)!), "the tool call of the work before it is above it");
+	const loaded = await p.reload();
+	await loaded.until(() => loaded.tab().loaded && loaded.answers().length === 2, "the conversation to be read once more");
+	assert.deepEqual(order(loaded.tab()), order(again));
+});

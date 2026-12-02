@@ -149,9 +149,12 @@ const files = (n: number) => plural(n, "file");
  */
 export function undoLines(r: UndoResult, redo: boolean): { head: string; lines: Array<{ text: string; tone?: "good" | "warn" }>; more: string[]; what: string } {
 	const what = quoted(r.prompt);
-	if (!redo && r.waiting) return { head: "Withdrawn before the agent started on it", lines: [], more: [`Withdrawn: ${what}`, "Nothing had been done yet. Your message is back in the message box."], what };
+	// Later messages that had not started yet went too: what they said is kept aside as stashes, above the message box.
+	const later = r.withdrawn?.length ? `${plural(r.withdrawn.length, "later message")} that had not started yet ${r.withdrawn.length === 1 ? "was" : "were"} withdrawn with it, and ${r.withdrawn.length === 1 ? "is" : "are"} stashed above the message box.` : undefined;
+	if (!redo && r.waiting) return { head: "Withdrawn before the agent started on it", lines: [], more: [`Withdrawn: ${what}`, "Nothing had been done yet. Your message is back in the message box.", ...(later ? [later] : [])], what };
 	const lines: Array<{ text: string; tone?: "good" | "warn" }> = [];
 	const more: string[] = [];
+	if (!redo && later) more.push(later);
 	// A redo shows what it brought back in the conversation itself: details only for the files it changed.
 	if (!redo) more.push(`Taken back: ${what}${r.taken && r.taken > 1 ? `, and ${plural(r.taken - 1, "later message")} with it` : ""}`);
 	if (!redo && r.stopped) more.push(`Running work was stopped first (${plural(r.stopped, "task")}).`);
