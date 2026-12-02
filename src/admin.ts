@@ -9,7 +9,7 @@ import path from "node:path";
 import { AGENT_TOOLS } from "./agent-admin.ts";
 import { askProblem, type AskQuestions } from "./ask.ts";
 import { whereIs } from "./decisions.ts";
-import { listenProblem, ownListens, type AgentConfig, delegatesText, isColor, isScroll, loadConfig, mainAgentId, MAX_MODEL_RUNS, MODEL_KEY, modelLimit, type Mode, MODES, PINE_ROOT, SERVER_KEY, type PineConfig, RESERVED_TOPICS, type RouteConfig, SUBAGENT_WAITS, type SubagentWait, TOOL_CALLS, unsandboxed } from "./config.ts";
+import { listenProblem, ownListens, type AgentConfig, delegatesText, isColor, isInitials, isScroll, loadConfig, mainAgentId, MAX_MODEL_RUNS, MODEL_KEY, modelLimit, type Mode, MODES, PINE_ROOT, SERVER_KEY, type PineConfig, RESERVED_TOPICS, type RouteConfig, SUBAGENT_WAITS, type SubagentWait, TOOL_CALLS, unsandboxed } from "./config.ts";
 import { renameEnv, secretName, unsetEnv } from "./env-file.ts";
 import { DEFAULT_THEME, listThemes } from "./themes.ts";
 import { listViews, viewInForce } from "./views.ts";
@@ -30,6 +30,8 @@ export const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "ma
 export interface AgentChange {
 	/** Its color in the Pine app, `#rrggbb`; "none" or empty takes it away. */
 	color?: string;
+	/** What its avatar shows in the Pine app in place of its initial: one or two characters, such as initials; "none" or empty takes it away. */
+	initials?: string;
 	/** Where its conversations go in the Pine app when the owner sends a message: top or follow (`SCROLLS`); "default" is top. */
 	scroll?: string;
 	/** The whole new text of its instruction file (AGENTS.md in its workspace), whose first paragraph says what it is for. */
@@ -71,6 +73,19 @@ export function checkColor(given: unknown): string | undefined {
 	return text.toLowerCase();
 }
 
+/**
+ * An agent's initials as a change gives it: one or two characters (`isInitials`), kept as written; "none" (in any
+ * case) or the empty string is no initials (undefined), while blanks alone are refused. Throws on anything else, before the owner is asked.
+ */
+export function checkInitials(given: unknown): string | undefined {
+	// Empty takes it away, but a space is no initials: it is refused, as the app marks it.
+	if (given === "") return undefined;
+	const text = typeof given === "string" ? given.trim() : given;
+	if (typeof text === "string" && text.toLowerCase() === "none") return undefined;
+	if (!isInitials(text)) throw new Error(`initials are one or two characters, for example "AB" or "7" (got ${JSON.stringify(given)}); "none" takes it away`);
+	return text;
+}
+
 const folder = (given: string) => {
 	const text = given.trim();
 	const full = text === "~" ? os.homedir() : text.startsWith("~/") ? path.join(os.homedir(), text.slice(2)) : text;
@@ -91,6 +106,11 @@ export function checkAgentChange(cfg: PineConfig, agent: AgentConfig, change: Ag
 		const color = checkColor(change.color);
 		lines.push(`color: ${color ?? "none"}`);
 		steps.push((raw) => (color ? (raw.color = color) : delete raw.color));
+	}
+	if (change.initials !== undefined) {
+		const initials = checkInitials(change.initials);
+		lines.push(`initials: ${initials ?? "none"}`);
+		steps.push((raw) => (initials ? (raw.initials = initials) : delete raw.initials));
 	}
 	if (change.scroll !== undefined) {
 		const none = change.scroll === "default" || change.scroll === "";
@@ -222,7 +242,7 @@ export function checkAgentChange(cfg: PineConfig, agent: AgentConfig, change: Ag
 	// Its own tooling can be empty: then only what holds for all agents holds for it.
 	const tooling = change.tooling?.trim();
 	if (tooling !== undefined) lines.push(tooling ? `the agent's own defaults and preferences for tools (the agent's TOOLS.md) replaced by:\n${tooling.length > 1200 ? `${tooling.slice(0, 1200)}...` : tooling}` : "the agent's own defaults and preferences for tools (the agent's TOOLS.md) taken back: the file is emptied");
-	if (!lines.length) throw new Error("nothing to change: give at least one of description, color, scroll, instructions, soul, tooling, model, thinking, mode, tools, delegates, network, read, write, forget, listen, subagentWait");
+	if (!lines.length) throw new Error("nothing to change: give at least one of description, color, initials, scroll, instructions, soul, tooling, model, thinking, mode, tools, delegates, network, read, write, forget, listen, subagentWait");
 	return { lines, warnings, json: (raw) => steps.forEach((s) => s(raw)), instructions, soul, tooling };
 }
 

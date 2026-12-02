@@ -332,6 +332,8 @@ export interface AgentConfig {
 	description: string;
 	/** Its own color in the Pine app (`#rrggbb`, lower case): the seed of its avatar's scheme. Display only. */
 	color?: string;
+	/** What its avatar shows in the Pine app in place of its initial: one or two characters, such as initials, as written. Display only. */
+	initials?: string;
 	/** Where a conversation with it goes when the owner sends a message (`SCROLLS`). Display only. */
 	scroll: Scroll;
 	workspace: string;
@@ -541,6 +543,16 @@ export const isScroll = (v: unknown): v is Scroll => SCROLLS.includes(v as Scrol
 /** An agent's color as agent.json keeps it: `#rrggbb`, in any case. */
 export const isColor = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
 
+/**
+ * An agent's initials, the text of its avatar: one or two graphemes, each a letter, a digit or an emoji (taken as text)
+ * ("AB", "7", "🧑‍💻"), with no space or control character. Kept as written, in any case.
+ */
+export function isInitials(v: unknown): v is string {
+	if (typeof v !== "string" || !v || v.length > 32 || /[\p{White_Space}\p{Cc}]/u.test(v)) return false;
+	const parts = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(v)].map((g) => g.segment);
+	return parts.length <= 2 && parts.every((g) => /^[\p{L}\p{N}\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(g));
+}
+
 const strings = (v: unknown, fallback: string[]): string[] => (Array.isArray(v) ? v.map(String) : fallback);
 const paths = (v: unknown, base: string): string[] => strings(v, []).map((p) => resolvePath(p, base));
 
@@ -558,6 +570,7 @@ function loadAgent(id: string, dir: string, raw: any, cfg: PineConfig, problems:
 	const sub = raw.subagents === false ? { enabled: false } : raw.subagents === true || raw.subagents === undefined ? {} : raw.subagents;
 	const state = raw.state ?? {};
 	if (raw.color !== undefined && !isColor(raw.color)) problems.push(`${where}: color must be written #rrggbb, for example #e0805a (got ${JSON.stringify(raw.color)})`);
+	if (raw.initials !== undefined && !isInitials(raw.initials)) problems.push(`${where}: initials are one or two characters, for example "AB" or "7" (got ${JSON.stringify(raw.initials)})`);
 	if (raw.scroll !== undefined && !isScroll(raw.scroll)) problems.push(`${where}: scroll is one of ${SCROLLS.join(", ")} (got ${JSON.stringify(raw.scroll)})`);
 	if (sub.wait !== undefined && !SUBAGENT_WAITS.includes(sub.wait)) problems.push(`${where}: subagents.wait is one of ${SUBAGENT_WAITS.join(", ")} (got ${JSON.stringify(sub.wait)})`);
 	return {
@@ -566,6 +579,8 @@ function loadAgent(id: string, dir: string, raw: any, cfg: PineConfig, problems:
 		description: raw.description ?? "",
 		// Always a key, also without a color: a change that takes it away is taken over with Object.assign.
 		color: isColor(raw.color) ? raw.color.toLowerCase() : undefined,
+		// The same for the initials.
+		initials: isInitials(raw.initials) ? raw.initials : undefined,
 		scroll: isScroll(raw.scroll) ? raw.scroll : "top",
 		workspace,
 		model: raw.model,

@@ -6,7 +6,7 @@ import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/c
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ActivityRow } from "@/components/activity-row";
 import { AgentAvatar } from "@/components/agent-avatar";
-import { AgentColorPicker, AgentNameInput } from "@/components/agent-identity";
+import { AgentAvatarPicker, AgentNameInput } from "@/components/agent-identity";
 import { AgentPicker } from "@/components/agent-picker";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { contextMenu } from "@/components/page-menu";
@@ -82,7 +82,7 @@ function AgentScope({ picking, setPicking }: { picking: boolean; setPicking: (op
 	return (
 		<SidebarMenu>
 			<SidebarMenuItem ref={item} className="[-webkit-app-region:no-drag]" onContextMenu={sole && !renaming ? (e) => (e.preventDefault(), void agentMenu(sole)) : undefined}>
-				{edited && edit?.what === "color" ? <AgentColorPicker agent={edited} open onOpenChange={(now) => now || s.doneEditingAgent()} onChange={(c) => void s.colorAgent(edited.id, c)} nativeButton={false} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-2 left-2 size-8" />} /> : null}
+				{edited && edit?.what === "color" ? <AgentAvatarPicker agent={edited} open onOpenChange={(now) => now || s.doneEditingAgent()} onChange={(c) => void s.colorAgent(edited.id, c)} onInitials={(i) => void s.initialsAgent(edited.id, i)} nativeButton={false} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-2 left-2 size-8" />} /> : null}
 				{edited && renaming ? (
 					<div className="flex h-12 items-center gap-2 p-2">
 						<AgentAvatar agent={edited} />
@@ -105,7 +105,7 @@ function AgentActions({ a, close, onEdit }: { a: AgentInfo; close: () => void; o
 		<CommandGroup forceMount heading={a.id}>
 			<CommandItem forceMount value="new group" data-agent-action="group" onSelect={() => (close(), void s.newGroup(a.id))}><FolderPlusIcon />New group…</CommandItem>
 			<CommandItem forceMount value="rename" data-agent-action="rename" onSelect={() => onEdit("rename")}><PencilLineIcon />Rename…</CommandItem>
-			<CommandItem forceMount value="color" data-agent-action="color" onSelect={() => onEdit("color")}><PaletteIcon />Color…</CommandItem>
+			<CommandItem forceMount value="color" data-agent-action="color" onSelect={() => onEdit("color")}><PaletteIcon />Avatar…</CommandItem>
 			<CommandItem forceMount value="agent settings" data-agent-action="settings" onSelect={() => (close(), s.openSettings("agents", a.id))}><SettingsIcon />Agent settings…</CommandItem>
 			{a.main ? null : <CommandItem forceMount value="remove" data-agent-action="remove" className="text-destructive data-selected:text-destructive" onSelect={() => (close(), void s.removeAgent(a.id))}><Trash2Icon />Remove {a.id}…</CommandItem>}
 		</CommandGroup>

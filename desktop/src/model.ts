@@ -860,6 +860,13 @@ export class Store extends Model {
 		this.touch();
 	}
 
+	/** An agent's initials, set at once: one or two characters, such as initials, or "none". */
+	async initialsAgent(id: string, initials: string): Promise<void> {
+		if (!(await this.attempt(() => api.updateAgent(id, { initials })))) return;
+		this.agents = await this.askAgents().catch(() => this.agents);
+		this.touch();
+	}
+
 	/** The update the app downloaded, installed: the app quits and comes back on the new version, with the pine it started. */
 	async installUpdate(): Promise<void> {
 		this.updateAsk = false;
@@ -1477,8 +1484,8 @@ export class Store extends Model {
 		if (this.service.status !== "ready") return;
 		const list = await this.askAgents().catch(() => undefined);
 		if (!list) return;
-		const was = this.agents.map((a) => `${a.id}|${a.description}|${a.color ?? ""}|${a.scroll ?? ""}|${a.model}|${a.mode}|${a.thinking}|${a.modelProblem ?? ""}`).join("\n");
-		const now = list.map((a) => `${a.id}|${a.description}|${a.color ?? ""}|${a.scroll ?? ""}|${a.model}|${a.mode}|${a.thinking}|${a.modelProblem ?? ""}`).join("\n");
+		const was = this.agents.map((a) => `${a.id}|${a.description}|${a.color ?? ""}|${a.initials ?? ""}|${a.scroll ?? ""}|${a.model}|${a.mode}|${a.thinking}|${a.modelProblem ?? ""}`).join("\n");
+		const now = list.map((a) => `${a.id}|${a.description}|${a.color ?? ""}|${a.initials ?? ""}|${a.scroll ?? ""}|${a.model}|${a.mode}|${a.thinking}|${a.modelProblem ?? ""}`).join("\n");
 		if (was === now) return;
 		const fresh = list.filter((a) => !this.agents.some((x) => x.id === a.id)).map((a) => a.id);
 		const gone = this.agents.filter((a) => !list.some((x) => x.id === a.id)).map((a) => a.id);

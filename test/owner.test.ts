@@ -797,6 +797,46 @@ test("the owner gives an agent a color of its own: kept in its agent.json, read 
 	await bad.close();
 });
 
+test("the owner gives an agent initials for its avatar: kept as written in its agent.json, read back by the control API, taken away with none", async () => {
+	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: {}, books: { agent: { description: "Keeps the books" } } } });
+	const a = api(h);
+	const file = path.join(h.home, "agents", "books", "agent.json");
+	const listed = async (id: string) => ((await a.get("/agents")).body as any[]).find((x) => x.id === id);
+	assert.ok(!("initials" in (await listed("books"))), "an agent without initials has none in the list");
+
+	for (const initials of ["AB", "7", "🦊", "🧑‍💻", "🇫🇷", "é"]) {
+		const set = await a.post("/agents/books/update", { initials });
+		assert.equal(set.status, 200, initials);
+		assert.deepEqual(set.body.lines, [`initials: ${initials}`]);
+		assert.equal(json(file).initials, initials);
+		assert.equal((await listed("books")).initials, initials);
+		assert.equal((await a.get("/agents/books/detail")).body.initials, initials);
+	}
+
+	// More than two graphemes, a space, a control character, punctuation: refused, and nothing is written.
+	for (const bad of ["ABC", " ", "a b", "\u0007", "!?", "🦊🦊🦊"]) {
+		const r = await a.post("/agents/books/update", { initials: bad });
+		assert.equal(r.status, 400, JSON.stringify(bad));
+		assert.match(r.body.error, /initials are one or two characters/, JSON.stringify(bad));
+	}
+	assert.equal(json(file).initials, "é");
+
+	for (const none of ["none", ""]) {
+		await a.post("/agents/books/update", { initials: "AB" });
+		const r = await a.post("/agents/books/update", { initials: none });
+		assert.deepEqual(r.body.lines, ["initials: none"], JSON.stringify(none));
+		assert.ok(!("initials" in json(file)));
+		assert.ok(!("initials" in (await listed("books"))));
+	}
+	assert.match((await a.post("/agents/books/update", {})).body.error, /nothing to change: give at least one of .*initials/);
+	await h.close();
+
+	// Initials written by hand that are not valid are a problem of that agent's file.
+	const bad = await harness({ agents: { main: {}, books: { agent: { description: "Keeps the books", initials: "ABC" } } }, start: false } as any);
+	assert.throws(() => loadConfig(bad.home), /agents\/books\/agent\.json: initials are one or two characters/);
+	await bad.close();
+});
+
 test("the owner asks which conversation works in a folder, and pine says so however the folder's path is written", async () => {
 	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: {} } });
 	const a = api(h);

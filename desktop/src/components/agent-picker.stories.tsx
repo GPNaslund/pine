@@ -26,7 +26,7 @@ const STANDING = (id: string): Standing | undefined => (id === "books" ? "waits"
 const ACTIONS = (close: () => void) => (
 	<CommandGroup forceMount>
 		<CommandItem forceMount value="rename" onSelect={close}><PencilLineIcon />Rename…</CommandItem>
-		<CommandItem forceMount value="color" onSelect={close}><PaletteIcon />Color…</CommandItem>
+		<CommandItem forceMount value="color" onSelect={close}><PaletteIcon />Avatar…</CommandItem>
 	</CommandGroup>
 );
 
