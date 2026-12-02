@@ -326,16 +326,18 @@ export class TaskStore {
 
 	/**
 	 * An agent got another id: its tasks carry the new one, and so does every task that is to be
-	 * told about them (`meta.notify`) or that names it in its chain of delegation.
+	 * told about them (`meta.notify`), works on one of its boards (`meta.board`), or names it in
+	 * its chain of delegation.
 	 */
 	renameAgent(from: string, to: string): void {
 		this.db.prepare("UPDATE tasks SET agent = ? WHERE agent = ?").run(to, from);
-		const rows = this.db.prepare("SELECT id, meta FROM tasks WHERE meta LIKE ?").all(`%"${from}"%`) as Array<{ id: number; meta: string }>;
+		const rows = this.db.prepare("SELECT id, meta FROM tasks WHERE instr(meta, ?) > 0 OR instr(meta, ?) > 0").all(JSON.stringify(from), JSON.stringify(`${from}:`).slice(0, -1)) as Array<{ id: number; meta: string }>;
 		const update = this.db.prepare("UPDATE tasks SET meta = ? WHERE id = ?");
 		for (const r of rows) {
 			const meta = parse(r.meta) ?? {};
 			let changed = false;
 			if (meta.notify?.agent === from) (meta.notify.agent = to), (changed = true);
+			if (typeof meta.board === "string" && meta.board.startsWith(`${from}:`)) (meta.board = `${to}${meta.board.slice(from.length)}`), (changed = true);
 			if (Array.isArray(meta.chain) && meta.chain.includes(from)) (meta.chain = meta.chain.map((a: unknown) => (a === from ? to : a))), (changed = true);
 			if (changed) update.run(JSON.stringify(meta), r.id);
 		}
@@ -344,7 +346,7 @@ export class TaskStore {
 	/** Give a conversation's tasks another conversation name. */
 	rename(agent: string, from: string, to: string): void {
 		this.db.prepare("UPDATE tasks SET session = ? WHERE agent = ? AND session = ?").run(to, agent, from);
-		const rows = this.db.prepare("SELECT id, meta FROM tasks WHERE meta LIKE ?").all(`%"${from}"%`) as Array<{ id: number; meta: string }>;
+		const rows = this.db.prepare("SELECT id, meta FROM tasks WHERE instr(meta, ?) > 0 OR instr(meta, ?) > 0").all(JSON.stringify(from), JSON.stringify(`${agent}:${from}`)) as Array<{ id: number; meta: string }>;
 		const update = this.db.prepare("UPDATE tasks SET meta = ? WHERE id = ?");
 		for (const r of rows) {
 			const meta = parse(r.meta) ?? {};
