@@ -183,10 +183,11 @@ export async function removeAll(base: string, targets: string[]): Promise<void> 
 	const real = realish(base);
 	const inside = targets.map((t) => path.resolve(t)).filter((t) => t !== real && isInside(real, t) && (realish(path.dirname(t)) === real || isInside(real, realish(path.dirname(t)))));
 	if (!inside.length) return;
-	const run = boxed(real, [bin("rm"), "-rf", "--", ...inside]);
-	if (run) {
-		const done = await run;
-		if (done.code !== 0) throw new Error(done.err.trim().split("\n")[0] || `rm ended with ${done.code}`);
+	if (helperArgv([real])) {
+		for (let i = 0; i < inside.length; i += 400) {
+			const done = await boxed(real, [bin("rm"), "-rf", "--", ...inside.slice(i, i + 400)])!;
+			if (done.code !== 0) throw new Error(done.err.trim().split("\n")[0] || `rm ended with ${done.code}`);
+		}
 		return;
 	}
 	for (const t of inside) fs.rmSync(t, { recursive: true, force: true });
@@ -316,10 +317,12 @@ export async function toTrash(workspace: string, targets: string[], now = Date.n
 	const into = path.join(trash, stamp);
 	const pairs = targets.flatMap((t) => [t, path.join(into, path.relative(base, t))]);
 	const script = 'set -e; while [ $# -gt 1 ]; do mkdir -p -- "$(dirname -- "$2")"; mv -- "$1" "$2"; shift 2; done';
-	const run = boxed(base, [bin("sh"), "-c", script, "sh", ...pairs]);
-	if (run) {
-		const done = await run;
-		if (done.code !== 0) throw new Error(done.err.trim().split("\n")[0] || `the helper ended with ${done.code}`);
+	if (helperArgv([base])) {
+		// In batches: a released folder can be thousands of files, more than one command line holds.
+		for (let i = 0; i < pairs.length; i += 400) {
+			const done = await boxed(base, [bin("sh"), "-c", script, "sh", ...pairs.slice(i, i + 400)])!;
+			if (done.code !== 0) throw new Error(done.err.trim().split("\n")[0] || `the helper ended with ${done.code}`);
+		}
 	} else {
 		for (let i = 0; i < pairs.length; i += 2) {
 			fs.mkdirSync(path.dirname(pairs[i + 1]), { recursive: true });

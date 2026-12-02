@@ -275,17 +275,26 @@ const reviewTask = (main: string, agents: string[]) => {
 /** What an agent said of its own files, by their path from the top of its workspace (`AgentManager.releaseFiles`). */
 interface Verdict {
 	/** What it no longer needs, with when it said so. `tainted`: said in a conversation that had read outside content. */
-	released: Record<string, { at: number; tainted?: boolean }>;
+	released: Record<string, Released>;
 	/** What it relies on, with when it said so. */
 	kept: Record<string, number>;
 }
 /**
- * How long before an agent released a file a read of it counts as the review itself: it looks at what
- * it is asked about. A read after the release, or well before it, is a use.
+ * One release: when it was said, when the run that said it began, and whether that run had read outside
+ * content. What that run itself did with the file (looked at it, named it in its answer) is the review and no
+ * use of it: from `since` to a little after `at`. Anything before that run is a use, however shortly before.
  */
-const REVIEW_WINDOW_MS = 6 * 3_600_000;
-/** And how long after: its answer, in which it says what it released. */
+interface Released {
+	at: number;
+	since?: number;
+	tainted?: boolean;
+}
+/** How long after a release the run that made it may still name or read the file without that being a use: its answer. */
 const REVIEW_AFTER_MS = 10 * 60_000;
+/** The stretch of time in which a file's use is the review that released it. */
+const reviewOf = (r: Released | undefined) => (r ? { from: r.since ?? r.at, to: r.at + REVIEW_AFTER_MS } : undefined);
+/** The most files of a released folder looked at one by one in one tidying. */
+const MAX_FOLDER_FILES = 5000;
 /** The tools of a review: a call of one names files without using them. */
 const REVIEW_TOOLS = ["release_files", "workspace_files", "clean_workspace"];
 
@@ -392,6 +401,8 @@ export interface SubmitOptions {
 	/** See TaskMeta.model: for a sub-agent only. */
 	model?: string;
 	thinking?: string;
+	/** pine started it by itself and nobody is there to answer (`TaskMeta.unattended`). */
+	unattended?: boolean;
 	label?: string;
 	/** The folder of the conversation that hands this task on (delegation). */
 	folder?: string;
@@ -1172,6 +1183,7 @@ export class AgentManager {
 				model: o.leaf ? o.model : undefined,
 				thinking: o.leaf ? o.thinking : undefined,
 				label: o.label,
+				...(o.unattended ? { unattended: true } : {}),
 				requeued: o.requeued,
 				compact: o.compact,
 				via: trust === "owner" && o.via === "app" ? "app" : undefined,
@@ -3115,7 +3127,7 @@ export class AgentManager {
 			this.log.info("the workspaces were looked at: nothing in them is old enough to be tidied");
 			return undefined;
 		}
-		const task = this.submit({ agent: main, session: "new", kind: "notify", trust: "owner", prompt: reviewTask(main, due), label: "tidying the agents' workspaces" });
+		const task = this.submit({ agent: main, session: "new", kind: "notify", trust: "owner", prompt: reviewTask(main, due), label: "tidying the agents' workspaces", unattended: true });
 		this.log.info(`the main agent goes through the workspaces of ${due.join(", ")} (task #${task.id})`);
 		return task.id;
 	}
@@ -3182,7 +3194,7 @@ export class AgentManager {
 	 * is not there is told back and not noted; so is one of its own files, which never go. `tainted`: it
 	 * said so in a conversation that had read outside content, which may be where the wish came from.
 	 */
-	releaseFiles(agentId: string, o: { remove?: unknown; keep?: unknown; tainted?: boolean }): { released: string[]; kept: string[]; refused: string[] } {
+	releaseFiles(agentId: string, o: { remove?: unknown; keep?: unknown; tainted?: boolean; since?: number }): { released: string[]; kept: string[]; refused: string[] } {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
 		const workspace = realish(agent.workspace);
@@ -3218,7 +3230,7 @@ export class AgentManager {
 			// (Named in both lists: it is kept.)
 			if (out.kept.includes(r)) continue;
 			delete v.kept[r];
-			v.released[r] = { at: Date.now(), ...(o.tainted ? { tainted: true } : {}) };
+			v.released[r] = { at: Date.now(), ...(o.since ? { since: Math.min(o.since, Date.now()) } : {}), ...(o.tainted ? { tainted: true } : {}) };
 			out.released.push(r);
 		}
 		this.kv.set(`verdict:${agentId}`, Object.keys(v.released).length || Object.keys(v.kept).length ? v : null);
@@ -3226,7 +3238,7 @@ export class AgentManager {
 	}
 
 	/** What the agent said of a file or a folder: of itself, or of a folder it lies in; and whether it holds something the agent keeps. */
-	private saidOf(v: Verdict, rel: string): { released?: { at: number; tainted?: boolean }; kept?: string } {
+	private saidOf(v: Verdict, rel: string): { released?: Released; kept?: string } {
 		const above = (r: string) => r === rel || rel.startsWith(`${r}/`);
 		const kept = Object.keys(v.kept).find((r) => above(r) || r.startsWith(`${rel}/`));
 		const from = Object.keys(v.released).filter(above).sort((a, b) => b.length - a.length)[0];
@@ -3254,8 +3266,7 @@ export class AgentManager {
 			const rel = e.path.replace(/\/$/, "");
 			const said = this.saidOf(v, rel);
 			// What the agent wrote while it said what it thinks of the file is that review, not a use of the file.
-			const at = said.released?.at ?? (said.kept ? v.kept[said.kept] : undefined);
-			const k = knows(path.basename(rel), at ? { from: at - REVIEW_WINDOW_MS, to: at + REVIEW_AFTER_MS } : undefined);
+			const k = knows(path.basename(rel), reviewOf(said.released));
 			const swept = Object.entries(rules.folders).find(([f]) => f === rel || rel.startsWith(`${f}/`))?.[1];
 			entries.push({ ...e, noted: k.noted, used: k.used, ...(k.last ? { last: k.last } : {}), ...(swept ? { swept } : {}), ...(said.kept ? { keeps: true } : {}), ...(said.released ? { released: said.released.at } : {}) });
 			await new Promise((r) => setImmediate(r));
@@ -3309,39 +3320,85 @@ export class AgentManager {
 		// A folder takes what is in it along: named once.
 		fulls = [...new Set(fulls)].filter((f) => !fulls.some((x) => x !== f && isInside(x, f)));
 		const auto = rules.tidy === "auto" && !o.ask;
-		const knows = auto ? await this.evidence(agent) : undefined;
 		const targets: CleanPlan["targets"] = [];
 		const left: CleanPlan["left"] = [];
+		if (!auto) {
+			for (const full of fulls) {
+				const s = await sizeOf(full);
+				targets.push({ path: relOf(full), full, bytes: s.bytes, files: s.files, folder: fs.lstatSync(full).isDirectory() });
+			}
+			return { agent, targets, left, auto, bytes: targets.reduce((n, t) => n + t.bytes, 0), trashDays: rules.trashDays };
+		}
+		const knows = await this.evidence(agent);
 		const days = (ms: number) => Math.floor(ms / 86_400_000);
+		const idle = rules.idleDays * 86_400_000;
+		/** Why one file stays, or undefined: it goes. `r` is the release that covers it (its own, or its folder's). */
+		const stays = (rel: string, st: fs.Stats, r: Released | undefined): string | undefined => {
+			if (!r) return `${agentId} has not said that it no longer needs it`;
+			if (r.tainted) return `${agentId} released it in a conversation that had read outside content, so your owner has to say yes`;
+			const held = this.saidOf(v, rel).kept;
+			if (held) return `${agentId} said it relies on ${held === rel ? "it" : held}`;
+			if (st.mtimeMs > r.at) return `it was changed after ${agentId} released it`;
+			const review = reviewOf(r)!;
+			const k = knows(path.basename(rel), review);
+			// A read during the review is the review; the system's note of a read is only ever a hint of a use.
+			const read = st.atimeMs >= review.from && st.atimeMs <= review.to ? 0 : st.atimeMs;
+			if (read > r.at || k.last > r.at) return `it was used after ${agentId} released it`;
+			if (k.noted.length) return `${k.noted.join(" and ")} of ${agentId} still name${k.noted.length === 1 ? "s" : ""} it`;
+			const touched = Math.max(st.mtimeMs, read, k.last);
+			if (Date.now() - touched < idle) return `it was last written or used ${days(Date.now() - touched) ? `${days(Date.now() - touched)} day${days(Date.now() - touched) === 1 ? "" : "s"}` : "less than a day"} ago, and goes only after ${rules.idleDays} days without`;
+			return undefined;
+		};
 		for (const full of fulls) {
-			const s = await sizeOf(full);
 			const rel = relOf(full);
-			const target = { path: rel, full, bytes: s.bytes, files: s.files, folder: fs.lstatSync(full).isDirectory() };
-			if (!knows) {
-				targets.push(target);
+			const r = this.saidOf(v, rel).released;
+			const top = fs.lstatSync(full);
+			if (!top.isDirectory()) {
+				const why = stays(rel, top, r);
+				if (why) left.push({ path: rel, why });
+				else targets.push({ path: rel, full, bytes: top.size, files: 1, folder: false });
 				continue;
 			}
-			const r = this.saidOf(v, rel).released;
-			// What the agent read and wrote around the moment it said a file can go is the review itself, not a use of it.
-			const review = r ? { from: r.at - REVIEW_WINDOW_MS, to: r.at + REVIEW_AFTER_MS } : undefined;
-			const k = knows(path.basename(rel), review);
-			const read = review && s.read >= review.from && s.read <= review.to ? 0 : s.read;
-			const touched = Math.max(s.newest, read, k.last);
-			const why = !r
-				? `${agentId} has not said that it no longer needs it`
-				: r.tainted
-					? `${agentId} released it in a conversation that had read outside content, so your owner has to say yes`
-					: s.newest > r.at
-						? `it was changed after ${agentId} released it`
-						: read > r.at || k.last > r.at
-							? `it was used after ${agentId} released it`
-							: k.noted.length
-								? `${k.noted.join(" and ")} of ${agentId} still name${k.noted.length === 1 ? "s" : ""} it`
-								: Date.now() - touched < rules.idleDays * 86_400_000
-									? `it was last written or used ${days(Date.now() - touched) ? `${days(Date.now() - touched)} day${days(Date.now() - touched) === 1 ? "" : "s"}` : "less than a day"} ago, and goes only after ${rules.idleDays} days without`
-									: undefined;
-			if (why) left.push({ path: rel, why });
-			else targets.push(target);
+			// A released folder is the files in it that can go, each looked at by itself: a folder the agent still
+			// writes into (its instructions name it as the place for its sound files) loses its old files and keeps
+			// the new ones. Links are taken as themselves and never followed.
+			if (!r) {
+				left.push({ path: rel, why: `${agentId} has not said that it no longer needs it` });
+				continue;
+			}
+			const kept: Record<string, number> = {};
+			let looked = 0;
+			const before = targets.length;
+			const walk = async (dir: string): Promise<void> => {
+				let entries: fs.Dirent[];
+				try {
+					entries = await fs.promises.readdir(dir, { withFileTypes: true });
+				} catch {
+					return;
+				}
+				for (const e of entries) {
+					if (looked >= MAX_FOLDER_FILES) return;
+					const f = path.join(dir, e.name);
+					if (e.isDirectory()) {
+						await walk(f);
+						continue;
+					}
+					looked++;
+					let st: fs.Stats;
+					try {
+						st = await fs.promises.lstat(f);
+					} catch {
+						continue;
+					}
+					const why = stays(relOf(f), st, r);
+					if (why) kept[why] = (kept[why] ?? 0) + 1;
+					else targets.push({ path: relOf(f), full: f, bytes: st.size, files: 1, folder: false });
+				}
+			};
+			await walk(full);
+			for (const [why, n] of Object.entries(kept)) left.push({ path: `${rel}/ (${n} file${n === 1 ? "" : "s"} in it)`, why });
+			if (looked >= MAX_FOLDER_FILES) left.push({ path: `${rel}/`, why: `it holds more than ${MAX_FOLDER_FILES} files: the rest is looked at next time` });
+			if (targets.length === before && !Object.keys(kept).length && looked < MAX_FOLDER_FILES) left.push({ path: `${rel}/`, why: "it is empty" });
 		}
 		return { agent, targets, left, auto, bytes: targets.reduce((n, t) => n + t.bytes, 0), trashDays: rules.trashDays };
 	}

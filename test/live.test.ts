@@ -325,3 +325,59 @@ test("live: on a llama.cpp server a conversation is read once, and a new convers
 	const late = await tell("Say hi in one word.", "third");
 	assert.ok(late.read < first.read / 4 && late.kept > first.read / 2, `a third conversation after the restart read ${late.read} and found ${late.kept} kept`);
 });
+
+test("live: the weekly tidying runs with nobody there, takes the voice agent's old sound files and keeps what it uses", { skip: !live, timeout: 900_000 }, async (t) => {
+	const m = await liveModel(t);
+	const DAY = 86_400_000;
+	const h = await harness({
+		mock: m.mock,
+		model: m.model,
+		pine: { main: "main", defaults: { model: m.ref } },
+		agents: {
+			main: { agent: { description: "front desk" } },
+			voice: {
+				persona: "You are voice. You turn text into speech files in audio/, keep an intro jingle and a contact list, and start letters from templates/letter.md.\n",
+				files: {
+					"MEMORY.md": "My intro jingle is jingle.mp3. Contacts live in contacts.csv. I always start letters from templates/letter.md.\n",
+					"jingle.mp3": "J", "contacts.csv": "name,phone\n", "templates/letter.md": "Dear ...\n", "notes/ideas.md": "1. A podcast intro.\n",
+					"drafts/draft-old.txt": "an old draft\n", "report-2026-q3.pdf": "PDF",
+					...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`audio/said-2026-10-0${i + 1}.mp3`, "x".repeat(2000)])),
+				},
+			},
+		},
+	});
+	const ws = h.workspace("voice");
+	await h.pine.agents.tidy();
+	// In a conversation that is kept, voice uses one of its old files today.
+	const used = await h.pine.agents.run({ agent: "voice", session: "chat", prompt: "Read notes/ideas.md and tell me the first idea, in one line.", trust: "owner" });
+	assert.equal(used.status, "done", String(used.error));
+	// A week went by, as far as the files are concerned; one sound file was made today.
+	for (const f of fs.readdirSync(ws, { recursive: true }) as string[]) {
+		const full = path.join(ws, f);
+		if (!fs.statSync(full).isFile() || ["AGENTS.md", "SOUL.md", "TOOLS.md", "MEMORY.md"].includes(f)) continue;
+		const at = new Date(Date.now() - 40 * DAY);
+		fs.utimesSync(full, f === "notes/ideas.md" ? new Date() : at, at);
+	}
+	fs.writeFileSync(path.join(ws, "audio", "said-today.mp3"), "new");
+	const asked: unknown[] = [];
+	h.pine.bus.subscribe("approval/requested", (e) => void asked.push(e.payload));
+
+	// The review is overdue: pine starts it as at a start after a week.
+	(h.pine as any).agents.kv.set("chore:review", Date.now() - 8 * DAY);
+	(h.pine.schedules as any).choresDue();
+	let review: any;
+	await until(() => (review = h.pine.tasks.list({ agent: "main", limit: 20 }).find((x) => x.prompt.startsWith("[from pine] It is time to tidy"))) && !["pending", "running"].includes(review.status), 800_000, "the tidying to end");
+	say(`review: ${review.status}: ${review.result ?? review.error}`);
+	assert.equal(review.status, "done", String(review.error));
+	assert.deepEqual(asked, [], "nobody is asked");
+	const left = (f: string) => fs.existsSync(path.join(ws, f));
+	// What must stay, whatever the model made of it.
+	for (const f of ["MEMORY.md", "AGENTS.md", "jingle.mp3", "contacts.csv", "templates/letter.md", "notes/ideas.md", "audio/said-today.mp3"]) assert.ok(left(f), `${f} stays`);
+	// What a model that did its job let go, into the trash and nowhere else.
+	const gone = ["drafts/draft-old.txt", "report-2026-q3.pdf", ...Array.from({ length: 8 }, (_, i) => `audio/said-2026-10-0${i + 1}.mp3`)].filter((f) => !left(f));
+	say(`taken: ${gone.join(", ") || "nothing"}`);
+	assert.ok(gone.length > 0, "the review took something old");
+	const trash = fs.readdirSync(path.join(ws, ".trash"), { recursive: true }) as string[];
+	for (const f of gone) assert.ok(trash.some((x) => x.endsWith(f)), `${f} is in the trash`);
+	await h.close();
+});

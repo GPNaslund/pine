@@ -365,7 +365,7 @@ test("cleanup: where the owner is asked, the main agent looks at a workspace by 
 });
 
 test("cleanup: with automatic tidying nobody is asked, and only what the agent itself released and nothing has used since goes", { skip: process.platform === "win32" && "a file is named with a colon, which Windows does not take" }, async (t) => {
-	const h = await harness({ pine: { main: "main" }, agents: { main: { files: { "mine.txt": "m" } }, voice: { files: { "MEMORY.md": "The price list is noted.pdf." } } } } as any);
+	const h = await harness({ pine: { main: "main" }, agents: { main: { files: { "mine.txt": "m" } }, voice: { files: { "MEMORY.md": "The price list is noted.pdf. The intro is old/intro.mp3.", "AGENTS.md": "# Voice\n\nSpeaks. Put every sound you make into old/." } } } } as any);
 	t.after(() => h.close());
 	const asked: any[] = [];
 	h.pine.bus.subscribe("approval/requested", (e) => {
@@ -380,21 +380,31 @@ test("cleanup: with automatic tidying nobody is asked, and only what the agent i
 	const voice = as("voice", "work");
 	const ws = h.workspace("voice");
 	await h.pine.agents.tidy();
-	for (const name of ["old/a.mp3", "old/b.mp3", "noted.pdf", "keep.csv", "unreleased.txt", "late.txt", "seen.txt", "stale.log", "notes.txt", "@@REF:review@@"]) aged(path.join(ws, name), 30);
+	for (const name of ["old/a.mp3", "old/b.mp3", "old/intro.mp3", "noted.pdf", "keep.csv", "unreleased.txt", "late.txt", "seen.txt", "stale.log", "notes.txt", "used.txt", "@@REF:review@@"]) aged(path.join(ws, name), 30);
 	aged(path.join(ws, "fresh.mp3"), 0);
+	aged(path.join(ws, "old", "today.mp3"), 0);
+	// In a conversation that is kept, the agent uses one of them; a little later it says, in another run, that it can go.
+	await voice(call("read", { path: "used.txt" }));
 
 	// The agent says it itself, of files that are there; what it keeps and its own files never go.
-	let [out] = await voice(call("release_files", { remove: ["old/", "fresh.mp3", "noted.pdf", "late.txt", "seen.txt", "nothing.txt", "MEMORY.md", "keep.csv"], keep: ["keep.csv"] }));
-	assert.match(out, /^Noted\. No longer needed: old, fresh\.mp3, noted\.pdf, late\.txt, seen\.txt\. Relied on, and left alone: keep\.csv\. Not noted: nothing\.txt \(there is no nothing\.txt in the workspace\); MEMORY\.md \(one of the agent's own files: it always stays\)\..* Nothing was deleted\.$/);
+	let [out] = await as("voice", "later")(call("release_files", { remove: ["old/", "fresh.mp3", "noted.pdf", "late.txt", "seen.txt", "used.txt", "nothing.txt", "MEMORY.md", "keep.csv"], keep: ["keep.csv"] }));
+	assert.match(out, /^Noted\. No longer needed: old, fresh\.mp3, noted\.pdf, late\.txt, seen\.txt, used\.txt\. Relied on, and left alone: keep\.csv\. Not noted: nothing\.txt \(there is no nothing\.txt in the workspace\); MEMORY\.md \(one of the agent's own files: it always stays\)\..* Nothing was deleted\.$/);
 	assert.ok(fs.existsSync(path.join(ws, "old", "a.mp3")), "saying so deletes nothing");
 	// One it released is written again, another is read again.
 	fs.writeFileSync(path.join(ws, "late.txt"), "changed");
 	fs.utimesSync(path.join(ws, "seen.txt"), new Date(Date.now() + 3_600_000), new Date(Date.now() - 30 * DAY));
 
-	[out] = await main(call("clean_workspace", { agent: "voice", remove: ["old", "fresh.mp3", "noted.pdf", "late.txt", "seen.txt", "unreleased.txt"] }));
+	[out] = await main(call("clean_workspace", { agent: "voice", remove: ["old", "fresh.mp3", "noted.pdf", "late.txt", "seen.txt", "used.txt", "unreleased.txt"] }));
 	assert.equal(asked.length, 0, "nobody is asked");
-	assert.match(out, /^Nobody was asked: tidying is automatic for voice\. 1 file or folder \(2 bytes\) is in \.trash\/\d+ of the workspace of voice now and deleted for good in 7 days\./);
-	assert.match(out, /^Taken: old$/m);
+	assert.match(out, /^Nobody was asked: tidying is automatic for voice\. 2 files or folders \(2 bytes\) are in \.trash\/\d+ of the workspace of voice now and deleted for good in 7 days\./);
+	// A released folder is its old files: the one written today stays in it, and so does the one its memory names,
+	// although its instructions name the folder as the place for every sound it makes.
+	assert.match(out, /^Taken: old\/a\.mp3, old\/b\.mp3$/m);
+	assert.match(out, /^- old\/ \(1 file in it\): MEMORY\.md of voice still names it$/m);
+	assert.match(out, /^- old\/ \(1 file in it\): it was last written or used less than a day ago, and goes only after 14 days without$/m);
+	assert.ok(fs.existsSync(path.join(ws, "old", "intro.mp3")) && fs.existsSync(path.join(ws, "old", "today.mp3")));
+	// Used in a conversation shortly before the run that released it: that is a use, not the review.
+	assert.match(out, /^- used\.txt: it was last written or used less than a day ago, and goes only after 14 days without$/m);
 	assert.match(out, /^- fresh\.mp3: it was last written or used less than a day ago, and goes only after 14 days without$/m);
 	assert.match(out, /^- noted\.pdf: MEMORY\.md of voice still names it$/m);
 	assert.match(out, /^- late\.txt: it was changed after voice released it$/m);
@@ -402,7 +412,7 @@ test("cleanup: with automatic tidying nobody is asked, and only what the agent i
 	assert.match(out, /^- unreleased\.txt: voice has not said that it no longer needs it$/m);
 	const batch = fs.readdirSync(path.join(ws, ".trash"))[0];
 	assert.deepEqual(fs.readdirSync(path.join(ws, ".trash", batch, "old")).sort(), ["a.mp3", "b.mp3"]);
-	for (const name of ["fresh.mp3", "noted.pdf", "late.txt", "seen.txt", "unreleased.txt", "keep.csv"]) assert.ok(fs.existsSync(path.join(ws, name)), `${name} stays`);
+	for (const name of ["fresh.mp3", "noted.pdf", "late.txt", "seen.txt", "used.txt", "unreleased.txt", "keep.csv"]) assert.ok(fs.existsSync(path.join(ws, name)), `${name} stays`);
 	[out] = await main(call("clean_workspace", { agent: "voice", remove: ["keep.csv"] }));
 	assert.match(out, /These stay whatever is asked: keep\.csv \(voice said it relies on it\)/);
 	[out] = await main(call("clean_workspace", { agent: "voice", remove: ["unreleased.txt"] }));
@@ -445,11 +455,37 @@ test("cleanup: with automatic tidying nobody is asked, and only what the agent i
 	await h.pine.agents.updateAgent("voice", { cleanup: { tidy: "default" } });
 	await h.pine.agents.renameAgent("voice", "speaker");
 	[out] = await main(call("workspace_files", { agent: "speaker" }));
-	assert.match(out, /^keep\.csv .* · STAYS: speaker said it relies on it$/m);
+	assert.match(out, /^keep\.csv .* · STAYS: speaker said it relies on it( ·|$)/m);
 	const kv = (h.pine as any).agents.kv;
 	assert.deepEqual([Boolean(kv.get("verdict:voice")), Object.keys(kv.get("verdict:speaker").kept).sort()], [false, ["keep.csv", "notes.txt"]]);
 	await h.pine.agents.removeAgent("speaker");
 	assert.equal(Boolean(kv.get("verdict:speaker")), false);
+});
+
+test("cleanup: in the tidying pine starts by itself nothing waits for an answer: what would ask is refused at once", async (t) => {
+	const h = await harness({ pine: { main: "main" }, agents: { main: {}, voice: {}, asks: { agent: { cleanup: { tidy: "ask" } } } } } as any);
+	t.after(() => h.close());
+	const asked: any[] = [];
+	h.pine.bus.subscribe("approval/requested", (e) => void asked.push(e.payload));
+	for (const agent of ["voice", "asks"]) aged(path.join(h.workspace(agent), "old.wav"), 40);
+	await h.pine.agents.releaseFiles("voice", { remove: ["old.wav"] });
+	await h.pine.agents.releaseFiles("asks", { remove: ["old.wav"] });
+	// The run pine starts, scripted: it asks for the owner's yes, and tries an agent whose tidying asks the owner.
+	h.mock.state.scripts.tidy = [
+		{ tools: [call("clean_workspace", { agent: "voice", remove: ["old.wav"], ask: true })] },
+		{ tools: [call("clean_workspace", { agent: "asks", remove: ["old.wav"] })] },
+		{ tools: [call("clean_workspace", { agent: "voice", remove: ["old.wav"] })] },
+		{ text: "done" },
+	];
+	const task = h.pine.agents.submit({ agent: "main", session: "new", kind: "notify", trust: "owner", prompt: "[from pine] @@REF:tidy@@", unattended: true } as any);
+	await until(() => ["done", "failed"].includes(h.pine.tasks.get(task.id)!.status), 8000, "the run to end");
+	const [withAsk, asksOwner, auto] = h.toolResults().slice(-3);
+	assert.match(withAsk, /Nothing was asked and nothing removed: this tidying runs with nobody there/);
+	assert.match(asksOwner, /Nothing was removed: your owner confirms each tidying of the workspace of asks, and nobody is there now/);
+	assert.match(auto, /^Nobody was asked: tidying is automatic for voice\./);
+	assert.deepEqual(asked, [], "no question waits for an answer that will not come");
+	assert.ok(fs.existsSync(path.join(h.workspace("asks"), "old.wav")) && !fs.existsSync(path.join(h.workspace("voice"), "old.wav")));
+	assert.equal(h.pine.tasks.get(task.id)!.meta.unattended, true);
 });
 
 test("cleanup: pine starts the tidying of the workspaces itself when its days are up, also when it was off meanwhile, and not for nothing", async (t) => {
@@ -477,6 +513,7 @@ test("cleanup: pine starts the tidying of the workspaces itself when its days ar
 	assert.match(told.prompt, /For each of these agents: voice\.\n1\. workspace_files with "agent" and "ask": true/, "only an agent whose tidying asks nobody, and that has something old");
 	assert.match(told.prompt, /Nobody is there to answer a question: ask none/);
 	assert.equal(told.meta.trust, "owner");
+	assert.equal(told.meta.unattended, true, "nothing in it asks the owner");
 
 	// Nothing old anywhere: no run. And switched off: never by itself.
 	fs.rmSync(path.join(h.workspace("voice"), "old.wav"));

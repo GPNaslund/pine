@@ -1084,8 +1084,10 @@ These are invariants. A change that breaks one needs a test that shows why it is
      (`Size.read`, which can only show a use, never the lack of one) and the agent's last naming of the
      file in its own tool calls and answers of the conversations that are kept (`doings`: never what a
      tool returned or what the agent was told). The review itself is no use (`REVIEW_TOOLS`, and what the
-     agent read and wrote around its release). A file changed or used after its release is released no
-     more, and one its memory, instructions or a schedule names stays.
+     run that released it did, from that run's start: `reviewOf`); a use before that run counts, however
+     shortly before. A file changed or used after its release is released no more, and one its memory,
+     instructions or a schedule names stays. A released folder is checked file by file (`planClean`), so
+     that a folder its instructions name as the place to write keeps its new files and loses its old.
    What is taken is moved into the workspace's `.trash`, where it lay, for `trashDays`: that and the
    agent's own release are what stand against a wrong guess. Do not let a tidying delete at once unless
    the owner set that.
@@ -1097,6 +1099,9 @@ These are invariants. A change that breaks one needs a test that shows why it is
    not put to the owner; and a marked main agent can make go only what the agent released unmarked. Never
    put a word of the main agent's into that task. The main agent still opens no file of another agent's
    (rule 15).
+   Nothing in a run pine starts by itself waits for the owner (`TaskMeta.unattended`): nobody is there,
+   and a question would hold the run for the approval timeout and stand in the owner's UI. There
+   `clean_workspace` refuses `ask` and an agent whose tidying asks, at once, with why.
    pine starts a tidying itself every `cleanup.reviewDays` (`AgentManager.startReview`): a `notify` task
    for the main agent, in pine's words with the names of agents, in a conversation of its own each time,
    only for agents whose tidying asks nobody, and none at all where no workspace holds a file old enough.

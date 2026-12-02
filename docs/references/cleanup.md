@@ -94,6 +94,12 @@ with nobody there.
 3. **Nothing has used the file for `cleanup.idleDays`.** pine looks at when it was last written,
    when a program last read it, and when the agent last named it in a tool call or an answer of a
    conversation that is kept. The agent's memory, instructions and schedules must not name it.
+   What the agent does with a file in the run in which it releases it (looking at it to decide) is
+   the review, not a use; anything before that run is a use, however shortly before.
+
+A released folder means its old files. Each file in it is checked by itself: the old ones go, a
+recent one stays, and so does one the agent's memory names. So a voice agent can release `audio/`
+while it keeps writing new sound files there, even when its instructions name that folder.
 
 What passes goes into `.trash` in that workspace, where it lay, and is deleted after
 `cleanup.trashDays`. Until then you or the agent can move it back. What fails stays, and the main
@@ -116,6 +122,8 @@ What happens at `clean_workspace` is the agent's `cleanup.tidy`:
 
 With `ask: true` on `clean_workspace` the main agent puts a list to you also where tidying is
 automatic, for a file the agent has not released. That is for when you are there and ask for it.
+In the weekly review, which runs with nobody there, nothing waits for an answer: `ask`, and an
+agent whose `cleanup.tidy` is `ask`, are refused at once and left for when you ask.
 
 What always stays: the agent's own files (`AGENTS.md`, `SOUL.md`, `TOOLS.md`, `MEMORY.md`), its
 skill folders, and what it said it relies on. An agent that is working is not tidied. What an agent

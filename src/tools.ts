@@ -601,7 +601,8 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 				execute: async (_id, p) => {
 					run();
 					if (!p.remove?.length && !p.keep?.length) throw new Error('give "remove" (what you no longer need) or "keep" (what you rely on), or both');
-					const done = manager.releaseFiles(agent.id, { remove: p.remove, keep: p.keep, tainted: Boolean(live.tainted) });
+					// The run that says it: what it does with the files meanwhile is the review, not a use of them.
+					const done = manager.releaseFiles(agent.id, { remove: p.remove, keep: p.keep, tainted: Boolean(live.tainted), since: run().task.started ?? Date.now() });
 					const said = [
 						done.released.length && `No longer needed: ${done.released.join(", ")}.`,
 						done.kept.length && `Relied on, and left alone: ${done.kept.join(", ")}.`,
@@ -2457,14 +2458,19 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						run();
 						const a = cfg.agents[typeof p.agent === "string" && p.agent.trim() ? p.agent.trim() : agent.id];
 						if (!a) throw new Error(`there is no agent "${p.agent}". Agents: ${Object.keys(cfg.agents).join(", ")}`);
+						// A run pine started by itself has nobody to answer: what would ask is refused at once, never left to wait.
+						const unattended = Boolean(manager.tasks.get(run().task.meta.root ?? run().task.id)?.meta.unattended ?? run().task.meta.unattended);
+						if (unattended && p.ask === true) throw new Error('Nothing was asked and nothing removed: this tidying runs with nobody there, so "ask" cannot be answered. Leave it out; what the agent released and nothing used still goes without a question.');
 						const plan = await manager.planClean(a.id, p.remove, { self: a.id === agent.id, ask: p.ask === true });
+						if (unattended && !plan.auto) throw new Error(`Nothing was removed: your owner confirms each tidying of the workspace of ${a.id}, and nobody is there now. Leave ${a.id} for when your owner asks.`);
 						const count = (n: number) => `${n} file${n === 1 ? "" : "s"} or folder${n === 1 ? "" : "s"}`;
 						const where = (trash?: string) => (trash ? `in ${trash} of the workspace of ${a.id} now and deleted for good in ${plan.trashDays} ${plan.trashDays === 1 ? "day" : "days"}. Should ${a.id === agent.id ? "you" : a.id} miss one before that, it is moved back from there.` : `deleted.`);
 						if (plan.auto) {
 							const left = plan.left.length ? `\nLeft where ${plan.left.length === 1 ? "it is" : "they are"}, and why:\n${plan.left.map((l) => `- ${l.path}: ${l.why}`).join("\n")}\nA file goes without a question only when ${a.id} itself said it can go (workspace_files with "ask": true has it say so) and nothing has used it for a while. Do not try these again now.` : "";
 							if (!plan.targets.length) return ok(`Nothing was removed from the workspace of ${a.id}.${left}`);
 							const done = await manager.cleanWorkspace(plan);
-							return ok(`Nobody was asked: tidying is automatic for ${a.id}. ${count(plan.targets.length)} (${sizeText(plan.bytes)}) ${plan.targets.length === 1 ? "is" : "are"} ${where(done.trash)}\nTaken: ${plan.targets.map((t) => t.path).join(", ")}${left}`);
+							const taken = plan.targets.slice(0, 20).map((t) => t.path).join(", ");
+							return ok(`Nobody was asked: tidying is automatic for ${a.id}. ${count(plan.targets.length)} (${sizeText(plan.bytes)}) ${plan.targets.length === 1 ? "is" : "are"} ${where(done.trash)}\nTaken: ${taken}${plan.targets.length > 20 ? `, and ${plan.targets.length - 20} more` : ""}${left}`);
 						}
 						const rows = plan.targets.slice(0, 60).map((t) => `${t.path}${t.folder ? `/  (folder, ${t.files} file${t.files === 1 ? "" : "s"})` : ""}  ${sizeText(t.bytes)}`);
 						const after = plan.trashDays > 0 ? `They go into the trash of that workspace (.trash) and are deleted for good after ${plan.trashDays} ${plan.trashDays === 1 ? "day" : "days"}. Until then you or the agent can move one back.` : "They are DELETED at once: this agent's trash keeps nothing (trashDays is 0). This cannot be undone.";
