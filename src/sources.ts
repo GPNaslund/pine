@@ -694,7 +694,7 @@ export class SourceHost {
 			media: (dir) => void this.media.set(key, [...new Set([...(this.media.get(key) ?? []), realish(dir)])]),
 			keepMs: () => {
 				const own = Number((source.options as Record<string, unknown> | undefined)?.keepDays);
-				const days = own > 0 ? own : cleanupOf(this.cfg, (owner && this.cfg.agents[owner]) || { cleanup: { folders: {} } }).receivedDays;
+				const days = own > 0 ? own : cleanupOf(this.cfg, (owner && this.cfg.agents[owner]) || { cleanup: { folders: {}, protect: [] } }).receivedDays;
 				return days > 0 ? days * 86_400_000 : Number.POSITIVE_INFINITY;
 			},
 			http: (handler) => {

@@ -398,7 +398,7 @@ export interface AgentDetail {
 	read: string[];
 	write: string[];
 	/** What pine removes by itself that this agent sets differently, and the folders of its workspace swept by age. */
-	cleanup?: { conversationDays?: number; runDays?: number; scratchDays?: number; cacheMb?: number; trashDays?: number; idleDays?: number; receivedDays?: number; tidy?: Tidy; folders: Record<string, number> };
+	cleanup?: { conversationDays?: number; runDays?: number; scratchDays?: number; cacheMb?: number; trashDays?: number; idleDays?: number; receivedDays?: number; tidy?: Tidy; folders: Record<string, number>; protect?: string[] };
 	/** The settings for all agents, which hold where it sets nothing. */
 	defaultCleanup?: { conversationDays: number; runDays: number; scratchDays: number; cacheMb: number; trashDays: number; idleDays: number; receivedDays: number; tidy: Tidy };
 	holdings: { conversations: string[]; sources: string[]; servers: string[]; schedules: string[]; skills: string[]; routes: string[]; files: number; outside: boolean };

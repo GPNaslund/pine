@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { type AgentConfig, CLEANUP_KEYS, delegatesText, effectiveMcp, EVERYDAY_TYPES, mainAgentId, type McpServerConfig, ownText, PINE_ROOT, purposeOf, RESERVED_TOPICS, SOURCE_TYPES, unsandboxed } from "./config.ts";
+import { type AgentConfig, CLEANUP_KEYS, cleanupOf, type Cleanup, TIDY, delegatesText, effectiveMcp, EVERYDAY_TYPES, mainAgentId, type McpServerConfig, ownText, PINE_ROOT, purposeOf, RESERVED_TOPICS, SOURCE_TYPES, unsandboxed } from "./config.ts";
 import { AGENT_TOOLS, checkNewAgent, createAgent } from "./agent-admin.ts";
 import { addRoute, type AgentChange, applyAgentChange, applySetting, checkAgentChange, checkAgentId, checkRoute, checkSetting, dropRoute, namedBy, planModelAdd, planModelChange, planModelRemove, routesText, SETTINGS, settingsText, settleModel } from "./admin.ts";
 import { type AgentManager, type Live, type Profile, subtaskReport, THINKING_LEVELS } from "./agents.ts";
@@ -25,6 +25,7 @@ import { describeOptions, FRESH } from "./sources.ts";
 import { type ExtensionInfo, install as installExtension, listExtensions, newer as newerExtension, proposalText, propose as proposeExtension, uninstall as uninstallExtension } from "./extensions.ts";
 import { localTime } from "./timers.ts";
 import { agoText, sizeText } from "./cleanup.ts";
+import { CLEANUP_TITLES, cleanupValue } from "./admin.ts";
 import type { ReviewEntry } from "./agents.ts";
 import { cleanName, errText, matchesAny, parseDuration, programName, safeName, since, truncate } from "./util.ts";
 
@@ -69,7 +70,7 @@ function parseWhen(when: string | undefined): unknown {
 /** The `worktree` argument of subagent and delegate, said once. */
 const WORKTREE_PARAM = "true: each works on a separate checkout and branch of your folder's git repository, from the last commit, so that changes do not collide. What it did comes back as a branch for you to merge";
 
-export const FOR_ANY_AGENT = ["sources", "subscribe", "unsubscribe", "add_source", "remove_source", "mcp_servers", "add_mcp_server", "remove_mcp_server", "schedules", "add_schedule", "remove_schedule", "skills", "add_skill", "remove_skill"];
+export const FOR_ANY_AGENT = ["cleanup", "sources", "subscribe", "unsubscribe", "add_source", "remove_source", "mcp_servers", "add_mcp_server", "remove_mcp_server", "schedules", "add_schedule", "remove_schedule", "skills", "add_skill", "remove_skill"];
 
 /** A file of an agent's, read without following a link: what lies there is the agent's to put. */
 function readOwn(file: string, max: number): string | undefined {
@@ -585,6 +586,111 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 	// The other direction: the agent that does a task gives files to the agent that handed it on. Agents'
 	// workspaces are closed to each other, so this is how a picture or a document gets back; the copy lands
 	// in the asker's workspace at once, and the asker is told of it with the answer (`TaskMeta.handed`).
+	// An agent's own cleanup: what pine removes for it and after how long, what is never touched, and cleaning up now.
+	// The same check as every change to an agent (checkAgentChange); what keeps things longer applies at once, what
+	// lets pine delete sooner is put to the owner, since it reaches what the agent could not delete itself (its
+	// conversations, its sub-agents' records, the files its sources received). The main agent uses it for another
+	// agent through FOR_ANY_AGENT, under the same rules.
+	if (live.trust === "owner" && !profile.leaf) {
+		const NUMBERS = CLEANUP_KEYS;
+		const num = Type.Optional(Type.Union([Type.Number(), Type.String()]));
+		tools.push(
+			defineTool({
+				name: "cleanup",
+				label: "Cleanup",
+				description: `Your cleanup: what pine deletes by itself for you and after how long, what it never touches, and cleaning up now. Without anything it shows what holds. Give only what changes. A number of days (or MB for cacheMb); 0 is never (for trashDays: at once; for idleDays: no waiting); "default" takes your owner's setting for all agents again. Keeping things longer, or protecting them, holds at once. Deleting sooner is put to your owner. "protect": paths in your workspace that are never removed by anything. "now": clean up now by your settings. "remove": take files of your own workspace into its trash now.${agent.id === mainAgentId(cfg) ? ' "review": start the whole tidying of the agents\' workspaces now, the one pine runs every week.' : ""}`,
+				parameters: Type.Object({
+					conversationDays: num, runDays: num, scratchDays: num, cacheMb: num, idleDays: num, trashDays: num, receivedDays: num,
+					tidy: Type.Optional(Type.String({ description: `How your workspace is tidied: ${TIDY.join(", ")}, or default` })),
+					sweep: Type.Optional(Type.String({ description: 'Folders of your workspace whose files are deleted by age, with days, added or changed: "audio: 3, exports: 14"' })),
+					unsweep: Type.Optional(Type.Array(Type.String(), { description: "Folders to stop emptying by age" })),
+					protect: Type.Optional(Type.Array(Type.String(), { description: 'Files and folders of your workspace that are never removed, added: ["projects", "contacts.csv"]' })),
+					unprotect: Type.Optional(Type.Array(Type.String(), { description: "Paths to protect no longer" })),
+					now: Type.Optional(Type.Boolean({ description: "true: clean up now by your settings (old temp files, caches over the cap, folders emptied by age, old trash, conversations and records that are due)" })),
+					remove: Type.Optional(Type.Array(Type.String(), { description: "Files and folders of your own workspace to take away now, into its trash. Names from the top of your workspace" })),
+					...(agent.id === mainAgentId(cfg) ? { review: Type.Optional(Type.Boolean({ description: "true: start the tidying of all agents' workspaces now, with the agents themselves; its result comes here as a message when it is done" })) } : {}),
+				}),
+				execute: async (_id, p: any, signal) => {
+					const r = run();
+					const self = asker === agent.id;
+					const rules = cleanupOf(cfg, agent);
+					const said: string[] = [];
+					const NAMES: Record<string, string> = { ...CLEANUP_TITLES, tidy: "Workspace tidying" };
+					// What is to change, as checkAgentChange takes it: the numbers and the mode as given, the lists whole.
+					const change: Record<string, unknown> = {};
+					for (const k of NUMBERS) if (p[k] !== undefined && p[k] !== "") change[k] = p[k];
+					if (p.tidy !== undefined && p.tidy !== "") change.tidy = p.tidy;
+					if (p.sweep !== undefined || p.unsweep !== undefined) {
+						const next: Record<string, number> = { ...rules.folders };
+						for (const part of String(p.sweep ?? "").split(",").map((x: string) => x.trim()).filter(Boolean)) {
+							const m = /^(.+?)\s*[:=]\s*(\d+(?:\.\d+)?)$/.exec(part);
+							if (!m) throw new Error(`"${part}" is no folder with days. Write it as "audio: 3"`);
+							next[m[1].trim().replace(/^\/+|\/+$/g, "")] = Number(m[2]);
+						}
+						for (const f of p.unsweep ?? []) delete next[String(f).replace(/^\/+|\/+$/g, "")];
+						change.folders = next;
+					}
+					if (p.protect !== undefined || p.unprotect !== undefined) {
+						const drop = new Set((p.unprotect ?? []).map((x: unknown) => String(x).replace(/^\/+|\/+$/g, "")));
+						change.protect = [...rules.protect.filter((x) => !drop.has(x)), ...(p.protect ?? []).map((x: unknown) => String(x).replace(/^\/+|\/+$/g, ""))];
+					}
+					if (Object.keys(change).length) {
+						const checked = checkAgentChange(cfg, agent, { cleanup: change }, []);
+						// Whether pine may delete anything sooner after the change than before.
+						const keeps = (k: (typeof CLEANUP_KEYS)[number], v: number) => (k === "trashDays" || k === "idleDays" ? v : v === 0 ? Number.POSITIVE_INFINITY : v);
+						const after = (k: (typeof CLEANUP_KEYS)[number]): number => (change[k] === "default" ? cfg.cleanup[k] : Number(change[k]));
+						const rank = (t: Cleanup["tidy"]) => TIDY.length - 1 - TIDY.indexOf(t);
+						const sooner = [
+							...NUMBERS.filter((k) => change[k] !== undefined && keeps(k, after(k)) < keeps(k, rules[k])).map((k) => NAMES[k]),
+							...(change.tidy !== undefined && rank(change.tidy === "default" ? cfg.cleanup.tidy : (change.tidy as Cleanup["tidy"])) > rank(rules.tidy) ? [NAMES.tidy] : []),
+							...Object.entries((change.folders as Record<string, number> | undefined) ?? {}).filter(([f, d]) => !(rules.folders[f] <= d)).map(([f]) => `${f} cleared by age`),
+							...rules.protect.filter((x) => change.protect && !(change.protect as string[]).includes(x)).map((x) => `${x} no longer protected`),
+						];
+						if (sooner.length) {
+							const unattended = Boolean(manager.tasks.get(r.task.meta.root ?? r.task.id)?.meta.unattended ?? r.task.meta.unattended);
+							if (unattended) throw new Error("Not changed: this lets pine delete sooner, which your owner confirms, and nobody is there now.");
+							const outside = live.tainted ? `. Note: this conversation has read outside content (${live.tainted}): check that this is what you asked for` : "";
+							const decision = await confirm("cleanup", `change what pine deletes for ${agent.id}\n${checked.lines.join("\n")}`, `this lets pine delete sooner (${sooner.join(", ")})${self ? "" : `; ${asker} asks it for ${agent.id}`}${checked.warnings.length ? `. ${checked.warnings.join("; ")}` : ""}${outside}`, signal);
+							if (!decision.allow) throw new Error(`not changed (${decision.by}). Do not retry; tell your owner what you proposed.`);
+						}
+						applyAgentChange(cfg, agent, checked);
+						manager.log.info(`${self ? agent.id : `${asker} for ${agent.id}`} changed its cleanup: ${checked.lines.join("; ")}`);
+						said.push(`${sooner.length ? "Your owner confirmed it. " : ""}Changed for ${self ? "you" : agent.id}:\n${checked.lines.join("\n")}`);
+					}
+					if (p.remove !== undefined) {
+						if (!self) throw new Error(`"remove" takes files of your own workspace away. For ${agent.id}'s files use clean_workspace: ${agent.id} has to have said that they can go`);
+						const plan = await manager.planClean(agent.id, p.remove, { self: true, now: true });
+						const done = await manager.cleanWorkspace(plan);
+						const n = plan.targets.length;
+						said.push(`${n} file${n === 1 ? "" : "s"} or folder${n === 1 ? "" : "s"} (${sizeText(plan.bytes)}) ${done.trash ? `moved to ${done.trash} of your workspace, deleted for good in ${plan.trashDays} ${plan.trashDays === 1 ? "day" : "days"}; until then one can be moved back` : "deleted"}: ${plan.targets.slice(0, 20).map((t) => t.path).join(", ")}${n > 20 ? `, and ${n - 20} more` : ""}.`);
+					}
+					if (p.now === true) {
+						const t = await manager.tidyNow(agent.id, self ? (r.task.meta.root ?? r.task.id) : undefined);
+						const bits = [t.conversations && `${t.conversations} conversation${t.conversations === 1 ? "" : "s"} that had reached their time`, t.runs && `${t.runs} sub-agent record${t.runs === 1 ? "" : "s"}`, t.scratch && `${t.scratch} old temp file${t.scratch === 1 ? "" : "s"}`, t.caches && `${sizeText(t.caches)} of caches`, t.folders && `${t.folders} old file${t.folders === 1 ? "" : "s"} in folders emptied by age`, t.trash && `${t.trash} batch${t.trash === 1 ? "" : "es"} of old trash`].filter(Boolean);
+						said.push(bits.length ? `Cleaned up now: ${bits.join(", ")}.` : "Cleaned up now: nothing was due by your settings. Files in your workspace go only when you name them (remove) or release them (release_files).");
+					}
+					if (p.review === true) {
+						if (agent.id !== mainAgentId(cfg) || !self) throw new Error("only the main agent starts the tidying of all agents' workspaces");
+						const task = await manager.startReview({ attended: true, notify: { agent: agent.id, session: r.task.session } });
+						said.push(task === undefined ? "Nothing to tidy: no agent's workspace holds a file that nothing has used for long enough." : `The tidying of the agents' workspaces started (task #${task}): you go through each agent's workspace with that agent, in a run of its own. What it did comes here as a message when it is done; do not wait for it now.`);
+					}
+					if (said.length) return ok(said.join("\n\n"));
+					// Nothing given: what holds.
+					const own = (k: string) => (agent.cleanup[k as keyof typeof agent.cleanup] !== undefined ? " (yours)" : "");
+					const days = (k: (typeof CLEANUP_KEYS)[number]) => `${NAMES[k]}: ${cleanupValue(k, rules[k])}${own(k)}`;
+					return ok(
+						[
+							`${self ? "Your" : `${agent.id}'s`} cleanup (values marked yours are set for ${self ? "you" : agent.id}; the rest are the defaults for all agents):`,
+							...NUMBERS.map(days),
+							`${NAMES.tidy}: ${rules.tidy}${own("tidy")}`,
+							`Folders cleared by age: ${Object.entries(rules.folders).map(([f, d]) => `${f} (${d} ${d === 1 ? "day" : "days"})`).join(", ") || "none"}`,
+							`Protected: ${rules.protect.join(", ") || "nothing"}`,
+						].join("\n"),
+					);
+				},
+			}),
+		);
+	}
 	// What an agent says of its own files: which it no longer needs, which it relies on. pine notes it under the
 	// agent's name (`AgentManager.releaseFiles`) and deletes nothing here; it is what a tidying of the workspace goes by
 	// later (clean_workspace), so that the main agent's word that "the agent agreed" is never taken for the agent's own.
@@ -2243,12 +2349,6 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 				}),
 			);
 			const listOf = (v: unknown) => (typeof v === "string" ? v.split(",").map((x) => x.trim()).filter(Boolean) : undefined);
-			const cleanupGiven = (v: unknown): Record<string, unknown> | undefined => {
-				if (v === undefined || v === "") return undefined;
-				const read = typeof v === "string" ? parseLoose(v) : v;
-				if (!read || typeof read !== "object" || Array.isArray(read)) throw new Error('"cleanup" must be JSON, for example {"conversationDays": 3} or {"folders": {"audio": 2}}');
-				return read as Record<string, unknown>;
-			};
 			const some = (list: string[]) => list.join(", ") || "none";
 			const about = (a: AgentConfig) => {
 				const has = manager.holdings(a.id);
@@ -2299,14 +2399,13 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						forget: Type.Optional(Type.Array(Type.String(), { description: "Folders to take away from it again, each as a full path" })),
 						listen: Type.Optional(Type.String({ description: 'Topics of events that are nobody\'s (your owner\'s own, such as house/door, or a webhook\'s, hook/<name>) which routes of the agent\'s own may listen to, all of them, separated by commas; + and # are wildcards. "none" takes them all away. What an agent\'s own routes hear of pine\'s topics (its sources, schedules, tasks, boards, shared state) is fixed and not set here' })),
 						subagentWait: Type.Optional(Type.String({ description: 'Whether the agent waits for the sub-agents it starts: agent (it decides for each call), always (it waits), never (it goes on at once and their answers come later as one message). "default" goes back to the setting defaults.subagentWait' })),
-						cleanup: Type.Optional(Type.String({ description: `What pine removes by itself for this agent, as JSON with only what changes: ${CLEANUP_KEYS.join(", ")} (a number; 0 is never, and for trashDays at once; "default" takes pine's setting again) and "folders", the folders of the agent's workspace whose files are deleted by age, each with its days, all of them. For example {"conversationDays": 3, "folders": {"audio": 2}}. The storage tool says what holds now` })),
 					}),
 					execute: async (_id, p, signal) => {
 						run();
 						notHere("changing an agent");
 						const target = cfg.agents[p.id];
 						if (!target) throw new Error(`there is no agent "${p.id}". Agents: ${Object.keys(cfg.agents).join(", ")}`);
-						const change: AgentChange = { color: p.color, initials: p.initials, scroll: p.scroll, instructions: p.instructions, soul: p.soul, tooling: p.tooling, model: p.model, thinking: p.thinking, mode: p.mode, tools: listOf(p.tools), delegates: listOf(p.delegates), network: p.network, read: p.read, write: p.write, forget: p.forget, listen: p.listen === undefined ? undefined : p.listen.trim().toLowerCase() === "none" ? [] : listOf(p.listen), subagentWait: p.subagentWait, cleanup: cleanupGiven(p.cleanup) };
+						const change: AgentChange = { color: p.color, initials: p.initials, scroll: p.scroll, instructions: p.instructions, soul: p.soul, tooling: p.tooling, model: p.model, thinking: p.thinking, mode: p.mode, tools: listOf(p.tools), delegates: listOf(p.delegates), network: p.network, read: p.read, write: p.write, forget: p.forget, listen: p.listen === undefined ? undefined : p.listen.trim().toLowerCase() === "none" ? [] : listOf(p.listen), subagentWait: p.subagentWait };
 						const checked = checkAgentChange(cfg, target, change, p.model && p.model !== "default" ? await manager.availableModels() : []);
 						const decision = await confirm("update_agent", `change the agent "${target.id}"\n${checked.lines.join("\n")}`, `this changes an agent in pine's configuration${checked.warnings.length ? `. Note: ${checked.warnings.join("; ")}` : ""}`, signal);
 						if (!decision.allow) throw new Error(`not changed (${decision.by}). Do not retry; tell your owner what you proposed.`);
@@ -2387,7 +2486,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 							.join("\n");
 						const orphans = st.orphans.length ? `\n\nWorktrees no conversation works in any more (their work is not merged; pine removes one once it is, and folds it after cleanup.worktreeDays = ${cfg.cleanup.worktreeDays}${cfg.cleanup.worktreeDays ? "" : ", which is never"}):\n${st.orphans.map((o) => `- ${o.branch} in ${o.repo}: ${sizeText(o.bytes)}${o.left ? `, left ${agoText(o.left)}` : ", not one this pine made a note of: it stays until your owner settles it"}`).join("\n")}\nYour owner folds or discards one in Settings > Storage, or with: pine storage fold <folder>, pine storage discard <folder>.` : "";
 						return ok(
-							`pine's home holds ${sizeText(st.total)}.\npine itself: database ${sizeText(st.pine.database)} (events kept ${cfg.cleanup.eventDays} days) · log ${sizeText(st.pine.log)} (at most ${cfg.cleanup.logMb} MB) · pictures tools returned ${sizeText(st.pine.media)} · folder states kept for undo ${sizeText(st.pine.snapshots)} · files event sources received ${sizeText(st.pine.sources)}\n${agentsText}${orphans}\n\nWhat is removed by itself is a setting: set_setting (cleanup.conversationDays and the others) for all agents, update_agent "cleanup" for one. What lies in a workspace no rule removes by age, apart from the folders named for it: to tidy one, workspace_files with "ask": true (the agent says what it no longer needs), then clean_workspace. pine sets that off by itself every cleanup.reviewDays = ${cfg.cleanup.reviewDays} days${cfg.cleanup.reviewDays ? "" : ", which is never"}.`,
+							`pine's home holds ${sizeText(st.total)}.\npine itself: database ${sizeText(st.pine.database)} (events kept ${cfg.cleanup.eventDays} days) · log ${sizeText(st.pine.log)} (at most ${cfg.cleanup.logMb} MB) · pictures tools returned ${sizeText(st.pine.media)} · folder states kept for undo ${sizeText(st.pine.snapshots)} · files event sources received ${sizeText(st.pine.sources)}\n${agentsText}${orphans}\n\nWhat is removed by itself is a setting: set_setting (cleanup.conversationDays and the others) for all agents, update_agent "cleanup" for one. One agent's own settings, what it protects and cleaning up now: cleanup (with "agent" for another agent). What lies in a workspace no rule removes by age, apart from the folders named for it: to tidy one, workspace_files with "ask": true (the agent says what it no longer needs), then clean_workspace; cleanup with "review" starts all of it now. pine sets that off by itself every cleanup.reviewDays = ${cfg.cleanup.reviewDays} days${cfg.cleanup.reviewDays ? "" : ", which is never"}.`,
 						);
 					},
 				}),

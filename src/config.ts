@@ -374,11 +374,17 @@ export function sweepFolder(name: unknown): string | undefined {
 }
 
 /** What holds for an agent: its own values, and pine's for what it does not say. */
-export function cleanupOf(cfg: Pick<PineConfig, "cleanup">, agent: Pick<AgentConfig, "cleanup">): Cleanup & { folders: Record<string, number> } {
-	const said: AgentConfig["cleanup"] = agent.cleanup ?? { folders: {} };
+export function cleanupOf(cfg: Pick<PineConfig, "cleanup">, agent: Pick<AgentConfig, "cleanup">): Cleanup & { folders: Record<string, number>; protect: string[] } {
+	const said: AgentConfig["cleanup"] = agent.cleanup ?? { folders: {}, protect: [] };
 	const own = Object.fromEntries(CLEANUP_KEYS.filter((k) => said[k] !== undefined).map((k) => [k, said[k]]));
-	return { ...Object.fromEntries(CLEANUP_KEYS.map((k) => [k, cfg.cleanup[k]])), ...own, tidy: said.tidy ?? cfg.cleanup.tidy, folders: said.folders ?? {} } as Cleanup & { folders: Record<string, number> };
+	return { ...Object.fromEntries(CLEANUP_KEYS.map((k) => [k, cfg.cleanup[k]])), ...own, tidy: said.tidy ?? cfg.cleanup.tidy, folders: said.folders ?? {}, protect: said.protect ?? [] } as Cleanup & { folders: Record<string, number>; protect: string[] };
 }
+
+/** Whether a path of a workspace (from its top, forward slashes) is one of `protect`, or lies in one. */
+export const isProtected = (protect: string[], rel: string): string | undefined => protect.find((p) => rel === p || rel.startsWith(`${p}/`));
+
+/** One of `protect` that lies inside a path of a workspace, if any: a folder that holds something protected. */
+export const holdsProtected = (protect: string[], rel: string): string | undefined => protect.find((p) => p.startsWith(`${rel}/`));
 
 export interface AgentConfig {
 	id: string;
@@ -436,11 +442,12 @@ export interface AgentConfig {
 	idleMs: number;
 	settings: Record<string, unknown>;
 	/**
-	 * What is different for this agent in what pine removes by itself (`cleanupOf` has what holds), and
+	 * What is different for this agent in what pine removes by itself (`cleanupOf` has what holds),
 	 * `folders`: folders of its workspace whose files are removed that many days after they were last
-	 * written, for what the agent makes again and again and nobody needs for long (sound files, exports).
+	 * written, for what the agent makes again and again and nobody needs for long (sound files, exports),
+	 * and `protect`: files and folders of its workspace that nothing pine does ever removes.
 	 */
-	cleanup: Partial<Cleanup> & { folders: Record<string, number> };
+	cleanup: Partial<Cleanup> & { folders: Record<string, number>; protect: string[] };
 }
 
 export interface PineConfig {
@@ -795,14 +802,14 @@ const modelLimits = (raw: unknown): Record<string, number> => Object.fromEntries
 
 /** An agent's own `cleanup`: only what it says itself, and the folders of its workspace that are swept by age. */
 function agentCleanup(raw: any, where: string, problems: string[]): AgentConfig["cleanup"] {
-	const out: AgentConfig["cleanup"] = { folders: {} };
+	const out: AgentConfig["cleanup"] = { folders: {}, protect: [] };
 	if (raw === undefined) return out;
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
 		problems.push(`${where}: cleanup is an object, for example { "conversationDays": 3, "folders": { "audio": 2 } }`);
 		return out;
 	}
 	for (const [k, v] of Object.entries(raw)) {
-		if (k === "folders") continue;
+		if (k === "folders" || k === "protect") continue;
 		if (k === "tidy") {
 			if (TIDY.includes(v as Tidy)) out.tidy = v as Tidy;
 			else problems.push(`${where}: cleanup.tidy is one of ${TIDY.join(", ")} (got ${JSON.stringify(v)})`);
@@ -819,6 +826,19 @@ function agentCleanup(raw: any, where: string, problems: string[]): AgentConfig[
 			else if (!(typeof days === "number" && Number.isFinite(days) && days > 0)) problems.push(`${where}: cleanup.folders: "${name}" needs a number of days above 0 (got ${JSON.stringify(days)})`);
 			else out.folders[folder] = days;
 		}
+	const protect = raw.protect;
+	if (protect !== undefined && !Array.isArray(protect)) problems.push(`${where}: cleanup.protect lists files and folders of the workspace that are never removed, for example ["projects", "contacts.csv"]`);
+	else
+		for (const name of protect ?? []) {
+			const p = sweepFolder(name);
+			if (!p) problems.push(`${where}: cleanup.protect: "${name}" is not a path in the workspace. Name it from the top of the workspace, for example "projects"`);
+			else if (!out.protect.includes(p)) out.protect.push(p);
+		}
+	// (A protected path inside a folder emptied by age is fine: it stays, and the rest of the folder goes by age.)
+	for (const folder of Object.keys(out.folders)) {
+		const p = isProtected(out.protect, folder);
+		if (p) problems.push(`${where}: cleanup: "${folder}" is emptied by age and "${p}" is protected; one of them has to go`);
+	}
 	return out;
 }
 

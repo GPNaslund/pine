@@ -54,7 +54,7 @@ import { subscriber } from "./lenses.ts";
 import { changed, DECIDE_ANSWERS, goTo, LISTS, OPENED, openThing, routeOf, routeSaid, span, wakes } from "./things.ts";
 import { type Entry, entries, GROUPS, LABELS, type Lists, search } from "./settings-index.ts";
 import { providerAbout, providerName, providerWords, SUBSCRIPTIONS } from "./providers.ts";
-import { CLEANUP_FIELDS, type CleanupKey, foldersChange, foldersText, numberChange, sizeText, TIDY } from "./cleanup-fields.ts";
+import { CLEANUP_FIELDS, type CleanupKey, foldersChange, foldersText, numberChange, protectChange, sizeText, TIDY } from "./cleanup-fields.ts";
 import { NearbyComputers, PairLinkField } from "./Pairing.tsx";
 
 const SECTIONS: Array<{ id: string; label: string; icon: LucideIcon }> = (
@@ -616,21 +616,21 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 	};
 	// A cleanup field as it is typed: what it means goes into the change, and what means nothing new comes out of it.
 	const ownCleanup = d.cleanup ?? { folders: {} };
-	const clean = (key: CleanupKey | "folders", text: string) => {
+	const clean = (key: CleanupKey | "folders" | "protect", text: string) => {
 		setCleaning({ ...cleaning, [key]: text });
 		const { [key]: omit, ...kept } = (change.cleanup as Record<string, unknown>) ?? {};
-		const read = key === "folders" ? foldersChange(text, ownCleanup.folders) : numberChange(key, text, ownCleanup[key]);
+		const read = key === "folders" ? foldersChange(text, ownCleanup.folders) : key === "protect" ? protectChange(text, ownCleanup.protect ?? []) : numberChange(key, text, ownCleanup[key]);
 		const next = read.value === undefined ? kept : { ...kept, [key]: read.value };
 		const { cleanup: gone, ...rest } = change;
 		setChange(Object.keys(next).length ? { ...rest, cleanup: next } : rest);
 	};
-	const cleanText = (key: CleanupKey | "folders") => cleaning[key] ?? (key === "folders" ? foldersText(ownCleanup.folders) : ownCleanup[key] === undefined ? "" : String(ownCleanup[key]));
-	const cleanBad = (key: CleanupKey | "folders") => (key === "folders" ? foldersChange(cleanText(key), ownCleanup.folders) : numberChange(key, cleanText(key), ownCleanup[key])).invalid === true;
+	const cleanText = (key: CleanupKey | "folders" | "protect") => cleaning[key] ?? (key === "folders" ? foldersText(ownCleanup.folders) : key === "protect" ? (ownCleanup.protect ?? []).join(", ") : ownCleanup[key] === undefined ? "" : String(ownCleanup[key]));
+	const cleanBad = (key: CleanupKey | "folders" | "protect") => (key === "folders" ? foldersChange(cleanText(key), ownCleanup.folders) : key === "protect" ? protectChange(cleanText(key), ownCleanup.protect ?? []) : numberChange(key, cleanText(key), ownCleanup[key])).invalid === true;
 	// How its workspace is tidied: its own way, or the one for all agents.
 	const tidyAll = TIDY.find((x) => x.value === (d.defaultCleanup?.tidy ?? "auto"));
 	const tidyChange = (change.cleanup as Record<string, unknown> | undefined)?.tidy as string | undefined;
 	const ownTidy = tidyChange === "default" ? "" : (tidyChange ?? ownCleanup.tidy ?? "");
-	const tidyItems = [{ value: "", label: `Use the setting for all agents (${tidyAll?.label})` }, ...TIDY.map((x) => ({ value: x.value, label: x.label }))];
+	const tidyItems = [{ value: "", label: `Default (${tidyAll?.label})` }, ...TIDY.map((x) => ({ value: x.value, label: x.label }))];
 	const setTidy = (v: string) => {
 		const { tidy: omit, ...kept } = (change.cleanup as Record<string, unknown>) ?? {};
 		const next = (v || undefined) === ownCleanup.tidy ? kept : { ...kept, tidy: v || "default" };
@@ -800,11 +800,11 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 				)}
 			</Section>
 			<FieldSeparator />
-			<Section title="Cleanup" data-find="agent-cleanup" about="What pine deletes by itself for this agent. An empty field uses the setting for all agents (Settings > General > Cleanup).">
+			<Section title="Cleanup" data-find="agent-cleanup" about="What pine deletes on its own for this agent. Leave a field empty to use the default from General > Cleanup. You can also tell the agent directly, for example: keep your audio for three days.">
 				<FieldGroup>
 					<Field orientation="responsive" data-find="agent-tidy">
 						<FieldContent className="min-w-0">
-							<FieldLabel htmlFor={`${field}-tidy`}>Tidy the workspace</FieldLabel>
+							<FieldLabel htmlFor={`${field}-tidy`}>Workspace tidying</FieldLabel>
 							<FieldDescription>{TIDY.find((x) => x.value === (ownTidy || tidyAll?.value))?.about}</FieldDescription>
 						</FieldContent>
 						{select(`${field}-tidy`, tidyItems, ownTidy, setTidy)}
@@ -815,18 +815,23 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 							<Field key={f.key} orientation="responsive" data-invalid={cleanBad(f.key) || undefined}>
 								<FieldContent className="min-w-0">
 									<FieldLabel htmlFor={`${field}-${f.key}`}>{f.label}</FieldLabel>
-									<FieldDescription>{f.about} 0: {f.zero}.</FieldDescription>
+									<FieldDescription>{f.about} {f.zero}</FieldDescription>
 								</FieldContent>
 								<Control>
-									<Input id={`${field}-${f.key}`} className={CONTROL} inputMode="decimal" aria-invalid={cleanBad(f.key) || undefined} placeholder={all === undefined ? "For all agents" : `${all} (all agents)`} value={cleanText(f.key)} onChange={(e) => clean(f.key, e.target.value)} />
+									<Input id={`${field}-${f.key}`} className={CONTROL} inputMode="decimal" aria-invalid={cleanBad(f.key) || undefined} placeholder={all === undefined ? "Default" : `Default (${all})`} value={cleanText(f.key)} onChange={(e) => clean(f.key, e.target.value)} />
 								</Control>
 							</Field>
 						);
 					})}
 					<Field data-invalid={cleanBad("folders") || undefined}>
-						<FieldLabel htmlFor={`${field}-sweep`}>Workspace folders emptied by age</FieldLabel>
+						<FieldLabel htmlFor={`${field}-sweep`}>Folders cleared by age</FieldLabel>
 						<Input id={`${field}-sweep`} placeholder="audio: 2, exports: 14" aria-invalid={cleanBad("folders") || undefined} value={cleanText("folders")} onChange={(e) => clean("folders", e.target.value)} />
-						<FieldDescription>Folders in the agent's workspace, each with a number of days, separated by commas. A file there is deleted for good once it has not been written for that long, whatever it is. Use it for what the agent makes again and again and nobody needs for long, such as sound files. Everything else in the workspace stays until you ask the main agent to tidy it.</FieldDescription>
+						<FieldDescription>Folders in the workspace with a number of days, separated by commas. Files in them are deleted permanently once they haven't changed for that long, whatever they are. Good for things the agent produces all the time, like audio.</FieldDescription>
+					</Field>
+					<Field data-invalid={cleanBad("protect") || undefined} data-find="agent-protect">
+						<FieldLabel htmlFor={`${field}-protect`}>Protected files and folders</FieldLabel>
+						<Input id={`${field}-protect`} placeholder="projects, contacts.csv" aria-invalid={cleanBad("protect") || undefined} value={cleanText("protect")} onChange={(e) => clean("protect", e.target.value)} />
+						<FieldDescription>Paths in the workspace that are never deleted, whether by tidying, by age or by the agent itself. Separate them with commas, or just tell the agent what to protect.</FieldDescription>
 					</Field>
 				</FieldGroup>
 			</Section>
@@ -990,9 +995,9 @@ function Agents() {
 // ---- storage ----------------------------------------------------------------------------------------
 
 const CLEARABLE = [
-	{ what: "caches", label: "Caches", field: "caches", about: "What programs downloaded and can download again. The agent fetches what it needs the next time." },
-	{ what: "scratch", label: "Temp files", field: "scratch", about: "Everything in the agent's temp folder, except the output of a command that is still running." },
-	{ what: "trash", label: "Trash", field: "trash", about: "The files that were tidied out of the agent's workspace. They are deleted for good and cannot be brought back." },
+	{ what: "caches", label: "Caches", field: "caches", about: "Downloads that can be fetched again. The agent downloads what it needs next time." },
+	{ what: "scratch", label: "Temp files", field: "scratch", about: "All files in the agent's temp folder, except output of background commands that are still running." },
+	{ what: "trash", label: "Trash", field: "trash", about: "Files tidied out of the agent's workspace. They will be deleted permanently and can't be restored." },
 ] as const;
 
 /**
@@ -1013,14 +1018,14 @@ function StoragePage() {
 		setBusy(false);
 		if (!done) return;
 		const went = Object.values(done).some((n) => n > 0);
-		store.flash(went ? "Tidied. What was due is gone." : "Nothing was due to go.", "good", 3500);
+		store.flash(went ? "Cleaned up." : "Nothing to clean up.", "good", 3500);
 		storage.reload();
 	};
 	const review = async () => {
 		setBusy(true);
 		const done = await store.attempt(() => api.reviewWorkspaces());
 		setBusy(false);
-		if (done) store.flash(done.started ? "The main agent is going through the agents' workspaces with them." : "Nothing to go through: no workspace holds a file old enough.", "good", 5000);
+		if (done) store.flash(done.started ? "The main agent is reviewing the workspaces with each agent." : "Nothing to review: no workspace has files old enough.", "good", 5000);
 	};
 	const clear = async () => {
 		if (!clearing) return;
@@ -1035,29 +1040,29 @@ function StoragePage() {
 	};
 	const total = (a: StorageReport["agents"][number]) => a.conversations + a.runs + a.workspace + a.trash + a.scratch + a.caches + a.home;
 	const own = [
-		["Database", st?.pine.database, "Events, tasks and what agents share."],
-		["Log", st?.pine.log, "What pine wrote down while it ran."],
+		["Database", st?.pine.database, "Events, tasks and shared state."],
+		["Log", st?.pine.log, "The pine activity log."],
 		["Pictures from tools", st?.pine.media, "Kept as long as the event log."],
-		["Folder states for undo", st?.pine.snapshots, "What /undo puts back."],
-		["Files from event sources", st?.pine.sources, "Mail attachments, pictures, uploads."],
+		["Undo history", st?.pine.snapshots, "Snapshots that /undo restores."],
+		["Received files", st?.pine.sources, "Email attachments, pictures, uploads."],
 	] as const;
 	return (
 		<Page
 			title="Storage"
-			lead="What pine keeps on this computer and how much room it takes. What is deleted by itself, and after how long, is set under General > Cleanup and on each agent's page."
+			lead="What pine stores on this computer and how much space it uses. Automatic cleanup is set in General > Cleanup and on each agent's page."
 			actions={<>
 				<Button variant="outline" disabled={busy} data-action="review" onClick={() => void review()}>Review workspaces</Button>
 				<Button variant="outline" disabled={busy} data-action="tidy" onClick={() => void tidy()}>{busy ? <Spinner data-icon="inline-start" /> : null}Tidy now</Button>
 			</>}
 		>
-			<Section title="Agents" data-find="storage-agents" about={st ? `${sizeText(st.total)} in all. Review workspaces has the main agent go through each agent's files with it; pine also does that by itself every few days (General > Cleanup).` : undefined}>
+			<Section title="Agents" data-find="storage-agents" about={st ? `${sizeText(st.total)} in total. Review workspaces has the main agent go through each agent's files with that agent. pine also does this on a schedule (General > Cleanup).` : undefined}>
 				{st ? (
 					<ItemGroup>
 						{/* The largest first: that is what the page is opened for. */}
 						{[...st.agents].sort((x, y) => total(y) - total(x)).map((a) => {
 							const can = CLEARABLE.filter((c) => a[c.field] > 0);
 							// Only what holds something is named: a row of "empty" says nothing.
-							const parts = ([["Conversations", a.conversations], ["sub-agent records", a.runs], ["workspace", a.workspace], ["temp files", a.scratch], ["caches", a.caches], ["trash", a.trash], ["the rest of its private home", a.home]] as const).filter(([, n]) => n > 0).map(([name, n]) => `${name} ${sizeText(n)}`);
+							const parts = ([["Conversations", a.conversations], ["sub-agent history", a.runs], ["workspace", a.workspace], ["temp files", a.scratch], ["caches", a.caches], ["trash", a.trash], ["other files in the agent's home", a.home]] as const).filter(([, n]) => n > 0).map(([name, n]) => `${name} ${sizeText(n)}`);
 							const said = parts.join(" · ");
 							return (
 								<SettingsItem
@@ -1107,7 +1112,7 @@ function StoragePage() {
 			{st?.orphans.length ? (
 				<>
 					<FieldSeparator />
-					<Section title="Worktrees nobody works in" data-find="storage-worktrees" about="Their conversation was removed while their work was not merged. pine removes one once its work is merged. Fold keeps the work on its branch and removes the folder; Discard removes both.">
+					<Section title="Abandoned worktrees" data-find="storage-worktrees" about="Their conversation was deleted while they still had unmerged work. pine deletes them once the work is merged. Fold commits the work to the branch and deletes the folder; Discard deletes both.">
 						<ItemGroup>
 							{st.orphans.map((o) => (
 								<SettingsItem
@@ -1129,7 +1134,7 @@ function StoragePage() {
 			<AlertDialog open={Boolean(clearing)} onOpenChange={(now) => now || setClearing(undefined)}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
-						<AlertDialogTitle>Clear the {clearing?.what.label.toLowerCase()} of {clearing?.agent}?</AlertDialogTitle>
+						<AlertDialogTitle>Clear {clearing?.what.label.toLowerCase()} for {clearing?.agent}?</AlertDialogTitle>
 						<AlertDialogDescription>{clearing?.what.about}</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
@@ -1142,7 +1147,7 @@ function StoragePage() {
 				<AlertDialogContent>
 					<AlertDialogHeader>
 						<AlertDialogTitle>Discard {discarding?.branch}?</AlertDialogTitle>
-						<AlertDialogDescription>The folder and the branch are removed, with the work on them that is not merged. This cannot be undone.</AlertDialogDescription>
+						<AlertDialogDescription>This deletes the folder and the branch, including any unmerged work. It can't be undone.</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
 						<AlertDialogCancel>Cancel</AlertDialogCancel>

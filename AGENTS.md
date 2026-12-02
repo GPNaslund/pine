@@ -63,7 +63,8 @@ src/
                     mcp_servers, skills, models); and the setup tools (subscribe, unsubscribe, add_/remove_ source, source_type,
                     mcp_server, skill, schedule, model_server; create_agent); and the main agent's tools for
                     agents (update_agent, rename_agent, remove_agent), for what pine keeps on disk (storage, workspace_files,
-                    clean_workspace; every agent has release_files, to say which of its own files can go) and for conversations (conversations,
+                    clean_workspace; every agent has release_files, to say which of its own files can go, and cleanup, for its own
+                    settings, what it protects and cleaning up now) and for conversations (conversations,
                     read_conversation, set_conversation, remove_conversation, rename_group, remove_group)
   agent-admin.ts    create_agent: checks a proposed agent and writes its folder
   admin.ts          what only the main agent administers: a change to an agent (`checkAgentChange`), pine's settings
@@ -1055,8 +1056,18 @@ These are invariants. A change that breaks one needs a test that shows why it is
    without the mark and with a permission carried over.
 
 17. **pine removes by rule only where a file lies and how old it is say so, and a file in a workspace only when its agent released it.**
-   What goes by itself is the owner's setting and no agent's (`cleanup` in pine.json and in an agent's
-   agent.json, changed through `SETTINGS` and `checkAgentChange` like every setting): an agent's temp
+   What goes by itself is set in `cleanup` in pine.json and in an agent's agent.json, through `SETTINGS`
+   and `checkAgentChange` like every setting. An agent changes its own with the `cleanup` tool, and the
+   main agent another agent's with that agent's own tool (`FOR_ANY_AGENT`): one road, the same check.
+   What keeps things longer or protects them (`protect`) holds at once; what lets pine delete sooner is
+   put to the owner in every mode, with outside content named, and refused in a run pine started by
+   itself, since it reaches what the agent cannot delete itself (its conversations, its sub-agents'
+   records, the files its sources received, read-only to it). Keep that asymmetry, and keep the lists
+   additive in the tool (`protect`/`unprotect`, `sweep`/`unsweep`): a whole new list from a small model
+   drops what it forgot. A protected path is never removed by anything: the sweeps by age leave it out
+   (`removeOld`'s `keep`), the review and `release_files` refuse it, and `remove` (the agent taking its own
+   files into its trash now, when asked) refuses it too. `remove` is for the agent's own workspace only;
+   for another agent's files there is `clean_workspace`. It covers: an agent's temp
    folder, its caches, the workspace folders the owner named for it (`folders`: never the whole
    workspace, its trash, or a folder its skills lie in), what waits in its trash, what its sources
    received (`SourceApi.keepMs`: how long is the owner's, not an option a model sets), and in pine's own

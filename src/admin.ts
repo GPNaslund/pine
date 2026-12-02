@@ -9,7 +9,7 @@ import path from "node:path";
 import { AGENT_TOOLS } from "./agent-admin.ts";
 import { askProblem, type AskQuestions } from "./ask.ts";
 import { whereIs } from "./decisions.ts";
-import { listenProblem, ownListens, type AgentConfig, CLEANUP_KEYS, cleanupOf, sweepFolder, TIDY, type Tidy, delegatesText, isColor, isInitials, isScroll, loadConfig, mainAgentId, MAX_MODEL_RUNS, MODEL_KEY, modelLimit, type Mode, MODES, PINE_ROOT, SERVER_KEY, type PineConfig, RESERVED_TOPICS, type RouteConfig, SUBAGENT_WAITS, type SubagentWait, TOOL_CALLS, unsandboxed } from "./config.ts";
+import { listenProblem, ownListens, type AgentConfig, CLEANUP_KEYS, cleanupOf, isProtected, sweepFolder, TIDY, type Tidy, delegatesText, isColor, isInitials, isScroll, loadConfig, mainAgentId, MAX_MODEL_RUNS, MODEL_KEY, modelLimit, type Mode, MODES, PINE_ROOT, SERVER_KEY, type PineConfig, RESERVED_TOPICS, type RouteConfig, SUBAGENT_WAITS, type SubagentWait, TOOL_CALLS, unsandboxed } from "./config.ts";
 import { renameEnv, secretName, unsetEnv } from "./env-file.ts";
 import { DEFAULT_THEME, listThemes } from "./themes.ts";
 import { listViews, viewInForce } from "./views.ts";
@@ -61,7 +61,8 @@ export interface AgentChange {
 	/**
 	 * What pine removes by itself for this agent, where that is to differ from pine's settings: any of
 	 * `CLEANUP_KEYS` as a number, or "default" to take pine's again; and `folders`, the whole new list
-	 * of workspace folders swept by age (a folder and its days; empty takes them all away).
+	 * of workspace folders swept by age (a folder and its days; empty takes them all away); and `protect`, the
+	 * whole new list of files and folders of the workspace that nothing pine does removes.
 	 */
 	cleanup?: Record<string, unknown>;
 }
@@ -237,8 +238,11 @@ export function checkAgentChange(cfg: PineConfig, agent: AgentConfig, change: Ag
 	}
 	if (change.cleanup !== undefined) {
 		const given = change.cleanup;
-		if (!given || typeof given !== "object" || Array.isArray(given) || !Object.keys(given).length) throw new Error(`"cleanup" names what changes, for example {"conversationDays": 3} or {"folders": {"audio": 2}}. There are: ${CLEANUP_KEYS.join(", ")}, folders`);
+		if (!given || typeof given !== "object" || Array.isArray(given) || !Object.keys(given).length) throw new Error(`"cleanup" names what changes, for example {"conversationDays": 3} or {"folders": {"audio": 2}}. There are: ${CLEANUP_KEYS.join(", ")}, tidy, folders, protect`);
 		const now = cleanupOf(cfg, agent);
+		// What holds after the change, for the check that a folder is not both emptied and protected.
+		let nextFolders = now.folders;
+		let nextProtect = now.protect;
 		for (const [key, value] of Object.entries(given)) {
 			if (key === "folders") {
 				if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error('"folders" gives folders of the workspace a number of days, for example {"audio": 2}; {} takes them all away');
@@ -252,8 +256,9 @@ export function checkAgentChange(cfg: PineConfig, agent: AgentConfig, change: Ag
 					next[folder] = days;
 				}
 				const text = (f: Record<string, number>) => Object.entries(f).map(([n, d]) => `${n} (${d} ${d === 1 ? "day" : "days"})`).join(", ") || "none";
-				lines.push(`workspace folders whose files are deleted by age: ${text(agent.cleanup.folders)} -> ${text(next)}`);
-				if (Object.keys(next).length) warnings.push(`every file in ${Object.keys(next).join(", ")} of the agent's workspace is deleted for good once it has not been written for that long, whatever it is`);
+				nextFolders = next;
+				lines.push(`folders cleared by age: ${text(agent.cleanup.folders)} -> ${text(next)}`);
+				if (Object.keys(next).length) warnings.push(`all files in ${Object.keys(next).join(", ")} are deleted permanently once they have not changed for that long, whatever they are`);
 				steps.push((raw) => {
 					raw.cleanup = typeof raw.cleanup === "object" && raw.cleanup ? raw.cleanup : {};
 					if (Object.keys(next).length) raw.cleanup.folders = next;
@@ -262,11 +267,30 @@ export function checkAgentChange(cfg: PineConfig, agent: AgentConfig, change: Ag
 				});
 				continue;
 			}
+			if (key === "protect") {
+				const list = typeof value === "string" ? value.split(",").map((x) => x.trim()).filter(Boolean) : value;
+				if (!Array.isArray(list)) throw new Error('"protect" lists files and folders of the workspace that are never removed, for example ["projects", "contacts.csv"]; [] takes them all away');
+				const next: string[] = [];
+				for (const name of list) {
+					const p = sweepFolder(name);
+					if (!p) throw new Error(`"${name}" is not a path in the workspace. Name it from the top of the workspace, for example "projects"`);
+					if (!next.includes(p)) next.push(p);
+				}
+				nextProtect = next;
+				lines.push(`protected: ${now.protect.join(", ") || "nothing"} -> ${next.join(", ") || "nothing"}`);
+				steps.push((raw) => {
+					raw.cleanup = typeof raw.cleanup === "object" && raw.cleanup ? raw.cleanup : {};
+					if (next.length) raw.cleanup.protect = next;
+					else delete raw.cleanup.protect;
+					if (!Object.keys(raw.cleanup).length) delete raw.cleanup;
+				});
+				continue;
+			}
 			if (key === "tidy") {
 				const none = value === "default" || value === "" || value === null;
 				if (!none && !TIDY.includes(value as Tidy)) throw new Error(`"tidy" is one of ${TIDY.join(", ")}, or "default" for pine's setting (${cfg.cleanup.tidy})`);
 				const next = none ? cfg.cleanup.tidy : (value as Tidy);
-				lines.push(`tidying its workspace: ${TIDY_TEXT[now.tidy]}${agent.cleanup.tidy === undefined ? " (pine's setting)" : ""} -> ${TIDY_TEXT[next]}${none ? " (pine's setting)" : ""}`);
+				lines.push(`workspace tidying: ${TIDY_TEXT[now.tidy]}${agent.cleanup.tidy === undefined ? " (default)" : ""} -> ${TIDY_TEXT[next]}${none ? " (default)" : ""}`);
 				steps.push((raw) => {
 					raw.cleanup = typeof raw.cleanup === "object" && raw.cleanup ? raw.cleanup : {};
 					if (none) delete raw.cleanup.tidy;
@@ -275,19 +299,24 @@ export function checkAgentChange(cfg: PineConfig, agent: AgentConfig, change: Ag
 				});
 				continue;
 			}
-			if (!(CLEANUP_KEYS as readonly string[]).includes(key)) throw new Error(`there is no cleanup setting "${key}" for an agent. There are: ${CLEANUP_KEYS.join(", ")}, tidy, folders`);
+			if (!(CLEANUP_KEYS as readonly string[]).includes(key)) throw new Error(`there is no cleanup setting "${key}" for an agent. There are: ${CLEANUP_KEYS.join(", ")}, tidy, folders, protect`);
 			const k = key as (typeof CLEANUP_KEYS)[number];
 			const none = value === "default" || value === "" || value === null;
 			const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
 			if (!none && !(typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= CLEANUP_MOST[k])) throw new Error(`"${key}" is a number from 0 to ${CLEANUP_MOST[k]}, or "default" for pine's setting (${cfg.cleanup[k]})`);
-			const said = (v: number) => `${v}${v === 0 ? ` (${k === "trashDays" ? "deleted at once" : k === "idleDays" ? "no waiting" : "never"})` : ""}`;
-			lines.push(`${CLEANUP_TITLES[k]}: ${said(now[k])}${agent.cleanup[k] === undefined ? " (pine's setting)" : ""} -> ${none ? `${said(cfg.cleanup[k])} (pine's setting)` : said(n as number)}`);
+			const said = (v: number) => cleanupValue(k, v);
+			lines.push(`${CLEANUP_TITLES[k]}: ${said(now[k])}${agent.cleanup[k] === undefined ? " (default)" : ""} -> ${none ? `${said(cfg.cleanup[k])} (default)` : said(n as number)}`);
 			steps.push((raw) => {
 				raw.cleanup = typeof raw.cleanup === "object" && raw.cleanup ? raw.cleanup : {};
 				if (none) delete raw.cleanup[k];
 				else raw.cleanup[k] = n;
 				if (!Object.keys(raw.cleanup).length) delete raw.cleanup;
 			});
+		}
+			for (const folder of Object.keys(nextFolders)) {
+			// (A protected path inside a folder emptied by age stays, and the rest of the folder goes by age.)
+			const p = isProtected(nextProtect, folder);
+			if (p) throw new Error(`"${folder}" would be emptied by age while "${p}" is protected: take one of them out`);
 		}
 	}
 	const instructions = change.instructions?.trim();
@@ -957,16 +986,23 @@ interface Setting {
 
 /** What each of an agent's cleanup settings is called, in the settings list and in a change to an agent. */
 export const CLEANUP_TITLES: Record<(typeof CLEANUP_KEYS)[number], string> = {
-	conversationDays: "Keep unused conversations (days)",
-	runDays: "Keep sub-agent records (days)",
-	scratchDays: "Keep temp files (days)",
-	cacheMb: "Largest caches per agent (MB)",
-	trashDays: "Keep tidied files (days)",
-	idleDays: "Tidy files unused for (days)",
-	receivedDays: "Keep received files (days)",
+	conversationDays: "Delete unused conversations",
+	runDays: "Keep sub-agent history",
+	scratchDays: "Delete temp files",
+	cacheMb: "Cache size limit",
+	trashDays: "Empty trash after",
+	idleDays: "Unused for at least",
+	receivedDays: "Delete received files",
 };
+/** How a value of each reads, with its unit, and what 0 means. */
+export const cleanupValue = (k: (typeof CLEANUP_KEYS)[number], v: number): string =>
+	v === 0
+		? ({ conversationDays: "0 (keep forever)", runDays: "0 (keep as long as the conversation)", scratchDays: "0 (keep forever)", cacheMb: "0 (no limit)", trashDays: "0 (delete immediately)", idleDays: "0 (no wait)", receivedDays: "0 (keep forever)" } as const)[k]
+		: k === "cacheMb"
+			? `${v} MB`
+			: `${v} ${v === 1 ? "day" : "days"}`;
 /** What each way of tidying a workspace means, in a few words. */
-export const TIDY_TEXT: Record<Tidy, string> = { auto: "auto (without a question, what the agent released and nothing used for a while)", ask: "ask (you confirm each list)", off: "off (never)" };
+export const TIDY_TEXT: Record<Tidy, string> = { auto: "automatic (no confirmation; only files the agent released and nothing used for a while)", ask: "ask first (each list needs confirmation)", off: "off (workspace files are never removed)" };
 /** The largest value each takes. */
 export const CLEANUP_MOST: Record<(typeof CLEANUP_KEYS)[number], number> = { conversationDays: 3650, runDays: 3650, scratchDays: 3650, cacheMb: 1_000_000, trashDays: 365, idleDays: 3650, receivedDays: 3650 };
 
@@ -1028,25 +1064,25 @@ export const SETTINGS: Record<string, Setting> = {
 	"limits.maxSubagents": { title: "Sub-agents at a time", about: "How many sub-agents one conversation runs at the same time, for all agents that do not set their own. More tasks wait for a free place. They also count towards Agents at work at once.", kind: { from: 1, to: 32 }, now: (c) => String(c.limits.maxSubagents), live: true },
 	"limits.maxPoolTasks": { title: "Largest batch of sub-agent tasks", about: "When an agent splits a big job into many tasks (one per file, say), sub-agents work through at most this many in one go, a few at a time.", kind: { from: 1, to: 1000 }, now: (c) => String(c.limits.maxPoolTasks), live: true },
 	"limits.maxDownloadMb": { title: "Largest download", about: "The largest file an agent may download, in megabytes.", kind: { from: 1, to: 100_000 }, now: (c) => String(c.limits.maxDownloadMb), live: true },
-	"cleanup.conversationDays": { title: CLEANUP_TITLES.conversationDays, about: "A conversation nobody has written in for this many days is removed, with what was said in it. Kept however long: an agent's main conversation, and one that is pinned, in a group, open in a tab, subscribed to something or scheduled. 0 means never. An agent can have a number of its own.", kind: { from: 0, to: CLEANUP_MOST.conversationDays }, now: (c) => String(c.cleanup.conversationDays), live: true },
-	"cleanup.runDays": { title: CLEANUP_TITLES.runDays, about: "What a sub-agent, or an agent that was handed a task, did step by step is kept this many days after it ended, to be looked at. The answer it gave stays in the conversation either way. 0 means as long as the conversation. An agent can have a number of its own.", kind: { from: 0, to: CLEANUP_MOST.runDays }, now: (c) => String(c.cleanup.runDays), live: true },
-	"cleanup.scratchDays": { title: CLEANUP_TITLES.scratchDays, about: "A file in an agent's temp folder is deleted this many days after it was last written. The output of a command that still runs in the background stays. 0 means never. An agent can have a number of its own.", kind: { from: 0, to: CLEANUP_MOST.scratchDays }, now: (c) => String(c.cleanup.scratchDays), live: true },
-	"cleanup.cacheMb": { title: CLEANUP_TITLES.cacheMb, about: "The most megabytes the caches in an agent's private home may hold: what npm, pip and other programs downloaded and can download again. Above that, the caches written longest ago are deleted. 0 means no limit. An agent can have a number of its own.", kind: { from: 0, to: CLEANUP_MOST.cacheMb }, now: (c) => String(c.cleanup.cacheMb), live: true },
-	"cleanup.trashDays": { title: CLEANUP_TITLES.trashDays, about: "Files tidied out of an agent's workspace go into a trash folder in that workspace and are deleted for good after this many days. Until then a file can be moved back. 0 means they are deleted at once. An agent can have a number of its own.", kind: { from: 0, to: CLEANUP_MOST.trashDays }, now: (c) => String(c.cleanup.trashDays), live: true },
+	"cleanup.conversationDays": { title: CLEANUP_TITLES.conversationDays, about: "Days without a new message before a conversation is deleted. Main conversations are kept, and so are conversations that are pinned, grouped, open in a tab, subscribed to a source or scheduled. 0 keeps them forever. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.conversationDays }, now: (c) => String(c.cleanup.conversationDays), live: true },
+	"cleanup.runDays": { title: CLEANUP_TITLES.runDays, about: "Days to keep the step-by-step record of a sub-agent or a delegated task after it finishes. The final answer stays in the conversation regardless. 0 keeps the record as long as the conversation. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.runDays }, now: (c) => String(c.cleanup.runDays), live: true },
+	"cleanup.scratchDays": { title: CLEANUP_TITLES.scratchDays, about: "Days before a file in an agent's temp folder is deleted, counted from when it last changed. Output of a background command that is still running is kept. 0 keeps temp files forever. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.scratchDays }, now: (c) => String(c.cleanup.scratchDays), live: true },
+	"cleanup.cacheMb": { title: CLEANUP_TITLES.cacheMb, about: "Megabytes of downloaded caches (npm, pip and similar) an agent may keep. Past the limit, the oldest caches are deleted first, and programs download them again when needed. 0 means no limit. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.cacheMb }, now: (c) => String(c.cleanup.cacheMb), live: true },
+	"cleanup.trashDays": { title: CLEANUP_TITLES.trashDays, about: "Days that files tidied out of a workspace wait in the trash folder there before they are deleted. Until then they can be restored. 0 deletes them immediately. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.trashDays }, now: (c) => String(c.cleanup.trashDays), live: true },
 	"cleanup.tidy": {
-		title: "Tidy a workspace",
-		about: "What happens when the main agent tidies an agent's workspace. An agent can have a way of its own.\nauto: without a question, and only files the agent itself said it no longer needs and that nothing wrote or used for a while. They wait in the trash first.\nask: the owner sees each list and confirms it.\noff: nothing is taken out of a workspace.",
+		title: "Workspace tidying",
+		about: "How files are removed from an agent's workspace. Each agent can override this.\nauto: no confirmation. Only files the agent marked as no longer needed, and that nothing has used for a while, move to the trash.\nask: each list of files needs confirmation.\noff: workspace files are never removed.",
 		kind: { one: TIDY },
-		labels: { auto: "Automatic", ask: "Ask me", off: "Off" },
+		labels: { auto: "Automatic", ask: "Ask first", off: "Off" },
 		now: (c) => c.cleanup.tidy,
 		live: true,
 	},
-	"cleanup.idleDays": { title: CLEANUP_TITLES.idleDays, about: "With automatic tidying, a file goes only when nothing wrote or used it for this many days. What counts: its last change, the last time a program read it where the system notes that, and the last time the agent named it in a conversation that is kept. An agent can have a number of its own.", kind: { from: 0, to: CLEANUP_MOST.idleDays }, now: (c) => String(c.cleanup.idleDays), live: true },
-	"cleanup.reviewDays": { title: "Tidy workspaces every (days)", about: "Every so many days pine has the main agent go through the workspaces of the agents with them, and take away what they no longer need. It is looked at when pine starts and every hour, so a pine that was off catches up. 0 means never by itself: only when the main agent is asked.", kind: { from: 0, to: 3650 }, now: (c) => String(c.cleanup.reviewDays), live: true },
-	"cleanup.receivedDays": { title: CLEANUP_TITLES.receivedDays, about: "A file an event source received (an attachment of a mail, a picture sent on Telegram, an upload) is deleted after this many days. 0 means never. An agent can have a number of its own for its sources.", kind: { from: 0, to: CLEANUP_MOST.receivedDays }, now: (c) => String(c.cleanup.receivedDays), live: true },
-	"cleanup.worktreeDays": { title: "Fold unused worktrees (days)", about: "A worktree stays in the repository when its conversation is removed while its work is not merged. After this many days pine folds it: what is open is committed on its branch, the folder is removed, the branch stays. One whose work is merged is removed either way. 0 means it stays until it is folded or discarded by hand.", kind: { from: 0, to: 3650 }, now: (c) => String(c.cleanup.worktreeDays), live: true },
-	"cleanup.eventDays": { title: "Keep events (days)", about: "How many days back the event log reaches. Older events are deleted, and with them the pictures tools returned and the copies kept of conversations that were reset.", kind: { from: 1, to: 3650 }, now: (c) => String(c.cleanup.eventDays), live: true },
-	"cleanup.logMb": { title: "Largest log file (MB)", about: "The most megabytes the log file of pine holds. Above that its older half is dropped.", kind: { from: 1, to: 10_000 }, now: (c) => String(c.cleanup.logMb), live: true },
+	"cleanup.idleDays": { title: CLEANUP_TITLES.idleDays, about: "With automatic tidying, the days a file must go unused before it can be removed. A file counts as used when it changes, when a program opens it (if the system records that), or when the agent mentions it. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.idleDays }, now: (c) => String(c.cleanup.idleDays), live: true },
+	"cleanup.reviewDays": { title: "Workspace review interval", about: "Days between automatic workspace reviews, in which the main agent goes through each agent's files with that agent and removes what is no longer needed. A review missed while pine was off runs at the next start. 0 turns automatic reviews off; the main agent can still run one on request.", kind: { from: 0, to: 3650 }, now: (c) => String(c.cleanup.reviewDays), live: true },
+	"cleanup.receivedDays": { title: CLEANUP_TITLES.receivedDays, about: "Days to keep files that event sources receive, such as email attachments, pictures sent on Telegram and uploads. 0 keeps them forever. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.receivedDays }, now: (c) => String(c.cleanup.receivedDays), live: true },
+	"cleanup.worktreeDays": { title: "Clean up abandoned worktrees", about: "When a conversation is deleted while its worktree still has unmerged work, the worktree stays in the repository. After this many days pine commits any open changes to the worktree's branch, keeps the branch and deletes the folder. A worktree whose work is merged is deleted at the next cleanup anyway. 0 leaves them until removed by hand.", kind: { from: 0, to: 3650 }, now: (c) => String(c.cleanup.worktreeDays), live: true },
+	"cleanup.eventDays": { title: "Keep event log", about: "Days of events to keep. Older events are deleted, along with pictures returned by tools and backups of reset conversations.", kind: { from: 1, to: 3650 }, now: (c) => String(c.cleanup.eventDays), live: true },
+	"cleanup.logMb": { title: "Log file size limit", about: "Largest size of the pine log file, in megabytes. When it grows past this, the older half is deleted.", kind: { from: 1, to: 10_000 }, now: (c) => String(c.cleanup.logMb), live: true },
 	"security.askAccess": { title: "Ask when an agent needs more", about: "When an agent in the sandbox needs a file or folder outside it, or the network, pine asks the owner whether to allow it. Off: nothing is asked, and the agent gets more only by asking for it itself.", kind: "boolean", now: (c) => String(c.security.askAccess), live: true },
 	"security.approvalTimeout": { title: "How long an approval waits", about: "How long a request for approval waits for an answer, for example 5m. After that it counts as a no. An agent's question is no approval: the owner answers it with a message.", kind: "duration", now: (c) => ms(c.security.approvalTimeoutMs), live: false },
 	"security.taint": {

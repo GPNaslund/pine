@@ -75,7 +75,7 @@ A worktree stays through a rename or a reset. When you remove the conversation, 
 goes with it. One that holds work stays, listed as nobody's by `pine storage`, `pine check` (daemon
 running) and `GET /worktrees`. pine removes it once its work is merged, and folds it after
 `cleanup.worktreeDays` (7 days: its work is committed on its branch and the folder goes); `pine storage fold` and `pine storage discard` do it by
-hand ([cleanup.md](cleanup.md), "Worktrees nobody works in"). pine forgets a worktree whose folder
+hand ([cleanup.md](cleanup.md), "Abandoned worktrees"). pine forgets a worktree whose folder
 you removed.
 
 ### What a worktree does not do
