@@ -53,6 +53,7 @@ import { INTRODUCE, introducedKey } from "./hatch.ts";
 import { BACKGROUND_HELP, BACKGROUND_NOT_HERE, BACKGROUND_PARAM, backgroundRefused, endedLabel, endedNotice, endedReport, startedText, tailOf, terminalNotice, terminalReport, type TerminalRun, TIMEOUT_HINT } from "./background.ts";
 import { Snapshots } from "./snapshots.ts";
 import * as worktrees from "./worktrees.ts";
+import { homePath } from "./workspace-view.ts";
 import { branchFile, onBranch, ownerMessage, redoMessage, sessionFile, standingBefore, Turns, type TurnView, type UndoHost, undoMessage, type UndoResult, undoTo } from "./undo.ts";
 import { maybeSilent, silent } from "./silent.ts";
 import { classify, LOOK_TOOLS, pineOwn, pineOwnRefusal, PLAN_REFUSAL, SETUP_TOOLS, ROUTERS } from "./actions.ts";
@@ -1293,6 +1294,12 @@ export class AgentManager {
 		const target = realish(path.isAbsolute(file) ? file : path.join(folder ?? workspace, file));
 		if (!isInside(workspace, target) && !(folder && isInside(folder, target))) return undefined;
 		return readPicture(target, true);
+	}
+
+	/** A picture, a video or a sound in pine's home, for the owner's file browser: what the file is, never what its name says. */
+	homeMedia(file: string): Picture | undefined {
+		const target = homePath(this.cfg.home, file);
+		return target ? readPicture(target, true) : undefined;
 	}
 
 	/** A picture at a web address, fetched because the owner asked for it. Https and public addresses only. */

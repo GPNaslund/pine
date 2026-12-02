@@ -39,6 +39,7 @@ test("cleanWidths keeps finite widths within [120, 2000] and rounds them", () =>
 		{ sidebar: 240, view: 601 },
 	);
 	assert.deepEqual(cleanWidths({ sidebar: 120, code: 2000 }), { sidebar: 120, code: 2000 });
+	assert.deepEqual(cleanWidths({ files: 452.2 }), { files: 452 });
 });
 
 test("cleanTabs drops invalid entries, deduplicates by agent:session, and caps at 50", () => {

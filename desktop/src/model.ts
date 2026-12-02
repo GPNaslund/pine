@@ -4449,9 +4449,28 @@ export class Store extends Model {
 		this.badge();
 	}
 
+	/**
+	 * Counts up when a file on disk may be another one now: an agent's tool call or task ended, the window came back
+	 * to the front, something was saved here. Whatever shows a file's text reads it again (`FileView`, an agent's
+	 * files), so that an open file follows what an agent writes. At most a few times a second, however many agents work.
+	 */
+	diskTick = 0;
+	private diskTimer: ReturnType<typeof setTimeout> | undefined;
+	diskChanged(): void {
+		if (this.diskTimer) return;
+		this.diskTimer = setTimeout(() => {
+			this.diskTimer = undefined;
+			this.diskTick++;
+			this.touch();
+		}, 300);
+		(this.diskTimer as { unref?: () => void }).unref?.();
+	}
+
 	private onEvent(e: PineEvent): void {
 		const p = (e.payload ?? {}) as any;
 		const [ns, , kind] = e.topic.split("/");
+		// A tool call or a task of any agent ended: a file may be another one now, whoever has it open, with a tab or without.
+		if (p.task !== undefined && ((kind === "tool" && p.phase !== "start") || kind === "done")) this.diskChanged();
 		const log = this.tabs.find((t) => t.kind === "events");
 		if (log && !/\/(delta|thinking|message)$/.test(e.topic)) {
 			log.log.push(e);

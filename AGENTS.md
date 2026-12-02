@@ -926,6 +926,15 @@ These are invariants. A change that breaks one needs a test that shows why it is
    inside the folder whatever a path has become, and a link or a second name of a file
    elsewhere is never written through. Without a sandbox it writes nothing. Do not write there
    with `fs`, and do not add a second place that writes a folder for a UI.
+   The file browser of pine's home (`POST /home/write`, `homeWrite` in `src/workspace-view.ts`) is
+   the same hand in another place, and writes only what `homeEdit` lists: a file in an agent's
+   workspace, or in `themes`, `views` and `skills` (through `writeText`, inside that folder and
+   nowhere else), and the files for all agents and the owner's rules for one agent (a fixed name,
+   taken away and made anew, never written through). All of it is text the owner's API changes
+   already, or that only looks and draws. pine's configuration is not on that list (rule 10: it
+   is changed where pine checks it), nor what pine keeps or runs, nor what holds a secret. A link
+   is what it points at, and no file is made. Add to the list only text of that kind, with a
+   test: `test/owner.test.ts` fails when a locked file or a link's target is written.
    The file tree's changes (`POST /agents/<id>/view/files`, `changeFiles`: make, rename, copy,
    move, delete) are the same place: the same route's checks, and `inFolder`, the helper
    `putInto` runs in, with a fixed script of the shell per change and the names as its

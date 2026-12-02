@@ -9,7 +9,7 @@ import { mainAgentId, type PineConfig, purposeOf, RESERVED_TOPICS } from "./conf
 import { type Approvals, timingSafeEqual } from "./security.ts";
 import type { Bus, State, TaskStore } from "./store.ts";
 import { addServer, listServers, removeServer } from "./mcp-config.ts";
-import { changes, diffOf, listDir, MAX_EDIT, readText, findFiles, grepFiles, homeFile, homeTree } from "./workspace-view.ts";
+import { changes, diffOf, listDir, MAX_EDIT, readText, findFiles, grepFiles, homeFile, homePlaces, homeTree } from "./workspace-view.ts";
 import { type LoginRunner, OwnerApi, Refusal, settleModel } from "./owner.ts";
 import type { Router } from "./router.ts";
 import type { SourceHost } from "./sources.ts";
@@ -279,10 +279,11 @@ export class HttpServer {
 					if (!found) throw new HttpError(404, "nothing there");
 					return send(200, found);
 				}
-				// pine's home, read-only, for the owner's file browser: a folder, a file. What holds a secret is listed, never shown.
+				// pine's home for the owner's file browser: a folder, a file. What holds a secret is listed, never shown.
+				if (parts[0] === "home" && parts[1] === "media" && parts.length === 2) return sendPicture(this.manager.homeMedia(q.get("path") ?? ""));
 				if (parts[0] === "home" && parts.length === 2 && (parts[1] === "tree" || parts[1] === "file")) {
 					const rel = q.get("path") ?? "";
-					const found = parts[1] === "tree" ? homeTree(this.cfg.home, rel) : homeFile(this.cfg.home, rel, q.has("max") ? Math.max(1, Math.min(MAX_EDIT, Math.floor(num("max") || 0))) : undefined);
+					const found = parts[1] === "tree" ? homeTree(this.cfg.home, rel) : homeFile(homePlaces(this.cfg), rel, q.has("max") ? Math.max(1, Math.min(MAX_EDIT, Math.floor(num("max") || 0))) : undefined);
 					if (!found) throw new HttpError(404, "nothing there");
 					return send(200, found);
 				}
@@ -303,7 +304,7 @@ export class HttpServer {
 			// A message may carry attached files; everything else stays small.
 			const isPrompt = parts[0] === "agents" && parts[2] === "prompt" && parts.length === 3;
 			// (So does a file's text from an editor: what it may hold, and room for how JSON writes it.)
-			const isFile = parts[0] === "agents" && parts[2] === "view" && parts[3] === "write" && parts.length === 4;
+			const isFile = (parts[0] === "agents" && parts[2] === "view" && parts[3] === "write" && parts.length === 4) || (parts[0] === "home" && parts[1] === "write" && parts.length === 2);
 			const body = (await this.json(req, isPrompt ? 64 * MAX_BODY : isFile ? 8 * MAX_BODY : MAX_BODY)) as any;
 			const changed = await this.owner.post(parts, body, () => res.setTimeout(0));
 			if (changed !== undefined) return send(200, changed);

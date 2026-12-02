@@ -3,7 +3,7 @@
 // agent itself (AgentView.tsx), and, while there is something in them, what its commands left
 // running and the board it shares with its sub-agents (Board.tsx). Everything is read through the control API; a file is written through it too, by
 // the daemon, inside a sandbox that reaches only this folder.
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon, FileIcon, FolderIcon, GitBranchIcon, PencilIcon, PlayIcon, RotateCwIcon, SaveIcon, SearchIcon, SquareTerminalIcon, TextSearchIcon, Undo2Icon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon, FileIcon, FolderIcon, GitBranchIcon, LockIcon, PencilIcon, PlayIcon, RotateCwIcon, SaveIcon, SearchIcon, SquareTerminalIcon, TextSearchIcon, Undo2Icon, XIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
@@ -132,6 +132,24 @@ function ChangeRowSkeleton() {
 }
 
 /** A few line bars where a diff, a file or a list is read. */
+/**
+ * A file that is a picture, a video or a sound, shown as what it is. `fill` gives it the room of its pane (the Files
+ * tab, whose parent has a height); else it keeps the size it has in the pane beside a conversation.
+ */
+export function MediaFile({ kind, src, name, fill }: { kind: "image" | "video" | "audio"; src: string; name: string; fill?: boolean }) {
+	return (
+		<div data-slot="media-file" data-kind={kind} className={fill ? "flex min-h-0 min-w-0 flex-1 items-center justify-center p-3.5" : "p-3.5"}>
+			{kind === "image" ? (
+				<img className={fill ? "block max-h-full max-w-full rounded-lg border object-contain" : PICTURE} src={src} alt={name} />
+			) : kind === "video" ? (
+				<video className={cn("block max-w-full rounded-lg bg-black", fill ? "max-h-full" : "max-h-90 sm:max-w-lg")} src={src} controls />
+			) : (
+				<audio className="block w-full max-w-md" src={src} controls />
+			)}
+		</div>
+	);
+}
+
 export function LinesSkeleton({ rows = 6 }: { rows?: number }) {
 	return (
 		<div data-slot="lines-skeleton" className="flex flex-col gap-2 p-3" aria-hidden>
@@ -321,18 +339,70 @@ function Dir({ tab, dir, depth, tick, onLoad, rows }: { tab: Tab; dir: string; d
 	);
 }
 
-/** One file, to read and to change. What the agent changes meanwhile is shown unless the owner has typed. */
-function FileView({ tab, file, close }: { tab: Tab; file: string; close: () => void }) {
-	const disk = useLoad(() => api.file(tab.agent, tab.session, file), [tab.key, file, tab.codeTick]);
-	const edits = treeOf(tab.key).edits;
+/** What a file's text comes with when it is read: how large it is, and why it is not shown or not changed where it is not. */
+export type FileRead = { text?: string; size: number; binary: boolean; truncated: boolean; secret?: true; locked?: "settings" | "pine" };
+
+/**
+ * Where the file of a file view lies, and how it is read and saved: a conversation's folder (the side panel), or
+ * pine's home (the Files tab). One view shows both, so that a file reads, changes and saves the same in either.
+ */
+export interface FileSource {
+	/** What the file's unsaved text is kept under, with the files of the same place. */
+	edits: Map<string, { draft?: string; base?: string }>;
+	read(file: string): Promise<FileRead>;
+	write(file: string, text: string): Promise<unknown>;
+	/** The address a picture, a video or a sound of that place is shown from. */
+	media(file: string): string;
+	/** The folder the files lie in, on a computer that can show one in its file manager. */
+	root?: string;
+	/** Counts up when the files may have changed: the file is read again. */
+	tick: number;
+	/** After a save: whatever else shows the place reads it again. */
+	saved(): void;
+	/** A picture or a video takes the room of the pane, where the pane has a height of its own. */
+	fill?: boolean;
+}
+
+/** Why a file is shown and not changed, for the badge's tooltip. */
+const LOCKED = {
+	settings: "pine's configuration. Change it in Settings, where pine checks what you set.",
+	pine: "A file pine keeps itself. It is shown as it is and not changed here.",
+};
+
+/** A conversation's folder as the place of a file view. */
+const conversationFiles = (tab: Tab): FileSource => ({
+	edits: treeOf(tab.key).edits,
+	read: (file) => api.file(tab.agent, tab.session, file),
+	write: (file, text) => api.writeFile(tab.agent, tab.session, file, text),
+	media: (file) => media.workspace(tab.agent, file, tab.session),
+	root: tab.folder ?? tab.workspace,
+	tick: tab.codeTick,
+	saved: () => (tab.codeTick++, tab.touch()),
+});
+
+/**
+ * One file, to read and to change. What an agent changes meanwhile is shown unless the owner has typed: the file is
+ * read again when its place says so (`tick`) and whenever anything may have changed on disk (`store.diskTick`).
+ */
+export function FileView({ source, at, file, close }: { source: FileSource; at: string; file: string; close?: () => void }) {
+	const disk = useLoad(() => source.read(file), [at, file, source.tick, store.diskTick]);
+	const edits = source.edits;
 	const [, redraw] = useState(0);
 	const edit = (patch: { draft?: string; base?: string }) => (edits.set(file, { ...edits.get(file), ...patch }), redraw((n) => n + 1));
 	const { draft, base } = edits.get(file) ?? {};
 	const setDraft = (draft?: string) => edit({ draft });
 	const setBase = (base?: string) => edit({ base });
 	const [saving, setSaving] = useState(false);
-	const kind = mediaKind(file);
+	// By its name a picture, a video or a sound, unless it turned out to be text or to hold a secret.
+	const kind = disk.data && (disk.data.secret || !disk.data.binary) ? undefined : mediaKind(file);
+	// What another program wrote meanwhile is read when the window is looked at again.
+	useEffect(() => {
+		const looked = () => store.diskChanged();
+		window.addEventListener("focus", looked);
+		return () => window.removeEventListener("focus", looked);
+	}, []);
 	const text = disk.data?.text;
+	const locked = disk.data?.locked;
 	const dirty = draft !== undefined && draft !== base;
 	// What is on disk becomes what the editor shows, as long as nothing was typed.
 	useEffect(() => {
@@ -340,15 +410,14 @@ function FileView({ tab, file, close }: { tab: Tab; file: string; close: () => v
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [text]);
 	// Leaving the file gives up what was typed in it.
-	const leave = () => (edits.delete(file), close());
+	const leave = () => (edits.delete(file), close?.());
 	const save = async () => {
 		if (!dirty || saving) return;
 		setSaving(true);
 		try {
-			await api.writeFile(tab.agent, tab.session, file, draft!);
+			await source.write(file, draft!);
 			setBase(draft);
-			tab.codeTick++;
-			tab.touch();
+			source.saved();
 			store.flash(`Saved ${file}.`, "good", 1800);
 		} catch (e) {
 			store.flash(`Not saved: ${errText(e)}`, "bad");
@@ -359,11 +428,12 @@ function FileView({ tab, file, close }: { tab: Tab; file: string; close: () => v
 	// Leaving with what was typed and not saved is asked first.
 	const [leaving, setLeaving] = useState(false);
 	const changedOnDisk = dirty && text !== undefined && text !== base;
-	const root = tab.folder ?? tab.workspace;
+	const root = source.root;
+	const shown = !kind && !disk.error && disk.data && !disk.data.binary && !disk.data.secret;
 	return (
 		<>
-			<div className={SUB}>
-				<HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={() => (dirty ? setLeaving(true) : leave())} data-action="back" aria-label="Back to the files"><ChevronLeftIcon /></Button>} /><TooltipContent>Back to the files</TooltipContent></HoverTooltip>
+			<div className={SUB} data-slot="file-view" data-path={file}>
+				{close ? <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={() => (dirty ? setLeaving(true) : leave())} data-action="back" aria-label="Back to the files"><ChevronLeftIcon /></Button>} /><TooltipContent>Back to the files</TooltipContent></HoverTooltip> : null}
 				<AlertDialog open={leaving} onOpenChange={setLeaving}>
 					<AlertDialogContent>
 						<AlertDialogHeader>
@@ -377,8 +447,10 @@ function FileView({ tab, file, close }: { tab: Tab; file: string; close: () => v
 				</AlertDialog>
 				<PathCrumbs path={file}>{dirty ? <span className="text-warn"> ●</span> : null}</PathCrumbs>
 				{disk.data?.truncated ? <Badge variant="outline">too large to edit</Badge> : null}
+				{locked && shown ? <HoverTooltip><TooltipTrigger render={<Badge variant="outline" data-locked={locked} />}>read-only</TooltipTrigger><TooltipContent>{LOCKED[locked]}</TooltipContent></HoverTooltip> : null}
+				{kind && disk.data ? <Badge variant="outline">{size(disk.data.size)}</Badge> : null}
 				{root && !store.remote ? <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={() => void bridge.reveal(`${root}/${file}`)} aria-label={SHOW_IN[store.platform] ?? SHOW_IN.darwin}><ExternalLinkIcon /></Button>} /><TooltipContent>{SHOW_IN[store.platform] ?? SHOW_IN.darwin}</TooltipContent></HoverTooltip> : null}
-				{kind || disk.data?.binary ? null : <Button variant={dirty ? "default" : "ghost"} size="xs" data-action="save" disabled={!dirty || saving} onClick={() => void save()}><SaveIcon data-icon="inline-start" />Save</Button>}
+				{!shown || locked ? null : <Button variant={dirty ? "default" : "ghost"} size="xs" data-action="save" disabled={!dirty || saving} onClick={() => void save()}><SaveIcon data-icon="inline-start" />Save</Button>}
 			</div>
 			{changedOnDisk ? (
 				<Alert className="m-2 w-auto">
@@ -389,18 +461,22 @@ function FileView({ tab, file, close }: { tab: Tab; file: string; close: () => v
 				</Alert>
 			) : null}
 			{/* The editor scrolls itself (CodeMirror draws only the lines in view): around it nothing scrolls. */}
-			{!kind && !disk.error && disk.data && !disk.data.binary ? (
+			{kind && source.fill ? (
+				<MediaFile kind={kind} src={source.media(file)} name={file} fill />
+			) : shown ? (
 				<div className="flex min-h-0 flex-1 flex-col">
-					<Editor file={file} text={dirty ? draft! : (base ?? text ?? "")} readOnly={disk.data.truncated} onChange={setDraft} onSave={() => void save()} />
+					<Editor file={file} text={dirty ? draft! : (base ?? text ?? "")} readOnly={disk.data!.truncated || Boolean(locked)} onChange={setDraft} onSave={() => void save()} />
 				</div>
 			) : (
 			<ScrollArea className="flex min-h-0 min-w-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade"><ScrollContent className="flex min-h-full flex-col">
 				{kind ? (
-					<div className="p-3.5">{kind === "image" ? <img className={PICTURE} src={media.workspace(tab.agent, file, tab.session)} alt={file} /> : kind === "video" ? <video className="block max-h-90 max-w-full rounded-lg bg-black sm:max-w-lg" src={media.workspace(tab.agent, file, tab.session)} controls /> : <audio className="block w-full max-w-md" src={media.workspace(tab.agent, file, tab.session)} controls />}</div>
+					<MediaFile kind={kind} src={source.media(file)} name={file} />
 				) : disk.error ? (
 					<Empty><EmptyHeader><EmptyMedia variant="icon"><FileIcon /></EmptyMedia><EmptyTitle>Could not show this file</EmptyTitle><EmptyDescription>{disk.error}</EmptyDescription></EmptyHeader></Empty>
 				) : !disk.data ? (
 					<LinesSkeleton rows={12} />
+				) : disk.data.secret ? (
+					<Empty data-slot="home-secret"><EmptyHeader><EmptyMedia variant="icon"><LockIcon /></EmptyMedia><EmptyTitle>This file holds secrets</EmptyTitle><EmptyDescription>Keys, tokens and sign-ins are not shown in the app. Change them in Settings, or open the file in an editor of your own.</EmptyDescription></EmptyHeader></Empty>
 				) : (
 					<Empty><EmptyHeader><EmptyMedia variant="icon"><FileIcon /></EmptyMedia><EmptyTitle>A binary file</EmptyTitle><EmptyDescription>{size(disk.data.size)}. It is not shown as text.</EmptyDescription></EmptyHeader></Empty>
 				)}
@@ -465,7 +541,7 @@ function Files({ tab, file, setFile }: { tab: Tab; file?: string; setFile: (file
 		},
 	});
 	const rows: Rows = { pick: setFile, isCut: actions.isCut, coarse, tone: gitTones(git.data), own: actions.own };
-	if (file) return <FileView tab={tab} file={file} close={() => setFile(undefined)} />;
+	if (file) return <FileView source={conversationFiles(tab)} at={tab.key} file={file} close={() => setFile(undefined)} />;
 	const inside = state.contents ? "Search inside files too: on" : "Search inside files too";
 	return (
 		<>

@@ -99,6 +99,8 @@ password) needs `values: { <name>: "..." }`. An agent's `question` is no approva
 | `GET /worktrees` | All of pine's worktrees; `orphan` marks one no conversation holds |
 | `GET /agents/<id>/view/changes?session=`, `/view/diff?session=&path=`, `/view/tree?session=&path=`, `/view/file?session=&path=`, `/view/find?session=&q=`, `/view/grep?session=&q=` | Read-only views of the folder (or workspace): git changes, a diff, a folder, a file (256 KB; `&max=` up to 2 MB), file names, contents |
 | `GET /home/tree?path=`, `/home/file?path=` | pine's home, read-only, for the app's Files tab: a folder (folders first; `secret: true` on what holds a secret), a file (256 KB; `&max=` up to 2 MB). A file that holds a secret comes with `secret: true` and without its text |
+| `POST /home/write` `{path, text}` | The Files tab's Save. 409 where `/home/file` says `locked` |
+| `GET /home/media?path=` | A picture, a video or a sound in pine's home, as its bytes (by what the file is, not its name; parts with `Range`). 404 for anything else, and for what holds a secret |
 | `POST /agents/<id>/view/files` `{ session?, op, … }` | `op`: `folder`, `file`, `rename`, `copy`, `move`, `delete` in that folder ([coding.md](coding.md)) |
 | `POST /agents/<id>/view/write` `{ session?, path, text }` | Saves one text file of the folder (or workspace), at most 2 MB, into an existing folder, never outside ([coding.md](coding.md), "From a script") |
 | `GET /agents/<id>/view/turn?session=`, `/view/turndiff?session=&path=` | What your last message changed (what `/undo` takes back): `{ task, prompt, root, files, more, note? }`, at most 300 files; one file's diff |

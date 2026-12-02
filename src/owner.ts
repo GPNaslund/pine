@@ -29,7 +29,7 @@ import { errText, type Logger, parseDuration } from "./util.ts";
 import { chapter, chapters, lookUp, pineManual } from "./manual.ts";
 import { listThemes, themeInForce } from "./themes.ts";
 import { listViews, viewCode, viewInForce } from "./views.ts";
-import { changeFiles, type FileChange, MAX_EDIT, writeText } from "./workspace-view.ts";
+import { changeFiles, type FileChange, homePlaces, homeWrite, MAX_EDIT, writeText } from "./workspace-view.ts";
 
 /** A request that is refused, with the status it is answered with and what a client needs besides the sentence. */
 export class Refusal extends Error {
@@ -402,7 +402,7 @@ export class OwnerApi {
 	/** A POST request. Undefined: not one of these. `long` is called by a request that takes as long as a person does. */
 	async post(parts: string[], body: any, long: () => void = () => {}): Promise<unknown | undefined> {
 		const at = parts.join("/");
-		const mine = ["settings", "shared", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login", "search/key", "search/key/remove"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
+		const mine = ["settings", "shared", "home/write", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login", "search/key", "search/key/remove"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
 		if (!mine) return undefined;
 		try {
 			return await this.change(at, parts, body ?? {}, long);
@@ -427,6 +427,16 @@ export class OwnerApi {
 			return { key: checked.key, now: checked.setting.live ? checked.setting.now(cfg) : checked.text, live: checked.setting.live };
 		}
 
+		// A file of pine's home, changed in the app's file browser: only what `homeEdit` lists as the owner's to change by hand.
+		if (at === "home/write") {
+			if (typeof body.path !== "string" || typeof body.text !== "string") throw new Refusal(400, "path and text required: the file, from the top of pine's home, and what it is to hold");
+			if (Buffer.byteLength(body.text, "utf8") > MAX_EDIT) throw new Refusal(413, `that is too much for one file here (at most ${MAX_EDIT} bytes)`);
+			try {
+				return await homeWrite(homePlaces(cfg), body.path, body.text);
+			} catch (e) {
+				throw new Refusal(409, errText(e));
+			}
+		}
 		if (at === "shared") {
 			// One of a fixed list of names, never a path.
 			if (!SHARED_FILES.includes(body.name)) throw new Refusal(400, `"${String(body.name)}" is not one of the files for all agents: ${SHARED_FILES.join(", ")}`);

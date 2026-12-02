@@ -526,6 +526,58 @@ test("the list of agents says why an agent's model cannot answer: no sign-in, or
 	await h.close();
 });
 
+test("the file browser changes what is the owner's to change in pine's home, and nothing else there", { skip: !sandboxAvailable() && "no sandbox on this system" }, async (t) => {
+	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: { files: { "notes.md": "old\n" } } } });
+	t.after(() => h.close());
+	const a = api(h);
+	const at = (...p: string[]) => path.join(h.home, ...p);
+	const text = (...p: string[]) => fs.readFileSync(at(...p), "utf8");
+	const ws = path.relative(fs.realpathSync(h.home), fs.realpathSync(h.workspace("main"))).split(path.sep).join("/");
+	fs.mkdirSync(at("themes"), { recursive: true });
+	fs.writeFileSync(at("themes", "mine.json"), "{}\n");
+	fs.writeFileSync(at("USER.md"), "who I am\n");
+	fs.writeFileSync(at("agents", "main", "AGENTS.md"), "my rules\n");
+	fs.mkdirSync(at("data", "notes"), { recursive: true });
+	fs.writeFileSync(at("data", "notes", "kept.txt"), "pine's\n");
+	fs.writeFileSync(at(".env"), "KEY=sk-not-for-the-page\n");
+
+	// What the owner changes by hand: an agent's workspace, how pine looks, the instructions for all agents and for one.
+	for (const file of [`${ws}/notes.md`, "themes/mine.json", "USER.md", "agents/main/AGENTS.md"]) {
+		assert.equal((await a.get(`/home/file?path=${encodeURIComponent(file)}`)).body.locked, undefined, file);
+		const done = await a.post("/home/write", { path: file, text: `changed ${file}\n` });
+		assert.equal(done.status, 200, `${file}: ${JSON.stringify(done.body)}`);
+		assert.equal(text(file), `changed ${file}\n`);
+	}
+
+	// pine's configuration is changed in Settings, where it is checked; what pine keeps and what holds a secret, nowhere here.
+	const before = { pine: text("pine.json"), agent: text("agents", "main", "agent.json") };
+	for (const [file, why] of [["pine.json", "settings"], ["agents/main/agent.json", "settings"], ["data/notes/kept.txt", "pine"]] as const) {
+		assert.equal((await a.get(`/home/file?path=${encodeURIComponent(file)}`)).body.locked, why, file);
+		assert.equal((await a.post("/home/write", { path: file, text: "{}" })).status, 409, file);
+	}
+	assert.equal((await a.post("/home/write", { path: ".env", text: "KEY=other\n" })).status, 409);
+	assert.equal(text("pine.json"), before.pine);
+	assert.equal(text("agents", "main", "agent.json"), before.agent);
+	assert.equal(text("data", "notes", "kept.txt"), "pine's\n");
+	assert.equal(text(".env"), "KEY=sk-not-for-the-page\n");
+
+	// A link is what it points at: one in the workspace to the configuration, one in place of a file for all agents.
+	fs.symlinkSync(at("pine.json"), path.join(h.workspace("main"), "plan.md"));
+	fs.rmSync(at("TOOLS.md"), { force: true });
+	fs.symlinkSync(at("pine.json"), at("TOOLS.md"));
+	for (const file of [`${ws}/plan.md`, "TOOLS.md"]) {
+		assert.equal((await a.get(`/home/file?path=${encodeURIComponent(file)}`)).body.locked, "settings", file);
+		assert.equal((await a.post("/home/write", { path: file, text: "{}" })).status, 409, file);
+	}
+	assert.equal(text("pine.json"), before.pine);
+
+	// It changes files that are there and makes none; out of the home there is nothing.
+	assert.equal((await a.post("/home/write", { path: "themes/new.json", text: "{}" })).status, 409);
+	assert.ok(!fs.existsSync(at("themes", "new.json")));
+	assert.equal((await a.post("/home/write", { path: "../elsewhere.txt", text: "x" })).status, 409);
+	assert.equal((await fetch(`http://127.0.0.1:${h.pine.http!.port}/home/write`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "USER.md", text: "x" }) })).status, 401);
+});
+
 test("the owner's editor writes a file of a conversation's folder, and a link planted there does not lead the write out of it", { skip: !sandboxAvailable() && "no sandbox on this system" }, async (t) => {
 	const outside = tmp(t, "pine-outside-");
 	const project = tmp(t, "pine-project-");

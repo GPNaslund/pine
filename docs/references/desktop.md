@@ -160,7 +160,7 @@ conversations that wait for you.
 **The side bar.** Its top line: the button that hides it (`⌘B`), Search (`⌘K`) and the lens bar.
 Under it, in every lens: the agent picker, the activity row, and a toolbar: what the lens starts,
 and one menu for how its list is grouped, ordered and filtered (Group by, Sort by, Show, Reset to defaults). The foot is
-one line, the same in every lens: the machine, then icons for Events, Files, Settings and the Manual (rows with their
+one line, the same in every lens: the machine, then icons for Events, Files, the view, Settings and the Manual (rows with their
 names in a phone-wide window). Drag the edge to resize.
 
 **Lenses.** The lens bar picks what the side bar lists. A window starts in `Agents` and keeps its
@@ -283,7 +283,7 @@ send a message" in Settings > Agents, `scroll`): then your message stays at the 
 | `⇧↩`, `↑`, `esc` | A new line; earlier inputs; stops the agent |
 | `/`, `@` | Commands; the folder's files |
 | The bar under the input | `+` attaches files (or drop up to 10, 20 MB each; a dropped folder is opened for the conversation), stash (puts the message aside: "Stashing a message", below), the microphone, model, reasoning, mode and folder. `outside content` shows once the conversation has read something from outside |
-| The top right of the window | The side panel (`⌥⌘B`) and the view (`⇧⌘O`): open, close, or bring to front |
+| The top right of the window, the radar at the side bar's foot | The side panel (`⌥⌘B`) and the view (`⇧⌘O`): open, close, or bring to front |
 
 `⌘T` (or `+` after the tabs) starts a conversation with the agent of the tab in front, `⌘O` one in
 a folder. `⇧⌘T` always asks which agent, as does `⌘T` from a tab without one.
@@ -298,12 +298,22 @@ along the top. Zoom with `⌘+`, `⌘-`, `⌘0`.
 ### The file browser: pine's home folder
 
 Files at the foot of the side bar (or `Files` in the palette) opens pine's home folder in a
-tab: its folders as a tree on the left, the file you pick on the right, with its lines numbered and
-colored. It shows what is there and changes nothing: settings, agents and their workspaces, themes,
-views, skills, pine's data and log. **Read the folders again** at the top of the tree reads them anew,
-and the button beside a file's name shows it in Finder. A file that holds secrets (`.env`,
-`auth.json`, `models.json`, key and token files, the sign-ins pine keeps under `data/`) shows a lock and
-never its text: change keys and sign-ins in Settings. In a narrow tab the tree and the file take turns.
+tab: its folders as a tree on the left, the file you pick on the right, in the editor a conversation's
+files have. A picture, a video or a sound is shown or played as what it is. Drag the edge between the
+tree and the file to give either more room (a double click puts it back). **Read the folders again**
+at the top of the tree reads them anew, and the button beside a file's name shows it in Finder.
+In a narrow tab the tree and the file take turns.
+
+| A file in pine's home | In the Files tab |
+|---|---|
+| In an agent's workspace; in `themes`, `views`, `skills`; `AGENTS.md`, `TOOLS.md`, `USER.md`; your rules for an agent (`agents/<id>/AGENTS.md`) | Yours to change: type, then **Save** (`⌘S`) |
+| pine's configuration (`pine.json`, an agent's `agent.json`) | Shown, marked **read-only**: change it in Settings, where pine checks what you set |
+| What pine keeps itself (`data/`, sessions, packages, the log) | Shown, marked **read-only** |
+| What holds secrets (`.env`, `auth.json`, `models.json`, key and token files, the sign-ins under `data/`) | A lock, never its text: change keys and sign-ins in Settings |
+
+A file that is open follows what is written to it: when an agent's tool call or task ends, and when
+you come back to the window, it is read again, here, in the files beside a conversation and in an
+agent's files in Settings. What you typed and did not save stays, with a note that the file changed on disk.
 
 ### Groups of tabs
 
@@ -574,7 +584,7 @@ those, have the agent show the browser in the terminal UI, or set `"headed": tru
 
 ## The view
 
-The view (`⇧⌘O`, View > Toggle View, the radar at the top right, "View" in the palette) shows all of
+The view (`⇧⌘O`, View > Toggle View, the radar at the side bar's foot, "View" in the palette) shows all of
 pine at a glance in its own tab: every agent and its current work, who handed what to whom, the
 sub-agents, and what waits for you. A view is a script in the `views` folder of pine's home, picked
 at the top of the panel (`ui.view`). pine has three: `overview` (the default, in words), `office`
@@ -755,7 +765,7 @@ agent) colors only its avatar, in every theme.
 ## Environments: the pine of another machine
 
 The app can use the pine of a machine you reach over SSH, beside or instead of this computer's.
-Each window picks its own pine; the side bar's foot names it: pine's version on this computer (`pine 0.23.0`), the
+Each window picks its own pine; the side bar's foot names it: pine's version on this computer (`0.23.0`), the
 machine's name on another (`server`). Point at it for the whole line (`pine 0.23.0 · started here`, `pine 0.23.0 · server`). `pine --ssh <host>` does the same for the terminal UI ([tui.md](tui.md#the-pine-of-another-machine));
 on Windows, pine in WSL is reached this way ([operations.md](operations.md), "On Windows").
 

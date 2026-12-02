@@ -104,7 +104,8 @@ export function AgentView({ tab }: { tab: Tab }) {
 	// Each list is asked for by itself, so that one that fails says so in its own part and the others still
 	// show; and again when a dialog or Settings changed one (LISTS).
 	const again = [tab.codeTick, LISTS.v];
-	const detail = useLoad(() => api.agentDetail(id), [id, ...again]);
+	// Read again when the agent may have written its files: what is typed here and not saved stays (`texts`).
+	const detail = useLoad(() => api.agentDetail(id), [id, ...again, s.diskTick]);
 	const sources = useLoad(() => api.agentSources(id, tab.session), [tab.key, ...again]);
 	const schedules = useLoad(() => api.schedules(), [id, ...again]);
 	const routes = useLoad(() => api.routes(), [id, ...again]);

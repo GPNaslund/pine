@@ -537,10 +537,18 @@ function AgentPageSkeleton() {
 }
 
 function AgentPage({ id, back }: { id: string; back: () => void }) {
-	const detail = useLoad(() => api.agentDetail(id), [id]);
-	const models = useLoad(() => api.models());
+	const s = useModel(store);
 	const [change, setChange] = useState<Record<string, unknown>>({});
 	const [texts, setTexts] = useState<Record<string, string>>({});
+	// Read again when the agent may have written its files (`store.diskTick`), so that the page shows the file as it
+	// is. Only while nothing here is changed and not saved: a fresh read starts the page's fields over.
+	const [read, setRead] = useState(0);
+	const untouched = !Object.keys(change).length && !Object.keys(texts).length;
+	useEffect(() => {
+		if (untouched) setRead(s.diskTick);
+	}, [s.diskTick, untouched]);
+	const detail = useLoad(() => api.agentDetail(id), [id, read]);
+	const models = useLoad(() => api.models());
 	// What is typed into the list of topics, as it is typed: a comma that was just typed is not a topic yet.
 	const [listening, setListening] = useState<string>();
 	const [busy, setBusy] = useState(false);
