@@ -714,7 +714,9 @@ function TabListButton({ items, front }: { items: string[]; front?: string }) {
 
 /**
  * A row of tabs: a group's in a wide window, every tab of the window in a narrow one. Where nothing is to click, a
- * tab let go there goes to its end, and on the window's top row the bar moves the window. The stock tabs, one stop
+ * tab let go there goes to its end, and on the window's top row the bar beyond the tabs moves the window. The row itself
+ * does not: the system takes the wheel over a part that moves the window, so a two-finger scroll would stop on every gap
+ * between two tabs. The stock tabs, one stop
  * for the keyboard: the arrows go from tab to tab, Enter brings one to the front. The row scrolls without a bar; the
  * fade at a cut end says there is more. The padding below is the room for the line stock draws under a tab (hidden in
  * this variant, but there): without it the row is taller than its room. The same above centres the tabs on the bar.
@@ -726,7 +728,7 @@ function TabRow({ items, group, front }: { items: string[]; group?: string; fron
 	// The row and its end are one box, so that the end, which takes no room, takes no gap of the bar either.
 	return (
 		<div data-slot="tab-row" className="flex min-w-0 items-center">
-			<ScrollArea className="flex min-h-0 min-w-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade-x">
+			<ScrollArea className="flex min-h-0 min-w-0 flex-col [-webkit-app-region:no-drag] *:data-[slot=scroll-area-viewport]:scroll-fade-x">
 				<ScrollContent className="min-w-fit">
 					<Tabs className="py-0.5" value={front ?? null} onValueChange={(item) => typeof item === "string" && store.front(item)}>
 						<TabsList aria-label="Tabs" className="gap-1">
