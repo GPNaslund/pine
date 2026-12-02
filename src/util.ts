@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -128,6 +129,25 @@ export function parseDuration(v: string | number): number {
 
 /** A string that is safe as one path component: no dots, no separators, never empty. */
 export const safeName = (s: string) => s.replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 80) || "_";
+
+/**
+ * A conversation's name as it is kept and shown: on one line, without the invisible characters
+ * that turn text around or hide it (a name may come from an agent), and at most 80 characters,
+ * cut between whole characters so that an emoji stays whole.
+ */
+export function cleanName(s: string): string {
+	const text = s.replace(/[\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g, "").replace(/[\p{Cc}\s]+/gu, " ").trim();
+	const chars = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].map((x) => x.segment);
+	return chars.length > 80 ? chars.slice(0, 80).join("").trimEnd() : text;
+}
+
+/** A key for a name whose plain key another name has: the name made safe, and a short hash of it. */
+export function hashedKey(name: string): string {
+	const text = cleanName(name);
+	const hash = createHash("sha256").update(text).digest("hex").slice(0, 8);
+	const base = safeName(text).replace(/^_+|_+$/g, "").slice(0, 71);
+	return base ? `${base}-${hash}` : hash;
+}
 
 export const truncate = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}… [${s.length - n} more chars]` : s);
 

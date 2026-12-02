@@ -36,9 +36,9 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 
 | Request | Purpose |
 |---|---|
-| `GET /agents/<id>/sessions` | Each conversation's name, messages, last use, pin, tab, folder, removal date, `branch` (`from`, `at`), `worktree`, `group` |
+| `GET /agents/<id>/sessions` | Each conversation's key (`session`) and, when it differs, its `name` as given; messages, last use, pin, tab, folder, removal date, `branch` (`from`, `at`), `worktree`, `group` |
 | `POST /agents/<id>/pin` `{ session, pinned? }` | Pins (keeps) a conversation; `pinned: false` unpins |
-| `POST /agents/<id>/rename` `{ session, to }` | Renames a conversation, also while it works |
+| `POST /agents/<id>/rename` `{ session, to }` | Renames a conversation to any text, also while it works. Answers its key (`session`) and `name` |
 | `POST /agents/<id>/remove` `{ session }` | Removes one for good; not `main`, not while it works. A pin, a rename and a removal are told to every UI that is running, so that their tabs follow |
 | `POST /agents/<id>/close` `{ session }` | A UI closed its tab; ends the subscriptions it alone had |
 | `GET /agents/<id>/groups` | Groups (`name`, `conversations`) and `order` (`recent` or `name`) ([agents.md](agents.md#groups-of-conversations)) |
