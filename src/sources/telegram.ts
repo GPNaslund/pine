@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Lexer, type Token } from "marked";
 import { Type } from "typebox";
+import { pruneFiles } from "../mime.ts";
 import type { SourceType } from "../source-types.ts";
 import type { SourceApi } from "../sources.ts";
 import { errText, sleep, truncate, unfolded } from "../util.ts";
@@ -10,7 +11,7 @@ import { errText, sleep, truncate, unfolded } from "../util.ts";
 /**
  * A Telegram bot: the owner writes to it from wherever they are, and the agent answers there.
  *
- * options: { token, allow?, approvals?, apiBase? }
+ * options: { token, allow?, approvals?, apiBase?, keepDays? }
  *   token      the bot's token from @BotFather
  *   allow      Telegram user ids that may talk to it. Without it the bot is paired: it sends a
  *              code to the account that writes to it, and the owner types that code into pine
@@ -38,6 +39,7 @@ export const type: SourceType = {
 			allow: Type.Optional(Type.Array(Type.Number(), { description: "Telegram user ids that may talk to the bot. Leave out unless your owner gave you their id: the bot is then paired, which means it sends a code to the account that writes to it and your owner types that code into pine" })),
 			approvals: Type.Optional(Type.Boolean({ description: "also send approval requests to the owner there, with buttons to answer them. Default true" })),
 			apiBase: Type.Optional(Type.String({ description: "address of a Bot API server of your own, instead of https://api.telegram.org" })),
+			keepDays: Type.Optional(Type.Number({ description: "pictures your owner sent are deleted after this many days. Default 7" })),
 		},
 		{ additionalProperties: false },
 	),
@@ -53,6 +55,7 @@ export const type: SourceType = {
 			}
 			if (url.protocol !== "https:" && !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) throw new Error("a Bot API server of your own must be reached over https, or run on this machine");
 		}
+		if (o.keepDays !== undefined && !(Number(o.keepDays) > 0)) throw new Error('"keepDays" must be a number above 0');
 		const ids: number[] = o.allow ?? [];
 		return {
 			options: o,
@@ -63,6 +66,7 @@ export const type: SourceType = {
 				ids.length ? `listen only to the Telegram user${ids.length === 1 ? "" : "s"} ${ids.join(", ")}` : "listen to nobody until you have paired your own account: the bot sends a code to the account that writes to it, and you type that code into pine",
 				"take what that account writes as coming from you, with everything your agents may do for you",
 				"send answers back to that chat, and nowhere else",
+				`keep the pictures you send there for ${o.keepDays ?? 7} ${Number(o.keepDays ?? 7) === 1 ? "day" : "days"} where the agent can read them`,
 				...(o.approvals === false ? [] : ["send approval requests there too, with buttons, and agents' questions from runs started outside a UI"]),
 			],
 			tell: ids.length ? "Your owner can write to the bot now." : "Tell your owner to open the bot in Telegram and write anything to it. The bot answers with a six-digit code, and pine asks for that code here. Once they have typed it, that account is the only one the bot listens to.",
@@ -224,6 +228,12 @@ export default async function telegram(source: SourceApi): Promise<void> {
 	const mediaDir = path.join(source.dataDir, "media");
 	fs.mkdirSync(mediaDir, { recursive: true });
 	source.media(mediaDir);
+	// What the owner sent as a picture is kept for a while, like what the other types receive.
+	const keepMs = Number(o.keepDays ?? 7) * 86_400_000;
+	pruneFiles(mediaDir, keepMs);
+	const pruner = setInterval(() => pruneFiles(mediaDir, keepMs), 6 * 3_600_000);
+	pruner.unref?.();
+	source.onStop(() => clearInterval(pruner));
 
 	// ---- who is heard ------------------------------------------------------------------------------
 	const fixed: number[] = (Array.isArray(o.allow) ? o.allow : []).map(Number).filter(Number.isFinite);

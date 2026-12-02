@@ -413,7 +413,7 @@ caps it. A run started from outside does not have it.
 - Media are decoded without network and without write access outside temp. "Open in player" hands a
   file to the system's player only on your click.
 - Pictures a tool returned are kept in `data/media/tool` (mode 600) as long as the event log
-  (`limits.eventRetentionDays`).
+  (`cleanup.eventDays`).
 - A program in the sandbox that opens a web page (a server's sign-in) hands it to pine, which opens
   it in your browser: an `http(s)` address only, and after outside content or in manual mode only
   after your yes, since an address can carry what the conversation read to the site
@@ -498,6 +498,19 @@ reports configuration files and a home that other users can read.
 Delegation depth and loops, event hops, queue length, task and shell time, prompt size for
 untrusted events and goal or swarm rounds are limited ([configuration.md](configuration.md)). Each
 webhook takes 120 requests a minute.
+
+### What pine removes
+
+pine deletes by rule only where a file lies and how old it is say so, by settings that are yours
+([cleanup.md](cleanup.md)): an agent's temp folder, its caches, and the workspace folders you named
+for it. Every such deletion is done by a program in a sandbox that may write in that one folder
+and nowhere else, so a link an agent put there leads nowhere. Nothing an agent says decides it.
+
+A workspace is tidied only by the main agent, with your yes to the list. `workspace_files` shows
+it names, sizes and ages and reads no file, and marks the conversation as having read outside
+content, since a name can come from a page or a mail. `clean_workspace` refuses a name that is not
+there, the agent's own files and its skill folders, and puts the rest into the workspace's trash
+for `cleanup.trashDays`. It asks you in every mode.
 
 ## Work that goes on in your name
 

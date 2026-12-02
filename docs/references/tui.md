@@ -46,7 +46,7 @@ conversation, and messages from Telegram, `pine send` or a route show in its tab
 can open, close, rename, pin and remove conversations for you
 ([setup.md](setup.md#conversations-and-tabs)); a tab it opens appears behind yours, marked new.
 
-pine removes a conversation after `limits.conversationDays` (7; `0` keeps all) without a message,
+pine removes a conversation after `cleanup.conversationDays` (7; `0` keeps all) without a message,
 unless something keeps it ([agents.md](agents.md#sessions)). The list (`/sessions`, or a click on
 the conversation's name) says why each is kept (`pinned`, `kept in a group`, `open in a tab`, ...)
 or when it goes (`goes in 5 days`).

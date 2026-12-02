@@ -168,7 +168,7 @@ in the prompt. There is no setting for it. Tools nearly every task uses stand al
 | `pine_schedules` | `add_schedule`, `remove_schedule` |
 | `pine_mcp` | `add_mcp_server`, `remove_mcp_server`, `sign_in_mcp_server` (the main agent's), and the three tools for a server's resources |
 | `pine_skills` | `add_skill`, `remove_skill` |
-| `pine_agents` | The main agent's: `create_agent`, `update_agent`, `rename_agent`, `remove_agent` |
+| `pine_agents` | The main agent's: `create_agent`, `update_agent`, `rename_agent`, `remove_agent`, and `workspace_files` and `clean_workspace` to tidy an agent's workspace ([cleanup.md](cleanup.md)) |
 | `pine_settings` | The main agent's: `set_setting`, `add_route`, `remove_route`, `add_decision_model`, `remove_decision_model`, `add_model_server`, `remove_model_server`, `add_model`, `configure_model`, `remove_model`, `sign_in`, `sign_out` |
 | `pine_board` | `board_read`, `board_post`, `board_claim`, `board_done`, `board_answer`, `board_remove` ([boards.md](boards.md)) |
 | `pine_other` | `request_access`, `stop_program`, `state_get`, `state_set` |
@@ -217,14 +217,15 @@ conversation that subscribed to the Telegram source. A run started by an untrust
 twin session ending in `~u`, so it never sees or extends your conversation.
 
 `pine reset <agent> [session]` (or `/reset`) starts a session over. The old history stays hidden
-on disk (`.reset-<time>`) for `limits.eventRetentionDays`. Its finished tasks, sub-agents included,
+on disk (`.reset-<time>`) for `cleanup.eventDays`. Its finished tasks, sub-agents included,
 leave `pine tasks`. A waiting task runs in the fresh session. Subscriptions of that conversation
 alone end.
 
 pine removes a named conversation (yours, a delegation thread, a route's) after
-`limits.conversationDays` (7) without a message, unless it is a `main`, pinned, in a group, open in
-a tab, subscribed to a source, or has its own schedule. Pin what you keep (`/pin`,
-[tui.md](tui.md)), or set the limit to `0`. What was set up for that conversation alone is removed
+`cleanup.conversationDays` (7; an agent can have its own number) without a message, unless it is a
+`main`, pinned, in a group, open in a tab, subscribed to a source, or has its own schedule. Pin
+what you keep (`/pin`, [tui.md](tui.md)), or set the number to `0`
+([cleanup.md](cleanup.md)). What was set up for that conversation alone is removed
 with it ([setup.md](setup.md)).
 
 ### A message while the agent works
@@ -631,7 +632,7 @@ in full, and `pine events --topic "agent/#" -f` follows what agents do ([command
 
 | What you see | What to do |
 |---|---|
-| A named conversation is gone | Unused for `limits.conversationDays`. Pin or group what you keep |
+| A named conversation is gone | Unused for `cleanup.conversationDays`. Pin or group what you keep ([cleanup.md](cleanup.md)) |
 | `delegate` will not reach an agent | Not in `delegates`, the main agent (left out by `*`), or already waiting up the chain |
 | An agent says another agent's files are closed to it, or cannot copy files to another agent | That is so, by design. It asks for them with `delegate` and gets copies (`give_files`), or sends its own along with `files` ("Files between agents") |
 | `add_skill` is refused | The name exists in another scope or under `skills`. Pick another |

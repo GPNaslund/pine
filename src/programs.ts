@@ -359,6 +359,11 @@ export class Programs {
 		return job;
 	}
 
+	/** The files that an agent's background commands which are still being run write their output to. */
+	outputs(agent: string): string[] {
+		return [...this.jobs.values()].filter((j) => j.agent === agent && !j.ended).map((j) => j.output);
+	}
+
 	/** The background commands of a conversation that are still being run. */
 	running(conversation: string): Background[] {
 		return [...this.jobs.values()].filter((j) => j.conversation === conversation && !j.ended);

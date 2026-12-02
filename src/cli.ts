@@ -68,6 +68,11 @@ Talking to a running daemon
   pine approvals                  open approval requests
   pine approve <id> [--always] | pine deny <id>     --always: do not ask again in that conversation
   pine reset <agent> [session]    forget a conversation (also clears the taint)
+  pine storage                    how much pine's home holds and where, with what pine removes by itself
+  pine storage tidy               remove now what the cleanup settings say goes
+  pine storage clear <agent> caches|temp|trash
+  pine storage fold <folder> | pine storage discard <folder>
+                                  a worktree no conversation works in: keep its work on its branch, or drop it
   pine mode <agent> [auto|safe|manual|bypass|plan]
                                   show or change how much an agent may do without asking
 
@@ -96,6 +101,7 @@ Agents (the main agent does the same when you ask it: create_agent, update_agent
        [--model provider/model|default] [--thinking off|low|...|max]
        [--mode auto|safe|manual|bypass|plan|default] [--tools read,bash,...] [--delegates id,id|*]
        [--network | --no-network] [--read /path,/path] [--write /path] [--forget /path] [--listen topic,topic|none]
+       [--cleanup '{"conversationDays": 3, "folders": {"audio": 2}}']
                                   change an agent's settings; give only what changes, the rest stays
   pine agent rename <id> <new-id>  give an agent another id; everything that names it follows:
                                   the agent's folder, conversations, routes, secrets, the others' lists
@@ -214,6 +220,16 @@ async function agentCommand(cfg: PineConfig, argv: string[], out: (v: unknown) =
 		}
 		case "update": {
 			const id = rest[0];
+			const cleanupFlag = (v: unknown): Record<string, unknown> | undefined => {
+				if (v === undefined) return undefined;
+				try {
+					const read = JSON.parse(String(v));
+					if (read && typeof read === "object" && !Array.isArray(read)) return read;
+				} catch {
+					// said below
+				}
+				throw new Error(`--cleanup takes JSON with what changes, for example --cleanup '{"conversationDays": 3, "folders": {"audio": 2}}'`);
+			};
 			const usage = 'usage: pine agent update <id> [--color #rrggbb|none] [--initials AB|none] [--scroll top|follow|default] [--instructions "..." | --instructions-file <file>] [--soul "..." | --soul-file <file>] [--tooling "..." | --tooling-file <file>] [--model provider/model|default] [--thinking off|minimal|low|medium|high|xhigh|max] [--mode auto|safe|manual|bypass|plan|default] [--tools read,bash,...] [--delegates id,id|*] [--network | --no-network] [--read /path,/path] [--write /path] [--forget /path] [--listen topic,topic|none] [--subagent-wait agent|always|never|default]';
 			if (!id) throw new Error(usage);
 			const agent = cfg.agents[id];
@@ -240,6 +256,7 @@ async function agentCommand(cfg: PineConfig, argv: string[], out: (v: unknown) =
 				forget: list(flags.forget),
 				listen: flags.listen === "none" ? [] : list(flags.listen),
 				subagentWait: str(flags["subagent-wait"]),
+				cleanup: cleanupFlag(flags.cleanup),
 			};
 			const api = await daemon();
 			if (api) {
@@ -395,7 +412,7 @@ async function installBrowser(): Promise<number> {
 	return spawnSync(process.execPath, [cli, "install", "chromium"], { stdio: "inherit" }).status ?? 1;
 }
 
-const COMMANDS = new Set(["agent", "agents", "approvals", "approve", "browser-install", "cancel", "check", "chrome", "deny", "dev-model", "emit", "events", "extensions", "help", "init", "kill", "killall", "list", "login", "logout", "manual", "mcp", "mode", "model", "reset", "schedules", "send", "service", "skills", "sources", "start", "state", "status", "subscribe", "task", "tasks", "tui", "unsubscribe", "update", "version"]);
+const COMMANDS = new Set(["agent", "agents", "approvals", "approve", "browser-install", "cancel", "check", "chrome", "deny", "dev-model", "emit", "events", "extensions", "help", "init", "kill", "killall", "list", "login", "logout", "manual", "mcp", "mode", "model", "reset", "schedules", "send", "service", "skills", "sources", "start", "state", "status", "storage", "subscribe", "task", "tasks", "tui", "unsubscribe", "update", "version"]);
 
 /** Whether a first argument means a folder to open: something written as a path, or the name of a folder here that is not a command. */
 function folderArgument(word: string | undefined, cwd = process.cwd()): string | undefined {
@@ -862,7 +879,7 @@ async function main(): Promise<void> {
 		const trees: Array<{ agent?: string; session?: string; path: string; branch?: string; orphan?: boolean }> | undefined = cfg.http ? await client(cfg).get("/worktrees").catch(() => undefined) : undefined;
 		if (trees?.length) {
 			out("\nWorktrees:");
-			for (const t of trees) out(`  ${t.branch ?? "(no branch)"}  ${t.path}\n    ${t.orphan ? `no conversation works here any more; pine leaves it to you: git worktree remove --force ${t.path}` : `conversation ${t.session} of ${t.agent}`}`);
+			for (const t of trees) out(`  ${t.branch ?? "(no branch)"}  ${t.path}\n    ${t.orphan ? `no conversation works here any more. pine removes it once its work is merged: pine storage fold "${t.path}" (keep the work on its branch) or pine storage discard "${t.path}"` : `conversation ${t.session} of ${t.agent}`}`);
 		}
 		return;
 	}
@@ -978,6 +995,41 @@ async function main(): Promise<void> {
 			const agent = ((await api.get("/agents")) as any[]).find((a) => a.id === rest[0]);
 			if (!agent) throw new Error(`unknown agent "${rest[0]}"`);
 			return out(agent.mode);
+		}
+		case "storage": {
+			const mb = (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`);
+			const sub = rest[0];
+			if (sub === "tidy") {
+				const t = (await api.post("/storage/tidy", {})) as Record<string, number>;
+				return out(`Tidied: ${t.conversations} conversations, what ${t.runs} sub-agent runs did, ${t.scratch} temp files, ${mb(t.caches)} of caches, ${t.folders} files in swept workspace folders, ${t.trash} batches of trash, ${t.worktrees} worktrees.`);
+			}
+			if (sub === "clear") {
+				const what = rest[2] === "temp" ? "scratch" : rest[2];
+				if (!rest[1] || !["caches", "scratch", "trash"].includes(String(what))) throw new Error("usage: pine storage clear <agent> caches|temp|trash");
+				const r = (await api.post("/storage/clear", { agent: rest[1], what })) as { freed: number };
+				return out(`Cleared ${mb(r.freed)}.`);
+			}
+			if (sub === "fold" || sub === "discard") {
+				if (!rest[1]) throw new Error(`usage: pine storage ${sub} <the worktree's folder>`);
+				const r = (await api.post("/worktrees/remove", { path: path.resolve(expandHome(rest[1])), how: sub })) as { branch?: string };
+				return out(sub === "fold" ? `Folded: the folder is gone${r.branch ? `, and its work is on the branch ${r.branch}` : "; it held nothing"}.` : "Discarded: the folder and its branch are gone.");
+			}
+			if (sub) throw new Error("usage: pine storage [tidy | clear <agent> caches|temp|trash | fold <folder> | discard <folder>]");
+			const st = (await api.get("/storage")) as import("./agents.ts").Storage;
+			out(`pine's home holds ${mb(st.total)}.`);
+			out(`  pine itself  database ${mb(st.pine.database)} · log ${mb(st.pine.log)} · tool pictures ${mb(st.pine.media)} · folder states for undo ${mb(st.pine.snapshots)} · files sources received ${mb(st.pine.sources)}`);
+			for (const a of st.agents) {
+				const c = a.cleanup;
+				const own = (k: string) => (a.own.includes(k) ? "*" : "");
+				out(`  ${a.id}  ${mb(a.conversations + a.runs + a.workspace + a.trash + a.scratch + a.caches + a.home)}\n    conversations ${mb(a.conversations)} · sub-agent runs ${mb(a.runs)} · workspace ${mb(a.workspace)} · trash ${mb(a.trash)} · temp ${mb(a.scratch)} · caches ${mb(a.caches)} · rest of its home ${mb(a.home)}`);
+				out(`    removed by itself: conversations after ${c.conversationDays}${own("conversationDays")} days · runs after ${c.runDays}${own("runDays")} · temp after ${c.scratchDays}${own("scratchDays")} · caches above ${c.cacheMb}${own("cacheMb")} MB · trash after ${c.trashDays}${own("trashDays")}${Object.keys(c.folders).length ? ` · folders: ${Object.entries(c.folders).map(([f, d]) => `${f} (${d}d)`).join(", ")}` : ""}`);
+			}
+			if (st.agents.some((a) => a.own.length)) out("  (* the agent's own number; 0 is never)");
+			if (st.orphans.length) {
+				out("\nWorktrees no conversation works in any more:");
+				for (const o of st.orphans) out(`  ${o.branch}  ${mb(o.bytes)}  ${o.path}\n    pine storage fold "${o.path}" (commit what is open on its branch, remove the folder) or pine storage discard "${o.path}"`);
+			}
+			return;
 		}
 		case "reset":
 			if (!rest[0]) throw new Error("usage: pine reset <agent> [session]");

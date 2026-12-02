@@ -72,9 +72,11 @@ yours. A merge waits while a conversation in that folder works. When an update c
 agent to merge the base and settle it.
 
 A worktree stays through a rename or a reset. When you remove the conversation, a merged worktree
-goes with it. One that holds work stays, listed as nobody's by `pine check` (daemon running) and
-`GET /worktrees`; remove it with `git worktree remove --force` and `git branch -D`. pine forgets a
-worktree whose folder you removed.
+goes with it. One that holds work stays, listed as nobody's by `pine storage`, `pine check` (daemon
+running) and `GET /worktrees`. pine removes it once its work is merged, and folds it after
+`cleanup.worktreeDays` if you set that; `pine storage fold` and `pine storage discard` do it by
+hand ([cleanup.md](cleanup.md), "Worktrees nobody works in"). pine forgets a worktree whose folder
+you removed.
 
 ### What a worktree does not do
 

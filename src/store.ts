@@ -30,6 +30,20 @@ export function openDb(dataDir: string): DatabaseSync {
 	return db;
 }
 
+/**
+ * Give back to the system what the database no longer uses: deleting rows only frees pages inside
+ * the file. Done when a quarter of it is free (and that is worth the while), since it rewrites the
+ * file. Returns whether it did.
+ */
+export function compact(db: DatabaseSync): boolean {
+	const free = Number((db.prepare("PRAGMA freelist_count").get() as any)?.freelist_count ?? 0);
+	const pages = Number((db.prepare("PRAGMA page_count").get() as any)?.page_count ?? 0);
+	if (free < 256 || free * 4 < pages) return false;
+	db.exec("VACUUM");
+	db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+	return true;
+}
+
 const parse = (s: unknown) => (typeof s === "string" && s.length ? JSON.parse(s) : undefined);
 
 type Handler = (event: PineEvent) => void | Promise<void>;

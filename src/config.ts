@@ -325,6 +325,46 @@ export interface UntrustedProfile {
 	board: boolean;
 }
 
+/**
+ * What pine removes by itself, and when (src/cleanup.ts). A number of days or megabytes; 0 is
+ * "never" (for the trash: "at once"). pine.json has all of it under `cleanup`, for every agent; an
+ * agent's own `cleanup` in its agent.json says what is different for it.
+ */
+export interface Cleanup {
+	/** A conversation that is not pinned, not in a group, not open in a tab, not subscribed to anything and without a schedule of its own is removed after this many days without a message. */
+	conversationDays: number;
+	/** What a sub-agent or a task handed to another agent did, step by step (sessions/_tasks/<task>), is kept this many days after it ended. */
+	runDays: number;
+	/** A file in the agent's temp folder (its sandbox home's tmp) is removed this many days after it was last written. */
+	scratchDays: number;
+	/** The most megabytes the caches in the agent's private home may hold (npm, pip, a browser's): the ones written longest ago go first. */
+	cacheMb: number;
+	/** How many days a file that was tidied out of the agent's workspace waits in the workspace's trash before it is deleted. 0: it is deleted at once. */
+	trashDays: number;
+}
+export const CLEANUP_KEYS = ["conversationDays", "runDays", "scratchDays", "cacheMb", "trashDays"] as const;
+export const CLEANUP_DEFAULTS: Cleanup = { conversationDays: 7, runDays: 14, scratchDays: 7, cacheMb: 1024, trashDays: 7 };
+/** The folder in a workspace where tidied files wait (`Cleanup.trashDays`). */
+export const TRASH = ".trash";
+
+/**
+ * A folder of a workspace as `cleanup.folders` names it: a path from the top of the workspace, with
+ * forward slashes, that cannot lead out of it. Undefined for anything else, the top itself and the trash.
+ */
+export function sweepFolder(name: unknown): string | undefined {
+	if (typeof name !== "string" || name.length > 200 || name.includes("\0") || name.includes("\\") || path.isAbsolute(name)) return undefined;
+	const parts = name.split("/").filter((p) => p !== "");
+	if (!parts.length || parts.some((p) => p === "." || p === "..") || parts[0] === TRASH) return undefined;
+	return parts.join("/");
+}
+
+/** What holds for an agent: its own values, and pine's for what it does not say. */
+export function cleanupOf(cfg: Pick<PineConfig, "cleanup">, agent: Pick<AgentConfig, "cleanup">): Cleanup & { folders: Record<string, number> } {
+	const said: AgentConfig["cleanup"] = agent.cleanup ?? { folders: {} };
+	const own = Object.fromEntries(CLEANUP_KEYS.filter((k) => said[k] !== undefined).map((k) => [k, said[k]]));
+	return { ...Object.fromEntries(CLEANUP_KEYS.map((k) => [k, cfg.cleanup[k]])), ...own, folders: said.folders ?? {} } as Cleanup & { folders: Record<string, number> };
+}
+
 export interface AgentConfig {
 	id: string;
 	/** pi agent dir of this agent: AGENTS.md, skills/, extensions/, settings.json, sessions/. */
@@ -380,6 +420,12 @@ export interface AgentConfig {
 	taskTimeoutSec: number;
 	idleMs: number;
 	settings: Record<string, unknown>;
+	/**
+	 * What is different for this agent in what pine removes by itself (`cleanupOf` has what holds), and
+	 * `folders`: folders of its workspace whose files are removed that many days after they were last
+	 * written, for what the agent makes again and again and nobody needs for long (sound files, exports).
+	 */
+	cleanup: Partial<Cleanup> & { folders: Record<string, number> };
 }
 
 export interface PineConfig {
@@ -407,9 +453,6 @@ export interface PineConfig {
 		maxEventHops: number;
 		modelHeadersTimeoutMs: number;
 		modelStreamIdleMs: number;
-		eventRetentionDays: number;
-		/** A conversation that is not pinned, not open in a tab, not subscribed to anything and without a schedule of its own is removed after this many days without a message. 0: never. */
-		conversationDays: number;
 		maxQueuedPerAgent: number;
 		maxEventChars: number;
 		/**
@@ -441,6 +484,15 @@ export interface PineConfig {
 		 */
 		slotPages: number;
 	};
+	/**
+	 * What pine removes by itself (src/cleanup.ts): what holds for every agent that says nothing else,
+	 * and what is pine's own. `eventDays`: how far back the event log reaches, and with it the kept tool
+	 * pictures and the copies of reset conversations. `logMb`: the most megabytes of data/pine.log; the
+	 * oldest lines go. `worktreeDays`: a worktree no conversation works in any more and whose work is not
+	 * merged is folded after this many days (what is open is committed on its branch, the folder goes,
+	 * the branch stays); 0: it stays until the owner removes it.
+	 */
+	cleanup: Cleanup & { eventDays: number; logMb: number; worktreeDays: number };
 	security: {
 		approvalTimeoutMs: number;
 		/** How long a session stays tainted after it saw outside content. */
@@ -615,6 +667,7 @@ function loadAgent(id: string, dir: string, raw: any, cfg: PineConfig, problems:
 			sharedTmp: raw.sandbox?.sharedTmp !== false,
 			env: raw.sandbox?.env ?? {},
 		},
+		cleanup: agentCleanup(raw.cleanup, where, problems),
 		approve: strings(raw.approve, []),
 		approveWhenTainted: strings(raw.approveWhenTainted, ["publish_event", "send"]),
 		untrusted:
@@ -723,6 +776,35 @@ export const MODEL_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,60}\/[A-Za-z0-9._:@/+=,()
 /** `limits.models` as it is used: only what is a model's name and a number that can be one. (What is wrong with the rest, `problems` says.) */
 const modelLimits = (raw: unknown): Record<string, number> => Object.fromEntries(Object.entries(raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}).filter(([name, n]) => MODEL_KEY.test(name) && modelLimit(n))) as Record<string, number>;
 
+/** An agent's own `cleanup`: only what it says itself, and the folders of its workspace that are swept by age. */
+function agentCleanup(raw: any, where: string, problems: string[]): AgentConfig["cleanup"] {
+	const out: AgentConfig["cleanup"] = { folders: {} };
+	if (raw === undefined) return out;
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		problems.push(`${where}: cleanup is an object, for example { "conversationDays": 3, "folders": { "audio": 2 } }`);
+		return out;
+	}
+	for (const [k, v] of Object.entries(raw)) {
+		if (k === "folders") continue;
+		if (!(CLEANUP_KEYS as readonly string[]).includes(k)) problems.push(`${where}: cleanup.${k} is not a setting of an agent. There are: ${CLEANUP_KEYS.join(", ")}, folders`);
+		else if (amount(v) === undefined) problems.push(`${where}: cleanup.${k} is a number, 0 or more (got ${JSON.stringify(v)})`);
+		else out[k as keyof Cleanup] = v as number;
+	}
+	const folders = raw.folders;
+	if (folders !== undefined && (!folders || typeof folders !== "object" || Array.isArray(folders))) problems.push(`${where}: cleanup.folders gives folders of the workspace a number of days, for example { "audio": 2 }`);
+	else
+		for (const [name, days] of Object.entries(folders ?? {})) {
+			const folder = sweepFolder(name);
+			if (!folder) problems.push(`${where}: cleanup.folders: "${name}" is not a folder of the workspace. Name it from the top of the workspace, for example "audio" or "out/sound"`);
+			else if (!(typeof days === "number" && Number.isFinite(days) && days > 0)) problems.push(`${where}: cleanup.folders: "${name}" needs a number of days above 0 (got ${JSON.stringify(days)})`);
+			else out.folders[folder] = days;
+		}
+	return out;
+}
+
+/** A number of days or megabytes in a `cleanup` entry: 0 or more. Undefined for anything else, and for none. */
+const amount = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+
 export function loadConfig(home = defaultHome()): PineConfig {
 	const problems: string[] = [];
 	home = path.resolve(expandHome(home));
@@ -747,6 +829,14 @@ export function loadConfig(home = defaultHome()): PineConfig {
 		else sourceTypes[name] = resolvePath(file, home);
 	}
 	const l = raw.limits ?? {};
+	const c = raw.cleanup && typeof raw.cleanup === "object" && !Array.isArray(raw.cleanup) ? raw.cleanup : {};
+	if (raw.cleanup !== undefined && c !== raw.cleanup) problems.push('pine.json: cleanup is an object, for example { "conversationDays": 7, "cacheMb": 1024 }');
+	for (const [k, v] of Object.entries(c)) {
+		if (![...CLEANUP_KEYS, "eventDays", "logMb", "worktreeDays"].includes(k as any)) problems.push(`pine.json: cleanup.${k} is not a setting. There are: ${[...CLEANUP_KEYS, "eventDays", "logMb", "worktreeDays"].join(", ")}`);
+		else if (amount(v) === undefined) problems.push(`pine.json: cleanup.${k} is a number, 0 or more (got ${JSON.stringify(v)})`);
+	}
+	if (c.eventDays !== undefined && !(Number(c.eventDays) > 0)) problems.push("pine.json: cleanup.eventDays is above 0: the event log reaches back some time");
+	if (c.logMb !== undefined && !(Number(c.logMb) > 0)) problems.push("pine.json: cleanup.logMb is above 0: the log keeps its latest lines");
 	const cfg: PineConfig = {
 		home,
 		dataDir: resolvePath(raw.dataDir ?? "data", home),
@@ -780,14 +870,19 @@ export function loadConfig(home = defaultHome()): PineConfig {
 			maxEventHops: l.maxEventHops ?? 8,
 			modelHeadersTimeoutMs: parseDuration(l.modelHeadersTimeoutMs ?? "10m"),
 			modelStreamIdleMs: parseDuration(l.modelStreamIdleMs ?? "5m"),
-			eventRetentionDays: l.eventRetentionDays ?? 30,
-			conversationDays: l.conversationDays ?? 7,
 			maxQueuedPerAgent: l.maxQueuedPerAgent ?? 50,
 			maxEventChars: l.maxEventChars ?? 20_000,
 			goalRounds: Math.max(1, Math.floor(Number(l.goalRounds ?? 20)) || 20),
 			goalIdleRounds: Math.max(0, Math.floor(Number(l.goalIdleRounds ?? 3)) || 0),
 			goalJudgeMs: parseDuration(l.goalJudgeTimeout ?? "90s"),
 			swarmRounds: Math.max(1, Math.floor(Number(l.swarmRounds ?? 8)) || 8),
+		},
+		cleanup: {
+			...(Object.fromEntries(CLEANUP_KEYS.map((k) => [k, amount(c[k]) ?? (k === "conversationDays" ? amount(l.conversationDays) : undefined) ?? CLEANUP_DEFAULTS[k]])) as unknown as Cleanup),
+			// (limits.eventRetentionDays and limits.conversationDays are these two under their old names, still read.)
+			eventDays: amount(c.eventDays) ?? amount(l.eventRetentionDays) ?? 30,
+			logMb: amount(c.logMb) ?? 10,
+			worktreeDays: amount(c.worktreeDays) ?? 0,
 		},
 		security: {
 			approvalTimeoutMs: parseDuration(raw.security?.approvalTimeout ?? "5m"),

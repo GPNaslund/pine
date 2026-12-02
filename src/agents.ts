@@ -19,7 +19,7 @@ import {
 import { mcpNamespace } from "@earendil-works/pi-mcp";
 import { dropConversationSkills, renameConversationSkills, allUnreadSkills, skillDirs, unreadSkills, unreadText } from "./skills.ts";
 import { loadedFor } from "./extensions.ts";
-import { type AgentConfig, loadConfig, agentSkillsDir, conversationsDir, delegateTargets, effectiveMcp, type Level, mainAgentId, type McpServerConfig, mcpTaints, type Mode, MODES, ownText, PINE_ROOT, type PineConfig, purposeOf, sharedFiles, stricter, toPiMcp, unsandboxed, WORKSPACE_FILES } from "./config.ts";
+import { type AgentConfig, loadConfig, agentSkillsDir, conversationsDir, delegateTargets, effectiveMcp, type Level, mainAgentId, type McpServerConfig, mcpTaints, type Mode, MODES, ownText, PINE_ROOT, type PineConfig, purposeOf, sharedFiles, stricter, toPiMcp, unsandboxed, WORKSPACE_FILES, type Cleanup, cleanupOf, TRASH } from "./config.ts";
 import { Limiter, type Slot } from "./limiter.ts";
 import { modelRuntime } from "./models.ts";
 import { families, NOT_A_SUBAGENTS, SUBAGENT_CANNOT_ASK, serverTool } from "./catalogue.ts";
@@ -53,6 +53,8 @@ import { INTRODUCE, introducedKey } from "./hatch.ts";
 import { BACKGROUND_HELP, BACKGROUND_NOT_HERE, BACKGROUND_PARAM, backgroundRefused, endedLabel, endedNotice, endedReport, startedText, tailOf, terminalNotice, terminalReport, type TerminalRun, TIMEOUT_HINT } from "./background.ts";
 import { Snapshots } from "./snapshots.ts";
 import * as worktrees from "./worktrees.ts";
+import { caches, capCaches, clearCaches, emptyTrash, listWorkspace, nameIn, removeAll, removeOld, type Size, sizeOf, sizeText, toTrash, type WorkspaceEntry } from "./cleanup.ts";
+import type { Notices } from "./notices.ts";
 import { homePath } from "./workspace-view.ts";
 import { branchFile, onBranch, ownerMessage, redoMessage, sessionFile, standingBefore, Turns, type TurnView, type UndoHost, undoMessage, type UndoResult, undoTo } from "./undo.ts";
 import { maybeSilent, silent } from "./silent.ts";
@@ -226,6 +228,62 @@ const MAX_RETRIES = 2;
 /** How an agent's conversations are sorted in a UI's list: by when they were last used, or by name. */
 export type GroupOrder = "recent" | "name";
 /** What a list of conversations says of a worktree. */
+/** A worktree no conversation works in any more, with whose it was and since when. */
+interface Orphan {
+	tree: worktrees.Worktree;
+	agent?: string;
+	session?: string;
+	left: number;
+}
+/** Under which key a worktree is noted by its folder: as nobody's ("orphan"), or as a running task's ("task-worktree"). */
+const treeKey = (kind: "orphan" | "task-worktree", folder: string) => `${kind}:${createHash("sha1").update(realish(folder)).digest("hex").slice(0, 20)}`;
+
+/**
+ * Whether a text names a file or a folder: the name as a word of its own, not as a part of a longer
+ * one ("report.pdf" is not named by "old-report.pdf"). A name without a dot, as most folders have,
+ * is an everyday word as often as not ("notes", "said"), so it counts only where it is written as
+ * a path: with a slash before or after it.
+ */
+function names(text: string, name: string): boolean {
+	if (name.length < 3) return false;
+	const inName = (c: string | undefined) => c !== undefined && /[A-Za-z0-9_-]/.test(c);
+	const dotted = name.includes(".");
+	for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
+		const before = text[at - 1];
+		const after = text[at + name.length];
+		if (inName(before) || before === "." || inName(after)) continue;
+		if (dotted || before === "/" || after === "/") return true;
+	}
+	return false;
+}
+
+/** What pine's home holds, by what it is: for the owner's storage page and `pine storage`. */
+export interface Storage {
+	total: number;
+	/** What is pine's own: its database, its log, what it keeps of tool pictures, of folders for undo, of files its sources received. */
+	pine: { database: number; log: number; media: number; snapshots: number; sources: number };
+	agents: Array<{
+		id: string;
+		/** What was said in its conversations, and the copies kept of reset ones. */
+		conversations: number;
+		/** What its sub-agents and the tasks handed to it did, step by step. */
+		runs: number;
+		workspace: number;
+		/** What was tidied out of its workspace and waits to be deleted. */
+		trash: number;
+		/** Its temp folder. */
+		scratch: number;
+		caches: number;
+		/** The rest of its private home. */
+		home: number;
+		cleanup: Cleanup & { folders: Record<string, number> };
+		/** What it says itself, as against pine's settings. */
+		own: string[];
+	}>;
+	/** Worktrees no conversation works in any more. */
+	orphans: Array<{ path: string; branch: string; repo: string; bytes: number; /** When its conversation was removed; none for one this pine has no note of. */ left?: number }>;
+}
+
 const worktreeBrief = (w: worktrees.Worktree | undefined) => (w ? { branch: w.branch, base: w.base, path: w.path, repo: w.repo } : undefined);
 /** Where in a worktree a conversation works: the folder it had in the repository, there, or the worktree's top if that folder is not in its checkout. */
 const worktreeFolder = (w: worktrees.Worktree) => {
@@ -449,6 +507,11 @@ export class AgentManager {
 	readonly log: Logger;
 	/** Event sources and subscriptions. Set by the daemon once both exist. */
 	sources?: SourceHost;
+	/** What pine tells its owner at a start (src/notices.ts): told when a worktree is left behind. */
+	notices?: Notices;
+	private tidying: Promise<void> = Promise.resolve();
+	/** The worktrees of tasks whose call is committing and removing them right now (`finishTaskWorktree`). */
+	private gathering = new Set<string>();
 	/** Set by pine.ts. Routes of pine.json that are added or removed while the daemon runs go through it. */
 	router?: Router;
 	/** Set by the daemon once the scheduler exists. */
@@ -1373,6 +1436,8 @@ export class AgentManager {
 		// What was said in it is not its history any more: a UI reads a conversation from its tasks.
 		if (this.tasks.clear(agentId, [sessionKey(session), `${sessionKey(session)}~u`])) found = true;
 		for (const id of detached) this.cancel(id);
+		// What its sub-agents did, step by step, goes with their tasks.
+		this.tidyRuns(agent);
 		// A conversation that is forgotten no longer listens to anything on its own.
 		await this.sources?.closeSession(agentId, sessionKey(session));
 		return found;
@@ -1613,7 +1678,21 @@ export class AgentManager {
 	async taskWorktree(folder: string, name: string): Promise<worktrees.Worktree> {
 		const { copied: _copied, ...tree } = await worktrees.make({ folder, name, kind: "task" });
 		this.rememberRepo(tree.repo);
+		// Noted while it is there, so that one a stopped daemon left behind is found again and finished (`tidyWorktrees`).
+		this.kv.set(treeKey("task-worktree", tree.path), tree);
 		return tree;
+	}
+
+	/** The end of a task's worktree: its work committed on its branch, the folder gone (`worktrees.finish`). */
+	async finishTaskWorktree(tree: worktrees.Worktree, label: string): Promise<{ branch?: string; commits: number; files: string[] }> {
+		this.gathering.add(realish(tree.path));
+		try {
+			const done = await worktrees.finish(tree, label);
+			this.kv.set(treeKey("task-worktree", tree.path), null);
+			return done;
+		} finally {
+			this.gathering.delete(realish(tree.path));
+		}
 	}
 
 	/** The repositories pine made worktrees in, to find them again when a record is gone. */
@@ -1690,6 +1769,10 @@ export class AgentManager {
 		} catch (e) {
 			this.log.warn(`the worktree ${tree.path} could not be looked at: ${errText(e)}`);
 		}
+		// It is nobody's now, and noted as that: the tidying removes it once its work is merged, and
+		// folds it after cleanup.worktreeDays where the owner set that (`tidyWorktrees`).
+		this.kv.set(treeKey("orphan", tree.path), { tree, agent: agentId, session: key, left: Date.now() } satisfies Orphan);
+		this.notices?.worktreeLeft();
 		this.log.info(`the worktree ${tree.branch} (${tree.path}) holds work that is not merged and stays`);
 		return tree.path;
 	}
@@ -1698,11 +1781,11 @@ export class AgentManager {
 	 * Every worktree of pine's: the ones conversations work in, and those git still lists that no
 	 * conversation has any more (`orphan`), which pine leaves to the owner.
 	 */
-	async listWorktrees(): Promise<Array<{ agent?: string; session?: string; path: string; branch?: string; repo: string; orphan?: boolean }>> {
+	async listWorktrees(): Promise<Array<{ agent?: string; session?: string; path: string; branch?: string; repo: string; orphan?: boolean; left?: number }>> {
 		const records = this.worktreeRecords();
-		const out: Array<{ agent?: string; session?: string; path: string; branch?: string; repo: string; orphan?: boolean }> = records.map((r) => ({ agent: r.agent, session: r.session, path: r.tree.path, branch: r.tree.branch, repo: r.tree.repo }));
+		const out: Array<{ agent?: string; session?: string; path: string; branch?: string; repo: string; orphan?: boolean; left?: number }> = records.map((r) => ({ agent: r.agent, session: r.session, path: r.tree.path, branch: r.tree.branch, repo: r.tree.repo }));
 		const repos = [...new Set([...(this.kv.get<string[]>("worktrees:repos") ?? []), ...records.map((r) => r.tree.repo)])].filter((r) => fs.existsSync(r));
-		for (const repo of repos) for (const l of await worktrees.listed(repo).catch(() => [])) if (!out.some((o) => realish(o.path) === realish(l.path))) out.push({ path: l.path, branch: l.branch, repo, orphan: true });
+		for (const repo of repos) for (const l of await worktrees.listed(repo).catch(() => [])) if (!out.some((o) => realish(o.path) === realish(l.path))) out.push({ path: l.path, branch: l.branch, repo, orphan: true, ...(this.kv.get<Orphan>(treeKey("orphan", l.path))?.left ? { left: this.kv.get<Orphan>(treeKey("orphan", l.path))!.left } : {}) });
 		return out;
 	}
 
@@ -1713,7 +1796,7 @@ export class AgentManager {
 
 	// ---- conversations ---------------------------------------------------------------------------
 	// A conversation exists from its first message until it is removed: by its owner, or by itself
-	// when it has not been used for limits.conversationDays. Pinned ones, ones open in a tab, ones
+	// when it has not been used for cleanup.conversationDays (the agent's own, else pine's). Pinned ones, ones open in a tab, ones
 	// subscribed to something and each agent's main conversation stay.
 
 	/** The session keys a conversation's name stands for: its own and the one outside content is handled in. */
@@ -1748,7 +1831,7 @@ export class AgentManager {
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
 		const pinned = this.pinned();
 		const open = this.uiTabs().tabs.filter((t) => t.agent === agentId).map((t) => t.session);
-		const days = this.cfg.limits.conversationDays;
+		const days = cleanupOf(this.cfg, agent).conversationDays;
 		const list = this.tasks.sessions(agentId).map((s) => {
 			const base = s.session.replace(/~u$/, "");
 			const group = this.groupOf(agentId, s.session);
@@ -2121,6 +2204,8 @@ export class AgentManager {
 		const detached = this.detachedOf(agentId, keys);
 		if (this.tasks.forget(agentId, keys)) removed = true;
 		for (const id of detached) this.cancel(id);
+		// What its sub-agents did, step by step, goes with their tasks.
+		this.tidyRuns(agent);
 		// (Its pin goes with it, without a word of its own: that it is gone is said below.)
 		this.kv.set("conversations:pinned", this.pinned().filter((x) => x !== `${agentId}:${session}`));
 		const ui = this.uiTabs();
@@ -2550,7 +2635,7 @@ export class AgentManager {
 			const root = path.join(agent.dir, "sessions");
 			for (const name of fs.existsSync(root) ? fs.readdirSync(root) : []) {
 				const at = /\.reset-(\d+)$/.exec(name)?.[1];
-				if (at && Date.now() - Number(at) > this.cfg.limits.eventRetentionDays * 86_400_000) fs.rmSync(path.join(root, name), { recursive: true, force: true });
+				if (at && Date.now() - Number(at) > this.cfg.cleanup.eventDays * 86_400_000) fs.rmSync(path.join(root, name), { recursive: true, force: true });
 			}
 			for (const conv of this.conversations(agent.id)) {
 				if (conv.expires === undefined || conv.expires > Date.now()) continue;
@@ -2566,6 +2651,429 @@ export class AgentManager {
 		// Folder states that no message refers to any more.
 		await this.snapshots.prune(this.turns.kept()).catch((e) => this.log.warn("could not tidy the folder states kept for undo", errText(e)));
 		return gone;
+	}
+
+	// ---- tidying ---------------------------------------------------------------------------------
+	// What pine removes by itself beside conversations, by the owner's settings (`cleanup` in
+	// pine.json and in an agent's agent.json; src/cleanup.ts has the hands). None of it asks an
+	// agent, and none of it looks at what a file says: where it lies and how old it is decides.
+
+	/**
+	 * The folders that hold what a sub-agent or a handed-on task did, step by step
+	 * (sessions/_tasks/<task>): one goes when its task is gone from the list (its conversation was
+	 * removed or reset), or `runDays` after the task ended. They lie in pine's home, where no agent
+	 * writes. Returns how many went.
+	 */
+	tidyRuns(agent: AgentConfig): number {
+		const root = path.join(agent.dir, "sessions", "_tasks");
+		const days = cleanupOf(this.cfg, agent).runDays;
+		// A message that was taken back waits for a redo with its tasks out of the list (src/undo.ts): what they did stays until then.
+		const waiting = new Set(this.kv.keys(`undone:${agent.id}:`).flatMap((k) => (this.kv.get<Array<{ rows?: Task[] }>>(k) ?? []).flatMap((u) => (u.rows ?? []).map((r) => String(r.id)))));
+		let gone = 0;
+		for (const name of fs.existsSync(root) ? fs.readdirSync(root) : []) {
+			if (waiting.has(name)) continue;
+			const task = /^\d+$/.test(name) ? this.tasks.get(Number(name)) : undefined;
+			const over = task && task.status !== "pending" && task.status !== "running" && days > 0 && Date.now() - (task.finished ?? task.created) > days * 86_400_000;
+			if (task && !over) continue;
+			fs.rmSync(path.join(root, name), { recursive: true, force: true });
+			gone++;
+		}
+		return gone;
+	}
+
+	private workingNow(agentId: string): boolean {
+		return [...this.running.values()].some((r) => r.task.agent === agentId);
+	}
+
+	/**
+	 * What an agent left in the folders that are its own to write: old files of its temp folder, its
+	 * caches above their cap, old files of the workspace folders the owner named for it, and what
+	 * has waited long enough in its workspace's trash. Not while it is working: a cache or a temp
+	 * file may be in use.
+	 */
+	async tidyAgent(agent: AgentConfig): Promise<{ scratch: number; caches: number; folders: number; trash: number }> {
+		const out = { scratch: 0, caches: 0, folders: 0, trash: 0 };
+		if (this.workingNow(agent.id)) return out;
+		const rules = cleanupOf(this.cfg, agent);
+		const home = path.join(this.cfg.home, "sandbox", agent.id);
+		const tmp = path.join(home, "tmp");
+		// The output of a command that still runs in the background stays, however long it has been quiet.
+		if (fs.existsSync(tmp)) out.scratch = await removeOld(home, tmp, rules.scratchDays, this.programs.outputs(agent.id));
+		out.caches = await capCaches(home, rules.cacheMb);
+		const workspace = realish(agent.workspace);
+		const skills = skillFolders(this.cfg, agent);
+		for (const [folder, days] of Object.entries(rules.folders)) {
+			const dir = path.join(workspace, folder);
+			// Never a folder the agent's skills lie in: what is there is read as instructions, and is the agent's to keep.
+			if (skills.some((sk) => sk === dir || isInside(sk, dir) || isInside(dir, sk))) continue;
+			out.folders += await removeOld(workspace, dir, days);
+		}
+		out.trash = await emptyTrash(workspace, rules.trashDays);
+		return out;
+	}
+
+	/** Whether a conversation was given this folder to work in, or something inside it. */
+	private usedAsFolder(folder: string): boolean {
+		return this.kv.keys("folder:").some((k) => {
+			const f = this.kv.get<string>(k);
+			return typeof f === "string" && (realish(f) === realish(folder) || isInside(realish(folder), realish(f)));
+		});
+	}
+
+	/** The repositories pine made worktrees in that are still there. */
+	private worktreeRepos(): string[] {
+		return [...new Set([...(this.kv.get<string[]>("worktrees:repos") ?? []), ...this.worktreeRecords().map((r) => r.tree.repo)])].filter((r) => fs.existsSync(r));
+	}
+
+	/**
+	 * The worktrees git lists under .pine/worktrees of those repositories that this pine has no note of:
+	 * not a conversation's, not a running task's, not one it left itself. Another pine's, or an older pine's.
+	 */
+	private async strangers(): Promise<Array<{ path: string; branch?: string; repo: string }>> {
+		const known = new Set([...this.worktreeRecords().map((r) => r.tree.path), ...this.orphans().map((o) => o.tree.path), ...this.kv.keys("task-worktree:").flatMap((k) => this.kv.get<worktrees.Worktree>(k)?.path ?? [])].map(realish));
+		const out: Array<{ path: string; branch?: string; repo: string }> = [];
+		for (const repo of this.worktreeRepos()) for (const l of await worktrees.listed(repo).catch(() => [])) if (!known.has(realish(l.path)) && !this.gathering.has(realish(l.path))) out.push({ path: l.path, branch: l.branch, repo });
+		return out;
+	}
+
+	private orphans(): Array<Orphan & { key: string }> {
+		return this.kv.keys("orphan:").flatMap((key) => {
+			const o = this.kv.get<Orphan>(key);
+			return o?.tree ? [{ ...o, key }] : [];
+		});
+	}
+
+	/**
+	 * The worktrees that are nobody's. One whose conversation was removed while it held work stays
+	 * (`dropWorktree`); here it goes once that work is merged and nothing is open in it, and where
+	 * the owner set `cleanup.worktreeDays` it is folded after that time: what is open is committed
+	 * on its branch, the folder goes, the branch stays. Its work is never dropped. One a stopped
+	 * daemon left of a sub-agent's task is finished the way its run would have finished it. A
+	 * sub-agent's branch that the repository has merged is deleted.
+	 */
+	async tidyWorktrees(): Promise<{ removed: number; folded: number }> {
+		const out = { removed: 0, folded: 0 };
+		this.sweepWorktrees();
+		const waiting = new Set([...this.tasks.byStatus("pending"), ...this.tasks.byStatus("running")].flatMap((t) => (t.meta.worktree ? [realish(t.meta.worktree.path)] : [])));
+		for (const key of this.kv.keys("task-worktree:")) {
+			const tree = this.kv.get<worktrees.Worktree>(key);
+			if (!tree || !fs.existsSync(tree.repo)) {
+				this.kv.set(key, null);
+				continue;
+			}
+			// A task that still runs, or waits to, works there; and so does the call that started it until it has gathered the work.
+			if (waiting.has(realish(tree.path)) || this.gathering.has(realish(tree.path))) continue;
+			try {
+				const f = await worktrees.finish(tree, "left behind when pine stopped");
+				this.kv.set(key, null);
+				this.log.info(`the worktree ${tree.path} of a task that never ended was tidied${f.branch ? `; what it did is on the branch ${f.branch}` : ""}`);
+				out.folded++;
+			} catch (e) {
+				this.log.warn(`the worktree ${tree.path} could not be tidied: ${errText(e)}`);
+			}
+		}
+		// (A worktree git lists that this pine has no note of may be another pine's, in a repository two of them work in:
+		// no rule touches it. It is listed, and only the owner's hand settles it: `removeOrphan`.)
+		const repos = this.worktreeRepos();
+		const days = this.cfg.cleanup.worktreeDays;
+		for (const o of this.orphans()) {
+			if (!fs.existsSync(o.tree.repo)) {
+				this.kv.set(o.key, null);
+				continue;
+			}
+			// The owner may have opened it for another conversation by hand: then it is somebody's again, and left alone.
+			if (this.usedAsFolder(o.tree.path) || [...this.lives.values()].some((l) => l.folder && isInside(o.tree.path, l.folder))) continue;
+			try {
+				const s = await worktrees.status(o.tree);
+				if (s.gone || (s.merged && !s.dirty)) {
+					// A branch whose folder somebody removed by hand keeps what it holds.
+					await worktrees.remove(o.tree, { keepBranch: !s.merged });
+					this.kv.set(o.key, null);
+					this.log.info(`the worktree ${o.tree.branch} (${o.tree.path}) that no conversation worked in was removed: ${s.gone ? "its folder was gone" : "everything of it is merged"}`);
+					out.removed++;
+				} else if (days > 0 && Date.now() - o.left > days * 86_400_000) {
+					const f = await worktrees.finish(o.tree, `left by ${o.session && o.agent ? `the conversation ${o.session} of ${o.agent}` : "a conversation that is gone"}`);
+					this.kv.set(o.key, null);
+					this.log.info(`the worktree ${o.tree.path} that no conversation worked in for ${days} days was folded${f.branch ? `: its work is on the branch ${f.branch}` : ""}`);
+					out.folded++;
+				}
+			} catch (e) {
+				this.log.warn(`the worktree ${o.tree.path} could not be looked at: ${errText(e)}`);
+			}
+		}
+		for (const repo of repos) await worktrees.sweepBranches(repo).catch(() => {});
+		if (!this.orphans().length) this.notices?.worktreesSettled();
+		return out;
+	}
+
+	/**
+	 * Take a worktree that is nobody's away, by the owner's own hand (the control API): "fold" commits
+	 * what is open on its branch and removes the folder, "discard" removes the folder and the branch
+	 * with everything on it.
+	 */
+	async removeOrphan(folder: string, how: "fold" | "discard"): Promise<{ branch?: string }> {
+		let o = this.orphans().find((x) => realish(x.tree.path) === realish(folder));
+		if (!o) {
+			// One this pine has no note of: the owner names it, so it is described anew and settled like the others.
+			const strange = (await this.strangers()).find((x) => realish(x.path) === realish(folder));
+			const tree = strange && (await worktrees.adopt(strange.repo, strange).catch(() => undefined));
+			if (!tree) throw new Error(`${folder} is no worktree of pine's that no conversation works in. GET /worktrees lists them (orphan)`);
+			o = { tree, left: Date.now(), key: treeKey("orphan", tree.path) };
+		}
+		if (this.usedAsFolder(o.tree.path)) throw new Error(`${folder} is the folder of a conversation. Remove the worktree from that conversation, or give the conversation another folder first`);
+		if ([...this.lives.values()].some((l) => l.current && l.folder && isInside(o.tree.path, l.folder))) throw new Error(`a conversation is working in ${folder} right now`);
+		const done = how === "fold" ? await worktrees.finish(o.tree, "folded by its owner") : (await worktrees.remove(o.tree), { branch: undefined });
+		this.kv.set(o.key, null);
+		this.log.info(`the worktree ${o.tree.path} that no conversation worked in was ${how === "fold" ? "folded" : "discarded"} by the owner`);
+		if (!this.orphans().length) this.notices?.worktreesSettled();
+		return { ...(done.branch ? { branch: done.branch } : {}) };
+	}
+
+	/**
+	 * The whole tidying, at a start and every few hours: conversations that have reached their time
+	 * (`pruneConversations`), then what each agent left behind, then the worktrees that are nobody's.
+	 * One step that fails says so and does not stop the others.
+	 */
+	async tidy(): Promise<{ conversations: number; runs: number; scratch: number; caches: number; folders: number; trash: number; worktrees: number }> {
+		// One at a time: a second call waits for the one that runs, then does its own pass.
+		const before = this.tidying;
+		let done!: () => void;
+		this.tidying = new Promise<void>((r) => (done = r));
+		await before;
+		const out = { conversations: 0, runs: 0, scratch: 0, caches: 0, folders: 0, trash: 0, worktrees: 0 };
+		try {
+			out.conversations = await this.pruneConversations();
+			for (const agent of Object.values(this.cfg.agents)) {
+				try {
+					out.runs += this.tidyRuns(agent);
+					const a = await this.tidyAgent(agent);
+					out.scratch += a.scratch;
+					out.caches += a.caches;
+					out.folders += a.folders;
+					out.trash += a.trash;
+				} catch (e) {
+					this.log.warn(`could not tidy what ${agent.id} left behind: ${errText(e)}`);
+				}
+			}
+			try {
+				const w = await this.tidyWorktrees();
+				out.worktrees = w.removed + w.folded;
+			} catch (e) {
+				this.log.warn(`could not tidy the worktrees: ${errText(e)}`);
+			}
+		} finally {
+			done();
+		}
+		return out;
+	}
+
+	/** What pine's home holds, by what it is. Looks at every file once, so it takes a moment in a large home. */
+	async storage(): Promise<Storage> {
+		const data = this.cfg.dataDir;
+		const of = async (p: string) => (await sizeOf(p)).bytes;
+		const database = (await Promise.all(["pine.db", "pine.db-wal", "pine.db-shm"].map((f) => of(path.join(data, f))))).reduce((a, b) => a + b, 0);
+		const pine = { database, log: await of(path.join(data, "pine.log")), media: await of(path.join(data, "media")), snapshots: await of(path.join(data, "snapshots")), sources: await of(path.join(data, "sources")) };
+		const agents: Storage["agents"] = [];
+		for (const agent of Object.values(this.cfg.agents)) {
+			const home = path.join(this.cfg.home, "sandbox", agent.id);
+			const sessions = path.join(agent.dir, "sessions");
+			const runs = await of(path.join(sessions, "_tasks"));
+			const workspace = realish(agent.workspace);
+			const trash = await of(path.join(workspace, TRASH));
+			const kept = (await caches(home)).reduce((n, c) => n + c.bytes, 0);
+			const scratch = await of(path.join(home, "tmp"));
+			agents.push({
+				id: agent.id,
+				conversations: (await of(sessions)) - runs,
+				runs,
+				workspace: (await of(workspace)) - trash,
+				trash,
+				scratch,
+				caches: kept,
+				home: Math.max(0, (await of(home)) - scratch - kept),
+				cleanup: cleanupOf(this.cfg, agent),
+				own: [...Object.keys(agent.cleanup).filter((k) => k !== "folders"), ...(Object.keys(agent.cleanup.folders).length ? ["folders"] : [])],
+			});
+		}
+		const orphans: Storage["orphans"] = [];
+		for (const o of this.orphans()) orphans.push({ path: o.tree.path, branch: o.tree.branch, repo: o.tree.repo, bytes: await of(o.tree.path), left: o.left });
+		for (const x of await this.strangers()) orphans.push({ path: x.path, branch: x.branch ?? "(no branch)", repo: x.repo, bytes: await of(x.path) });
+		const total = Object.values(pine).reduce((a, b) => a + b, 0) + agents.reduce((n, a) => n + a.conversations + a.runs + a.workspace + a.trash + a.scratch + a.caches + a.home, 0);
+		return { total, pine, agents, orphans };
+	}
+
+	/**
+	 * Empty one of the places of an agent that hold nothing it relies on, by the owner's own hand
+	 * (the storage page's Clear, `pine storage clear`): its caches, its temp folder, or its
+	 * workspace's trash. Returns the bytes that went.
+	 */
+	async clearStorage(agentId: string, what: "caches" | "scratch" | "trash"): Promise<number> {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		if (this.workingNow(agentId)) throw new Error(`${agentId} is working right now; clear it when it is done`);
+		const home = path.join(this.cfg.home, "sandbox", agentId);
+		if (what === "caches") return clearCaches(home);
+		if (what === "trash") {
+			const before = (await sizeOf(path.join(realish(agent.workspace), TRASH))).bytes;
+			await emptyTrash(agent.workspace, 0);
+			return before;
+		}
+		if (what !== "scratch") throw new Error('what: "caches", "scratch" or "trash"');
+		const tmp = path.join(home, "tmp");
+		const before = (await sizeOf(tmp)).bytes;
+		const keep = new Set(this.programs.outputs(agentId).map((p) => path.resolve(p)));
+		const entries = fs.existsSync(tmp) ? fs.readdirSync(tmp).map((n) => path.join(tmp, n)) : [];
+		// The folder of background output stays while a command writes there.
+		await removeAll(home, entries.filter((e) => ![...keep].some((k) => k === e || isInside(e, k))));
+		return before - (await sizeOf(tmp)).bytes;
+	}
+
+	// ---- a workspace's review --------------------------------------------------------------------
+	// What an agent keeps in its workspace, only the agent and its owner know. So no rule removes it:
+	// the main agent looks at what is there (names, sizes, ages, and what pine itself knows about
+	// each: `workspaceFiles`), asks the agent what it still needs (`delegate`), and proposes what can
+	// go (`cleanWorkspace`), which the owner confirms. The files then wait in the workspace's trash.
+
+	/** Why a file of a workspace stays whatever is asked, or undefined: the agent's own files and its skill folders. */
+	private ownIn(agent: AgentConfig): (full: string) => string | undefined {
+		const workspace = realish(agent.workspace);
+		const own = WORKSPACE_FILES.map((f) => path.join(workspace, f));
+		const skills = skillFolders(this.cfg, agent);
+		return (full) => (own.includes(full) ? "one of the agent's own files" : skills.includes(full) ? "a skill folder of the agent's" : skills.some((sk) => isInside(sk, full)) ? "in a skill folder of the agent's" : skills.some((sk) => isInside(full, sk)) ? "holds a skill folder of the agent's" : undefined);
+	}
+
+	/**
+	 * What an agent did with its files in a conversation that is kept, as its session file has it:
+	 * the arguments of its tool calls and what it wrote in its answers, each with when. Not what tools
+	 * returned (a listing names every file) and not what it was told (its instructions name files too).
+	 */
+	private async doings(agent: AgentConfig, session: string): Promise<Array<{ at: number; text: string }>> {
+		const dir = path.join(agent.dir, "sessions", session);
+		let lines: string[] = [];
+		try {
+			const newest = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).sort().at(-1);
+			if (newest && fs.statSync(path.join(dir, newest)).size < 64 * 1024 * 1024) lines = (await fs.promises.readFile(path.join(dir, newest), "utf8")).split("\n");
+		} catch {
+			// nothing said there yet
+		}
+		const out: Array<{ at: number; text: string }> = [];
+		for (const line of onBranch(lines)) {
+			// (Only an agent's own turns are of interest: a cheap look before the line is read.)
+			if (!line.includes('"assistant"')) continue;
+			let e: any;
+			try {
+				e = JSON.parse(line);
+			} catch {
+				continue;
+			}
+			if (e?.message?.role !== "assistant" || !Array.isArray(e.message.content)) continue;
+			const text = e.message.content.map((part: any) => (part?.type === "text" ? String(part.text ?? "") : part?.type === "toolCall" ? JSON.stringify(part.arguments ?? {}) : "")).join("\n");
+			if (text.trim()) out.push({ at: Date.parse(e.timestamp) || 0, text });
+		}
+		return out;
+	}
+
+	/**
+	 * One folder of an agent's workspace as the review sees it: each entry with its size and age, and
+	 * what pine itself knows of it: whether the agent's own files (instructions, memory), its
+	 * schedules or the folders swept by age name it, and in how many of the conversations that are
+	 * kept the agent used it (named it in a tool call or an answer), and when last. Names only:
+	 * nothing of a file in the workspace is read but the agent's own four.
+	 */
+	async workspaceFiles(agentId: string, folder = ""): Promise<{ entries: Array<WorkspaceEntry & { noted: string[]; used: number; last?: number; swept?: number }>; total: Size; trash: Size; trashDays: number }> {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) throw new Error(`there is no agent "${agentId}". Agents: ${Object.keys(this.cfg.agents).join(", ")}`);
+		const workspace = realish(agent.workspace);
+		const listed = await listWorkspace(workspace, folder, this.ownIn(agent));
+		if (!listed) throw new Error(`${folder} is not a folder in the workspace of ${agentId}`);
+		const rules = cleanupOf(this.cfg, agent);
+		// What the agent's own files and its schedules say.
+		const texts: Array<[string, string]> = [];
+		for (const f of WORKSPACE_FILES) {
+			try {
+				const file = path.join(workspace, f);
+				if (fs.lstatSync(file).isFile()) texts.push([f, fs.readFileSync(file, "utf8").slice(0, 400_000)]);
+			} catch {
+				// none
+			}
+		}
+		for (const sc of agent.schedules) if (sc.task) texts.push([`the schedule ${sc.name}`, sc.task]);
+		const kept: Array<{ whole: string; parts: Array<{ at: number; text: string }> }> = [];
+		for (const c of this.tasks.sessions(agentId)) {
+			const parts = await this.doings(agent, c.session);
+			if (parts.length) kept.push({ whole: parts.map((p) => p.text).join("\n"), parts });
+		}
+		const entries: Array<WorkspaceEntry & { noted: string[]; used: number; last?: number; swept?: number }> = [];
+		for (const e of listed.entries.slice(0, 400)) {
+			const name = path.basename(e.path);
+			const noted = texts.filter(([f, t]) => f !== name && names(t, name)).map(([f]) => f);
+			let used = 0;
+			let last = 0;
+			for (const c of kept) {
+				if (!names(c.whole, name)) continue;
+				used++;
+				last = Math.max(last, c.parts.findLast((p) => names(p.text, name))?.at ?? 0);
+			}
+			const swept = Object.entries(rules.folders).find(([f]) => `${f}/` === e.path || e.path.startsWith(`${f}/`))?.[1];
+			entries.push({ ...e, noted, used, ...(last ? { last } : {}), ...(swept ? { swept } : {}) });
+			await new Promise((r) => setImmediate(r));
+		}
+		return { entries, total: listed.total, trash: await sizeOf(path.join(workspace, TRASH)), trashDays: rules.trashDays };
+	}
+
+	/**
+	 * What a tidying of an agent's workspace would take away, checked and nothing done: every name
+	 * has to be there (a name nobody has is refused, so that a list written from memory does not
+	 * pass), none of them the agent's own files or in its skill folders, none in the trash.
+	 */
+	async planClean(agentId: string, paths: unknown, self = false): Promise<{ agent: AgentConfig; targets: Array<{ path: string; full: string; bytes: number; files: number; folder: boolean }>; bytes: number; trashDays: number }> {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) throw new Error(`there is no agent "${agentId}". Agents: ${Object.keys(this.cfg.agents).join(", ")}`);
+		if (!Array.isArray(paths) || !paths.length || paths.length > 500) throw new Error('"remove": the files and folders to take away, each from the top of the workspace as workspace_files lists it (at most 500)');
+		if (!self && this.workingNow(agentId)) throw new Error(`${agentId} is working right now and may be using its files. Tidy its workspace when it is done`);
+		const workspace = realish(agent.workspace);
+		const own = this.ownIn(agent);
+		const missing: string[] = [];
+		const kept: string[] = [];
+		let fulls: string[] = [];
+		for (const p of paths) {
+			let full: string;
+			try {
+				full = nameIn(workspace, typeof p === "string" ? p.replace(/\/+$/, "") : p);
+			} catch (e) {
+				missing.push(`${String(p)} (${errText(e)})`);
+				continue;
+			}
+			const rel = path.relative(workspace, full).split(path.sep);
+			if (rel[0] === TRASH) kept.push(`${String(p)} (it is in the trash already and goes by itself)`);
+			else if (own(full)) kept.push(`${String(p)} (${own(full)})`);
+			else fulls.push(full);
+		}
+		if (missing.length) throw new Error(`Nothing was removed. These are not in the workspace of ${agentId}: ${missing.join("; ")}. Look at what is there with workspace_files and name only that.`);
+		if (kept.length) throw new Error(`Nothing was removed. These stay whatever is asked: ${kept.join("; ")}. Leave them out.`);
+		// A folder takes what is in it along: named once.
+		fulls = [...new Set(fulls)].filter((f) => !fulls.some((o) => o !== f && isInside(o, f)));
+		const targets: Array<{ path: string; full: string; bytes: number; files: number; folder: boolean }> = [];
+		for (const full of fulls) {
+			const s = await sizeOf(full);
+			targets.push({ path: path.relative(workspace, full).split(path.sep).join("/"), full, bytes: s.bytes, files: s.files, folder: fs.lstatSync(full).isDirectory() });
+		}
+		return { agent, targets, bytes: targets.reduce((n, t) => n + t.bytes, 0), trashDays: cleanupOf(this.cfg, agent).trashDays };
+	}
+
+	/** Do what `planClean` checked: into the workspace's trash, or deleted at once where the trash keeps nothing. Returns where they are now. */
+	async cleanWorkspace(plan: Awaited<ReturnType<AgentManager["planClean"]>>): Promise<{ trash?: string }> {
+		const workspace = realish(plan.agent.workspace);
+		// Looked at once more: the owner may have taken a while to answer.
+		const targets = plan.targets.map((t) => nameIn(workspace, t.path));
+		if (plan.trashDays > 0) {
+			const trash = await toTrash(workspace, targets);
+			this.log.info(`${targets.length} file${targets.length === 1 ? "" : "s"} or folders of ${plan.agent.id}'s workspace were moved to its trash (${trash}), ${sizeText(plan.bytes)}`);
+			return { trash };
+		}
+		await removeAll(workspace, targets);
+		this.log.info(`${targets.length} file${targets.length === 1 ? "" : "s"} or folders of ${plan.agent.id}'s workspace were deleted, ${sizeText(plan.bytes)}`);
+		return {};
 	}
 
 	async stop(): Promise<void> {

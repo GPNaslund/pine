@@ -390,6 +390,41 @@ export async function listed(repo: string): Promise<Array<{ path: string; branch
 }
 
 /**
+ * A worktree git lists that pine has no note of (one from before pine noted them, or one whose
+ * note was lost), described as a worktree of pine's again. What it was made from is not known any
+ * more, so it counts as made from what the main checkout has checked out now: "merged" then means
+ * that everything on its branch is in there, which is what makes it safe to remove.
+ */
+export async function adopt(repo: string, l: { path: string; branch?: string }): Promise<Worktree | undefined> {
+	if (!l.branch?.startsWith("pine/") || !fs.existsSync(l.path)) return undefined;
+	const main = await inspect(repo);
+	const at = await inspect(l.path);
+	if (at.repo !== main.repo) return undefined;
+	const admin = realish((await must(l.path, ["rev-parse", "--path-format=absolute", "--git-dir"])).trim());
+	const base = main.branch ?? main.head;
+	const from = (await git(repo, ["merge-base", main.head, at.head])).out.trim() || at.head;
+	return { repo: main.repo, common: main.common, admin, path: realish(l.path), branch: l.branch, base, from, sub: "", made: Date.now(), kind: "conversation" };
+}
+
+/**
+ * Delete the branches sub-agents left (pine/<name>-sub, -sub-2, ...) that are checked out nowhere
+ * and whose every commit is in what the repository has checked out: the conversation that started
+ * them has merged them, and was told to delete them. Returns their names.
+ */
+export async function sweepBranches(repo: string): Promise<string[]> {
+	const at = await inspect(repo);
+	const merged = (await git(repo, ["for-each-ref", "--format=%(refname:short)", "--merged", at.head, "refs/heads/pine/"])).out.split("\n").map((b) => b.trim()).filter((b) => /^pine\/.+-sub(-\d+)?$/.test(b));
+	if (!merged.length) return [];
+	const out: string[] = [];
+	const list = (await git(repo, ["worktree", "list", "--porcelain", "-z"])).out.split("\0");
+	for (const branch of merged) {
+		if (list.includes(`branch refs/heads/${branch}`)) continue;
+		if ((await git(repo, ["branch", "-D", branch], { write: [at.common] })).code === 0) out.push(branch);
+	}
+	return out;
+}
+
+/**
  * What a run in a worktree may touch: all of the worktree, and of the repository's shared git
  * folder read all of it, write the objects, its own part, and the branches under pine/. Never the configuration or the hooks,
  * never another branch, never another worktree's part; and never the files that say where the

@@ -117,8 +117,7 @@ settings").
 | `limits.maxEventChars` | `20000` | Longest untrusted event text in a prompt (at least 1000); your messages and delegated tasks may be ten times as long. |
 | `limits.modelHeadersTimeoutMs` | `10m` | How long a model server may take to start answering. |
 | `limits.modelStreamIdleMs` | `5m` | How long a started answer may go silent before the request is dropped. |
-| `limits.eventRetentionDays` | `30` | Older events and copies of reset conversations are deleted. |
-| `limits.conversationDays` | `7` | An unused conversation is removed after this, unless it is main, pinned, grouped, open in a tab, subscribed or scheduled. `0`: never. |
+| `cleanup` | see [cleanup.md](cleanup.md) | What pine removes by itself and after how long: `conversationDays` (7), `runDays` (14), `scratchDays` (7), `cacheMb` (1024), `trashDays` (7), `worktreeDays` (0), `eventDays` (30), `logMb` (10). `limits.conversationDays` and `limits.eventRetentionDays` are the old names of two of them, still read. |
 | `limits.goalRounds` | `20` | Goal mode: rounds (whole turns) before a goal waits for `/goal resume`, which gives as many again. |
 | `limits.goalIdleRounds` | `3` | Goal mode: rounds in a row "not met" without a tool call before the goal pauses. `0`: never. |
 | `limits.goalJudgeTimeout` | `90s` | Goal mode: how long the judge may take; longer pauses the goal. |

@@ -9,12 +9,12 @@ import path from "node:path";
 import { AGENT_TOOLS } from "./agent-admin.ts";
 import { askProblem, type AskQuestions } from "./ask.ts";
 import { whereIs } from "./decisions.ts";
-import { listenProblem, ownListens, type AgentConfig, delegatesText, isColor, isInitials, isScroll, loadConfig, mainAgentId, MAX_MODEL_RUNS, MODEL_KEY, modelLimit, type Mode, MODES, PINE_ROOT, SERVER_KEY, type PineConfig, RESERVED_TOPICS, type RouteConfig, SUBAGENT_WAITS, type SubagentWait, TOOL_CALLS, unsandboxed } from "./config.ts";
+import { listenProblem, ownListens, type AgentConfig, CLEANUP_KEYS, cleanupOf, sweepFolder, delegatesText, isColor, isInitials, isScroll, loadConfig, mainAgentId, MAX_MODEL_RUNS, MODEL_KEY, modelLimit, type Mode, MODES, PINE_ROOT, SERVER_KEY, type PineConfig, RESERVED_TOPICS, type RouteConfig, SUBAGENT_WAITS, type SubagentWait, TOOL_CALLS, unsandboxed } from "./config.ts";
 import { renameEnv, secretName, unsetEnv } from "./env-file.ts";
 import { DEFAULT_THEME, listThemes } from "./themes.ts";
 import { listViews, viewInForce } from "./views.ts";
 import { editJson } from "./mcp-config.ts";
-import { isInside, realish } from "./security.ts";
+import { isInside, realish, skillFolders } from "./security.ts";
 import { placeOf } from "./snapshots.ts";
 import type { Kv, TaskStore } from "./store.ts";
 import type { Boards } from "./boards.ts";
@@ -58,6 +58,12 @@ export interface AgentChange {
 	/** The topics of events that are nobody's (the owner's own, a webhook's) its own routes may listen to: the whole new list. */
 	listen?: string[];
 	subagentWait?: string;
+	/**
+	 * What pine removes by itself for this agent, where that is to differ from pine's settings: any of
+	 * `CLEANUP_KEYS` as a number, or "default" to take pine's again; and `folders`, the whole new list
+	 * of workspace folders swept by age (a folder and its days; empty takes them all away).
+	 */
+	cleanup?: Record<string, unknown>;
 }
 
 const scrollText = (s: string) => (s === "top" ? "your message moves to the top" : "the conversation follows the answer");
@@ -229,6 +235,48 @@ export function checkAgentChange(cfg: PineConfig, agent: AgentConfig, change: Ag
 			else delete raw.sandbox.write;
 		});
 	}
+	if (change.cleanup !== undefined) {
+		const given = change.cleanup;
+		if (!given || typeof given !== "object" || Array.isArray(given) || !Object.keys(given).length) throw new Error(`"cleanup" names what changes, for example {"conversationDays": 3} or {"folders": {"audio": 2}}. There are: ${CLEANUP_KEYS.join(", ")}, folders`);
+		const now = cleanupOf(cfg, agent);
+		for (const [key, value] of Object.entries(given)) {
+			if (key === "folders") {
+				if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error('"folders" gives folders of the workspace a number of days, for example {"audio": 2}; {} takes them all away');
+				const next: Record<string, number> = {};
+				for (const [name, days] of Object.entries(value)) {
+					const folder = sweepFolder(name);
+					if (!folder) throw new Error(`"${name}" is not a folder of the workspace. Name it from the top of the workspace, for example "audio" or "out/sound"; the whole workspace and its trash cannot be swept`);
+					if (!(typeof days === "number" && Number.isFinite(days) && days > 0 && days <= 3650)) throw new Error(`the folder "${name}" needs a number of days above 0`);
+					const full = path.join(realish(agent.workspace), folder);
+					if (skillFolders(cfg, agent).some((sk) => sk === full || isInside(sk, full) || isInside(full, sk))) throw new Error(`"${name}" holds skills of the agent's: what lies there is read as instructions and is not swept by age`);
+					next[folder] = days;
+				}
+				const text = (f: Record<string, number>) => Object.entries(f).map(([n, d]) => `${n} (${d} ${d === 1 ? "day" : "days"})`).join(", ") || "none";
+				lines.push(`workspace folders whose files are deleted by age: ${text(agent.cleanup.folders)} -> ${text(next)}`);
+				if (Object.keys(next).length) warnings.push(`every file in ${Object.keys(next).join(", ")} of the agent's workspace is deleted for good once it has not been written for that long, whatever it is`);
+				steps.push((raw) => {
+					raw.cleanup = typeof raw.cleanup === "object" && raw.cleanup ? raw.cleanup : {};
+					if (Object.keys(next).length) raw.cleanup.folders = next;
+					else delete raw.cleanup.folders;
+					if (!Object.keys(raw.cleanup).length) delete raw.cleanup;
+				});
+				continue;
+			}
+			if (!(CLEANUP_KEYS as readonly string[]).includes(key)) throw new Error(`there is no cleanup setting "${key}" for an agent. There are: ${CLEANUP_KEYS.join(", ")}, folders`);
+			const k = key as (typeof CLEANUP_KEYS)[number];
+			const none = value === "default" || value === "" || value === null;
+			const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+			if (!none && !(typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= CLEANUP_MOST[k])) throw new Error(`"${key}" is a number from 0 to ${CLEANUP_MOST[k]}, or "default" for pine's setting (${cfg.cleanup[k]})`);
+			const said = (v: number) => `${v}${v === 0 ? ` (${k === "trashDays" ? "deleted at once" : "never"})` : ""}`;
+			lines.push(`${CLEANUP_TITLES[k]}: ${said(now[k])}${agent.cleanup[k] === undefined ? " (pine's setting)" : ""} -> ${none ? `${said(cfg.cleanup[k])} (pine's setting)` : said(n as number)}`);
+			steps.push((raw) => {
+				raw.cleanup = typeof raw.cleanup === "object" && raw.cleanup ? raw.cleanup : {};
+				if (none) delete raw.cleanup[k];
+				else raw.cleanup[k] = n;
+				if (!Object.keys(raw.cleanup).length) delete raw.cleanup;
+			});
+		}
+	}
 	const instructions = change.instructions?.trim();
 	if (change.instructions !== undefined) {
 		if (!instructions) throw new Error("instructions cannot be empty: they are who the agent is and how it works");
@@ -242,7 +290,7 @@ export function checkAgentChange(cfg: PineConfig, agent: AgentConfig, change: Ag
 	// Its own tooling can be empty: then only what holds for all agents holds for it.
 	const tooling = change.tooling?.trim();
 	if (tooling !== undefined) lines.push(tooling ? `the agent's own defaults and preferences for tools (the agent's TOOLS.md) replaced by:\n${tooling.length > 1200 ? `${tooling.slice(0, 1200)}...` : tooling}` : "the agent's own defaults and preferences for tools (the agent's TOOLS.md) taken back: the file is emptied");
-	if (!lines.length) throw new Error("nothing to change: give at least one of description, color, initials, scroll, instructions, soul, tooling, model, thinking, mode, tools, delegates, network, read, write, forget, listen, subagentWait");
+	if (!lines.length) throw new Error("nothing to change: give at least one of description, color, initials, scroll, instructions, soul, tooling, model, thinking, mode, tools, delegates, network, read, write, forget, listen, subagentWait, cleanup");
 	return { lines, warnings, json: (raw) => steps.forEach((s) => s(raw)), instructions, soul, tooling };
 }
 
@@ -890,6 +938,17 @@ interface Setting {
 	wider?(value: unknown): string | undefined;
 }
 
+/** What each of an agent's cleanup settings is called, in the settings list and in a change to an agent. */
+export const CLEANUP_TITLES: Record<(typeof CLEANUP_KEYS)[number], string> = {
+	conversationDays: "Keep unused conversations (days)",
+	runDays: "Keep sub-agent records (days)",
+	scratchDays: "Keep temp files (days)",
+	cacheMb: "Largest caches per agent (MB)",
+	trashDays: "Keep tidied files (days)",
+};
+/** The largest value each takes. */
+export const CLEANUP_MOST: Record<(typeof CLEANUP_KEYS)[number], number> = { conversationDays: 3650, runDays: 3650, scratchDays: 3650, cacheMb: 1_000_000, trashDays: 365 };
+
 const ms = (n: number) => (n % 60_000 === 0 ? `${n / 60_000}m` : n % 1000 === 0 ? `${n / 1000}s` : `${n}ms`);
 
 /**
@@ -901,7 +960,8 @@ const ms = (n: number) => (n % 60_000 === 0 ? `${n / 60_000}m` : n % 1000 === 0 
  * tools of their own (sources, MCP servers, skills, schedules, source types, model servers,
  * agents), and what tunes pine to a model server or guards against a loop
  * (`limits.warmSlots`, `limits.slotPages`, `limits.maxDelegationDepth` and the other
- * limits that are not about how much works at once). Those have defaults that are right for nearly everybody, and are
+ * limits that are not about how much works at once). `cleanup` is all here: what pine removes by
+ * itself is the owner's to decide, for all agents here and for one agent in its own settings. Those have defaults that are right for nearly everybody, and are
  * changed in pine.json by hand (docs/references/configuration.md).
  */
 export const SETTINGS: Record<string, Setting> = {
@@ -947,6 +1007,14 @@ export const SETTINGS: Record<string, Setting> = {
 	"limits.maxSubagents": { title: "Sub-agents at a time", about: "How many sub-agents one conversation runs at the same time, for all agents that do not set their own. More tasks wait for a free place. They also count towards Agents at work at once.", kind: { from: 1, to: 32 }, now: (c) => String(c.limits.maxSubagents), live: true },
 	"limits.maxPoolTasks": { title: "Largest batch of sub-agent tasks", about: "When an agent splits a big job into many tasks (one per file, say), sub-agents work through at most this many in one go, a few at a time.", kind: { from: 1, to: 1000 }, now: (c) => String(c.limits.maxPoolTasks), live: true },
 	"limits.maxDownloadMb": { title: "Largest download", about: "The largest file an agent may download, in megabytes.", kind: { from: 1, to: 100_000 }, now: (c) => String(c.limits.maxDownloadMb), live: true },
+	"cleanup.conversationDays": { title: CLEANUP_TITLES.conversationDays, about: "A conversation nobody has written in for this many days is removed, with what was said in it. Kept however long: an agent's main conversation, and one that is pinned, in a group, open in a tab, subscribed to something or scheduled. 0 means never. An agent can have a number of its own.", kind: { from: 0, to: CLEANUP_MOST.conversationDays }, now: (c) => String(c.cleanup.conversationDays), live: true },
+	"cleanup.runDays": { title: CLEANUP_TITLES.runDays, about: "What a sub-agent, or an agent that was handed a task, did step by step is kept this many days after it ended, to be looked at. The answer it gave stays in the conversation either way. 0 means as long as the conversation. An agent can have a number of its own.", kind: { from: 0, to: CLEANUP_MOST.runDays }, now: (c) => String(c.cleanup.runDays), live: true },
+	"cleanup.scratchDays": { title: CLEANUP_TITLES.scratchDays, about: "A file in an agent's temp folder is deleted this many days after it was last written. The output of a command that still runs in the background stays. 0 means never. An agent can have a number of its own.", kind: { from: 0, to: CLEANUP_MOST.scratchDays }, now: (c) => String(c.cleanup.scratchDays), live: true },
+	"cleanup.cacheMb": { title: CLEANUP_TITLES.cacheMb, about: "The most megabytes the caches in an agent's private home may hold: what npm, pip and other programs downloaded and can download again. Above that, the caches written longest ago are deleted. 0 means no limit. An agent can have a number of its own.", kind: { from: 0, to: CLEANUP_MOST.cacheMb }, now: (c) => String(c.cleanup.cacheMb), live: true },
+	"cleanup.trashDays": { title: CLEANUP_TITLES.trashDays, about: "When the main agent tidies an agent's workspace, the files go into a trash folder in that workspace and are deleted for good after this many days. Until then a file can be moved back. 0 means they are deleted at once. An agent can have a number of its own.", kind: { from: 0, to: CLEANUP_MOST.trashDays }, now: (c) => String(c.cleanup.trashDays), live: true },
+	"cleanup.worktreeDays": { title: "Fold unused worktrees (days)", about: "A worktree stays in the repository when its conversation is removed while its work is not merged. After this many days pine folds it: what is open is committed on its branch, the folder is removed, the branch stays. One whose work is merged is removed either way. 0 means it stays until it is folded or discarded by hand.", kind: { from: 0, to: 3650 }, now: (c) => String(c.cleanup.worktreeDays), live: true },
+	"cleanup.eventDays": { title: "Keep events (days)", about: "How many days back the event log reaches. Older events are deleted, and with them the pictures tools returned and the copies kept of conversations that were reset.", kind: { from: 1, to: 3650 }, now: (c) => String(c.cleanup.eventDays), live: true },
+	"cleanup.logMb": { title: "Largest log file (MB)", about: "The most megabytes the log file of pine holds. Above that its older half is dropped.", kind: { from: 1, to: 10_000 }, now: (c) => String(c.cleanup.logMb), live: true },
 	"security.askAccess": { title: "Ask when an agent needs more", about: "When an agent in the sandbox needs a file or folder outside it, or the network, pine asks the owner whether to allow it. Off: nothing is asked, and the agent gets more only by asking for it itself.", kind: "boolean", now: (c) => String(c.security.askAccess), live: true },
 	"security.approvalTimeout": { title: "How long an approval waits", about: "How long a request for approval waits for an answer, for example 5m. After that it counts as a no. An agent's question is no approval: the owner answers it with a message.", kind: "duration", now: (c) => ms(c.security.approvalTimeoutMs), live: false },
 	"security.taint": {
@@ -1069,6 +1137,7 @@ export function applySetting(cfg: PineConfig, checked: { key: string; setting: S
 	if (!checked.setting.live) return;
 	Object.assign(cfg.defaults, fresh.defaults);
 	Object.assign(cfg.limits, fresh.limits);
+	Object.assign(cfg.cleanup, fresh.cleanup);
 	Object.assign(cfg.ui, fresh.ui);
 	// What a question to the owner waits is read once at the start: it keeps its value until then.
 	Object.assign(cfg.security, { ...fresh.security, approvalTimeoutMs: cfg.security.approvalTimeoutMs });

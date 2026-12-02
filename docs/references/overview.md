@@ -39,7 +39,7 @@ up how pine works with their `manual` tool.
 
 ## Events
 
-Every event goes into one log, `data/pine.db`, kept for `limits.eventRetentionDays`. An event has a
+Every event goes into one log, `data/pine.db`, kept for `cleanup.eventDays` ([cleanup.md](cleanup.md)). An event has a
 `topic` (`agent/gonzo/done`), a `payload`, the `source` that published it, and a `trust` (`owner`
 or `untrusted`) set by how it entered ([events.md](events.md), "Topics").
 

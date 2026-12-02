@@ -46,6 +46,11 @@ src/
   pine.ts           startPine(): builds and wires everything, returns a handle with stop()
   config.ts         loads and validates pine.json, agent.json, .env; all defaults live here
   store.ts          SQLite: event log (Bus), shared state (State), private storage (Kv), tasks
+  cleanup.ts        what pine removes by itself, and the hands it removes with: files of a folder by age, caches above a cap, a
+                    workspace's trash, the log's older half; and a workspace listed by name for its review. Every deletion in a
+                    folder an agent writes in is done by a program in the helper sandbox for that folder (`boxed`). What goes
+                    after how long is `cleanup` in pine.json and in an agent's agent.json (`cleanupOf` in src/config.ts);
+                    `AgentManager.tidy` in src/agents.ts is the pass that runs it, at a start and every six hours
   boards.ts         boards: tasks and notes that several runs share (a conversation and its sub-agents, several
                     agents). The tables, who may use which board, a task taken in one step and given back when
                     its run ends. No bus, no agent in it: the tools (src/tools.ts) and the control API use it
@@ -57,7 +62,8 @@ src/
                     the lists of what it has (sources, schedules,
                     mcp_servers, skills, models); and the setup tools (subscribe, unsubscribe, add_/remove_ source, source_type,
                     mcp_server, skill, schedule, model_server; create_agent); and the main agent's tools for
-                    agents (update_agent, rename_agent, remove_agent) and for conversations (conversations,
+                    agents (update_agent, rename_agent, remove_agent), for what pine keeps on disk (storage, workspace_files,
+                    clean_workspace) and for conversations (conversations,
                     read_conversation, set_conversation, remove_conversation, rename_group, remove_group)
   agent-admin.ts    create_agent: checks a proposed agent and writes its folder
   admin.ts          what only the main agent administers: a change to an agent (`checkAgentChange`), pine's settings
@@ -901,7 +907,7 @@ These are invariants. A change that breaks one needs a test that shows why it is
    configuration could make it start turned off. Keep new git calls on that `git()` helper.
    A worktree (`src/worktrees.ts`) is a folder of the same kind: only the owner makes, merges,
    updates and discards one, through the control API (`makeWorktree` and the others in
-   `src/agents.ts`); a sub-agent's or a delegated task's (`worktree` of `subagent` and
+   `src/agents.ts`; one that is nobody's any more is tidied as rule 17 says); a sub-agent's or a delegated task's (`worktree` of `subagent` and
    `delegate`) is made from the folder the owner opened for its conversation. What a run in a
    worktree may touch of the repository's shared git folder comes from pine's record of it
    (`gitRights`, `Roots.fixed`), never from a file in the worktree, and goes into both sandboxes.
@@ -1046,6 +1052,40 @@ These are invariants. A change that breaks one needs a test that shows why it is
    says so in the question before it moves anything. An agent's own conversation, one of an outside
    run (`~u`), one that works and one in a worktree stay where they are. `test/move.test.ts` fails
    without the mark and with a permission carried over.
+
+17. **pine removes by rule only where a file lies and how old it is say so, and a workspace is tidied only with the owner's yes.**
+   What goes by itself is the owner's setting and no agent's (`cleanup` in pine.json and in an agent's
+   agent.json, changed through `SETTINGS` and `checkAgentChange` like every setting): an agent's temp
+   folder, its caches, the workspace folders the owner named for it (`folders`: never the whole
+   workspace, its trash, or a folder its skills lie in), what waits in its trash, and in pine's own
+   home the folders of sub-agent runs, the event log and the log file. Nothing an agent says decides
+   what goes. Every deletion in a folder an agent writes in goes through `boxed` in `src/cleanup.ts`, a
+   program of the system's behind `helperArgv` that may write in that one folder, with its paths as
+   arguments: never `fs` on a path there, which a link could turn elsewhere. Where there is no sandbox
+   the same is done in this process without following a link, since every agent there has the owner's
+   account already. An agent that is working is left alone.
+   What else lies in a workspace only the agent knows the use of, so no rule removes it. It goes only by
+   `clean_workspace`: the main agent's alone, class `setup`, put to the owner in every mode with every
+   name and its size, and after outside content with that said (`afterOutside`) rather than refused,
+   since looking marks the conversation. `planClean` refuses a name that is not there (a list written
+   from memory does not pass), the agent's own files and its skill folders (`ownIn`), and what is in the
+   trash already; what it takes is moved into the workspace's `.trash`, where it lay, for `trashDays`
+   (deleted at once only where the owner set 0, which the question says). `workspace_files` hands the
+   main agent names, sizes and ages, and reads no file there but the agent's own four, for what they
+   name. What it returns always marks the conversation: a name can come from a page or a mail. "Used"
+   is read from the agent's own tool calls and answers in the conversations that are kept (`doings`),
+   never from what a tool returned or what the agent was told. The main agent still opens no file of
+   another agent's (rule 15), and what the agent itself says it needs comes through `delegate`: do not
+   add a road that reads a workspace for the main agent.
+   A worktree that is nobody's (rule 11) is removed by pine only when its work is merged and nothing is
+   open in it. Folding one (`worktrees.finish`: what is open committed on its branch, the folder gone,
+   the branch kept) is the owner's hand, or pine's after `cleanup.worktreeDays`, which is 0 unless the
+   owner sets it; discarding one with its work is the owner's alone. One a stopped pine left of a
+   sub-agent's task is finished at the next tidying as its run would have finished it, but never while
+   a task that runs or waits names it or its call is gathering it (`gathering`). A note of each
+   worktree is kept while it is there (`task-worktree:`, `orphan:`). One git lists that this pine has
+   no note of may be another pine's, working in the same repository: no rule touches it, it is only
+   listed, and the owner's own hand settles it (`removeOrphan`). `test/cleanup.test.ts` fails without each of these.
 
 ## pi behaviours pine depends on
 
@@ -1504,6 +1544,11 @@ Publishing needs no stored secret: on npmjs.com the package names this repositor
   silently. Windows' helpers (`*.cs`) are built and run by tests gated on `win32`, which only CI
   runs; on Windows the tests' commands run in `auto` mode (`harness()`), since there is no sandbox.
   GitHub's runners are slower than a desk: `PINE_TEST_PATIENCE` multiplies every `until`.
+- Cleanup is tested on folders of the test's own, with files whose time is set back (`aged` in
+  `test/cleanup.test.ts`): no test waits for a file to grow old, and none removes anything outside its
+  temp folders. pine tidies once at a start, beside a test's first lines: a test that counts what a pass
+  removes awaits `agents.tidy()` before it puts its old files there (passes run one after another). The
+  worktree tests make a repository in the account's home, as `test/worktrees.test.ts` does.
 - A new security property needs a test that fails without the code that provides it.
 
 ## Style
@@ -1549,6 +1594,10 @@ Publishing needs no stored secret: on npmjs.com the package names this repositor
   has anyway, named by `action.do`. What only pine's own computer can do carries `here`. Whatever seeds or
   replaces something in pine's home at a start says so through it when the owner would want to know
   (`seedViews` returns its news).
+- What pine keeps on disk has an end. A new thing of that kind (a folder per run, files a tool keeps, a
+  record that grows) gets its rule in `AgentManager.tidy` or beside what it belongs to (a source's
+  `keepDays`), a number in `storage()` so that the owner sees it, and a row in
+  `docs/references/cleanup.md`. What an agent keeps in its workspace is not of that kind (rule 17).
 - Permissions belong to a conversation, not to a session object: `Live.perm` is the key
   ("agent:session"), a sub-agent has its conversation's key, and `AgentManager.grants` and
   `.allowed` are looked up by it. Anything new that the owner can allow "for this conversation"
