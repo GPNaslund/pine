@@ -1,7 +1,7 @@
 // Settings: everything about pine that is otherwise a command in a shell or a sentence to the
 // main agent. Each page asks the daemon what there is and tells it what to change; the daemon
 // checks every change as it checks the main agent's, and nothing here writes a file itself.
-import { AudioLinesIcon, BlocksIcon, BookIcon, MonitorSmartphoneIcon, LaptopIcon, ServerIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, CpuIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, InfoIcon, MessageSquareIcon, PlugIcon, PlusIcon, RotateCwIcon, SearchIcon, SlidersHorizontalIcon, Trash2Icon, TriangleAlertIcon, Undo2Icon, UsersIcon, XIcon, ZapIcon, TerminalSquareIcon } from "lucide-react";
+import { AudioLinesIcon, BlocksIcon, BookIcon, MonitorSmartphoneIcon, LaptopIcon, ServerIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, CpuIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, HardDriveIcon, InfoIcon, MessageSquareIcon, PlugIcon, PlusIcon, RotateCwIcon, SearchIcon, SlidersHorizontalIcon, Trash2Icon, TriangleAlertIcon, Undo2Icon, UsersIcon, XIcon, ZapIcon, TerminalSquareIcon } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -20,7 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "cn";
 import { Activity, type ComponentProps, Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
-import { type AgentDetail, api, type Decisions, type Extension, type ExtensionProposal, type ModelServer, type Provider, type Route, type Schedule, type Setting, type Skill, type SourceInfo, type SourceType, type WebSearch } from "./api.ts";
+import { type AgentDetail, api, type Decisions, type Extension, type ExtensionProposal, type ModelServer, type Provider, type Route, type Schedule, type Setting, type Skill, type SourceInfo, type SourceType, type Storage as StorageReport, type WebSearch } from "./api.ts";
 import { bridge } from "./bridge.ts";
 import { AgentFiles, changedFiles, FilesSkeleton, FileTabs, UnsavedBar } from "./AgentFiles.tsx";
 import { Editor } from "./Editor.tsx";
@@ -54,6 +54,7 @@ import { subscriber } from "./lenses.ts";
 import { changed, DECIDE_ANSWERS, goTo, LISTS, OPENED, openThing, routeOf, routeSaid, span, wakes } from "./things.ts";
 import { type Entry, entries, GROUPS, LABELS, type Lists, search } from "./settings-index.ts";
 import { providerAbout, providerName, providerWords, SUBSCRIPTIONS } from "./providers.ts";
+import { CLEANUP_FIELDS, type CleanupKey, foldersChange, foldersText, numberChange, sizeText } from "./cleanup-fields.ts";
 import { NearbyComputers, PairLinkField } from "./Pairing.tsx";
 
 const SECTIONS: Array<{ id: string; label: string; icon: LucideIcon }> = (
@@ -65,6 +66,7 @@ const SECTIONS: Array<{ id: string; label: string; icon: LucideIcon }> = (
 		["skills", BookIcon],
 		["extensions", BlocksIcon],
 		["events", ZapIcon],
+		["storage", HardDriveIcon],
 		["environments", ServerIcon],
 		["access", MonitorSmartphoneIcon],
 	] as const
@@ -551,10 +553,12 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 	const models = useLoad(() => api.models());
 	// What is typed into the list of topics, as it is typed: a comma that was just typed is not a topic yet.
 	const [listening, setListening] = useState<string>();
+	// What is typed into the cleanup fields, as it is typed: a number half written is no change yet.
+	const [cleaning, setCleaning] = useState<Record<string, string>>({});
 	const [busy, setBusy] = useState(false);
 	const field = useId();
 	const d = detail.data;
-	useEffect(() => (setChange({}), setTexts({}), setListening(undefined)), [id, d]);
+	useEffect(() => (setChange({}), setTexts({}), setListening(undefined), setCleaning({})), [id, d]);
 	if (!d)
 		return (
 			<Page title={id} back={{ label: "Agents", onClick: back }}>
@@ -610,6 +614,18 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 		const { listen: omit, ...rest } = change;
 		setChange(sameList(topics, d.listen) ? rest : { ...rest, listen: topics });
 	};
+	// A cleanup field as it is typed: what it means goes into the change, and what means nothing new comes out of it.
+	const ownCleanup = d.cleanup ?? { folders: {} };
+	const clean = (key: CleanupKey | "folders", text: string) => {
+		setCleaning({ ...cleaning, [key]: text });
+		const { [key]: omit, ...kept } = (change.cleanup as Record<string, unknown>) ?? {};
+		const read = key === "folders" ? foldersChange(text, ownCleanup.folders) : numberChange(key, text, ownCleanup[key]);
+		const next = read.value === undefined ? kept : { ...kept, [key]: read.value };
+		const { cleanup: gone, ...rest } = change;
+		setChange(Object.keys(next).length ? { ...rest, cleanup: next } : rest);
+	};
+	const cleanText = (key: CleanupKey | "folders") => cleaning[key] ?? (key === "folders" ? foldersText(ownCleanup.folders) : ownCleanup[key] === undefined ? "" : String(ownCleanup[key]));
+	const cleanBad = (key: CleanupKey | "folders") => (key === "folders" ? foldersChange(cleanText(key), ownCleanup.folders) : numberChange(key, cleanText(key), ownCleanup[key])).invalid === true;
 	// The folders it has, and those added since the last save: one list, each saying which it is.
 	const folders = [
 		...d.read.map((p) => ({ p, write: false, added: false })),
@@ -773,6 +789,30 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 				)}
 			</Section>
 			<FieldSeparator />
+			<Section title="Cleanup" data-find="agent-cleanup" about="What pine deletes by itself for this agent. An empty field uses the setting for all agents (Settings > General > Cleanup).">
+				<FieldGroup>
+					{CLEANUP_FIELDS.map((f) => {
+						const all = d.defaultCleanup?.[f.key];
+						return (
+							<Field key={f.key} orientation="responsive" data-invalid={cleanBad(f.key) || undefined}>
+								<FieldContent className="min-w-0">
+									<FieldLabel htmlFor={`${field}-${f.key}`}>{f.label}</FieldLabel>
+									<FieldDescription>{f.about} 0: {f.zero}.</FieldDescription>
+								</FieldContent>
+								<Control>
+									<Input id={`${field}-${f.key}`} className={CONTROL} inputMode="decimal" aria-invalid={cleanBad(f.key) || undefined} placeholder={all === undefined ? "For all agents" : `${all} (all agents)`} value={cleanText(f.key)} onChange={(e) => clean(f.key, e.target.value)} />
+								</Control>
+							</Field>
+						);
+					})}
+					<Field data-invalid={cleanBad("folders") || undefined}>
+						<FieldLabel htmlFor={`${field}-sweep`}>Workspace folders emptied by age</FieldLabel>
+						<Input id={`${field}-sweep`} placeholder="audio: 2, exports: 14" aria-invalid={cleanBad("folders") || undefined} value={cleanText("folders")} onChange={(e) => clean("folders", e.target.value)} />
+						<FieldDescription>Folders in the agent's workspace, each with a number of days, separated by commas. A file there is deleted for good once it has not been written for that long, whatever it is. Use it for what the agent makes again and again and nobody needs for long, such as sound files. Everything else in the workspace stays until you ask the main agent to tidy it.</FieldDescription>
+					</Field>
+				</FieldGroup>
+			</Section>
+			<FieldSeparator />
 			{/* What the agent has of its own, each where it can be opened, added and removed; things for all agents are on their pages. */}
 			<SkillList agent={d.id} workspace={d.workspace} />
 			<FieldSeparator />
@@ -925,6 +965,164 @@ function Agents() {
 			</ItemGroup>
 			<FieldSeparator />
 			<SharedInstructions />
+		</Page>
+	);
+}
+
+// ---- storage ----------------------------------------------------------------------------------------
+
+const CLEARABLE = [
+	{ what: "caches", label: "Caches", field: "caches", about: "What programs downloaded and can download again. The agent fetches what it needs the next time." },
+	{ what: "scratch", label: "Temp files", field: "scratch", about: "Everything in the agent's temp folder, except the output of a command that is still running." },
+	{ what: "trash", label: "Trash", field: "trash", about: "The files that were tidied out of the agent's workspace. They are deleted for good and cannot be brought back." },
+] as const;
+
+/**
+ * What pine keeps on disk and how much room it takes, per agent and for pine itself, and the worktrees no
+ * conversation works in any more. What goes by itself is set elsewhere (General > Cleanup, an agent's page); here
+ * the owner looks, has pine tidy now, and empties a place that holds nothing an agent relies on.
+ */
+function StoragePage() {
+	const s = useModel(store);
+	const storage = useLoad(() => api.storage());
+	const [busy, setBusy] = useState(false);
+	const [clearing, setClearing] = useState<{ agent: string; what: (typeof CLEARABLE)[number] }>();
+	const [discarding, setDiscarding] = useState<StorageReport["orphans"][number]>();
+	const st = storage.data;
+	const tidy = async () => {
+		setBusy(true);
+		const done = await store.attempt(() => api.tidy());
+		setBusy(false);
+		if (!done) return;
+		const went = Object.values(done).some((n) => n > 0);
+		store.flash(went ? "Tidied. What was due is gone." : "Nothing was due to go.", "good", 3500);
+		storage.reload();
+	};
+	const clear = async () => {
+		if (!clearing) return;
+		const done = await store.attempt(() => api.clearStorage(clearing.agent, clearing.what.what));
+		if (done) store.flash(`Cleared ${sizeText(done.freed)}.`, "good", 3500);
+		storage.reload();
+	};
+	const settle = async (o: StorageReport["orphans"][number], how: "fold" | "discard") => {
+		const done = await store.attempt(() => api.removeOrphan(o.path, how));
+		if (done) store.flash(how === "discard" ? `Discarded ${o.branch}.` : done.branch ? `Folded. Its work is on the branch ${done.branch}.` : "Folded. It held nothing.", "good", 5000);
+		storage.reload();
+	};
+	const total = (a: StorageReport["agents"][number]) => a.conversations + a.runs + a.workspace + a.trash + a.scratch + a.caches + a.home;
+	const own = [
+		["Database", st?.pine.database, "Events, tasks and what agents share."],
+		["Log", st?.pine.log, "What pine wrote down while it ran."],
+		["Pictures from tools", st?.pine.media, "Kept as long as the event log."],
+		["Folder states for undo", st?.pine.snapshots, "What /undo puts back."],
+		["Files from event sources", st?.pine.sources, "Mail attachments, pictures, uploads."],
+	] as const;
+	return (
+		<Page
+			title="Storage"
+			lead="What pine keeps on this computer and how much room it takes. What is deleted by itself, and after how long, is set under General > Cleanup and on each agent's page."
+			actions={<Button variant="outline" disabled={busy} data-action="tidy" onClick={() => void tidy()}>{busy ? <Spinner data-icon="inline-start" /> : null}Tidy now</Button>}
+		>
+			<Section title="Agents" data-find="storage-agents" about={st ? `${sizeText(st.total)} in all. Workspace files are never deleted by a rule: ask the main agent to tidy an agent's workspace, and you confirm what goes.` : undefined}>
+				{st ? (
+					<ItemGroup>
+						{/* The largest first: that is what the page is opened for. */}
+						{[...st.agents].sort((x, y) => total(y) - total(x)).map((a) => {
+							const can = CLEARABLE.filter((c) => a[c.field] > 0);
+							// Only what holds something is named: a row of "empty" says nothing.
+							const parts = ([["Conversations", a.conversations], ["sub-agent records", a.runs], ["workspace", a.workspace], ["temp files", a.scratch], ["caches", a.caches], ["trash", a.trash], ["the rest of its private home", a.home]] as const).filter(([, n]) => n > 0).map(([name, n]) => `${name} ${sizeText(n)}`);
+							const said = parts.join(" · ");
+							return (
+								<SettingsItem
+									key={a.id}
+									data-storage-agent={a.id}
+									title={<>{a.id}<Badge variant="secondary">{sizeText(total(a))}</Badge></>}
+									description={said ? `${said[0].toUpperCase()}${said.slice(1)}` : "Nothing yet."}
+									actions={
+										can.length ? (
+											<DropdownMenu>
+												<DropdownMenuTrigger render={<Button variant="ghost" size="sm" />}>
+													Clear
+													<ChevronDownIcon data-icon="inline-end" />
+												</DropdownMenuTrigger>
+												<DropdownMenuContent align="end">
+													<DropdownMenuGroup>
+														{can.map((c) => (
+															<DropdownMenuItem key={c.what} onClick={() => setClearing({ agent: a.id, what: c })}>{c.label} ({sizeText(a[c.field])})…</DropdownMenuItem>
+														))}
+													</DropdownMenuGroup>
+												</DropdownMenuContent>
+											</DropdownMenu>
+										) : undefined
+									}
+								/>
+							);
+						})}
+					</ItemGroup>
+				) : storage.error ? (
+					<Failed error={storage.error} />
+				) : (
+					<SettingsItemsSkeleton count={Math.max(1, s.agents.length)} />
+				)}
+			</Section>
+			<FieldSeparator />
+			<Section title="pine itself" data-find="storage-pine">
+				{st ? (
+					<ItemGroup>
+						{own.map(([title, bytes, about]) => (
+							<SettingsItem key={title} title={title} description={about} actions={<span className="text-muted-foreground tabular-nums">{sizeText(bytes ?? 0)}</span>} />
+						))}
+					</ItemGroup>
+				) : storage.error ? null : (
+					<SettingsItemsSkeleton count={own.length} />
+				)}
+			</Section>
+			{st?.orphans.length ? (
+				<>
+					<FieldSeparator />
+					<Section title="Worktrees nobody works in" data-find="storage-worktrees" about="Their conversation was removed while their work was not merged. pine removes one once its work is merged. Fold keeps the work on its branch and removes the folder; Discard removes both.">
+						<ItemGroup>
+							{st.orphans.map((o) => (
+								<SettingsItem
+									key={o.path}
+									media={<GitBranchIcon />}
+									mediaVariant="icon"
+									title={<><span className="font-mono">{o.branch}</span><Badge variant="secondary">{sizeText(o.bytes)}</Badge></>}
+									description={<span className="font-mono">{tilde(o.path)}</span>}
+									actions={<>
+										<Button variant="outline" size="sm" onClick={() => void settle(o, "fold")}>Fold</Button>
+										<Button variant="ghost" size="sm" onClick={() => setDiscarding(o)}>Discard…</Button>
+									</>}
+								/>
+							))}
+						</ItemGroup>
+					</Section>
+				</>
+			) : null}
+			<AlertDialog open={Boolean(clearing)} onOpenChange={(now) => now || setClearing(undefined)}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Clear the {clearing?.what.label.toLowerCase()} of {clearing?.agent}?</AlertDialogTitle>
+						<AlertDialogDescription>{clearing?.what.about}</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void clear()}>Clear</AlertDialogPrimitive.Close>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+			<AlertDialog open={Boolean(discarding)} onOpenChange={(now) => now || setDiscarding(undefined)}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Discard {discarding?.branch}?</AlertDialogTitle>
+						<AlertDialogDescription>The folder and the branch are removed, with the work on them that is not merged. This cannot be undone.</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => discarding && void settle(discarding, "discard")}>Discard</AlertDialogPrimitive.Close>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 		</Page>
 	);
 }
@@ -3706,7 +3904,7 @@ function Found({ query, list, pick, back }: { query: string; list: Entry[]; pick
 const PAGE_SCROLL = "flex min-h-0 min-w-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade";
 
 function page(section: string) {
-	return section === "agents" ? <Agents /> : section === "models" ? <Models /> : section === "mcp" ? <Mcp /> : section === "skills" ? <Skills /> : section === "extensions" ? <Extensions /> : section === "events" ? <EventsPage /> : section === "environments" ? <Environments /> : section === "access" ? <Access /> : <General />;
+	return section === "agents" ? <Agents /> : section === "models" ? <Models /> : section === "mcp" ? <Mcp /> : section === "skills" ? <Skills /> : section === "extensions" ? <Extensions /> : section === "events" ? <EventsPage /> : section === "storage" ? <StoragePage /> : section === "environments" ? <Environments /> : section === "access" ? <Access /> : <General />;
 }
 
 export function Settings() {
