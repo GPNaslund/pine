@@ -21,6 +21,20 @@ import { endDrag, startDrag } from "./drag.ts";
 /** How far a conversation's row stands in: a branch one step under the one it was made from, four steps at most. */
 export const INDENT = ["pl-2", "pl-8", "pl-14", "pl-20", "pl-26"];
 
+/**
+ * The same under an agent's or a folder's line (`wide`). Such a line is a chevron, then an icon as wide as an avatar,
+ * then its name. What it holds stands under it column by column: a row's icon in a slot of the avatar's width under
+ * the avatar (`WIDE_SLOT`), its words under the name. A step further in (a group's rows, a branch) starts where
+ * those words start.
+ */
+export const WIDE_INDENT = ["pl-8", "pl-16", "pl-22", "pl-28", "pl-34"];
+
+/** The slot of a row's or a line's first mark: an icon's own width, or under a wide line's icon that icon's width. */
+export const slot = (wide: boolean) => (wide ? "grid size-6 flex-none place-items-center" : "grid size-4 flex-none place-items-center");
+
+/** The padding of what stands `steps` in, under a wide line or not. */
+export const indent = (steps: number, wide = false) => (wide ? WIDE_INDENT : INDENT)[Math.min(steps, INDENT.length - 1)];
+
 /** Hides what a row's hover/focus action button takes the place of, keeping its room so that nothing beside it moves. */
 export const UNDER_ACTIONS = "group-hover/menu-item:invisible group-focus-within/menu-item:invisible max-md:invisible";
 
@@ -177,8 +191,8 @@ export function ConversationsSkeleton() {
 }
 
 export type ConversationRowProps =
-	| { skeleton?: false; agent: string; c: Conv; depth?: number; inset?: number; showAgent?: boolean }
-	| { skeleton: true; agent?: string; c?: Conv; depth?: number; inset?: number; showAgent?: boolean };
+	| { skeleton?: false; agent: string; c: Conv; depth?: number; inset?: number; wide?: boolean; showAgent?: boolean }
+	| { skeleton: true; agent?: string; c?: Conv; depth?: number; inset?: number; wide?: boolean; showAgent?: boolean };
 
 /** A conversation's row in the side bar; with `skeleton`, a row of its shape while the conversations load. `inset` is the steps in of a group's rows. */
 export function ConversationRow(props: ConversationRowProps) {
@@ -186,7 +200,7 @@ export function ConversationRow(props: ConversationRowProps) {
 	return <Row {...props} />;
 }
 
-function Row({ agent, c, depth = 0, inset = 0, showAgent = false }: { agent: string; c: Conv; depth?: number; inset?: number; showAgent?: boolean }) {
+function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }: { agent: string; c: Conv; depth?: number; inset?: number; wide?: boolean; showAgent?: boolean }) {
 	const s = store;
 	// A conversation is moved with its branches: a branch shown under its original is not moved by itself. The agent's
 	// own conversation stays at the top of the list, in no group.
@@ -235,8 +249,9 @@ function Row({ agent, c, depth = 0, inset = 0, showAgent = false }: { agent: str
 			onDragEnd={endDrag}
 		>
 			{/* The badge is drawn over the button, so the button keeps its room (stock pr-8 fits an action or avatar alone; the same selector as stock, so a wider pad takes the place of its pr-8). */}
-			<SidebarMenuButton isActive={on} data-agent={agent} data-session={c.session} data-pinned={c.pinned || undefined} data-picked={picked || undefined} onClick={() => (setOpenMobile(false), s.clearSelection({ agent, session: c.session }))} className={cn(INDENT[Math.min(depth + inset, INDENT.length - 1)], pad, "data-[picked]:bg-select")} render={<ListboxItem value={conversationKey(agent, c.session)} label={s.titleOf(agent, c.session)} title={`${agent} · ${c.session} · ${kept}${c.branch ? ` · a branch of ${c.branch.from}` : ""}${c.worktree ? ` · in the worktree ${c.worktree.branch} of ${c.worktree.repo}` : c.folder ? ` · works in ${c.folder}` : ""}`} />}>
-				<span className="grid size-4 flex-none place-items-center">{standing ? <StatusMark standing={standing} /> : main ? <HouseIcon className="text-faint" /> : c.pinned ? <StarIcon className="text-faint" /> : depth || c.worktree ? <GitBranchIcon className="text-faint" /> : <MessageSquareIcon className="text-faint" />}</span>
+			<SidebarMenuButton isActive={on} data-agent={agent} data-session={c.session} data-pinned={c.pinned || undefined} data-picked={picked || undefined} onClick={() => (setOpenMobile(false), s.clearSelection({ agent, session: c.session }))} className={cn(indent(depth + inset, wide), pad, "data-[picked]:bg-select")} render={<ListboxItem value={conversationKey(agent, c.session)} label={s.titleOf(agent, c.session)} title={`${agent} · ${c.session} · ${kept}${c.branch ? ` · a branch of ${c.branch.from}` : ""}${c.worktree ? ` · in the worktree ${c.worktree.branch} of ${c.worktree.repo}` : c.folder ? ` · works in ${c.folder}` : ""}`} />}>
+				{/* Directly under a wide line, the icon stands in a slot of that line's icon. */}
+				<span className={slot(wide && depth + inset === 0)}>{standing ? <StatusMark standing={standing} /> : main ? <HouseIcon className="text-faint" /> : c.pinned ? <StarIcon className="text-faint" /> : depth || c.worktree ? <GitBranchIcon className="text-faint" /> : <MessageSquareIcon className="text-faint" />}</span>
 				<span className="min-w-0 flex-1 truncate"><Title agent={agent} session={c.session} /></span>
 			</SidebarMenuButton>
 			{/* The avatar stands last, aligned on the More button's own 20px slot (`right-1` + `pr-0.5` = 6px inset, the same center as a 16px icon inside `SidebarMenuAction`); with the pointer or the keyboard on the row, More takes the last place. */}
@@ -268,10 +283,10 @@ export function rowsPick() {
 }
 
 /** A cross-agent list of conversation rows with arrow-key navigation, each with its agent's avatar where the lens shows several agents in one list (`showAgent` says so for a list that is across agents whatever the grouping: Pinned). */
-export function EntryRows({ label, entries, inset = 0, showAgent = store.rowShowsAgent() }: { label: string; entries: Entry[]; inset?: number; showAgent?: boolean }) {
+export function EntryRows({ label, entries, inset = 0, wide = false, showAgent = store.rowShowsAgent() }: { label: string; entries: Entry[]; inset?: number; wide?: boolean; showAgent?: boolean }) {
 	return (
 		<Listbox aria-label={label} className="outline-none" {...LISTBOX} {...rowsPick()} render={<SidebarMenu />}>
-			{entries.map((e) => <ConversationRow key={conversationKey(e.agent, e.c.session)} agent={e.agent} c={e.c} inset={inset} showAgent={showAgent} />)}
+			{entries.map((e) => <ConversationRow key={conversationKey(e.agent, e.c.session)} agent={e.agent} c={e.c} inset={inset} wide={wide} showAgent={showAgent} />)}
 		</Listbox>
 	);
 }

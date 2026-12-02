@@ -1,5 +1,6 @@
 import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderIcon, GitBranchIcon, GitBranchPlusIcon, GitMergeIcon, PlusIcon, StarIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { cn } from "cn";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { SidebarGroup, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -10,7 +11,7 @@ import { type FolderView, type Project, projectEntries, projectKey, sectionStand
 import { store } from "../model.ts";
 import { baseName, plural, tilde } from "../text.ts";
 import { agentEntries, oneAgent, StartWith } from "./add-menu.tsx";
-import { EntryRows } from "./rows.tsx";
+import { EntryRows, indent, slot } from "./rows.tsx";
 import { LensSection } from "./section.tsx";
 
 /**
@@ -43,8 +44,9 @@ function WorktreeLine({ group }: { group: WorktreeGroup }) {
 		<Collapsible open={open} onOpenChange={() => s.toggleSection(key)} render={<div data-slot="worktree" data-state={open ? "open" : "closed"} className="flex flex-col" />}>
 			<SidebarMenu>
 				<SidebarMenuItem data-slot="worktree-line" data-worktree={group.branch} data-pinned={pinned || undefined} className="[-webkit-app-region:no-drag]" onContextMenu={(e) => (e.preventDefault(), void menu())}>
-					<CollapsibleTrigger render={<SidebarMenuButton className="group-hover/menu-item:pr-14! group-focus-within/menu-item:pr-14! max-md:pr-14!" title={`${group.branch} in ${tilde(group.repo)}, made from ${group.base}`} />}>
-						{open ? <ChevronDownIcon className="text-faint" /> : <ChevronRightIcon className="text-faint" />}
+					<CollapsibleTrigger render={<SidebarMenuButton className={cn(indent(0, true), "group-hover/menu-item:pr-14! group-focus-within/menu-item:pr-14! max-md:pr-14!")} title={`${group.branch} in ${tilde(group.repo)}, made from ${group.base}`} />}>
+						{/* Under the folder's icon, in a slot of its width: the branch and its name then start where the folder's name starts. */}
+						<span className={slot(true)}>{open ? <ChevronDownIcon className="text-faint" /> : <ChevronRightIcon className="text-faint" />}</span>
 						{pinned ? <StarIcon className="text-faint" /> : <GitBranchIcon className="text-faint" />}
 						<code className="min-w-0 flex-1 truncate">{group.branch}</code>
 						{mark ? <StatusMark standing={mark} /> : null}
@@ -54,7 +56,7 @@ function WorktreeLine({ group }: { group: WorktreeGroup }) {
 				</SidebarMenuItem>
 			</SidebarMenu>
 			<CollapsibleContent>
-				<EntryRows label={`Conversations in the worktree ${group.branch}`} entries={group.entries} inset={1} />
+				<EntryRows label={`Conversations in the worktree ${group.branch}`} entries={group.entries} inset={1} wide />
 			</CollapsibleContent>
 		</Collapsible>
 	);
@@ -123,7 +125,7 @@ function ProjectLine({ project }: { project: Project }) {
 				</SidebarMenuItem>
 			</SidebarMenu>
 			<CollapsibleContent className="flex flex-col">
-				{project.entries.length ? <EntryRows label={`Conversations in ${name}`} entries={project.entries} /> : null}
+				{project.entries.length ? <EntryRows label={`Conversations in ${name}`} entries={project.entries} wide /> : null}
 				{project.worktrees.map((w) => <WorktreeLine key={w.path} group={w} />)}
 			</CollapsibleContent>
 		</Collapsible>
@@ -145,7 +147,7 @@ export function FolderSections({ view }: { view: FolderView }) {
 			{view.projects.length ? <SidebarGroup data-slot="lens-section" data-section="folders" className="gap-2 pt-0">{view.projects.map((p) => <ProjectLine key={p.folder} project={p} />)}</SidebarGroup> : null}
 			{view.loose.length ? (
 				<LensSection name="no-folder" label="No folder" standing={s.entriesStanding(view.loose)}>
-					<EntryRows label="Conversations that work in no folder" entries={view.loose} />
+					<EntryRows label="Conversations that work in no folder" entries={view.loose} inset={1} />
 				</LensSection>
 			) : null}
 		</div>

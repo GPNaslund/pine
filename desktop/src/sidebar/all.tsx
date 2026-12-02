@@ -79,7 +79,7 @@ export function AllBody() {
 						s.conversationSections().map((section) =>
 							"agent" in section ? null : (
 								<LensSection key={section.key} name={section.key} label={section.label} standing={s.entriesStanding(section.entries)}>
-									<EntryRows label={section.label ? `Conversations, ${section.label.toLowerCase()}` : "Conversations"} entries={section.entries} />
+									<EntryRows label={section.label ? `Conversations, ${section.label.toLowerCase()}` : "Conversations"} entries={section.entries} inset={section.label ? 1 : 0} />
 								</LensSection>
 							),
 						)
@@ -129,7 +129,7 @@ function Pinned() {
 	if (!entries.length) return null;
 	return (
 		<LensSection name="pinned" label="Pinned" standing={s.entriesStanding(entries)} {...drop} className={DROP_TARGET}>
-			<EntryRows label="Pinned conversations" entries={entries} showAgent={!s.soleAgent()} />
+			<EntryRows label="Pinned conversations" entries={entries} inset={1} showAgent={!s.soleAgent()} />
 		</LensSection>
 	);
 }
