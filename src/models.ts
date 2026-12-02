@@ -388,9 +388,60 @@ function serverEntry(home: string, name: string): any {
 	const entry = providers[name];
 	if (!entry || typeof entry.baseUrl !== "string") {
 		const own = Object.entries<any>(providers).filter(([, p]) => typeof p?.baseUrl === "string").map(([n]) => n);
-		throw new Error(`"${name}" is not a model server of your owner's own${own.length ? `. Those are: ${own.join(", ")}` : ": there is none yet (add_model_server adds one)"}. The models of a provider pine signs in to (anthropic, openai, ...) come with pine and cannot be added, changed or removed; only how many runs one takes at a time can be set`);
+		throw new Error(`"${name}" is not a model server of your owner's own${own.length ? `. Those are: ${own.join(", ")}` : ": there is none yet (add_model_server adds one)"}. ${PROVIDER_MODELS}`);
 	}
 	return entry;
+}
+
+/** What can be done with the models of a provider pine signs in to, for the refusals that meet one. */
+const PROVIDER_MODELS = `The models of a provider pine signs in to (anthropic, openai, ...) that came with pine stay as they are; only how many runs one takes at a time can be set. One the provider serves and pine does not list yet: add_model as provider/model, with its context`;
+
+/**
+ * The models added to a provider pine signs in to (add_model): its entry in models.json, which has
+ * no address of its own (that would make it a model server), and the ids listed there.
+ */
+export function addedModels(home: string, provider: string): string[] {
+	const entry = read(() => JSON.parse(fs.readFileSync(modelsFile(home), "utf8")).providers?.[provider], undefined);
+	if (!entry || typeof entry.baseUrl === "string" || !Array.isArray(entry.models)) return [];
+	return entry.models.filter((m: any) => typeof m?.id === "string").map((m: any) => m.id);
+}
+
+/** The entry whose models pine may change: a server of the owner's own, or a provider's with models added to it. */
+function changeable(home: string, name: string): { entry: any; server: boolean } {
+	const providers = read(() => JSON.parse(fs.readFileSync(modelsFile(home), "utf8")).providers, undefined) ?? {};
+	const entry = providers[name];
+	if (entry && typeof entry.baseUrl !== "string" && Array.isArray(entry.models)) return { entry, server: false };
+	return { entry: serverEntry(home, name), server: true };
+}
+
+export const isModelId = (id: string): boolean => MODEL_ID.test(id);
+
+/**
+ * A model of a provider pine signs in to, as add_model writes it. Where requests go (`api`,
+ * `baseUrl`) and how they are written (`compat`, `thinkingLevelMap`) are copied from a model pi
+ * itself has for that provider, never given by anybody: so the provider's key goes only where pi
+ * sends it already.
+ */
+export interface ProviderModel {
+	id: string;
+	api: string;
+	baseUrl?: string;
+	contextWindow: number;
+	maxTokens: number;
+	input: string[];
+	reasoning?: boolean;
+	thinkingLevelMap?: Record<string, string | null>;
+	compat?: Record<string, unknown>;
+	cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
+}
+
+/** Write a model into a provider's entry in models.json, which is made if there is none. */
+export function addProviderModel(home: string, provider: string, model: ProviderModel): void {
+	editModels(home, (providers) => {
+		const entry = (providers[provider] ??= {});
+		if (typeof entry.baseUrl === "string") throw new Error(`"${provider}" is a model server of your owner's own in models.json: add_model asks it instead`);
+		entry.models = [...(Array.isArray(entry.models) ? entry.models : []), model];
+	});
 }
 
 /** Whether `name` is a model server of the owner's own, in models.json. */
@@ -437,8 +488,10 @@ export interface ModelChange {
 
 /** How a model of a server of the owner's own is set up now, as configure_model names it. */
 export function serverModel(home: string, name: string, id: string): { context?: number; maxTokens?: number; images: boolean; reasoning: boolean } {
-	const m = (serverEntry(home, name).models ?? []).find((x: any) => x?.id === id);
-	if (!m) throw new Error(`"${name}" has no model "${id}" in pine. Its models: ${(serverEntry(home, name).models ?? []).map((x: any) => x?.id).join(", ") || "none"}. One that the server serves and pine does not have yet: add_model`);
+	const { entry, server } = changeable(home, name);
+	const m = (entry.models ?? []).find((x: any) => x?.id === id);
+	if (!m && !server) throw new Error(`"${name}/${id}" is not a model added to "${name}" (those are: ${(entry.models ?? []).map((x: any) => x?.id).join(", ") || "none"}). ${PROVIDER_MODELS}`);
+	if (!m) throw new Error(`"${name}" has no model "${id}" in pine. Its models: ${(entry.models ?? []).map((x: any) => x?.id).join(", ") || "none"}. One that the server serves and pine does not have yet: add_model`);
 	return { context: positive(m.contextWindow), maxTokens: positive(m.maxTokens), images: Array.isArray(m.input) && m.input.includes("image"), reasoning: m.reasoning === true };
 }
 
@@ -493,23 +546,27 @@ export function changeServerModel(home: string, name: string, id: string, change
 	});
 }
 
-/** Whether one model can be taken out of a server's entry: it is there, nothing uses it, and it is not the server's last. */
+/** Whether one model can be taken out of a server's entry, or out of what was added to a provider: it is there, nothing uses it, and it is not a server's last. */
 export function checkServerModelRemoval(cfg: PineConfig, name: string, id: string): void {
-	const entry = serverEntry(cfg.home, name);
+	const { entry, server } = changeable(cfg.home, name);
 	const models: any[] = Array.isArray(entry.models) ? entry.models : [];
-	if (!models.some((m) => m?.id === id)) throw new Error(`"${name}" has no model "${id}" in pine. Its models: ${models.map((m) => m?.id).join(", ") || "none"}`);
+	if (!models.some((m) => m?.id === id)) throw new Error(server ? `"${name}" has no model "${id}" in pine. Its models: ${models.map((m) => m?.id).join(", ") || "none"}` : `"${name}/${id}" is not a model added to "${name}" (those are: ${models.map((m) => m?.id).join(", ") || "none"}). ${PROVIDER_MODELS}`);
 	const ref = `${name}/${id}`;
 	const users = modelRefUsers(cfg, ref);
 	if (users.length) throw new Error(`"${ref}" is in use by ${users.join(", ")}. Give ${users.length === 1 ? "it" : "them"} another model first`);
-	if (models.length === 1) throw new Error(`"${ref}" is the only model of "${name}". To take the whole server out: remove_model_server`);
+	// A provider keeps the models that came with pine: the last one added can go too.
+	if (server && models.length === 1) throw new Error(`"${ref}" is the only model of "${name}". To take the whole server out: remove_model_server`);
 }
 
-/** Take one model out of a server's entry. The server and its other models stay; its number of runs goes with it. */
+/** Take one model out of a server's entry, or out of what was added to a provider. The rest stays; its number of runs goes with it. */
 export function removeServerModel(cfg: PineConfig, name: string, id: string): void {
 	checkServerModelRemoval(cfg, name, id);
 	const ref = `${name}/${id}`;
 	editModels(cfg.home, (providers) => {
 		providers[name].models = providers[name].models.filter((m: any) => m?.id !== id);
+		// A provider's entry that held only added models goes with the last: models.json is as it was before.
+		const left = providers[name];
+		if (typeof left.baseUrl !== "string" && !left.models.length && Object.keys(left).length === 1) delete providers[name];
 	});
 	dropLimits(cfg, [ref]);
 }

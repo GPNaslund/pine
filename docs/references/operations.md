@@ -207,6 +207,7 @@ app has releases only.
 | A task fails with 401, "API key" or a connection error | Run `pine login <provider>` again, or check the server with `curl <baseUrl>/models`. |
 | An agent's model "cannot answer" because the `claude` command is missing | Its model is `dev/…`, which runs `claude -p`. Install Claude Code or pick another model. |
 | A model of your own server is missing from `/model` | Have the main agent add it (`add_model`, [setup.md](setup.md), "Setting up a model"), or check "Model notes" in `pine check` for a missing key. |
+| A provider serves a model `/model` does not list | pine lists pi's models as its version came with them. Have the main agent add it (`add_model` `provider/model` with its context, [setup.md](setup.md), "Setting up a model"), or wait for a `pine update` whose pi lists it. |
 | `pine model add` says "no model server answers" | Nothing listens there, or a firewall or VPN is in the way. |
 | A task fails after minutes with a timeout | Raise `limits.modelStreamIdleMs` or `limits.modelHeadersTimeoutMs` for a slow model. |
 | An answer starts late: the model reads the whole conversation again after you switch tab, or the first answer in a new conversation takes long | On llama.cpp, give the server enough slots (`-np`), `--slot-save-path` and `limits.warmSlots` ([agents.md](agents.md), "What the model server keeps"). After `idleMs` a session closes, and its MCP servers start again. |

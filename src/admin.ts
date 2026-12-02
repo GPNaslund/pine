@@ -19,7 +19,7 @@ import { placeOf } from "./snapshots.ts";
 import type { Kv, TaskStore } from "./store.ts";
 import type { Boards } from "./boards.ts";
 import { errText, type Logger, matchesAny, onPath, parseDuration } from "./util.ts";
-import { addServerModel, changeServerModel, checkContext, checkModelChange, checkServerModelRemoval, listModelServers, lookAt, type ModelChange, piDefaults, removeServerModel, serverKey, serverModel, suggestModel } from "./models.ts";
+import { addedModels, addProviderModel, addServerModel, changeServerModel, checkContext, checkModelChange, checkServerModelRemoval, isModelId, isModelServer, listModelServers, lookAt, type ModelChange, piDefaults, type ProviderModel, removeServerModel, serverKey, serverModel, suggestModel } from "./models.ts";
 import type { AgentManager } from "./agents.ts";
 
 export const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -1162,11 +1162,13 @@ export function splitModelRef(ref: unknown): { name: string; id: string } {
 
 async function rewriteModels(cfg: PineConfig, manager: AgentManager, write: () => void, expect?: string): Promise<void> {
 	const file = path.join(cfg.home, "models.json");
-	const before = fs.readFileSync(file, "utf8");
+	// A home that only signs in to providers may have no models.json until a model is added to one.
+	const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined;
 	write();
 	await manager.reloadModels();
 	if (expect && !(await manager.availableModels()).includes(expect)) {
-		fs.writeFileSync(file, before, { mode: 0o600 });
+		if (before === undefined) fs.rmSync(file, { force: true });
+		else fs.writeFileSync(file, before, { mode: 0o600 });
 		await manager.reloadModels();
 		throw new Error(`not changed: pine did not find ${expect} in models.json afterwards, so the file is as it was. pine check and pine's log say why`);
 	}
@@ -1183,10 +1185,15 @@ export interface ModelPlan {
 	apply: () => Promise<void>;
 }
 
-/** A model that a server of the owner's own serves and pine does not have yet. The server is asked; nothing is written. */
-export async function planModelAdd(cfg: PineConfig, manager: AgentManager, ref: unknown, context?: number): Promise<ModelPlan> {
+/**
+ * A model that a server of the owner's own serves and pine does not have yet. The server is asked; nothing is written.
+ * For a provider pine signs in to, a model it serves that came after pine's model list: `planProviderModelAdd`.
+ */
+export async function planModelAdd(cfg: PineConfig, manager: AgentManager, ref: unknown, context?: number, like?: unknown): Promise<ModelPlan> {
 	const { name, id } = splitModelRef(ref);
 	checkContext(context);
+	if (!isModelServer(cfg.home, name) && manager.models.getProvider(name)) return planProviderModelAdd(cfg, manager, name, id, context, like);
+	if (like !== undefined && like !== null && like !== "") throw new Error(`"like" is for a provider pine signs in to; "${name}" is a model server of your owner's own, which pine asks what its model is`);
 	const key = serverKey(cfg.home, name);
 	const server = listModelServers(cfg.home).find((s) => s.name === name)!;
 	if (server.models.some((m) => m.id === id)) throw new Error(`"${name}/${id}" is there already. To change how it is set up: configure_model`);
@@ -1201,6 +1208,65 @@ export async function planModelAdd(cfg: PineConfig, manager: AgentManager, ref: 
 		ref: full,
 		lines: [`add the model ${full} of the model server "${name}" at ${server.baseUrl}`, `${size} tokens of context, ${model.images ? "text and pictures" : "text only"}${model.reasoning ? ", reasons" : ""}`],
 		apply: () => rewriteModels(cfg, manager, () => addServerModel(cfg.home, name, model, context), full),
+	};
+}
+
+/**
+ * A model that a provider pine signs in to serves and pine's model list (pi's, as pine came with it)
+ * does not have yet. It uses the sign-in pine has for that provider, so nothing is signed in twice.
+ * Where requests go and how they are written is copied from a model pi has for that provider (`like`,
+ * else the one whose name is most like it): the provider's key goes nowhere pi does not send it
+ * already. The context is the owner's word: the provider is not asked, since how its list says it
+ * differs from provider to provider. Nothing is written.
+ */
+async function planProviderModelAdd(cfg: PineConfig, manager: AgentManager, name: string, id: string, context: number | undefined, like: unknown): Promise<ModelPlan> {
+	const full = `${name}/${id}`;
+	if (!isModelId(id)) throw new Error(`"${id}" is not a model's name: letters, digits and . _ : @ / + = , ( ) [ ] - only, as the provider writes it`);
+	const added = new Set(addedModels(cfg.home, name));
+	const all = manager.models.getModels(name);
+	if (all.some((m) => m.id === id)) throw new Error(added.has(id) ? `"${full}" is there already. To change how it is set up: configure_model` : `"${full}" came with pine already: choose it with /model ${full} or update_agent`);
+	const own = all.filter((m) => !added.has(m.id));
+	if (!own.length) throw new Error(`pine has no model of "${name}" to set a new one up like, so it cannot add one there. A server that speaks OpenAI's API is added with add_model_server`);
+	if (!(await manager.availableModels()).some((r) => r.startsWith(`${name}/`))) throw new Error(`pine is not signed in to "${name}". Your owner signs in first (sign_in, Settings > Models, or pine login ${name}); then the model can be added with that sign-in`);
+	if (context === undefined) throw new Error(`give "context": the tokens of context ${name} gives ${id}, as the provider's page for the model says or your owner tells you; never a guess`);
+	let base = own[0];
+	if (like !== undefined && like !== null && like !== "") {
+		const l = splitModelRef(like);
+		const found = l.name === name ? own.find((m) => m.id === l.id) : undefined;
+		if (!found) throw new Error(`"like" is a model that came with pine for ${name}, as ${name}/<model>. Those are: ${own.map((m) => m.id).slice(0, 60).join(", ")}`);
+		base = found;
+	} else {
+		// The one whose name begins most like the new one's: hy4-flash is set up like hy4-flash-free.
+		const shared = (a: string) => {
+			let n = 0;
+			while (n < a.length && n < id.length && a[n] === id[n]) n++;
+			return n;
+		};
+		for (const m of own) if (shared(m.id) > shared(base.id)) base = m;
+	}
+	const copy = (v: unknown) => (v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : undefined);
+	const images = Array.isArray(base.input) && base.input.includes("image");
+	const model: ProviderModel = {
+		id,
+		api: base.api,
+		...(typeof base.baseUrl === "string" && base.baseUrl ? { baseUrl: base.baseUrl } : {}),
+		contextWindow: context,
+		maxTokens: Math.min(base.maxTokens > 0 ? base.maxTokens : 8192, Math.floor(context / 2)),
+		input: images ? ["text", "image"] : ["text"],
+		...(base.reasoning ? { reasoning: true } : {}),
+		...(base.reasoning && copy(base.thinkingLevelMap) ? { thinkingLevelMap: copy(base.thinkingLevelMap) } : {}),
+		...(copy(base.compat) ? { compat: copy(base.compat) } : {}),
+		// pi's list has the price; a model added here has none, and pine counts no money.
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	};
+	return {
+		ref: full,
+		lines: [
+			`add the model ${full} to ${name}, with the sign-in pine has for ${name}`,
+			`set up like ${name}/${base.id}: sent to ${model.baseUrl ?? `${name}'s address`} (${model.api})`,
+			`${context} tokens of context, ${images ? "text and pictures" : "text only"}${model.reasoning ? ", reasons" : ""}`,
+		],
+		apply: () => rewriteModels(cfg, manager, () => addProviderModel(cfg.home, name, model), full),
 	};
 }
 
@@ -1243,14 +1309,14 @@ export async function planModelChange(cfg: PineConfig, manager: AgentManager, re
 	};
 }
 
-/** One model taken out of a server of the owner's own, checked. Nothing is written. */
+/** One model taken out of a server of the owner's own, or one added to a provider, checked. Nothing is written. */
 export function planModelRemove(cfg: PineConfig, manager: AgentManager, ref: unknown): ModelPlan {
 	const { name, id } = splitModelRef(ref);
 	checkServerModelRemoval(cfg, name, id);
 	const full = `${name}/${id}`;
 	return {
 		ref: full,
-		lines: [`remove the model ${full} from pine`, `The server "${name}" and its other models stay${cfg.limits.models[full] !== undefined ? "; its number of runs at a time goes with it" : ""}. Nothing uses it.`],
+		lines: [`remove the model ${full} from pine`, `${isModelServer(cfg.home, name) ? `The server "${name}" and its other models stay` : `${name} and the models that came with pine stay`}${cfg.limits.models[full] !== undefined ? "; its number of runs at a time goes with it" : ""}. Nothing uses it.`],
 		apply: () => rewriteModels(cfg, manager, () => removeServerModel(cfg, name, id)),
 	};
 }

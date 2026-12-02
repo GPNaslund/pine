@@ -720,7 +720,7 @@ export class OwnerApi {
 			return { name: checked.name, model: checked.model, ...(checked.limit !== undefined ? { limit: checked.limit } : {}), runs: cfg.limits.maxConcurrentRuns };
 		}
 		if (at === "models/model" || at === "models/model/set" || at === "models/model/remove") {
-			// One model of a server of the owner's own: added, set up, removed. The same plans as the main agent's
+			// One model of a server of the owner's own, or added to a provider: added, set up, removed. The same plans as the main agent's
 			// add_model, configure_model and remove_model, without the question: the token is the owner.
 			const num = (v: unknown) => (v === undefined || v === null || v === "" ? undefined : Number(v));
 			const bool = (v: unknown) => (typeof v === "boolean" ? v : undefined);
@@ -728,7 +728,7 @@ export class OwnerApi {
 			try {
 				plan =
 					at === "models/model"
-						? await planModelAdd(cfg, manager, body.model, num(body.context))
+						? await planModelAdd(cfg, manager, body.model, num(body.context), body.like)
 						: at === "models/model/set"
 							? await planModelChange(cfg, manager, body.model, { context: num(body.context), maxTokens: num(body.maxTokens), images: bool(body.images), reasoning: bool(body.reasoning), runs: num(body.runs) })
 							: planModelRemove(cfg, manager, body.model);

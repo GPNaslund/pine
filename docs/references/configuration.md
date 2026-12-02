@@ -207,10 +207,10 @@ The main agent changes them with `update_agent`, you with `pine agent update`
 
 ## models.json
 
-pi's own file, which pine passes on. Only your own model servers need it; hosted providers are
-built into pi and signed in with `pine login`. `pine model add` and `add_model_server` ask the
-server and write the entry; `add_model`, `configure_model` and `remove_model` change it
-([setup.md](setup.md), "Setting up a model"):
+pi's own file, which pine passes on. Your own model servers need it, and a model you added to a
+provider; hosted providers are built into pi and signed in with `pine login`. `pine model add` and
+`add_model_server` ask the server and write the entry; `add_model`, `configure_model` and
+`remove_model` change it ([setup.md](setup.md), "Setting up a model"):
 
 ```json
 {
@@ -243,6 +243,30 @@ server and write the entry; `add_model`, `configure_model` and `remove_model` ch
   and watched folders.
 - The `compat` flags keep pi from sending fields a plain llama-server may reject.
 - pi's documentation: `node_modules/@earendil-works/pi-coding-agent/docs/models-configuration.md`.
+
+### A provider's new model
+
+The models of a provider you sign in to are pi's list, as old as pine's version of pi; pine does not
+fetch a newer list. A model the provider released since goes under the provider's name, without an
+address or a key of its own, and uses the sign-in pine has. `add_model` writes it
+(`opencode-go/hy4-flash` with its context), copying `api`, `baseUrl`, `compat` and
+`thinkingLevelMap` from a model pi has for that provider, so requests go only where pi sends that
+provider's models already:
+
+```json
+"opencode-go": {
+  "models": [
+    { "id": "hy4-flash", "api": "openai-completions", "baseUrl": "https://opencode.ai/inference/go/openai/v1",
+      "contextWindow": 1048576, "maxTokens": 65536, "input": ["text", "image"], "reasoning": true,
+      "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 } }
+  ]
+}
+```
+
+- An entry with `baseUrl` at the provider's level is a model server of yours instead: pine asks it
+  for its models.
+- pine leaves the price at 0. Once a newer pine lists the model itself, remove yours
+  (`remove_model`).
 
 ### Thinking levels
 

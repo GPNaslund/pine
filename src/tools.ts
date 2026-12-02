@@ -2011,21 +2011,23 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						return ok(`Removed the model server "${p.name}".`);
 					},
 				}),
-				// One model at a time, on a server that is there already: the address was confirmed when it
-				// was added, so these change what pine sends, not where. Each is put to the owner all the same,
-				// and none is done from a conversation that has read outside content.
+				// One model at a time, on a server that is there already or a provider pine is signed in to: the
+				// address was confirmed when the server was added, and a provider's new model is sent where a model
+				// pi has for that provider is sent. So these change what pine sends, not where. Each is put to the
+				// owner all the same, and none is done from a conversation that has read outside content.
 				defineTool({
 					name: "add_model",
 					label: "Add model",
-					description: `Add one more model of a model server your owner added already: one the server serves and pine does not have yet (pine took the server's models when it was added; a model loaded there since is not in pine). pine asks the server for it and how much context it gets. Your owner confirms. Give it as server/model, for example studio/qwen3-coder. Not for a provider pine signs in to (anthropic, openai, ...): its models come with pine. A new server is add_model_server. Not possible in a conversation that has read outside content.`,
+					description: `Add a model pine does not list yet, as server/model or provider/model. For a model server your owner added (studio/qwen3-coder): one loaded there since it was added; pine asks the server for it and its context. For a provider pine is signed in to (opencode-go/hy4-flash): a model the provider serves that came out after pine's list; it uses that sign-in, give its context, and it is set up like the provider's model with the most similar name, or the one in like. Your owner confirms. A new server is add_model_server. Not possible in a conversation that has read outside content.`,
 					parameters: Type.Object({
-						model: Type.String({ description: "server/model: the server's name in pine and the model's name on the server, for example studio/qwen3-coder" }),
-						context: Type.Optional(Type.Number({ description: "Tokens of context one request gets. Only when pine said the server does not tell, and with the number your owner gave you; never a guess" })),
+						model: Type.String({ description: "server/model or provider/model, with the model's name as the server or provider writes it, for example studio/qwen3-coder or opencode-go/hy4-flash" }),
+						context: Type.Optional(Type.Number({ description: "Tokens of context one request gets. Needed for a provider's model, and for a server's when pine said the server does not tell: the number from the provider's page or your owner; never a guess" })),
+						like: Type.Optional(Type.String({ description: "Only for a provider: one of its models that came with pine, as provider/model, whose setup the new one takes (address, API, thinking levels, pictures). Left out: the one whose name is most like the new one's" })),
 					}),
 					execute: async (_id, p, signal) => {
 						run();
 						if (live.tainted) throw new Error(`Not done: this conversation has read outside content (${live.tainted}), and no model is added from such a conversation. Tell your owner: in a new conversation you can do it.`);
-						const plan = await planModelAdd(cfg, manager, p.model, p.context);
+						const plan = await planModelAdd(cfg, manager, p.model, p.context, p.like);
 						const decision = await confirm("add_model", plan.lines.join("\n"), "an agent that runs on it sends its whole conversation to that server", signal);
 						if (!decision.allow) throw new Error(`not added (${decision.by}). Do not retry; tell your owner.`);
 						await plan.apply();
@@ -2035,7 +2037,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 				defineTool({
 					name: "configure_model",
 					label: "Configure model",
-					description: `Change how one model is set up, when your owner asks: how much context one request gets, the longest answer, whether it is sent pictures, whether it reasons, and how many conversations use it at the same time. Give only what changes. context, max_output, pictures and reasoning are for a model of a model server your owner added (llama.cpp, vLLM, LM Studio, ...): they must say what the server really does (a context larger than the server was started with fails; pictures to a model that cannot see fail). runs is for any model, a provider's too. Your owner sees old and new and confirms. Which model each agent runs on is update_agent (model) or set_setting (defaults.model), not this. Not possible in a conversation that has read outside content.`,
+					description: `Change how one model is set up, when your owner asks: how much context one request gets, the longest answer, whether it is sent pictures, whether it reasons, and how many conversations use it at the same time. Give only what changes. context, max_output, pictures and reasoning are for a model of a model server your owner added (llama.cpp, vLLM, LM Studio, ...), or one add_model added to a provider: they must say what the model really does (a context larger than the server was started with fails; pictures to a model that cannot see fail). runs is for any model, a provider's too. Your owner sees old and new and confirms. Which model each agent runs on is update_agent (model) or set_setting (defaults.model), not this. Not possible in a conversation that has read outside content.`,
 					parameters: Type.Object({
 						model: Type.String({ description: "server/model, as the models list names it, for example studio/qwen3-coder" }),
 						context: Type.Optional(Type.Number({ description: "Tokens of context one request gets: what the server was started with (llama-server -c divided by -np), as your owner says" })),
@@ -2057,7 +2059,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 				defineTool({
 					name: "remove_model",
 					label: "Remove model",
-					description: `Take one model of a model server your owner added out of pine, when your owner asks; the server and its other models stay. Not possible while an agent, the default, the judge of goals, the check of a swarm's answer or a route uses it, and not for a server's last model (that is remove_model_server). Not for a provider pine signs in to: its models come with pine. Your owner confirms.`,
+					description: `Take one model of a model server your owner added, or one add_model added to a provider, out of pine, when your owner asks; the rest stays. Not possible while an agent, the default, the judge of goals, the check of a swarm's answer or a route uses it, and not for a server's last model (that is remove_model_server). Not for a model that came with pine for a provider. Your owner confirms.`,
 					parameters: Type.Object({ model: Type.String({ description: "server/model, as the models list names it" }) }),
 					execute: async (_id, p, signal) => {
 						run();
@@ -2065,7 +2067,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						const decision = await confirm("remove_model", plan.lines.join("\n"), `this takes a model out of pine's configuration${careful()}`, signal);
 						if (!decision.allow) throw new Error(`not removed (${decision.by}). Do not retry; tell your owner.`);
 						await plan.apply();
-						return ok(`Your owner confirmed it. Removed ${plan.ref}. add_model brings it back while the server serves it.`);
+						return ok(`Your owner confirmed it. Removed ${plan.ref}. add_model brings it back while it is served.`);
 					},
 				}),
 				// Signing in, to a model provider or to a remote MCP server: pine's own flows, the ones

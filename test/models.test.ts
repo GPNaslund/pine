@@ -378,7 +378,7 @@ test("the main agent adds, configures and removes one model at a time; the owner
 	assert.match(await call("add_model", { model: "studio/unsized" }), /does not say how much context unsized gets\. Give it as "context"/);
 	assert.match(await call("add_model", { model: "studio/nothing" }), /"studio" serves no model "nothing"\. It serves: qwen-test, gemma-see, unsized/);
 	assert.match(await call("add_model", { model: "studio/qwen-test" }), /is there already\. To change how it is set up: configure_model/);
-	assert.match(await call("add_model", { model: "anthropic/claude-x" }), /"anthropic" is not a model server of your owner's own/);
+	assert.match(await call("add_model", { model: "anthropic/claude-x" }), /pine is not signed in to "anthropic"/);
 	assert.match(await call("add_model", { model: "studio" }), /give the model as server\/model/);
 	assert.match(await call("add_model", { model: "studio/unsized", context: 100 }), /from 512 to/);
 	assert.equal(asked.length, count);
@@ -494,6 +494,90 @@ test("pine model: add, list and remove from the shell, and a running daemon has 
 	assert.ok(!(await h.pine.agents.availableModels()).includes("second/qwen-test"));
 	await assert.rejects(() => pine("remove", "second"), /no model server "second"/);
 	await assert.rejects(() => pine("remove", "mock"), /in use by the default model/);
+	await h.close();
+});
+
+test("a model a provider added after pine's list is added with the sign-in pine has, sent where pi sends that provider's models, and taken out again without a trace", async () => {
+	// Issue 169: opencode-go served hy4-flash before pi's list had it. pi takes a model added to a provider
+	// it knows in models.json, with that provider's sign-in; pine writes one there, and no address of anybody's.
+	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: { agent: { mode: "bypass" } } }, start: false });
+	await h.restart();
+	const asked: any[] = [];
+	let allow = false;
+	h.pine.bus.subscribe("approval/requested", (e) => {
+		asked.push(e.payload);
+		h.pine.approvals.decide((e.payload as any).id, allow, "test", false);
+	});
+	const owner = { trust: "owner" as const };
+	const call = async (name: string, args: Record<string, unknown>) => {
+		await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [{ name, args }] }]), ...owner });
+		return h.toolResults().at(-1)!;
+	};
+	const file = path.join(h.home, "models.json");
+	const providers = () => JSON.parse(fs.readFileSync(file, "utf8")).providers;
+	const before = fs.readFileSync(file, "utf8");
+	const id = "hy4-flash-new";
+	const ref = `opencode-go/${id}`;
+
+	// Not signed in: nothing to add it to.
+	assert.match(await call("add_model", { model: ref, context: 1048576 }), /pine is not signed in to "opencode-go"\. Your owner signs in first/);
+	fs.writeFileSync(path.join(h.home, "auth.json"), JSON.stringify({ "opencode-go": { type: "api_key", key: "sk-go-169" } }), { mode: 0o600 });
+	await h.pine.agents.reloadModels();
+
+	// What cannot be added is said before anybody is asked.
+	const count = asked.length;
+	const known = h.pine.agents.models.getModels("opencode-go").map((m: any) => m.id);
+	assert.match(await call("add_model", { model: ref }), /give "context": the tokens of context opencode-go gives hy4-flash-new/);
+	assert.match(await call("add_model", { model: `opencode-go/${known[0]}`, context: 65536 }), /came with pine already/);
+	assert.match(await call("add_model", { model: ref, context: 65536, like: "anthropic/claude-x" }), /"like" is a model that came with pine for opencode-go/);
+	assert.match(await call("add_model", { model: "opencode-go/two words", context: 65536 }), /is not a model's name/);
+	assert.match(await call("add_model", { model: "nowhere/x", context: 65536 }), /"nowhere" is not a model server of your owner's own/);
+	assert.equal(asked.length, count);
+
+	// The owner sees where it goes and says no: nothing is written.
+	assert.match(await call("add_model", { model: ref, context: 1048576 }), /not added \(test\)/);
+	assert.equal(fs.readFileSync(file, "utf8"), before);
+	const summary: string = asked.at(-1).summary;
+	const like = /set up like opencode-go\/(\S+): sent to (\S+) \((\S+)\)/.exec(summary)!;
+	assert.ok(like, summary);
+	assert.match(like[1], /^hy4-flash/, "the model whose name is most like the new one's");
+	const base: any = h.pine.agents.models.getModel("opencode-go", like[1]);
+	assert.deepEqual([like[2], like[3]], [base.baseUrl, base.api]);
+	assert.match(summary, /^add the model opencode-go\/hy4-flash-new to opencode-go, with the sign-in pine has for opencode-go\n/);
+
+	// Yes: one model in the provider's entry, sent where pi sends its own, with the sign-in pine has.
+	allow = true;
+	assert.match(await call("add_model", { model: ref, context: 1048576 }), /^Your owner confirmed it\. Added opencode-go\/hy4-flash-new/);
+	assert.deepEqual(Object.keys(providers()["opencode-go"]), ["models"], "no address, key or header of the provider's own");
+	const entry = providers()["opencode-go"].models[0];
+	assert.deepEqual([entry.id, entry.baseUrl, entry.api, entry.contextWindow], [id, base.baseUrl, base.api, 1048576]);
+	assert.ok(Object.keys(entry).every((k) => ["id", "api", "baseUrl", "contextWindow", "maxTokens", "input", "reasoning", "thinkingLevelMap", "compat", "cost"].includes(k)), Object.keys(entry).join(", "));
+	assert.ok((await h.pine.agents.availableModels()).includes(ref));
+	const model: any = h.pine.agents.models.getModel("opencode-go", id);
+	assert.equal(model.baseUrl, base.baseUrl);
+	assert.match(JSON.stringify(await h.pine.agents.models.getAuth(model)), /sk-go-169/, "the provider's own sign-in, not a second one");
+	assert.ok(!listModelServers(h.home).some((s) => s.name === "opencode-go"), "it is no model server");
+	assert.match(await call("add_model", { model: ref, context: 1048576 }), /is there already\. To change how it is set up: configure_model/);
+
+	// Set up and taken out like a server's model; what came with pine stays as it is.
+	assert.match(await call("configure_model", { model: ref, context: 524288 }), /context: 1048576 -> 524288 tokens/);
+	assert.equal(providers()["opencode-go"].models[0].contextWindow, 524288);
+	assert.match(await call("configure_model", { model: `opencode-go/${known[0]}`, context: 9000 }), /is not a model added to "opencode-go".*came with pine stay as they are/);
+	assert.match(await call("remove_model", { model: `opencode-go/${known[0]}` }), /is not a model added to "opencode-go"/);
+	assert.match(await call("remove_model", { model: ref }), /^Your owner confirmed it\. Removed opencode-go\/hy4-flash-new/);
+	assert.equal(fs.readFileSync(file, "utf8").replace(/\s/g, ""), before.replace(/\s/g, ""), "models.json is as it was");
+
+	// The owner's own hand: the control API, with a model of their choosing to copy.
+	const api = async (at: string, body: unknown) => {
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}${at}`, { method: "POST", headers: { authorization: `Bearer ${h.pine.token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+		return { status: res.status, body: (await res.json()) as any };
+	};
+	const other = known.at(-1)!;
+	const added = await api("/models/model", { model: ref, context: 65536, like: `opencode-go/${other}` });
+	assert.equal(added.status, 200);
+	assert.match(added.body.changed[0], new RegExp(`^set up like opencode-go/${other.replace(/[.()[\]+]/g, "\\$&")}:`));
+	assert.equal((await api("/models/model/remove", { model: ref })).status, 200);
+	assert.equal(providers()["opencode-go"], undefined);
 	await h.close();
 });
 

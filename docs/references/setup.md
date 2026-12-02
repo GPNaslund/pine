@@ -215,9 +215,14 @@ pine takes what it knows about a model from the server when you add the server. 
 loads another model or restarts with another context, tell the main agent. Its `models` list shows
 what each server serves that pine lacks.
 
+A provider you signed in to (`pine login`, Settings > Models) comes with pine's list of its models,
+which is as old as pine's version of pi. A model the provider released since is added the same way,
+as `provider/model` with its context. It uses the sign-in pine has; nothing is signed in twice.
+
 | You say | The main agent calls |
 |---|---|
 | "studio serves gemma now too" | `add_model` `studio/gemma`. The server must list it (load it, or `--alias` for llama-server) |
+| "opencode-go has hy4-flash now, with 1M context" | `add_model` `opencode-go/hy4-flash` `context: 1048576`, with the model's name as the provider writes it. It is set up like the provider's model whose name is most like it (here `hy4-flash-free`): its address, API and thinking levels. `like` names another one. The question shows which and where requests go |
 | "I restarted the server with 64k context" | `configure_model` `studio/qwen3-coder` `context: 65536`: one request's context, for llama-server `-c` divided by `-np`. Too large fails long conversations, too small compacts early |
 | "let it write longer answers" | `configure_model` with `max_output` (without it, at most half the context) |
 | "it can see pictures" | `configure_model` with `pictures` |
@@ -225,7 +230,10 @@ what each server serves that pine lacks.
 | "only one at a time on the laptop's model" | `configure_model` with `runs: 1` (`limits.models`), for any model; `runs: 0` falls back to `limits.maxConcurrentRuns`. For your own server, use its slots (`-np`) |
 | "take the old model out" | `remove_model` `studio/old`, not while in use or for the server's last model |
 
-You confirm each change. A provider's models (Claude, ChatGPT, ...) take only `runs`. An agent's
+You confirm each change. The models that came with pine for a provider (Claude, ChatGPT, ...) take
+only `runs`; one you added to a provider takes everything a server's model takes, and `remove_model`.
+Once pine's version of pi lists the model itself, remove the one you added: pi's has the price
+and every detail. An agent's
 model is `update_agent` with `model`, or `defaults.model` for all ([api.md](api.md) for programs).
 
 ## Routes
@@ -324,9 +332,9 @@ and conversations are in the sections above.
 | **Model servers and models** | |
 | `add_model_server` `name` `url` [`context`] | Main agent only. See "Adding a model server" |
 | `remove_model_server` `name` | Main agent only. Removes a server and its key; refused while an agent, the default, `defaults.judge`, `defaults.checker` or a route's `call` uses its models |
-| `add_model` `model` [`context`] | Main agent only. Adds a model a server serves, as `server/model` |
+| `add_model` `model` [`context`] [`like`] | Main agent only. Adds a model a server serves, as `server/model`, or a newer model of a provider pine is signed in to, as `provider/model` with `context` ("Setting up a model") |
 | `configure_model` `model` [`context`] [`max_output`] [`pictures`] [`reasoning`] [`runs`] | Main agent only. Changes only what is given ("Setting up a model") |
-| `remove_model` `model` | Main agent only. Removes a model from pine; refused while used, or for a server's last model |
+| `remove_model` `model` | Main agent only. Removes a model of a server, or one added to a provider, from pine; refused while used, or for a server's last model |
 | `models` | Lists models (`provider/model`), what each can do, and the agent's own. For the main agent, also what your servers serve that pine lacks or no longer finds |
 | **Signing in** | |
 | `sign_in` `provider` [`way`] | Main agent only. Logs pine in to a provider, such as a Claude or ChatGPT subscription (`way`: `browser`) or an API key (`key`); `typesafe` for Jev. `brave` or `keenable`: a key for the agents' web search, kept in `.env` ([mcp.md](mcp.md), "A key for Brave or Keenable"). After you confirm, pine's own dialog takes the page, key or code, which never reaches the agent; it is kept in `auth.json`. Same as `pine login` |

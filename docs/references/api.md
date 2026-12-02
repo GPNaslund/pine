@@ -177,7 +177,7 @@ you: whoever has the token is you. Each POST matches the tool or command named.
 | `GET /models/servers` | Your model servers (`pine model list`), each model with `limit`, each server with `runs` |
 | `POST /models/servers` `{ name, url, key?, context?, reasoning? }`, `POST /models/servers/remove` `{ name }` | Adds a server (`pine model add`); 409 with `locked: true` until the right `key`. Removing answers 409 with `users` while a model is used |
 | `POST /models/servers/limit` `{ name, model, limit }` | Runs at a time for a model (`limits.models`): 1 to 64, or `null` |
-| `POST /models/model` `{ model, context? }` | Adds a model of your server as `server/id` (`add_model`) |
+| `POST /models/model` `{ model, context?, like? }` | Adds a model of your server as `server/id`, or a newer model of a provider pine is signed in to as `provider/id` with `context` (`add_model`) |
 | `POST /models/model/set` `{ model, context?, maxTokens?, images?, reasoning?, runs? }` | Changes only what is given (`configure_model`); `runs` for any model (`0`: pine's limit). Answers `{ model, changed }`, 400 if nothing changes |
 | `POST /models/model/remove` `{ model }` | Removes a model (`remove_model`); 409 while used, 400 for a server's last model |
 | `GET /models/local` | Servers on this computer's usual ports (llama.cpp 8080, Ollama 11434, LM Studio 1234; Pinecone 8080 with MCP on 8090): `{ found }` of `{ id, title, url, locked, models, mcp? }` ([setup.md](setup.md), "A model server on this computer") |
