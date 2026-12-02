@@ -159,8 +159,9 @@ conversations that wait for you.
 
 **The side bar.** Its top line: the button that hides it (`⌘B`), Search (`⌘K`) and the lens bar.
 Under it, in every lens: the agent picker, the activity row, and a toolbar: what the lens starts,
-and one menu for how its list is grouped, ordered and filtered (Group by, Sort by, Show, Reset to defaults). Events,
-Files, Settings, the Manual and the machine at the foot are the same in every lens. Drag the edge to resize.
+and one menu for how its list is grouped, ordered and filtered (Group by, Sort by, Show, Reset to defaults). The foot is
+one line, the same in every lens: the machine, then icons for Events, Files, Settings and the Manual (rows with their
+names in a phone-wide window). Drag the edge to resize.
 
 **Lenses.** The lens bar picks what the side bar lists. A window starts in `Agents` and keeps its
 lens. The agents shown in the picker hold in both. The agents shown, each lens's grouping and
@@ -754,8 +755,8 @@ agent) colors only its avatar, in every theme.
 ## Environments: the pine of another machine
 
 The app can use the pine of a machine you reach over SSH, beside or instead of this computer's.
-Each window picks its own pine; the side bar's foot names it
-(`pine 0.23.0 · started here`, `pine 0.23.0 · server`). `pine --ssh <host>` does the same for the terminal UI ([tui.md](tui.md#the-pine-of-another-machine));
+Each window picks its own pine; the side bar's foot names it: pine's version on this computer (`pine 0.23.0`), the
+machine's name on another (`server`). Point at it for the whole line (`pine 0.23.0 · started here`, `pine 0.23.0 · server`). `pine --ssh <host>` does the same for the terminal UI ([tui.md](tui.md#the-pine-of-another-machine));
 on Windows, pine in WSL is reached this way ([operations.md](operations.md), "On Windows").
 
 | What | How |

@@ -268,6 +268,15 @@ export function Sidebar() {
 	// its background left to the window behind it, which is the system's material on a Mac, and where nothing
 	// is to click it moves the window, like the bar along the top. In a narrow one it is stock's own sheet over
 	// the page (`offcanvas` on a phone-wide window), opened by the same button and key.
+	// What the foot leads to, the same in every lens. Beside the machine they are icons in its row, each
+	// named by its tooltip, so that the foot is one line and the list has the room; in the sheet of a
+	// phone-wide window, where there is room and no hover, they are rows with their names.
+	const foot: { id: "events" | "files" | "settings" | "manual"; label: string; hint?: string; keys?: string; icon: ReactNode; open: () => void }[] = [
+		{ id: "events", label: "Events", icon: <AudioLinesIcon />, open: () => void s.openEvents() },
+		{ id: "files", label: "Files", hint: "Files: pine's home folder, to look at", icon: <FolderTreeIcon />, open: () => s.openFiles() },
+		{ id: "settings", label: "Settings", keys: shortcut("⌘,"), icon: <SettingsIcon />, open: () => s.openSettings() },
+		{ id: "manual", label: "Manual", icon: <BookOpenIcon />, open: () => s.openManual() },
+	];
 	return (
 		<SidebarRoot collapsible={isMobile ? "offcanvas" : "none"} className="w-full min-w-0 bg-transparent text-sm [-webkit-app-region:drag]">
 			<SidebarHeader className="h-11 flex-none flex-row items-center gap-1 py-0 pr-2 pl-window-buttons [-webkit-app-region:drag]">
@@ -291,19 +300,26 @@ export function Sidebar() {
 							<HoverTooltip><TooltipTrigger render={<SidebarMenuButton onClick={() => s.openSettings("general")} />}><TriangleAlertIcon /><span className="min-w-0 flex-1 truncate">An older pine is running</span></TooltipTrigger><TooltipContent>{`This app is attached to pine ${older.version}, which is older than the pine it ships with (${older.olderThan}). Restart pine on the newer version. Settings › General explains how.`}</TooltipContent></HoverTooltip>
 						</SidebarMenuItem>
 					) : null}
-					<SidebarMenuItem className="[-webkit-app-region:no-drag]">
-						<SidebarMenuButton isActive={front?.kind === "events"} onClick={() => void s.openEvents()}><AudioLinesIcon /><span className="min-w-0 flex-1">Events</span></SidebarMenuButton>
-					</SidebarMenuItem>
-					<SidebarMenuItem className="[-webkit-app-region:no-drag]">
-						<HoverTooltip><TooltipTrigger render={<SidebarMenuButton data-foot="files" isActive={front?.kind === "files"} onClick={() => s.openFiles()} />}><FolderTreeIcon /><span className="min-w-0 flex-1">Files</span></TooltipTrigger><TooltipContent>The files in pine's home: its settings, your agents and their workspaces. To look at, not to change</TooltipContent></HoverTooltip>
-					</SidebarMenuItem>
-					<SidebarMenuItem className="[-webkit-app-region:no-drag]">
-						<SidebarMenuButton isActive={front?.kind === "settings"} onClick={() => s.openSettings()}><SettingsIcon /><span className="min-w-0 flex-1">Settings</span><Kbd>{shortcut("⌘,")}</Kbd></SidebarMenuButton>
-					</SidebarMenuItem>
-					<SidebarMenuItem className="[-webkit-app-region:no-drag]">
-						<SidebarMenuButton isActive={front?.kind === "manual"} onClick={() => s.openManual()}><BookOpenIcon /><span className="min-w-0 flex-1">Manual</span></SidebarMenuButton>
-					</SidebarMenuItem>
-					<Machines />
+					{isMobile ? (
+						<>
+							{foot.map((f) => (
+								<SidebarMenuItem key={f.id} className="[-webkit-app-region:no-drag]">
+									<SidebarMenuButton data-foot={f.id} isActive={front?.kind === f.id} onClick={f.open}>{f.icon}<span className="min-w-0 flex-1">{f.label}</span>{f.keys ? <Kbd>{f.keys}</Kbd> : null}</SidebarMenuButton>
+								</SidebarMenuItem>
+							))}
+							<Machines />
+						</>
+					) : (
+						<SidebarMenuItem data-foot="row" className="flex items-center gap-0.5 [-webkit-app-region:no-drag]">
+							<MachineButton compact />
+							{foot.map((f) => (
+								<HoverTooltip key={f.id}>
+									<TooltipTrigger render={<SidebarMenuButton data-foot={f.id} aria-label={f.label} isActive={front?.kind === f.id} className="w-8 flex-none" onClick={f.open} />}>{f.icon}</TooltipTrigger>
+									<TooltipContent>{f.hint ?? f.label}{f.keys ? <Kbd>{f.keys}</Kbd> : null}</TooltipContent>
+								</HoverTooltip>
+							))}
+						</SidebarMenuItem>
+					)}
 				</SidebarMenu>
 			</SidebarFooter>
 		</SidebarRoot>
@@ -390,18 +406,23 @@ function MachineMenuContent({ side, align, close }: { side: "top" | "bottom"; al
 }
 
 /**
- * The pine the app uses, at the foot of the side bar, as large as the rows above it: its state and
- * version, and on which machine it runs. A click lists the machines (this one, and those added in
- * Settings > Environments) to use another or open one in a new window, and leads to those settings.
- * Under a bridge with no local machine (`store.local`), only the machines added.
+ * The pine the app uses, at the foot of the side bar: its state and version, and on which machine it
+ * runs. A click lists the machines (this one, and those added in Settings > Environments) to use
+ * another or open one in a new window, and leads to those settings. Under a bridge with no local
+ * machine (`store.local`), only the machines added.
+ *
+ * `compact` is the button beside the foot's icons, where there is room for a few words: the machine
+ * when it is another one, else pine's version, and anything that is wrong in full. The whole line is
+ * its tooltip and its label.
  */
-export function Machines() {
+function MachineButton({ compact }: { compact?: boolean }) {
 	const s = useModel(store);
 	const [open, setOpen] = useState(false);
 	const state = s.service;
 	const on = state.status === "ready" ? state.label : state.host;
 	// A paired computer by its name, never its id.
 	const reached = state.host && s.nameOf(state.host);
+	const fine = state.status === "ready" && s.connected;
 	const text =
 		state.status !== "ready"
 			? reached
@@ -412,18 +433,26 @@ export function Machines() {
 			: !s.connected
 				? "pine is not responding"
 				: `pine${state.version ? ` ${state.version}` : ""} · ${on ?? (state.started ? "started here" : "attached")}`;
+	const short = fine ? (on ?? `pine${state.version ? ` ${state.version}` : ""}`) : text;
 	const about = state.status === "ready" ? `${state.home} · ${state.host ? (isPaired(state.host) ? `paired with this ${s.device}` : `over SSH (${state.host})`) : state.started ? "started by this app" : "already running when the app started"}` : "";
 	return (
+		<DropdownMenu open={open} onOpenChange={setOpen}>
+			<DropdownMenuTrigger render={<SidebarMenuButton data-slot="service-status" data-origin={state.status !== "ready" ? undefined : state.host ? "remote" : state.started ? "started" : "attached"} title={compact ? [text, about].filter(Boolean).join("\n") : about} aria-label={`The pine this app uses: ${text}. Switch to another`} className={compact ? "min-w-0 flex-1" : undefined} />}>
+				{/* The dot stands in the place of the icons in the rows above it: its middle under theirs, and what is written beside it under their names. */}
+				<span className="grid size-4 flex-none place-items-center"><span className={cn(DOT, state.status === "error" ? "bg-destructive" : state.status !== "ready" ? "bg-warn" : s.connected ? "bg-primary" : "bg-destructive")} /></span>
+				<span className="min-w-0 flex-1 truncate">{compact ? short : text}</span>
+				{compact ? null : <ChevronsUpDownIcon className="text-faint" />}
+			</DropdownMenuTrigger>
+			<MachineMenuContent side="top" align={compact ? "start" : undefined} close={() => setOpen(false)} />
+		</DropdownMenu>
+	);
+}
+
+/** The machine as a row of its own, as large as the rows above it: the foot of a phone-wide window's sheet. */
+export function Machines() {
+	return (
 		<SidebarMenuItem className="[-webkit-app-region:no-drag]">
-			<DropdownMenu open={open} onOpenChange={setOpen}>
-				<DropdownMenuTrigger render={<SidebarMenuButton data-slot="service-status" data-origin={state.status !== "ready" ? undefined : state.host ? "remote" : state.started ? "started" : "attached"} title={about} aria-label={`The pine this app uses: ${text}. Switch to another`} />}>
-					{/* The dot stands in the place of the icons in the rows above it: its middle under theirs, and what is written beside it under their names. */}
-					<span className="grid size-4 flex-none place-items-center"><span className={cn(DOT, state.status === "error" ? "bg-destructive" : state.status !== "ready" ? "bg-warn" : s.connected ? "bg-primary" : "bg-destructive")} /></span>
-					<span className="min-w-0 flex-1 truncate">{text}</span>
-					<ChevronsUpDownIcon className="text-faint" />
-				</DropdownMenuTrigger>
-				<MachineMenuContent side="top" close={() => setOpen(false)} />
-			</DropdownMenu>
+			<MachineButton />
 		</SidebarMenuItem>
 	);
 }
