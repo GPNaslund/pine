@@ -204,7 +204,7 @@ export const isPlain = (req: Approval): boolean => !isPick(req) && !req.inputs?.
 export class Tab extends Model {
 	id = uid();
 	readonly createdAt = Date.now();
-	kind: "chat" | "task" | "events" | "settings" | "manual";
+	kind: "chat" | "task" | "events" | "settings" | "manual" | "files";
 	agent: string;
 	session: string;
 	/** For a tab on one task. */
@@ -1986,6 +1986,18 @@ export class Store extends Model {
 		if (session !== undefined) return (this.busy.get(`${agent}:${session}`)?.size ?? 0) > 0;
 		for (const [key, tasks] of this.busy) if (tasks.size && key.startsWith(`${agent}:`)) return true;
 		return false;
+	}
+
+	/** The Files tab: pine's home, read-only, a folder tree beside the file chosen in it (`HomeFiles.tsx`). */
+	openFiles(): void {
+		let tab = this.tabs.find((t) => t.kind === "files");
+		if (!tab) {
+			tab = new Tab("files", "files", "");
+			tab.loaded = true;
+			this.tabs.push(tab);
+		}
+		this.activate(tab);
+		this.touch();
 	}
 
 	/** The Manual tab, at a chapter or a section of it when one is named (a part's id: "sources#a-first-example"). */
@@ -4327,6 +4339,8 @@ export class Store extends Model {
 				return this.openEvents();
 			case "manual":
 				return this.openManual();
+			case "files":
+				return this.openFiles();
 			case "updates":
 				return this.lookForUpdate(true);
 			case "add-device":

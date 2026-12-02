@@ -149,7 +149,7 @@ needs something new says so: update pine and restart it.
 ## The window
 
 The side bar at the left lists the agents you pick with their conversations, or their automations, with
-the event log, Settings, the Manual and whether pine answers at its foot. Tabs hold conversations, Settings, the event log, the side
+the event log, Files, Settings, the Manual and whether pine answers at its foot. Tabs hold conversations, Settings, the event log, the files of pine's home, the side
 panel (a conversation's files, terminal and browser) and the view.
 
 On Linux and Windows the menu button (☰) at the right of the tab bar replaces the menu bar, and
@@ -160,7 +160,7 @@ conversations that wait for you.
 **The side bar.** Its top line: the button that hides it (`⌘B`), Search (`⌘K`) and the lens bar.
 Under it, in every lens: the agent picker, the activity row, and a toolbar: what the lens starts,
 and one menu for how its list is grouped, ordered and filtered (Group by, Sort by, Show, Reset to defaults). Events,
-Settings, the Manual and the machine at the foot are the same in every lens. Drag the edge to resize.
+Files, Settings, the Manual and the machine at the foot are the same in every lens. Drag the edge to resize.
 
 **Lenses.** The lens bar picks what the side bar lists. A window starts in `Agents` and keeps its
 lens. The agents shown in the picker hold in both. The agents shown, each lens's grouping and
@@ -293,6 +293,16 @@ from the right, one at a time. Below 768 pixels the side bar becomes a sheet fro
 button or `⌘B`). Below 640 pixels a sheet takes the whole width. `esc`, a click beside a sheet, `×`
 or picking a conversation puts it away. Below about 720 pixels Settings shows its pages as a row
 along the top. Zoom with `⌘+`, `⌘-`, `⌘0`.
+
+### The file browser: pine's home folder
+
+Files at the foot of the side bar (or `Files` in the palette) opens pine's home folder in a
+tab: its folders as a tree on the left, the file you pick on the right, with its lines numbered and
+colored. It shows what is there and changes nothing: settings, agents and their workspaces, themes,
+views, skills, pine's data and log. **Read the folders again** at the top of the tree reads them anew,
+and the button beside a file's name shows it in Finder. A file that holds secrets (`.env`,
+`auth.json`, `models.json`, key and token files, the sign-ins pine keeps under `data/`) shows a lock and
+never its text: change keys and sign-ins in Settings. In a narrow tab the tree and the file take turns.
 
 ### Groups of tabs
 

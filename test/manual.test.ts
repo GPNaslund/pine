@@ -63,6 +63,7 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 		["give a project folder a shorter name in the app's side bar", /^desktop#/],
 		["sort the app's side bar by name instead of by last used", /^desktop#/],
 		["delete many conversations at once in the app", /^desktop#/],
+		["look at pine's own configuration files in the app without a terminal", /^(desktop#|configuration#|overview#)/],
 		["give a conversation I had with one agent to another agent to continue", /^(agents#moving-a-conversation-to-another-agent|desktop#|api#)/],
 		["drag several conversations into a group in the app's side bar", /^desktop#/],
 		["add a schedule or a source from the app's side bar without opening Settings", /^desktop#(the-window|lens)/],
