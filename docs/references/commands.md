@@ -44,7 +44,7 @@ Every `pine` command, and which ones need a running daemon. Installing and start
 | `pine subscribe --global <source> ...`, `pine unsubscribe --global <source>` | The same for every agent that can use the source |
 | `pine approvals`, `pine approve <id> [--always]`, `pine deny <id>` | Answers approval requests; `--always` stops the question for that conversation |
 | `pine reset <agent> [session]` | Starts a conversation over and clears its taint |
-| `pine storage [tidy \| clear <agent> caches\|temp\|trash \| fold <folder> \| discard <folder>]` | What pine's home holds and what goes by itself; removes it now, empties one place, or settles a worktree nobody works in ([cleanup.md](cleanup.md)) |
+| `pine storage [tidy \| review \| clear <agent> caches\|temp\|trash \| fold <folder> \| discard <folder>]` | What pine's home holds and what goes by itself; removes it now, has the workspaces gone through, empties one place, or settles a worktree nobody works in ([cleanup.md](cleanup.md)) |
 | `pine mode <agent> [auto\|safe\|manual\|bypass\|plan]` | Shows or sets an agent's mode. `bypass` and `plan` last until pine restarts; the others are saved |
 | `pine mcp list [--offline]` | MCP servers, whom each is for, whether it connects |
 | `pine mcp add <name> <url>`, `pine mcp add <name> -- <command...>` | Adds a remote or local server. `--agent <id>`, `--taints`, `--approve always\|tainted`, `--timeout <seconds>`, `--description <text>`, `--exposure <how>`. See [mcp.md](mcp.md) |

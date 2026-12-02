@@ -327,7 +327,7 @@ export class OwnerApi {
 			return {
 				id: a.id, main: a.id === mainAgentId(cfg), description: purposeOf(a), ...(a.color ? { color: a.color } : {}), ...(a.initials ? { initials: a.initials } : {}), scroll: a.scroll, workspace: a.workspace, dir: a.dir,
 				...(a.model ? { model: a.model } : {}), defaultModel: cfg.defaults.model, thinking: a.thinking, mode: a.mode,
-				tools: a.tools ?? AGENT_TOOLS, allTools: AGENT_TOOLS, delegates: a.delegates, listen: a.listen, subagents: a.subagents.enabled, ...(a.subagents.ownWait ? { subagentWait: a.subagents.ownWait } : {}), defaultSubagentWait: cfg.defaults.subagentWait, cleanup: a.cleanup, defaultCleanup: Object.fromEntries(CLEANUP_KEYS.map((k) => [k, cfg.cleanup[k]])), network: a.sandbox.network === true, read: a.sandbox.read, write: a.sandbox.write,
+				tools: a.tools ?? AGENT_TOOLS, allTools: AGENT_TOOLS, delegates: a.delegates, listen: a.listen, subagents: a.subagents.enabled, ...(a.subagents.ownWait ? { subagentWait: a.subagents.ownWait } : {}), defaultSubagentWait: cfg.defaults.subagentWait, cleanup: a.cleanup, defaultCleanup: { ...Object.fromEntries(CLEANUP_KEYS.map((k) => [k, cfg.cleanup[k]])), tidy: cfg.cleanup.tidy }, network: a.sandbox.network === true, read: a.sandbox.read, write: a.sandbox.write,
 				holdings: { ...this.manager.holdings(a.id), routes: cfg.routes.filter((r) => r.agent === a.id).map((r) => r.name) },
 				files: Object.fromEntries(Object.entries(files).filter(([, text]) => text !== undefined)),
 			};
@@ -404,7 +404,7 @@ export class OwnerApi {
 	/** A POST request. Undefined: not one of these. `long` is called by a request that takes as long as a person does. */
 	async post(parts: string[], body: any, long: () => void = () => {}): Promise<unknown | undefined> {
 		const at = parts.join("/");
-		const mine = ["settings", "storage/tidy", "storage/clear", "worktrees/remove", "shared", "home/write", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login", "search/key", "search/key/remove"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
+		const mine = ["settings", "storage/tidy", "storage/clear", "storage/review", "worktrees/remove", "shared", "home/write", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login", "search/key", "search/key/remove"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
 		if (!mine) return undefined;
 		try {
 			return await this.change(at, parts, body ?? {}, long);
@@ -433,6 +433,11 @@ export class OwnerApi {
 		if (at === "storage/tidy") {
 			long();
 			return manager.tidy();
+		}
+		// The main agent goes through the agents' workspaces with them, now: what pine starts by itself every cleanup.reviewDays.
+		if (at === "storage/review") {
+			const task = await manager.startReview();
+			return task === undefined ? { started: false } : { started: true, task };
 		}
 		// One of an agent's places that hold nothing it relies on, emptied by the owner's hand.
 		if (at === "storage/clear") {

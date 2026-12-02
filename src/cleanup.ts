@@ -15,8 +15,9 @@ import { bin, helperArgv, helperBase, helperPath, isInside, realish } from "./se
 //   pine's log                 its oldest lines, once it holds more than `logMb`
 //
 // Nothing else in a workspace is removed by a rule: what an agent keeps there it may rely on, and
-// only the agent and its owner know. That is what the main agent's review is for (`listWorkspace`,
-// `toTrash`; the tools workspace_files and clean_workspace in src/tools.ts).
+// only the agent knows. That is what the review is for (`listWorkspace`, `toTrash`; the tools
+// release_files, workspace_files and clean_workspace in src/tools.ts): the agent says what it no
+// longer needs, the main agent agrees, and pine takes what both named once nothing has used it for a while.
 //
 // All of these folders are ones an agent writes in, so a path there is not taken at its word:
 // every deletion is done by a program of the system's in the sandbox that lets it write in that
@@ -35,9 +36,15 @@ export interface Size {
 	newest: number;
 	/** When the oldest was. */
 	oldest: number;
+	/**
+	 * When a file in it was last read, as the system notes it (its access time); 0 for none. A hint and no
+	 * more: Linux notes a read about once a day, macOS only the first one after a file was written, and a
+	 * volume may be set up to note none. So it can show that a file was used, never that it was not.
+	 */
+	read: number;
 }
 
-const NOTHING: Size = { bytes: 0, files: 0, newest: 0, oldest: 0 };
+const NOTHING: Size = { bytes: 0, files: 0, newest: 0, oldest: 0, read: 0 };
 
 /**
  * How much a folder (or a file) holds. A link counts as itself and is never followed. Gives the
@@ -50,6 +57,7 @@ export async function sizeOf(target: string, skip?: (full: string) => boolean): 
 		out.files++;
 		if (st.mtimeMs > out.newest) out.newest = st.mtimeMs;
 		if (!out.oldest || st.mtimeMs < out.oldest) out.oldest = st.mtimeMs;
+		if (st.atimeMs > out.read) out.read = st.atimeMs;
 	};
 	let top: fs.Stats;
 	try {
@@ -360,6 +368,8 @@ export interface WorkspaceEntry {
 	changed: number;
 	/** For a folder: when its oldest file was last written. */
 	oldest?: number;
+	/** When it (for a folder: any file in it) was last read, as the system notes it (`Size.read`). */
+	read: number;
 	/** Why it stays whatever is asked: the agent's own file, a skill folder. */
 	own?: string;
 	/** A link: it is listed as itself, and what it points at is not looked at. */
@@ -384,7 +394,7 @@ export async function listWorkspace(workspace: string, rel = "", own: (full: str
 		const why = own(full);
 		if (e.isDirectory()) {
 			const s = await sizeOf(full);
-			entries.push({ path: `${relOf(base, full)}/`, folder: true, bytes: s.bytes, files: s.files, changed: s.newest, oldest: s.oldest || undefined, ...(why ? { own: why } : {}) });
+			entries.push({ path: `${relOf(base, full)}/`, folder: true, bytes: s.bytes, files: s.files, changed: s.newest, oldest: s.oldest || undefined, read: s.read, ...(why ? { own: why } : {}) });
 			total.bytes += s.bytes;
 			total.files += s.files;
 			continue;
@@ -395,7 +405,7 @@ export async function listWorkspace(workspace: string, rel = "", own: (full: str
 		} catch {
 			continue;
 		}
-		entries.push({ path: relOf(base, full), folder: false, bytes: st.size, files: 1, changed: st.mtimeMs, ...(why ? { own: why } : {}), ...(st.isSymbolicLink() ? { link: true } : {}) });
+		entries.push({ path: relOf(base, full), folder: false, bytes: st.size, files: 1, changed: st.mtimeMs, read: st.atimeMs, ...(why ? { own: why } : {}), ...(st.isSymbolicLink() ? { link: true } : {}) });
 		total.bytes += st.size;
 		total.files++;
 	}

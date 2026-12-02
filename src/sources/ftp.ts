@@ -38,7 +38,7 @@ export const type: SourceType = {
 			allow: Type.Optional(Type.Array(Type.String(), { description: 'only these client addresses, as prefixes: ["192.168.1.40", "192.168.2."]' })),
 			pasvPorts: Type.Optional(Type.Array(Type.Number(), { description: "[from, to]: ports for the data connections, if a firewall needs to know them" })),
 			maxFileMb: Type.Optional(Type.Number({ description: "largest file accepted, in MB. Default 50" })),
-			keepDays: Type.Optional(Type.Number({ description: "received files are deleted after this many days. Default 7" })),
+			keepDays: Type.Optional(Type.Number({ description: "received files are deleted after this many days. Leave out: the owner's cleanup setting decides (7 days unless changed)" })),
 		},
 		{ additionalProperties: false },
 	),
@@ -68,7 +68,8 @@ export default async function ftp(source: SourceApi): Promise<void> {
 	const allow: string[] = (Array.isArray(o.allow) ? o.allow : []).map(String);
 	const range: [number, number] | undefined = Array.isArray(o.pasvPorts) && o.pasvPorts.length === 2 ? [Number(o.pasvPorts[0]), Number(o.pasvPorts[1])] : undefined;
 	const maxBytes = Number(o.maxFileMb ?? 50) * 1024 * 1024;
-	const keepMs = Number(o.keepDays ?? 7) * 86_400_000;
+	// How long uploads are kept is the owner's cleanup setting, unless this source says its own (`keepDays`).
+	const keepMs = () => source.keepMs();
 	const dir = path.join(source.dataDir, "files");
 	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 	source.media(dir);
@@ -77,7 +78,7 @@ export default async function ftp(source: SourceApi): Promise<void> {
 		for (const name of fs.readdirSync(dir)) {
 			const file = path.join(dir, name);
 			try {
-				if (Date.now() - fs.statSync(file).mtimeMs > keepMs) fs.rmSync(file, { force: true });
+				if (Date.now() - fs.statSync(file).mtimeMs > keepMs()) fs.rmSync(file, { force: true });
 			} catch {
 				// gone already
 			}

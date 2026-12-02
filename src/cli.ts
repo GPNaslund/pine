@@ -70,6 +70,7 @@ Talking to a running daemon
   pine reset <agent> [session]    forget a conversation (also clears the taint)
   pine storage                    how much pine's home holds and where, with what pine removes by itself
   pine storage tidy               remove now what the cleanup settings say goes
+  pine storage review             have the main agent go through the agents' workspaces with them now
   pine storage clear <agent> caches|temp|trash
   pine storage fold <folder> | pine storage discard <folder>
                                   a worktree no conversation works in: keep its work on its branch, or drop it
@@ -1014,7 +1015,11 @@ async function main(): Promise<void> {
 				const r = (await api.post("/worktrees/remove", { path: path.resolve(expandHome(rest[1])), how: sub })) as { branch?: string };
 				return out(sub === "fold" ? `Folded: the folder is gone${r.branch ? `, and its work is on the branch ${r.branch}` : "; it held nothing"}.` : "Discarded: the folder and its branch are gone.");
 			}
-			if (sub) throw new Error("usage: pine storage [tidy | clear <agent> caches|temp|trash | fold <folder> | discard <folder>]");
+			if (sub === "review") {
+				const r = (await api.post("/storage/review", {})) as { started: boolean; task?: number };
+				return out(r.started ? `The main agent goes through the agents' workspaces with them (task #${r.task}; pine task ${r.task} shows what it did).` : "Nothing to go through: no workspace that is tidied automatically holds a file old enough.");
+			}
+			if (sub) throw new Error("usage: pine storage [tidy | review | clear <agent> caches|temp|trash | fold <folder> | discard <folder>]");
 			const st = (await api.get("/storage")) as import("./agents.ts").Storage;
 			out(`pine's home holds ${mb(st.total)}.`);
 			out(`  pine itself  database ${mb(st.pine.database)} · log ${mb(st.pine.log)} · tool pictures ${mb(st.pine.media)} · folder states for undo ${mb(st.pine.snapshots)} · files sources received ${mb(st.pine.sources)}`);
@@ -1022,7 +1027,8 @@ async function main(): Promise<void> {
 				const c = a.cleanup;
 				const own = (k: string) => (a.own.includes(k) ? "*" : "");
 				out(`  ${a.id}  ${mb(a.conversations + a.runs + a.workspace + a.trash + a.scratch + a.caches + a.home)}\n    conversations ${mb(a.conversations)} · sub-agent runs ${mb(a.runs)} · workspace ${mb(a.workspace)} · trash ${mb(a.trash)} · temp ${mb(a.scratch)} · caches ${mb(a.caches)} · rest of its home ${mb(a.home)}`);
-				out(`    removed by itself: conversations after ${c.conversationDays}${own("conversationDays")} days · runs after ${c.runDays}${own("runDays")} · temp after ${c.scratchDays}${own("scratchDays")} · caches above ${c.cacheMb}${own("cacheMb")} MB · trash after ${c.trashDays}${own("trashDays")}${Object.keys(c.folders).length ? ` · folders: ${Object.entries(c.folders).map(([f, d]) => `${f} (${d}d)`).join(", ")}` : ""}`);
+				out(`    removed by itself: conversations after ${c.conversationDays}${own("conversationDays")} days · runs after ${c.runDays}${own("runDays")} · temp after ${c.scratchDays}${own("scratchDays")} · caches above ${c.cacheMb}${own("cacheMb")} MB · trash after ${c.trashDays}${own("trashDays")}${Object.keys(c.folders).length ? ` · folders: ${Object.entries(c.folders).map(([f, d]) => `${f} (${d}d)`).join(", ")}` : ""} · received files after ${c.receivedDays}${own("receivedDays")}`);
+				out(`    its workspace is tidied: ${c.tidy === "off" ? "never (off)" : c.tidy === "ask" ? "with your yes to each list" : `without a question, what it released and nothing used for ${c.idleDays}${own("idleDays")} days`}${own("tidy")}`);
 			}
 			if (st.agents.some((a) => a.own.length)) out("  (* the agent's own number; 0 is never)");
 			if (st.orphans.length) {

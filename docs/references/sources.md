@@ -237,8 +237,8 @@ An event has a `topic` (`source/<name>/<event>`, with `<event>` as the type's se
 clip, a scanned PDF, a photo you sent) in `data/sources/<name>/`, and the event gives the `path` to
 open. An agent reads the files of its own sources and of those it is subscribed to (`read`, `cp`,
 `ffmpeg`), but cannot change them. Access ends with the subscription, other uploads in pine's data
-folder are blocked, and pine deletes files after `keepDays`, an option of each of these types (7
-days unless you set it).
+folder are blocked, and pine deletes files after `cleanup.receivedDays` (7; an agent can have its
+own number, [cleanup.md](cleanup.md)).
 
 Only a picture (jpg, png, webp, gif, under 10 MB) is shown to the model with the event, not a
 video clip, sound or PDF. For a video, the agent takes frames into its workspace

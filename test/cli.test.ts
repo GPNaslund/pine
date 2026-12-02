@@ -75,7 +75,8 @@ test("the command line drives a running daemon", async (t) => {
 	assert.match(await pine("agent", "update", "main", "--cleanup", '{"cacheMb": 50}'), /Largest caches per agent \(MB\): 1024 \(pine's setting\) -> 50/);
 	const storage = await pine("storage");
 	assert.match(storage, /^pine's home holds \d/);
-	assert.match(storage, /main {2}\S+ \S+\n {4}conversations .* caches .*\n {4}removed by itself: conversations after 7 days · runs after 14 · temp after 7 · caches above 50\* MB · trash after 7/);
+	assert.match(storage, /main {2}\S+ \S+\n {4}conversations .* caches .*\n {4}removed by itself: conversations after 7 days · runs after 7 · temp after 7 · caches above 50\* MB · trash after 7 · received files after 7\n {4}its workspace is tidied: without a question, what it released and nothing used for 14 days/);
+	assert.equal(await pine("storage", "review"), "Nothing to go through: no workspace that is tidied automatically holds a file old enough.");
 	assert.match(await pine("storage", "tidy"), /^Tidied: 0 conversations/);
 	assert.match(await pine("storage", "clear", "main", "temp"), /^Cleared /);
 	await assert.rejects(() => pine("storage", "clear", "main", "workspace"), /usage: pine storage clear/);

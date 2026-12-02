@@ -47,7 +47,7 @@ export const type: SourceType = {
 			host: Type.Optional(Type.String({ description: 'address to listen on. Default "0.0.0.0", so that devices on the network reach it' })),
 			to: Type.Optional(Type.Array(Type.String(), { description: 'recipient addresses it accepts, e.g. ["alerts@pine.home"]; mail for any other is refused. Default: any recipient' })),
 			maxMb: Type.Optional(Type.Number({ description: "largest message accepted, in MB. Default 10" })),
-			keepDays: Type.Optional(Type.Number({ description: "received attachments are deleted after this many days. Default 7" })),
+			keepDays: Type.Optional(Type.Number({ description: "received attachments are deleted after this many days. Leave out: the owner's cleanup setting decides (7 days unless changed)" })),
 		},
 		{ additionalProperties: false },
 	),
@@ -94,12 +94,13 @@ export default async function smtp(source: SourceApi): Promise<void> {
 	const host = String(o.host ?? "0.0.0.0");
 	const accept: string[] = (Array.isArray(o.to) ? o.to : []).map((a: unknown) => String(a).toLowerCase());
 	const maxBytes = Math.min(Number(o.maxMb ?? 10), 50) * 1024 * 1024;
-	const keepMs = Number(o.keepDays ?? 7) * 86_400_000;
+	// How long attachments are kept is the owner's cleanup setting, unless this source says its own (`keepDays`).
+	const keepMs = () => source.keepMs();
 	const dir = path.join(source.dataDir, "files");
 	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 	source.media(dir);
-	pruneFiles(dir, keepMs);
-	const pruner = setInterval(() => pruneFiles(dir, keepMs), 6 * 3_600_000);
+	pruneFiles(dir, keepMs());
+	const pruner = setInterval(() => pruneFiles(dir, keepMs()), 6 * 3_600_000);
 	pruner.unref?.();
 
 	const plain = (addr: string | undefined) => (addr ?? "").replace(/^::ffff:/, "");

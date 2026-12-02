@@ -36,7 +36,8 @@ export interface Part {
 const SYNONYMS: string[][] = [
 	["lens", "grouping", "perspective"],
 	// What pine removes by itself, and what takes room: what somebody says who has not read "cleanup".
-	["cleanup", "clean", "tidy", "garbage", "junk", "waste", "leftover", "purge", "prune", "sweep", "retention", "expire", "clutter"],
+	["cleanup", "clean", "tidy", "garbage", "junk", "waste", "leftover", "purge", "prune", "sweep", "retention", "expire", "clutter", "delete", "deleting"],
+	["unused", "idle", "stale", "untouched", "forgotten", "abandoned"],
 	["storage", "disk", "space", "gigabytes", "megabytes", "full", "room"],
 	["trash", "bin", "recycle", "restore", "undelete"],
 	// The agent picker at the top of the app's side bar: what somebody calls it who has not read "picker".

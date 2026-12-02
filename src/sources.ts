@@ -3,7 +3,7 @@ import { StringDecoder } from "node:string_decoder";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { EXT, loadConfig, mainAgentId, type PineConfig, rawSubscriptions, type RouteConfig, type SourceConfig, sourceFor, SOURCE_TYPES, type SubscriptionConfig, subscriptionFrom } from "./config.ts";
+import { cleanupOf, EXT, loadConfig, mainAgentId, type PineConfig, rawSubscriptions, type RouteConfig, type SourceConfig, sourceFor, SOURCE_TYPES, type SubscriptionConfig, subscriptionFrom } from "./config.ts";
 import crypto from "node:crypto";
 import os from "node:os";
 import { Value } from "typebox/value";
@@ -139,6 +139,12 @@ export interface SourceApi {
 	secret(value: string | undefined): void;
 	/** Image files in this folder may be shown to a model when an event names them in `images`. */
 	media(dir: string): void;
+	/**
+	 * How long a file this source received is kept, in milliseconds: its own `keepDays` option where it has
+	 * one, else what the owner's cleanup settings say for the agent it belongs to (`cleanup.receivedDays`).
+	 * Asked each time old files are looked for, so a changed setting holds at once. Infinity: never deleted.
+	 */
+	keepMs(): number;
 	/** Receive POST /hook/<name> on the control API's port. Throw `refuse(status, message)` to turn a request away. */
 	http(handler: (req: { headers: Record<string, string | string[] | undefined>; body: Buffer }) => void | Promise<void>): void;
 	onStop(fn: () => void | Promise<void>): void;
@@ -686,6 +692,11 @@ export class SourceHost {
 			kv: { get: (k) => this.kv.get(prefix + k), set: (k, v) => this.kv.set(prefix + k, v) },
 			secret: (value) => this.redactor.add([value]),
 			media: (dir) => void this.media.set(key, [...new Set([...(this.media.get(key) ?? []), realish(dir)])]),
+			keepMs: () => {
+				const own = Number((source.options as Record<string, unknown> | undefined)?.keepDays);
+				const days = own > 0 ? own : cleanupOf(this.cfg, (owner && this.cfg.agents[owner]) || { cleanup: { folders: {} } }).receivedDays;
+				return days > 0 ? days * 86_400_000 : Number.POSITIVE_INFINITY;
+			},
 			http: (handler) => {
 				if (!this.httpEnabled) throw new Error("this source receives web requests, which needs the control API (\"http\" in pine.json) to be on");
 				run.hook = handler;

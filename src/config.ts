@@ -341,9 +341,24 @@ export interface Cleanup {
 	cacheMb: number;
 	/** How many days a file that was tidied out of the agent's workspace waits in the workspace's trash before it is deleted. 0: it is deleted at once. */
 	trashDays: number;
+	/**
+	 * How a file of the agent's workspace is tidied away when the main agent proposes it (`clean_workspace`).
+	 * "auto": without a question, and only a file the agent itself said it no longer needs and that nothing
+	 * wrote or used for `idleDays`. "ask": the owner confirms each list. "off": never.
+	 */
+	tidy: Tidy;
+	/** With `tidy` "auto": a file goes only when nothing wrote or used it for this many days. */
+	idleDays: number;
+	/** A file an event source of the agent's received (a mail's attachment, a picture sent on Telegram) is kept this many days. A source's own `keepDays`, where it has one, comes first. */
+	receivedDays: number;
 }
-export const CLEANUP_KEYS = ["conversationDays", "runDays", "scratchDays", "cacheMb", "trashDays"] as const;
-export const CLEANUP_DEFAULTS: Cleanup = { conversationDays: 7, runDays: 14, scratchDays: 7, cacheMb: 1024, trashDays: 7 };
+export type Tidy = "auto" | "ask" | "off";
+export const TIDY: Tidy[] = ["auto", "ask", "off"];
+/** The numbers among them: days and megabytes. */
+export const CLEANUP_KEYS = ["conversationDays", "runDays", "scratchDays", "cacheMb", "trashDays", "idleDays", "receivedDays"] as const;
+export const CLEANUP_DEFAULTS: Cleanup = { conversationDays: 7, runDays: 7, scratchDays: 7, cacheMb: 1024, trashDays: 7, tidy: "auto", idleDays: 14, receivedDays: 7 };
+/** What is pine's own to say, for all agents at once. */
+const CLEANUP_OWN = ["eventDays", "logMb", "worktreeDays", "reviewDays"] as const;
 /** The folder in a workspace where tidied files wait (`Cleanup.trashDays`). */
 export const TRASH = ".trash";
 
@@ -362,7 +377,7 @@ export function sweepFolder(name: unknown): string | undefined {
 export function cleanupOf(cfg: Pick<PineConfig, "cleanup">, agent: Pick<AgentConfig, "cleanup">): Cleanup & { folders: Record<string, number> } {
 	const said: AgentConfig["cleanup"] = agent.cleanup ?? { folders: {} };
 	const own = Object.fromEntries(CLEANUP_KEYS.filter((k) => said[k] !== undefined).map((k) => [k, said[k]]));
-	return { ...Object.fromEntries(CLEANUP_KEYS.map((k) => [k, cfg.cleanup[k]])), ...own, folders: said.folders ?? {} } as Cleanup & { folders: Record<string, number> };
+	return { ...Object.fromEntries(CLEANUP_KEYS.map((k) => [k, cfg.cleanup[k]])), ...own, tidy: said.tidy ?? cfg.cleanup.tidy, folders: said.folders ?? {} } as Cleanup & { folders: Record<string, number> };
 }
 
 export interface AgentConfig {
@@ -490,9 +505,11 @@ export interface PineConfig {
 	 * pictures and the copies of reset conversations. `logMb`: the most megabytes of data/pine.log; the
 	 * oldest lines go. `worktreeDays`: a worktree no conversation works in any more and whose work is not
 	 * merged is folded after this many days (what is open is committed on its branch, the folder goes,
-	 * the branch stays); 0: it stays until the owner removes it.
+	 * the branch stays); 0: it stays until the owner removes it. `reviewDays`: every so many days pine has
+	 * the main agent go through the agents' workspaces with them (`AgentManager.startReview`); 0: never
+	 * by itself.
 	 */
-	cleanup: Cleanup & { eventDays: number; logMb: number; worktreeDays: number };
+	cleanup: Cleanup & { eventDays: number; logMb: number; worktreeDays: number; reviewDays: number };
 	security: {
 		approvalTimeoutMs: number;
 		/** How long a session stays tainted after it saw outside content. */
@@ -786,9 +803,12 @@ function agentCleanup(raw: any, where: string, problems: string[]): AgentConfig[
 	}
 	for (const [k, v] of Object.entries(raw)) {
 		if (k === "folders") continue;
-		if (!(CLEANUP_KEYS as readonly string[]).includes(k)) problems.push(`${where}: cleanup.${k} is not a setting of an agent. There are: ${CLEANUP_KEYS.join(", ")}, folders`);
+		if (k === "tidy") {
+			if (TIDY.includes(v as Tidy)) out.tidy = v as Tidy;
+			else problems.push(`${where}: cleanup.tidy is one of ${TIDY.join(", ")} (got ${JSON.stringify(v)})`);
+		} else if (!(CLEANUP_KEYS as readonly string[]).includes(k)) problems.push(`${where}: cleanup.${k} is not a setting of an agent. There are: ${CLEANUP_KEYS.join(", ")}, tidy, folders`);
 		else if (amount(v) === undefined) problems.push(`${where}: cleanup.${k} is a number, 0 or more (got ${JSON.stringify(v)})`);
-		else out[k as keyof Cleanup] = v as number;
+		else out[k as (typeof CLEANUP_KEYS)[number]] = v as number;
 	}
 	const folders = raw.folders;
 	if (folders !== undefined && (!folders || typeof folders !== "object" || Array.isArray(folders))) problems.push(`${where}: cleanup.folders gives folders of the workspace a number of days, for example { "audio": 2 }`);
@@ -832,7 +852,9 @@ export function loadConfig(home = defaultHome()): PineConfig {
 	const c = raw.cleanup && typeof raw.cleanup === "object" && !Array.isArray(raw.cleanup) ? raw.cleanup : {};
 	if (raw.cleanup !== undefined && c !== raw.cleanup) problems.push('pine.json: cleanup is an object, for example { "conversationDays": 7, "cacheMb": 1024 }');
 	for (const [k, v] of Object.entries(c)) {
-		if (![...CLEANUP_KEYS, "eventDays", "logMb", "worktreeDays"].includes(k as any)) problems.push(`pine.json: cleanup.${k} is not a setting. There are: ${[...CLEANUP_KEYS, "eventDays", "logMb", "worktreeDays"].join(", ")}`);
+		if (k === "tidy") {
+			if (!TIDY.includes(v as Tidy)) problems.push(`pine.json: cleanup.tidy is one of ${TIDY.join(", ")} (got ${JSON.stringify(v)})`);
+		} else if (![...CLEANUP_KEYS, ...CLEANUP_OWN].includes(k as any)) problems.push(`pine.json: cleanup.${k} is not a setting. There are: ${[...CLEANUP_KEYS, "tidy", ...CLEANUP_OWN].join(", ")}`);
 		else if (amount(v) === undefined) problems.push(`pine.json: cleanup.${k} is a number, 0 or more (got ${JSON.stringify(v)})`);
 	}
 	if (c.eventDays !== undefined && !(Number(c.eventDays) > 0)) problems.push("pine.json: cleanup.eventDays is above 0: the event log reaches back some time");
@@ -879,10 +901,12 @@ export function loadConfig(home = defaultHome()): PineConfig {
 		},
 		cleanup: {
 			...(Object.fromEntries(CLEANUP_KEYS.map((k) => [k, amount(c[k]) ?? (k === "conversationDays" ? amount(l.conversationDays) : undefined) ?? CLEANUP_DEFAULTS[k]])) as unknown as Cleanup),
+			tidy: TIDY.includes(c.tidy) ? c.tidy : CLEANUP_DEFAULTS.tidy,
 			// (limits.eventRetentionDays and limits.conversationDays are these two under their old names, still read.)
 			eventDays: amount(c.eventDays) ?? amount(l.eventRetentionDays) ?? 30,
 			logMb: amount(c.logMb) ?? 10,
-			worktreeDays: amount(c.worktreeDays) ?? 0,
+			worktreeDays: amount(c.worktreeDays) ?? 7,
+			reviewDays: amount(c.reviewDays) ?? 7,
 		},
 		security: {
 			approvalTimeoutMs: parseDuration(raw.security?.approvalTimeout ?? "5m"),

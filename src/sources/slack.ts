@@ -157,7 +157,7 @@ export const type: SourceType = {
 			history: Type.Optional(Type.Boolean({ description: 'false: nothing that was written earlier is read. Default true: with a "token" you can read earlier messages where the source listens (read_source), and an answer in a thread comes with what it answers' })),
 			context: Type.Optional(Type.Number({ description: "how many earlier messages of a thread come with an answer in that thread, the thread's first message among them. Default 3, 0 for none, 10 at most" })),
 			maxMb: Type.Optional(Type.Number({ description: 'files that come with a message are fetched up to this size, in MB. Default 10. Needs "token"' })),
-			keepDays: Type.Optional(Type.Number({ description: "fetched files are deleted after this many days. Default 7" })),
+			keepDays: Type.Optional(Type.Number({ description: "fetched files are deleted after this many days. Leave out: the owner's cleanup setting decides (7 days unless changed)" })),
 			apiBase: Type.Optional(Type.String({ description: "address of a Slack-compatible server of your own, instead of https://slack.com/api" })),
 		},
 		{ additionalProperties: false },
@@ -216,7 +216,7 @@ export const type: SourceType = {
 				messages ? `connect to ${slack} as your app (Socket Mode) and report what is written there: ${said.join("; ")}` : `connect to ${slack} as your app (Socket Mode), for ${where}${o.dms === false ? "" : " and direct messages"}`,
 				...(messages && o.bots === true ? ["also what other apps and integrations post there (alerts, GitHub, a bot), never what this app posts itself"] : []),
 				...(more.length ? [`${messages ? "also report" : "report"} ${more.join("; ")}`] : []),
-				...(messages ? [`with a token, fetch the files that come with a message, up to ${o.maxMb ?? 10} MB each, and keep them for ${o.keepDays ?? 7} ${plural(Number(o.keepDays ?? 7), "day")} where the agent can read them`] : []),
+				...(messages ? [`with a token, fetch the files that come with a message, up to ${o.maxMb ?? 10} MB each, and keep them ${o.keepDays ? `for ${o.keepDays} ${plural(Number(o.keepDays), "day")}` : "for as long as your cleanup settings say (7 days unless you changed it)"} where the agent can read them`] : []),
 				...(o.history === false
 					? []
 					: [
@@ -351,7 +351,8 @@ export default async function slack(source: SourceApi): Promise<void> {
 	const perMinute = Math.min(Math.max(1, Number(o.perMinute ?? 60)), 600);
 	const cap = capped(perMinute);
 	const maxBytes = Math.min(Number(o.maxMb ?? 10), 50) * 1024 * 1024;
-	const keepMs = Number(o.keepDays ?? 7) * 86_400_000;
+	// How long fetched files are kept is the owner's cleanup setting, unless this source says its own (`keepDays`).
+	const keepMs = () => source.keepMs();
 	if (!token && [...mentions, ...from, ...ignore].includes("me")) throw new Error('"me" is the account the token belongs to, and this source has no token. Set it up again and name "token" in "ask", or write the user id instead of "me"');
 	if (!token && byName.length) throw new Error(`a channel given by name (${byName.join(", ")}) has to be looked up, and this source has no token for that. Set it up again and name "token" in "ask", or give the channel's id`);
 
@@ -604,8 +605,8 @@ export default async function slack(source: SourceApi): Promise<void> {
 	if (token) {
 		fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 		source.media(dir);
-		pruneFiles(dir, keepMs);
-		pruner = setInterval(() => pruneFiles(dir, keepMs), 6 * 3_600_000);
+		pruneFiles(dir, keepMs());
+		pruner = setInterval(() => pruneFiles(dir, keepMs()), 6 * 3_600_000);
 		pruner.unref?.();
 	}
 	const fromSlack = (at: URL) => (real ? at.protocol === "https:" && at.hostname === FILES : at.protocol === api.protocol && at.host === api.host);

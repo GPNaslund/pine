@@ -110,7 +110,7 @@ export const type: SourceType = {
 			from: Type.Optional(Type.Array(Type.String(), { description: 'only mail that says it is from one of these: an address ("bank@example.com") or a whole domain ("@example.com"). A filter, not a proof: a sender can be forged' })),
 			subject: Type.Optional(Type.String({ description: 'only mail whose subject this regular expression finds, e.g. "invoice|Rechnung". Capitals do not matter' })),
 			maxMb: Type.Optional(Type.Number({ description: "attachments are kept up to this size, in MB. Default 10" })),
-			keepDays: Type.Optional(Type.Number({ description: "kept attachments are deleted after this many days. Default 7" })),
+			keepDays: Type.Optional(Type.Number({ description: "kept attachments are deleted after this many days. Leave out: the owner's cleanup setting decides (7 days unless changed)" })),
 			smtpHost: Type.Optional(Type.String({ description: 'for sending: the SMTP server, e.g. smtp.gmail.com. Only together with "sendTo"' })),
 			smtpPort: Type.Optional(Type.Number({ description: "port of the SMTP server: 465 (default, encrypted from the start) or 587 (STARTTLS)" })),
 			sendTo: Type.Optional(Type.Array(Type.String(), { description: 'the addresses you may write to, e.g. your owner\'s own: ["me@example.com"]. Only when your owner wants you to send mail; without it nothing can be sent' })),
@@ -714,12 +714,13 @@ export default async function mail(source: SourceApi): Promise<void> {
 	const maxBytes = Math.min(Number(o.maxMb ?? 10), 50) * 1024 * 1024;
 	// What is fetched of one message: enough for one attachment of the largest size that is kept, as base64.
 	const fetchBytes = Math.ceil(maxBytes * 1.4) + 2 * 1024 * 1024;
-	const keepMs = Number(o.keepDays ?? 7) * 86_400_000;
+	// How long attachments are kept is the owner's cleanup setting, unless this source says its own (`keepDays`).
+	const keepMs = () => source.keepMs();
 	const dir = path.join(source.dataDir, "files");
 	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 	source.media(dir);
-	pruneFiles(dir, keepMs);
-	const pruner = setInterval(() => pruneFiles(dir, keepMs), 6 * 3_600_000);
+	pruneFiles(dir, keepMs());
+	const pruner = setInterval(() => pruneFiles(dir, keepMs()), 6 * 3_600_000);
 	pruner.unref?.();
 
 	let stopped = false;

@@ -121,7 +121,8 @@ holds for all agents goes into pine's home, which only the main agent writes
 | `/goal`, `/swarm` | Work until something is reached, or a job led on a board. Only your owner types these | [agents.md](references/agents.md) |
 | `mcp__computer__` | Something in an app on their computer, if you have these tools | [computer.md](references/computer.md) |
 | `add_route` | A rule that acts on events without waking you | [events.md](references/events.md) |
-| `storage`, `workspace_files`, `clean_workspace` | Main agent: disk space looked at, an agent's workspace tidied; they confirm what goes | [cleanup.md](references/cleanup.md) |
+| `release_files` | You are asked to go through your files: say what you no longer need and what you rely on. It deletes nothing | [cleanup.md](references/cleanup.md) |
+| `storage`, `workspace_files`, `clean_workspace` | Main agent: disk space looked at, an agent's workspace tidied with that agent | [cleanup.md](references/cleanup.md) |
 
 Main agent only: `create_agent`; `update_agent`, `rename_agent`, `remove_agent` (removed for good,
 with its folder); `sign_in` to a model provider; `add_model_server`; `set_setting`;

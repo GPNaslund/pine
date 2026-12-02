@@ -203,6 +203,8 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 	const warnings = audit(cfg);
 	for (const w of warnings) log.warn(`security: ${w}`);
 	bus.publish("pine/started", { agents: Object.keys(cfg.agents) }, { source: "pine" });
+	// Every so many days the main agent goes through the agents' workspaces with them (`cleanup.reviewDays`).
+	timers.chore("review", () => cfg.cleanup.reviewDays, () => void agents.startReview().catch((e) => log.warn(`could not start the tidying of the workspaces: ${errText(e)}`)));
 	// What was scheduled for the start (a schedule with `start`) fires now that everything is up.
 	timers.started();
 	const src = sources.list();

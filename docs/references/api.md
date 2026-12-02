@@ -100,6 +100,7 @@ password) needs `values: { <name>: "..." }`. An agent's `question` is no approva
 | `POST /worktrees/remove` | A worktree no conversation holds: `{ "path", "how": "fold" \| "discard" }`. Fold commits what is open on its branch and removes the folder; discard removes folder and branch |
 | `GET /storage` | What pine's home holds: `total`, `pine` (database, log, media, snapshots, sources), `agents` (conversations, runs, workspace, trash, scratch, caches, home, and the `cleanup` that holds for each), `orphans` ([cleanup.md](cleanup.md)) |
 | `POST /storage/tidy` | Removes now what the cleanup settings say goes; returns how much of each |
+| `POST /storage/review` | Has the main agent go through the agents' workspaces with them now; `{ started, task }`, or `started: false` when no workspace holds a file old enough |
 | `POST /storage/clear` | `{ "agent", "what": "caches" \| "scratch" \| "trash" }`: empties that place of the agent's; returns `freed` bytes |
 | `GET /agents/<id>/view/changes?session=`, `/view/diff?session=&path=`, `/view/tree?session=&path=`, `/view/file?session=&path=`, `/view/find?session=&q=`, `/view/grep?session=&q=` | Read-only views of the folder (or workspace): git changes, a diff, a folder, a file (256 KB; `&max=` up to 2 MB), file names, contents |
 | `GET /home/tree?path=`, `/home/file?path=` | pine's home, read-only, for the app's Files tab: a folder (folders first; `secret: true` on what holds a secret), a file (256 KB; `&max=` up to 2 MB). A file that holds a secret comes with `secret: true` and without its text |
