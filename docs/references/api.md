@@ -31,6 +31,7 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 | `POST /agents/<id>/thinking` `{ level }` | Sets and saves its reasoning level |
 | `POST /agents/<id>/mode` `{ mode, session?, anyway? }` | Sets its mode; `anyway: true` with a `session` keeps bypass there after outside content |
 | `GET /agents/<id>/todos?session=` | The agent's list of steps in that conversation |
+| `GET /agents/<id>/quota?session=` | How much of the usage windows of that conversation's provider is used (`{ quota: { provider, plan?, windows: [{ label, used, resetsAt? }], binding, at } }`), for a Claude or ChatGPT sign-in; `{}` for any other provider. Asks the provider at most once a minute |
 
 ## Conversations
 

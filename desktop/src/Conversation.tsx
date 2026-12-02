@@ -49,7 +49,7 @@ import { Markdown, MEDIA } from "./markdown.tsx";
 import { runs, workShown } from "./work-runs.ts";
 import { type Bookmark, isPick, type Item, type Part, type QuoteSource, quoteId, type SentQuote, type Steer, store, type Tab, type Tone, useModel, useSignal } from "./model.ts";
 import { SetupCard, SetupScript } from "./setup/engine.tsx";
-import { ago, childKind, clock, count, oneLine, plural, short, shortcut, speedText, tilde, took } from "./text.ts";
+import { ago, childKind, clock, count, oneLine, plural, resetsIn, short, shortcut, speedText, tilde, took } from "./text.ts";
 import { Pulse } from "@/components/pulse";
 import { isQuotePart, sameSource } from "../../src/quotes.ts";
 
@@ -1095,27 +1095,51 @@ function StatusLine({ tab }: { tab: Tab }) {
 	return line(<Pulse />, parts.join(" · "), approval ? <Button variant="outline" size="xs" data-action="open" onClick={() => store.ask(approval.req.id)}>Open</Button> : null, waiting.length > 0, waiting.length ? "waiting" : tab.thinking ? "thinking" : "working");
 }
 
-/** How full the conversation's context window is (Context): the share in the head, the rest on hover. */
+/** Whose usage windows a quota is, in the words the owner knows the subscription by. */
+const PLANS: Record<string, string> = { anthropic: "Claude", "openai-codex": "ChatGPT" };
+
+/** How full something is, as the head says it: nearly full is a warning, about to run out is danger. */
+const toneOf = (percent: number) => (percent >= 85 ? "bad" : percent >= 65 ? "warn" : undefined);
+
+/**
+ * How full the conversation's context window is (Context): the share in the head, the rest on hover. Where its
+ * provider has usage windows (a Claude or ChatGPT subscription), the card shows them too, and the head names the
+ * binding one once it is nearly used up.
+ */
 function ContextUsage({ tab, percent }: { tab: Tab; percent: number }) {
 	const total = tab.tokens.input + tab.tokens.cached;
 	const speed = speedText(tab.speed);
-	// Nearly full is a warning, about to be compacted is danger.
-	const tone = percent >= 85 ? "bad" : percent >= 65 ? "warn" : undefined;
+	const quota = tab.quota;
+	const binding = quota?.windows[quota.binding];
+	const quotaTone = binding ? toneOf(binding.used) : undefined;
+	const contextTone = toneOf(percent);
+	const tone = contextTone === "bad" || quotaTone === "bad" ? "bad" : contextTone ?? quotaTone;
 	const color = tone === "bad" ? "text-destructive" : tone === "warn" ? "text-warn" : "text-muted-foreground";
+	const now = Date.now();
 	return (
-		<HoverCard>
+		<HoverCard onOpenChange={(open) => open && void store.lookAtQuota(tab)}>
 			<HoverCardTrigger delay={10} closeDelay={100} data-tone={tone} render={<Button variant="ghost" size="xs" className={cn("tabular-nums", color)} />}>
 				{total ? `${count(total)} · ` : ""}
 				{Math.round(percent)}%
+				{binding && quotaTone ? ` · ${binding.label} ${Math.round(binding.used)}%` : ""}
 			</HoverCardTrigger>
 			<HoverCardContent align="end" className="flex flex-col gap-3">
 				<Progress value={Math.min(100, percent)}>
 					<ProgressLabel>Context</ProgressLabel>
 					<ProgressValue>{() => `${total ? `${count(total)} tokens · ` : ""}${Math.round(percent)}% full`}</ProgressValue>
 				</Progress>
-				{tab.cacheShare !== undefined || speed ? (
+				{quota
+					? quota.windows.map((w, i) => (
+							<Progress key={w.label} value={Math.min(100, w.used)} data-quota={w.label} data-binding={i === quota.binding || undefined}>
+								<ProgressLabel>{`${PLANS[quota.provider] ?? quota.provider}${quota.plan && i === 0 ? ` ${quota.plan.replace(/^./, (c) => c.toUpperCase())}` : ""} · ${w.label}`}</ProgressLabel>
+								<ProgressValue>{() => `${Math.round(w.used)}% used${w.resetsAt ? ` · resets ${resetsIn(w.resetsAt, now)}` : ""}`}</ProgressValue>
+							</Progress>
+						))
+					: null}
+				{tab.cacheShare !== undefined || speed || (quota && now - quota.at >= 120_000) ? (
 					<p className="text-muted-foreground">
 						{tab.cacheShare !== undefined ? `${tab.cacheShare}% of the last request came from the model server's cache.` : ""} {speed}
+						{quota && now - quota.at >= 120_000 ? ` Usage as of ${ago(quota.at, now)}.` : ""}
 					</p>
 				) : null}
 			</HoverCardContent>

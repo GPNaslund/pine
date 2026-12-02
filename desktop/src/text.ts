@@ -100,6 +100,15 @@ export function shortAgo(ts: number, now = Date.now()): string {
 	return d < 30 ? `${d} d` : new Date(ts).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+/** When a usage window starts again, to the minute under a day and to the hour above: "in 2h 14m", "in 3d 4h". */
+export function resetsIn(ts: number, now = Date.now()): string {
+	const m = Math.round((ts - now) / 60_000);
+	if (m <= 0) return "soon";
+	if (m < 60) return `in ${m} min`;
+	if (m < 1440) return `in ${Math.floor(m / 60)}h ${m % 60}m`;
+	return `in ${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`;
+}
+
 export function until(ts: number, now = Date.now()): string {
 	const s = Math.round((ts - now) / 1000);
 	if (s <= 0) return "soon";

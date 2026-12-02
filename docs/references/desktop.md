@@ -270,7 +270,7 @@ its text returns to the input: [coding.md](coding.md), "Taking a message back"),
 right click on the message offers it) and **Copy**.
 A wavy line above your last message always shows **Undo**, and `⇧⌘Z` does the same. Scrolled up, the view holds still, and a
 button brings you back to the end. The top line shows the conversation (`main / notes`), its folder and how full
-its context is (hover: cache share, speed). When you send a message, the conversation jumps: your
+its context is (hover: cache share, speed; on a subscription, its usage: see "Subscription usage" below). When you send a message, the conversation jumps: your
 message goes to the top with the answer below it, unless the agent follows the answer ("When you
 send a message" in Settings > Agents, `scroll`): then your message stays at the bottom, as in a terminal.
 
@@ -365,6 +365,15 @@ place, `×` removes it); quote several pieces, with or without text of your own.
 field under the badge for your reply to that quote (`↩` or `esc` closes it). The agent reads each
 quote as markdown (`> `) before your text, followed by its reply. Long quotes are cut (`…`), never
 your own text. `/undo` gives quotes back. A question's line ("Q1 · ...") is quoted the same way, but has no **Bookmark**: the lines change as the questions are folded and answered. Text anywhere else in the conversation (a note of pine's, a line of work, an event) is quoted too, without a way back to it and without **Bookmark**: pine does not find those places again.
+
+### Subscription usage
+
+On a Claude Pro/Max or ChatGPT sign-in, the card that shows how full the context is (hover the percentage at the
+top right of a conversation) also shows the plan's usage limits: how much of the 5-hour window and of the weekly
+window is used, and when each resets. Once the window that binds is 65% used, the top line names it beside the
+context (`5h 72%`, yellow; red from 85%). The numbers are the provider's own: they come with each answer, and are asked
+for again when you open the card and they are older than a minute. An API key, a model server of your own and every
+other provider have no such limits, and nothing is shown for them.
 
 ### Bookmarks
 

@@ -55,6 +55,18 @@ export interface Stats {
 	timing?: { readTokens: number; readMs: number; writeTokens: number; writeMs: number };
 }
 
+/** How much of a subscription's usage windows is used (Claude, ChatGPT sign-ins): the provider's own numbers (src/quota.ts). */
+export interface Quota {
+	provider: string;
+	plan?: string;
+	/** Each window: its usual name ("5h", "Weekly"), percent used, and when it resets (ms since the epoch). */
+	windows: Array<{ label: string; used: number; resetsAt?: number }>;
+	/** Which window binds. */
+	binding: number;
+	/** When the numbers were read. */
+	at: number;
+}
+
 export interface Task {
 	id: number;
 	agent: string;
@@ -594,7 +606,7 @@ export interface UnreadSkill {
 export interface Status {
 	limiter: Record<string, unknown>;
 	running: Array<{ task: number; agent: string; session: string; kind: string }>;
-	sessions: Array<{ agent: string; session: string; busy: boolean; tainted?: string; trust: string; mode: string; context?: { percent?: number } }>;
+	sessions: Array<{ agent: string; session: string; busy: boolean; tainted?: string; trust: string; mode: string; context?: { percent?: number }; quota?: Quota }>;
 	modes: Record<string, Mode>;
 	agents: string[];
 	approvals: number;
@@ -683,6 +695,8 @@ export const api = {
 	goal: (agent: string, session: string) => get<{ goal?: GoalInfo }>(`${a(agent)}/goal${s(session)}`),
 	setGoal: (agent: string, session: string, what: { objective: string } | { action: "pause" | "resume" | "clear" }) => post<{ goal?: GoalInfo; cleared?: boolean }>(`${a(agent)}/goal`, { session, ...what }),
 	todos: (agent: string, session: string) => get<Todo[]>(`${a(agent)}/todos${s(session)}`),
+	/** The usage windows of the conversation's provider: {} for a provider without them. */
+	quota: (agent: string, session: string) => get<{ quota?: Quota }>(`${a(agent)}/quota${s(session)}`),
 	/** Boards: those a conversation can use (its own first), one with everything on it, and the owner's hand on it. */
 	boards: (agent: string, session: string) => get<BoardBrief[]>(`${a(agent)}/boards${s(session)}`),
 	board: (id: number) => get<BoardView>(`/boards/${id}`),

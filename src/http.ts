@@ -225,6 +225,12 @@ export class HttpServer {
 					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
 					return send(200, this.manager.programsOf(parts[1], q.get("session") ?? "main"));
 				}
+				// How much of the usage windows of a conversation's provider is used (src/quota.ts): {} where there are none.
+				if (parts[0] === "agents" && parts[2] === "quota" && parts.length === 3) {
+					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+					const quota = await this.manager.quotaOf(parts[1], q.get("session") ?? "main");
+					return send(200, quota ? { quota } : {});
+				}
 				if (parts[0] === "agents" && parts[2] === "todos" && parts.length === 3) {
 					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
 					return send(200, this.manager.todosOf(parts[1], q.get("session") ?? "main"));

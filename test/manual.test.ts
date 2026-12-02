@@ -48,6 +48,8 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 		["the agent misses clicks, every second event is lost", /^sources#(how-often-the-agent-is-woken|in-the-configuration\/throttle)/],
 		["five alerts fired at once from a webhook, does the agent see all of them or only one", /^sources#(how-often-the-agent-is-woken|in-the-configuration\/(throttle|debounce)|what-the-agent-is-woken-with)/],
 		["where can I read the documentation myself in the app", /^desktop#the-manual$/],
+		["how much of my Claude Max quota is used and when does the 5 hour limit reset", /^desktop#subscription-usage$/],
+		["does the app show my chatgpt plan usage before I hit the weekly limit", /^desktop#subscription-usage$/],
 		["save a half written message for later and write something else first", /^desktop#stashing-a-message$/],
 		["the app's side bar only lists one agent, how do I see another agent's conversations", /^desktop#the-window/],
 		["how do I see which of my other agents needs me or failed while the side bar shows one agent", /^desktop#the-window/],

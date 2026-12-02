@@ -172,7 +172,8 @@ export async function startMock(opts = {}) {
 			res.end(JSON.stringify({ id, object: "chat.completion", model: body.model, choices: [{ index: 0, message: { role: "assistant", content: (step.text ?? "").slice(0, 1) }, finish_reason: "length" }], usage: { prompt_tokens: read, completion_tokens: 1, total_tokens: read + 1 } }));
 			return;
 		}
-		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+		// opts.headers: more headers on every streamed answer (a provider's usage windows, for a test that they are left alone).
+		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", ...(opts.headers ?? {}) });
 		res.write(chunk({ role: "assistant", content: "" }));
 		if (step.stall) return; // never finishes; client must abort
 

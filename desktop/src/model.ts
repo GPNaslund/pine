@@ -8,7 +8,7 @@
 import type { ToolCallsMode } from "./work-runs.ts";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
-import { type AgentInfo, api, type Notice, type Approval, type AskedQuestion, type Conversation, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
+import { type AgentInfo, api, type Notice, type Approval, type AskedQuestion, type Conversation, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Quota, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
 import { bridge, type ChromeLayout, type Prefs, type ServiceState, type Update, type WindowDraft, type WindowLayout, type WindowTabRef, type WindowWidths } from "./bridge.ts";
 import { addPrinted, baseName, childKind, errText, eventBody, isGoalRound, learnHome, localAddress, MODES, oneLine, plural, short, shortcut, type Speed, speedOf, speedText, taskSummary, tilde, took, undoLines } from "./text.ts";
 import { runnable } from "./runnable.ts";
@@ -244,6 +244,8 @@ export class Tab extends Model {
 	tokens = { input: 0, output: 0, cached: 0 };
 	thinking = false;
 	context?: number;
+	/** How much of the usage windows of its provider is used, where the provider has them (Claude, ChatGPT sign-ins). */
+	quota?: Quota;
 	cacheShare?: number;
 	speed?: Speed;
 	lastAnswer?: string;
@@ -3550,6 +3552,7 @@ export class Store extends Model {
 			for (const x of s.sessions) {
 				const open = this.tabs.find((t) => t.kind === "chat" && t.agent === x.agent && t.session === x.session);
 				if (open && x.context?.percent !== undefined) open.context = x.context.percent;
+				if (open) open.quota = x.quota;
 				if (x.tainted) this.taints.set(`${x.agent}:${x.session}`, x.tainted);
 				this.sessionModes.set(`${x.agent}:${x.session}`, x.mode);
 			}
@@ -3579,6 +3582,19 @@ export class Store extends Model {
 		if (!list || asked !== tab.boardAsked) return;
 		tab.boards = list;
 		tab.boardTick++;
+		tab.touch();
+	}
+
+	/**
+	 * The owner looks at how full a conversation is (Context's card): the usage windows of its provider are asked for
+	 * when what the page has is older than a minute. Nothing is asked otherwise, and a provider without windows has none.
+	 */
+	async lookAtQuota(tab: Tab, now = Date.now()): Promise<void> {
+		if (tab.kind !== "chat" || this.service.status !== "ready") return;
+		if (tab.quota && now - tab.quota.at < 60_000) return;
+		const got = await api.quota(tab.agent, tab.session).catch(() => undefined);
+		if (!got) return;
+		tab.quota = got.quota;
 		tab.touch();
 	}
 
@@ -4903,6 +4919,8 @@ export class Store extends Model {
 				if (depth === 0) {
 					tab.tokens = { input: p.input ?? 0, output: p.output ?? 0, cached: p.cached ?? 0 };
 					if (p.context?.percent !== undefined) tab.context = p.context.percent;
+					// Each answer says it again: one on a model without windows takes away what another provider said.
+					tab.quota = p.quota;
 					if (p.speed && (p.speed.read || p.speed.write)) tab.speed = p.speed;
 				}
 				const ended = tab.lastThought;

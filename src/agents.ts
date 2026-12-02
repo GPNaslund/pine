@@ -57,6 +57,7 @@ import { homePath } from "./workspace-view.ts";
 import { branchFile, onBranch, ownerMessage, redoMessage, sessionFile, standingBefore, Turns, type TurnView, type UndoHost, undoMessage, type UndoResult, undoTo } from "./undo.ts";
 import { maybeSilent, silent } from "./silent.ts";
 import { classify, LOOK_TOOLS, pineOwn, pineOwnRefusal, PLAN_REFUSAL, SETUP_TOOLS, ROUTERS } from "./actions.ts";
+import { type Quota, Quotas } from "./quota.ts";
 import { Type } from "typebox";
 import type { AskedQuestion, ContextUse, ImageRef, PineEvent, ReplyTarget, Task, TaskKind, TaskResult, TaskStatus, Todo, TranscriptEntry, Trust } from "./types.ts";
 import { callTiming, cleanName, errText, expandHome, type Logger, hashedKey, onPath, programName, safeName, since, sleep, speedOf, speedText, truncate } from "./util.ts";
@@ -477,6 +478,8 @@ export class AgentManager {
 	/** The skill files pine could not read when it last looked: a change is said, once. */
 	private unreadSeen = "";
 	private readonly views: BrowserViews;
+	/** How much of a subscription's usage windows is used (Claude, ChatGPT sign-ins), from the model's answers (src/quota.ts). */
+	readonly quotas = new Quotas();
 	/** Until when a UI of the owner's counts as showing the browser itself (browserEmbedded). */
 	private embedUntil = 0;
 	/**
@@ -1331,7 +1334,7 @@ export class AgentManager {
 			// The models with a queue of their own, each with how many run and wait there.
 			models: Object.fromEntries(Object.keys(this.cfg.limits.models).map((ref) => [ref, this.limiterOf(ref).stats])),
 			running: [...this.running.values()].map((r) => ({ task: r.task.id, agent: r.task.agent, session: r.task.session, kind: r.task.kind })),
-			sessions: [...this.lives.values()].map((l) => ({ agent: l.agent.id, session: l.key, busy: Boolean(l.current), tainted: l.tainted, trust: l.trust, mode: l.mode(), context: contextOf(l.session) })),
+			sessions: [...this.lives.values()].map((l) => ({ agent: l.agent.id, session: l.key, busy: Boolean(l.current), tainted: l.tainted, trust: l.trust, mode: l.mode(), context: contextOf(l.session), quota: this.quotas.get(l.session?.model?.provider) })),
 			modes: Object.fromEntries(Object.values(this.cfg.agents).map((a) => [a.id, a.mode])),
 		};
 	}
@@ -2779,7 +2782,7 @@ export class AgentManager {
 					const sum = (stats.timing ??= { readTokens: 0, readMs: 0, writeTokens: 0, writeMs: 0 });
 					for (const k of ["readTokens", "readMs", "writeTokens", "writeMs"] as const) sum[k] += took[k];
 					stats.context = contextAfter(live!.session, e.message);
-					this.bus.publish(`agent/${agent.id}/message`, { ...ids, input: stats.input, output: stats.output, cached: stats.cached, context: stats.context, speed: speedOf(took) }, live_);
+					this.bus.publish(`agent/${agent.id}/message`, { ...ids, input: stats.input, output: stats.output, cached: stats.cached, context: stats.context, speed: speedOf(took), quota: this.quotas.get(live!.session?.model?.provider) }, live_);
 				} else if (e.type === "tool_execution_start" && ROUTERS.has(e.toolName)) {
 					// A tool that only hands the call on: what the owner is shown, and what is counted, is the call it leads to.
 					flush();
@@ -2835,7 +2838,7 @@ export class AgentManager {
 						compacted = "Nothing to shorten yet: this conversation is still small.";
 					}
 					stats.context = contextOf(live.session);
-					this.bus.publish(`agent/${agent.id}/message`, { ...ids, input: 0, output: 0, cached: 0, context: stats.context }, live_);
+					this.bus.publish(`agent/${agent.id}/message`, { ...ids, input: 0, output: 0, cached: 0, context: stats.context, quota: this.quotas.get(live.session?.model?.provider) }, live_);
 				} else {
 					// Nobody but the daemon writes a note; an incoming text that carries the tag loses it.
 					let prompt = task.prompt.replace(/<(\/?)pine-note>/gi, "<$1pine_note>");
@@ -3765,6 +3768,22 @@ export class AgentManager {
 		this.log.info(`conversation ${perm}: the agent may operate ${name}`);
 	}
 
+	/**
+	 * How much of the usage windows of the conversation's provider is used, for a UI: what its answers said, or
+	 * asked of the provider when that is older than a minute. Nothing for a provider without windows.
+	 */
+	async quotaOf(agentId: string, session: string): Promise<Quota | undefined> {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		let provider: string | undefined = this.lives.get(`${agentId}:${sessionKey(session)}`)?.session?.model?.provider;
+		if (!provider) {
+			try {
+				provider = this.modelFor(agent)?.provider;
+			} catch {}
+		}
+		return this.quotas.ask(provider, this.modelRuntime as any);
+	}
+
 	/** The list an agent keeps of the steps of what it is doing in a conversation. */
 	todosOf(agentId: string, session: string): Todo[] {
 		if (!this.cfg.agents[agentId]) throw new Error(`unknown agent "${agentId}"`);
@@ -4302,6 +4321,13 @@ export class AgentManager {
 			// Every session says which slot of a llama.cpp server its request is for (src/slots.ts), a run started from
 			// outside too: left to the server, it would be given the slot of the conversation the owner is in.
 			pi.on("before_provider_request", (event: any, ctx: any) => (short(live.trust) ? this.steady(agent, live, event.payload, ctx) : this.slotted(agent, live, event.payload, ctx)));
+			// A subscription's answers say how much of its usage windows is used (src/quota.ts). Only read: a provider
+			// without windows, a local server among them, gives nothing.
+			pi.on("after_provider_response", (event: any, ctx: any) => {
+				try {
+					this.quotas.note(ctx?.model, event?.headers);
+				} catch {}
+			});
 			{
 				// The model call is over: its slot is free, and holds what was sent and what was answered.
 				pi.on("message_end", (event: any) => {
