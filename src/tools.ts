@@ -26,10 +26,18 @@ import { type ExtensionInfo, install as installExtension, listExtensions, newer 
 import { localTime } from "./timers.ts";
 import { agoText, sizeText } from "./cleanup.ts";
 import { CLEANUP_TITLES, cleanupValue } from "./admin.ts";
-import type { ReviewEntry } from "./agents.ts";
+import { type ReviewEntry, reviewTask } from "./agents.ts";
 import { cleanName, errText, matchesAny, parseDuration, programName, safeName, since, truncate } from "./util.ts";
 
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
+
+/** A number of days the owner named for one tidying: a whole number from 0, or undefined when none was given. */
+const dayCount = (v: unknown): number | undefined => {
+	if (v === undefined || v === null || v === "") return undefined;
+	const n = typeof v === "string" ? Number(v.trim()) : v;
+	if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 3650) throw new Error('"days": a whole number of days, from 0, for example 2');
+	return n;
+};
 
 /** The lines an agent is shown of its own workspace when it is asked what it still needs: what could go, never its own files. */
 const reviewLines = (entries: ReviewEntry[]): string[] =>
@@ -43,7 +51,7 @@ const reviewLines = (entries: ReviewEntry[]): string[] =>
  * and nothing of the conversation that set it off.
  */
 const reviewAsk = (lines: string[]) =>
-	`[from pine] Your workspace is being tidied, and only you know which of your files you still need. Go through the list below. Then call release_files once: "keep" lists what you rely on, "remove" lists what you no longer need. Use the names exactly as they stand here. Leave out what you are not sure about: it stays. Nothing is deleted by what you say: a file you release waits in a trash folder first, and only if nothing has used it for a while.\n\n${lines.join("\n")}`;
+	`[from pine] Your workspace is being tidied, and only you know which of your files you still need. Go through the list below. Then call release_files once: "keep" lists what you rely on, "remove" lists what you no longer need. Use the names exactly as they stand here. Leave out what you are not sure about: it stays. Nothing is deleted by what you say: a file you release waits in a trash folder first, and only if nothing has used it for a while. Answer in a few words of text, and make nothing new while you do this (no recordings, no files).\n\n${lines.join("\n")}`;
 
 const parseLoose = (s: string | undefined): unknown => {
 	if (s === undefined || s === "") return undefined;
@@ -598,7 +606,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 			defineTool({
 				name: "cleanup",
 				label: "Cleanup",
-				description: `Your cleanup: what pine deletes by itself for you and after how long, what it never touches, and cleaning up now. Without anything it shows what holds. Give only what changes. A number of days (or MB for cacheMb); 0 is never (for trashDays: at once; for idleDays: no waiting); "default" takes your owner's setting for all agents again. Keeping things longer, or protecting them, holds at once. Deleting sooner is put to your owner. "protect": paths in your workspace that are never removed by anything. "now": clean up now by your settings. "remove": take files of your own workspace into its trash now.${agent.id === mainAgentId(cfg) ? ' "review": start the whole tidying of the agents\' workspaces now, the one pine runs every week.' : ""}`,
+				description: `Your cleanup: what pine deletes by itself for you and after how long, what it never touches, and cleaning up now. Without anything it shows what holds. Give only what changes. A number of days (or MB for cacheMb); 0 is never (for trashDays: at once; for idleDays: no waiting); "default" takes your owner's setting for all agents again. Keeping things longer, or protecting them, holds at once. Deleting sooner is put to your owner. "protect": paths in your workspace that are never removed by anything. "now": clean up now by your settings. "remove": take files of your own workspace into its trash now.${agent.id === mainAgentId(cfg) ? ' "review": go through all agents\' workspaces now, with the agents themselves, the tidying pine runs every week; with "dry" it only shows what would go.' : ""}`,
 				parameters: Type.Object({
 					conversationDays: num, runDays: num, scratchDays: num, cacheMb: num, idleDays: num, trashDays: num, receivedDays: num,
 					tidy: Type.Optional(Type.String({ description: `How your workspace is tidied: ${TIDY.join(", ")}, or default` })),
@@ -608,7 +616,13 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					unprotect: Type.Optional(Type.Array(Type.String(), { description: "Paths to protect no longer" })),
 					now: Type.Optional(Type.Boolean({ description: "true: clean up now by your settings (old temp files, caches over the cap, folders emptied by age, old trash, conversations and records that are due)" })),
 					remove: Type.Optional(Type.Array(Type.String(), { description: "Files and folders of your own workspace to take away now, into its trash. Names from the top of your workspace" })),
-					...(agent.id === mainAgentId(cfg) ? { review: Type.Optional(Type.Boolean({ description: "true: start the tidying of all agents' workspaces now, with the agents themselves; its result comes here as a message when it is done" })) } : {}),
+					...(agent.id === mainAgentId(cfg)
+						? {
+								review: Type.Optional(Type.Boolean({ description: "true: go through all agents' workspaces now, here, with the agents themselves. pine says which agents and the steps" })),
+								dry: Type.Optional(Type.Boolean({ description: 'With "review": true: only show what would go and what would stay. Nothing is removed' })),
+								days: Type.Optional(Type.Number({ description: 'With "review": true, when your owner names a number ("files older than 2 days"): what nothing used for this many days can go, this time only. Nothing is saved' })),
+							}
+						: {}),
 				}),
 				execute: async (_id, p: any, signal) => {
 					const r = run();
@@ -670,9 +684,15 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 						said.push(bits.length ? `Cleaned up now: ${bits.join(", ")}.` : "Cleaned up now: nothing was due by your settings. Files in your workspace go only when you name them (remove) or release them (release_files).");
 					}
 					if (p.review === true) {
-						if (agent.id !== mainAgentId(cfg) || !self) throw new Error("only the main agent starts the tidying of all agents' workspaces");
-						const task = await manager.startReview({ attended: true, notify: { agent: agent.id, session: r.task.session } });
-						said.push(task === undefined ? "Nothing to tidy: no agent's workspace holds a file that nothing has used for long enough." : `The tidying of the agents' workspaces started (task #${task}): you go through each agent's workspace with that agent, in a run of its own. What it did comes here as a message when it is done; do not wait for it now.`);
+						if (agent.id !== mainAgentId(cfg) || !self) throw new Error("only the main agent goes through all agents' workspaces");
+						// pine's own weekly run is a review already: it has its steps.
+						if (manager.tasks.get(r.task.meta.root ?? r.task.id)?.meta.unattended ?? r.task.meta.unattended) throw new Error("This run is the review already: follow the steps pine gave at its start.");
+						// Here, in the conversation the owner asked in: each agent's run hangs under this one, where they can open it.
+						const dry = (p as { dry?: unknown }).dry === true;
+						if (!dry) manager.reviewedNow();
+						const days = dayCount((p as { days?: unknown }).days);
+						const { due, skipped } = await manager.reviewDue(true, days);
+						said.push(due.length ? reviewTask(agent.id, due, { here: true, dry, days, skipped }) : `Nothing to go through: no agent's workspace holds a file old enough to go.\n${skipped.map((x) => `- ${x.agent}: ${x.why}`).join("\n")}\nSay this to your owner.`);
 					}
 					if (said.length) return ok(said.join("\n\n"));
 					// Nothing given: what holds.
@@ -2554,6 +2574,8 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						remove: Type.Array(Type.String(), { description: 'The files and folders to take away, each from the top of the workspace, exactly as workspace_files lists it, for example ["audio/old.mp3", "exports"]. A folder goes with everything in it' }),
 						why: Type.Optional(Type.String({ description: "One sentence on why these can go, and what the agent said about them. Your owner reads it when they are asked" })),
 						ask: Type.Optional(Type.Boolean({ description: "true: put the whole list to your owner, also where tidying is automatic. Only when your owner is there and asked for it: with nobody there the question runs out and nothing is removed" })),
+						dry: Type.Optional(Type.Boolean({ description: "true: only show what would go and what would stay, and remove nothing. For when your owner wants to see the list first" })),
+						days: Type.Optional(Type.Number({ description: 'Only when your owner names a number ("older than 2 days"): what nothing used for this many days can go, this time only, in place of the setting. Fewer days than the setting is put to your owner' })),
 					}),
 					execute: async (_id, p, signal) => {
 						run();
@@ -2562,16 +2584,33 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						// A run pine started by itself has nobody to answer: what would ask is refused at once, never left to wait.
 						const unattended = Boolean(manager.tasks.get(run().task.meta.root ?? run().task.id)?.meta.unattended ?? run().task.meta.unattended);
 						if (unattended && p.ask === true) throw new Error('Nothing was asked and nothing removed: this tidying runs with nobody there, so "ask" cannot be answered. Leave it out; what the agent released and nothing used still goes without a question.');
-						const plan = await manager.planClean(a.id, p.remove, { self: a.id === agent.id, ask: p.ask === true });
-						if (unattended && !plan.auto) throw new Error(`Nothing was removed: your owner confirms each tidying of the workspace of ${a.id}, and nobody is there now. Leave ${a.id} for when your owner asks.`);
+						const days = dayCount(p.days);
+						if (unattended && days !== undefined) throw new Error('Nothing was removed: "days" is your owner\'s number for a tidying they asked for, and nobody is there now. Leave it out.');
+						const plan = await manager.planClean(a.id, p.remove, { self: a.id === agent.id, ask: p.ask === true && p.dry !== true, ...(days !== undefined ? { idleDays: days } : {}) });
+						// Sooner than the owner's setting: only with their yes, as every change that deletes sooner.
+						const sooner = days !== undefined && days < plan.idleDays;
 						const count = (n: number) => `${n} file${n === 1 ? "" : "s"} or folder${n === 1 ? "" : "s"}`;
+						// Released files that stay only because they are too new; a folder only where nothing else in it stays.
+						const youngNames = [...new Set(plan.left.filter((l) => l.young).map((l) => l.folder ?? l.path))].filter((n) => !plan.left.some((l) => !l.young && (l.folder ?? l.path) === n));
+						if (p.dry === true) {
+							const rows = plan.targets.slice(0, 60).map((t) => `- ${t.path}${t.folder ? `/ (folder, ${t.files} file${t.files === 1 ? "" : "s"})` : ""}  ${sizeText(t.bytes)}`);
+							const stays = plan.left.map((l) => `- ${l.path}: ${l.why}`);
+							const how = plan.auto ? `Tidying is automatic for ${a.id}: without "dry" these would go now, with nobody asked.` : `Your owner confirms each tidying of ${a.id}'s workspace: without "dry" they would be asked about this list.`;
+							return ok(`Nothing was removed: this only shows what would happen.\n${plan.targets.length ? `Would go, ${count(plan.targets.length)}, ${sizeText(plan.bytes)}:\n${rows.join("\n")}${plan.targets.length > rows.length ? `\n... and ${plan.targets.length - rows.length} more` : ""}` : "Would go: nothing."}${stays.length ? `\nWould stay:\n${stays.join("\n")}` : ""}\n${how}${youngNames.length && !unattended ? `\n${a.id} released ${youngNames.join(", ")}, and only their age keeps them. Your owner can let them go now: clean_workspace with "ask": true and only those names.` : ""}`);
+						}
+						if (unattended && !plan.auto) throw new Error(`Nothing was removed: your owner confirms each tidying of the workspace of ${a.id}, and nobody is there now. Leave ${a.id} for when your owner asks.`);
 						const where = (trash?: string) => (trash ? `in ${trash} of the workspace of ${a.id} now and deleted for good in ${plan.trashDays} ${plan.trashDays === 1 ? "day" : "days"}. Should ${a.id === agent.id ? "you" : a.id} miss one before that, it is moved back from there.` : `deleted.`);
 						if (plan.auto) {
-							const left = plan.left.length ? `\nLeft where ${plan.left.length === 1 ? "it is" : "they are"}, and why:\n${plan.left.map((l) => `- ${l.path}: ${l.why}`).join("\n")}\nA file goes without a question only when ${a.id} itself said it can go (workspace_files with "ask": true has it say so) and nothing has used it for a while. Do not try these again now.` : "";
+							const left = plan.left.length ? `\nLeft where ${plan.left.length === 1 ? "it is" : "they are"}, and why:\n${plan.left.map((l) => `- ${l.path}: ${l.why}`).join("\n")}\nA file goes without a question only when ${a.id} itself said it can go (workspace_files with "ask": true has it say so) and nothing has used it for a while. Do not try these again now${youngNames.length && !unattended ? `, with one exception: ${a.id} released ${youngNames.join(", ")}, and only their age keeps them. If your owner is here and wants them gone, put them to your owner: clean_workspace with "ask": true and only those names` : ""}.` : "";
 							if (!plan.targets.length) return ok(`Nothing was removed from the workspace of ${a.id}.${left}`);
+							if (sooner) {
+								const rows = plan.targets.slice(0, 60).map((t) => `${t.path}  ${sizeText(t.bytes)}`);
+								const decision = await confirm("clean_workspace", `tidy the workspace of ${a.id}, going by ${days} ${days === 1 ? "day" : "days"} without use this time (the setting is ${plan.idleDays}): take away ${count(plan.targets.length)}, ${sizeText(plan.bytes)} in all\n${rows.join("\n")}${plan.targets.length > rows.length ? `\n... and ${plan.targets.length - rows.length} more` : ""}\n${plan.trashDays ? `They go into the trash of that workspace (.trash) for ${plan.trashDays} ${plan.trashDays === 1 ? "day" : "days"}.` : "They are DELETED at once: this agent's trash keeps nothing. This cannot be undone."}`, `${a.id} released these, and this removes them sooner than its cleanup setting says${afterOutside()}`, signal);
+								if (!decision.allow) throw new Error(`nothing was removed (${decision.by}). Do not retry; tell your owner what you proposed.`);
+							}
 							const done = await manager.cleanWorkspace(plan);
 							const taken = plan.targets.slice(0, 20).map((t) => t.path).join(", ");
-							return ok(`Nobody was asked: tidying is automatic for ${a.id}. ${count(plan.targets.length)} (${sizeText(plan.bytes)}) ${plan.targets.length === 1 ? "is" : "are"} ${where(done.trash)}\nTaken: ${taken}${plan.targets.length > 20 ? `, and ${plan.targets.length - 20} more` : ""}${left}`);
+							return ok(`${sooner ? "Your owner confirmed it." : `Nobody was asked: tidying is automatic for ${a.id}.`} ${count(plan.targets.length)} (${sizeText(plan.bytes)}) ${plan.targets.length === 1 ? "is" : "are"} ${where(done.trash)}\nTaken: ${taken}${plan.targets.length > 20 ? `, and ${plan.targets.length - 20} more` : ""}${left}`);
 						}
 						const rows = plan.targets.slice(0, 60).map((t) => `${t.path}${t.folder ? `/  (folder, ${t.files} file${t.files === 1 ? "" : "s"})` : ""}  ${sizeText(t.bytes)}`);
 						const after = plan.trashDays > 0 ? `They go into the trash of that workspace (.trash) and are deleted for good after ${plan.trashDays} ${plan.trashDays === 1 ? "day" : "days"}. Until then you or the agent can move one back.` : "They are DELETED at once: this agent's trash keeps nothing (trashDays is 0). This cannot be undone.";

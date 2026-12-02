@@ -50,9 +50,10 @@ const NOTHING: Size = { bytes: 0, files: 0, newest: 0, oldest: 0, read: 0 };
  * How much a folder (or a file) holds. A link counts as itself and is never followed. Gives the
  * event loop time between folders, so a large tree does not hold up the daemon.
  */
-export async function sizeOf(target: string, skip?: (full: string) => boolean): Promise<Size> {
+export async function sizeOf(target: string, skip?: (full: string) => boolean, each?: (st: fs.Stats) => void): Promise<Size> {
 	const out: Size = { ...NOTHING };
 	const add = (st: fs.Stats) => {
+		each?.(st);
 		out.bytes += st.size;
 		out.files++;
 		if (st.mtimeMs > out.newest) out.newest = st.mtimeMs;
@@ -367,6 +368,31 @@ export async function emptyTrash(workspace: string, days: number): Promise<numbe
 	await removeAll(workspace, going.map((t) => t.path));
 	return going.length;
 }
+
+/** A scan reads at least this many files of a workspace, and at least this share of them, within a few minutes. */
+const SCAN_LEAST = 5;
+const SCAN_SHARE = 0.4;
+
+/**
+ * The minutes in which most of a workspace's files were read at once. That is a program going through the
+ * whole folder (a backup, a copy, a search, the system's index), not the agent using a file, so a read then
+ * tells nothing about use. A minute counts with the minutes beside it, since such a pass can cross one.
+ */
+export async function scanMinutes(workspace: string): Promise<Set<number>> {
+	const base = realish(workspace);
+	const counts = new Map<number, number>();
+	const s = await sizeOf(base, (f) => f === path.join(base, TRASH), (st) => {
+		const m = Math.floor(st.atimeMs / 60_000);
+		counts.set(m, (counts.get(m) ?? 0) + 1);
+	});
+	const least = Math.max(SCAN_LEAST, Math.ceil(s.files * SCAN_SHARE));
+	const out = new Set<number>();
+	for (const m of counts.keys()) if ((counts.get(m - 1) ?? 0) + counts.get(m)! + (counts.get(m + 1) ?? 0) >= least) out.add(m);
+	return out;
+}
+
+/** Whether a read fell in one of those minutes. */
+export const scanned = (minutes: Set<number>, at: number) => minutes.has(Math.floor(at / 60_000));
 
 // ---- a workspace, listed for its review ------------------------------------------------------------
 
