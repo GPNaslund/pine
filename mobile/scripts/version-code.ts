@@ -1,7 +1,8 @@
 // The Android versionCode of a release: major * 1 000 000 + minor * 1 000 + patch. Android installs an
 // update only over a smaller versionCode, so a later release has to give a larger number, which this
 // does while minor and patch stay below 1000. Google Play takes at most 2 100 000 000.
-//   node scripts/version-code.ts 0.38.0   prints 38000
+//   node scripts/version-code.ts 0.38.0                 prints 38000
+//   node scripts/version-code.ts --play 0.38.0-next.4   prints 38000004 (playVersionCode)
 const LIMIT = 2_100_000_000;
 
 export function versionCode(version: string): number {
@@ -31,9 +32,22 @@ export function iosVersion(version: string): { short: string; build: number } {
 	return { short, build: versionCode(short) * 1000 + n };
 }
 
+// The versionCode of a build for Google Play: the iOS build number of the same version. Play keeps
+// every versionCode it was given, on every track, and takes none twice; a preview goes to the
+// internal track and its release to production after it, so a preview needs a number of its own
+// below its release's. The APK of a GitHub release keeps versionCode(): Play's builds are signed
+// with Google's key, so neither updates over the other whatever the numbers say.
+export function playVersionCode(version: string): number {
+	const { build } = iosVersion(version);
+	if (build > LIMIT) throw new Error(`version ${version} gives the Play versionCode ${build}, above the ${LIMIT} Google Play takes.`);
+	return build;
+}
+
 if (import.meta.main) {
 	try {
-		console.log(versionCode(process.argv[2] ?? ""));
+		const play = process.argv[2] === "--play";
+		const version = process.argv[play ? 3 : 2] ?? "";
+		console.log(play ? playVersionCode(version) : versionCode(version));
 	} catch (e) {
 		console.error((e as Error).message);
 		process.exit(1);

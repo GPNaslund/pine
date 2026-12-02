@@ -2,7 +2,8 @@
 
 For contributors. What an owner needs is in [references/mobile.md](../references/mobile.md); why
 the app is built so is in [ADR 0001](../adr/0001-mobile-app.md), [ADR 0002](../adr/0002-ios-app.md),
-[ADR 0004](../adr/0004-browser-access.md) and [ADR 0005](../adr/0005-pairing-from-nearby-devices.md).
+[ADR 0004](../adr/0004-browser-access.md), [ADR 0005](../adr/0005-pairing-from-nearby-devices.md)
+and [ADR 0007](../adr/0007-android-google-play.md).
 
 The app lies in `mobile/`: Capacitor around the page of `desktop/`, the same page on both systems.
 The native part (`PinePlugin.kt` on Android, `PinePlugin.swift` on iOS, on the cores in
@@ -22,6 +23,8 @@ Needs the Android SDK (`ANDROID_HOME`, default `~/Library/Android/sdk`) and a JD
 |---|---|
 | `npm run apk` | A debug APK, in `android/app/build/outputs/apk/debug/` |
 | `npm run apk:release` | A release APK. Signed when `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` name a key, unsigned otherwise. `PINE_VERSION` and `PINE_VERSION_CODE` set its version |
+| `npm run aab:release` | A release App Bundle for Google Play, in `android/app/build/outputs/bundle/release/`, signed and versioned by the same variables as the APK. Play's versionCode is `node scripts/version-code.ts --play <version>` |
+| `npm run play` | Uploads an App Bundle to Google Play (`scripts/play.ts`; see "In a release") |
 | `npm run test:core` | The Kotlin core on the JVM, against an SSH server in the test and a stand-in daemon, and for a paired computer against the Pine app's real access host (pairing, calls, reconnection, refusals, several megabytes each way). That part needs Node and `npm install` in `desktop/` |
 | `npm run smoke` | Builds, installs on an emulator without a window and drives the app against a test machine of its own. The one test of the WebView's hardening (no permission, no window, no file access, no navigation away), Share, the back button, the return from the background, and the system bars in dark and light (`bars-dark.png`, `bars-light.png`). It pairs end to end with the real access host: first libwebrtc alone (`LibWebRtcTest`: pairs, connects, sends 2, 4 and 6 MiB each way), then the app by a pasted link and by an App Link while running and at start, with a malformed link and an `http` service refused. `--transport-only` runs the libwebrtc test alone, `--pairing-only` that and the pairing. A cold emulator on a busy computer may say its own apps are not responding: the run answers Wait and fails only when the app itself is not responding. Run it before a release that changes `mobile/` or upgrades Capacitor |
 
@@ -124,5 +127,40 @@ release comes after all its previews. To build the TestFlight build of a release
 workflow by hand from `main` with that release's version; `npm run testflight` keeps the build
 number it was given, so a build App Store Connect already has is reported as uploaded already.
 
+The job `play` puts the Android app on Google Play, for every release from `main` and every preview
+from `next` (docs/adr/0007-android-google-play.md): `npm run aab:release` builds an App Bundle
+signed with pine's release key, which is Play's upload key, and `scripts/play.ts` uploads it
+through the Google Play Developer API with a service account's JSON key:
+
+| Channel | Where the bundle goes |
+|---|---|
+| A release from `main` | The production track, or the track the repository variable `PLAY_TRACK` names, completed, after Google's review |
+| A preview from `next` | The internal track, the maintainer's own phones |
+
+Its "What's new" is the release's commit subject, cut to Play's 500 characters. The bundle's
+versionCode is `playVersionCode` of `scripts/version-code.ts`, the iOS build number, so that every
+preview and every release is a number of its own on Play; the APK keeps `versionCode`. Play signs
+what it hands out with its own app signing key (Play App Signing), so a Play install and an APK
+install never update over each other.
+
+The job takes, from the environment `play` (restricted to `main` and `next`), the four
+`ANDROID_*` secrets of the release key, the same as in `release`, and `PLAY_SERVICE_ACCOUNT`, the
+service account's JSON key. With the four alone it builds the bundle and keeps it with the run as
+an artifact, uploading nothing: Play takes an app's first bundle only by hand in Play Console. With
+none it builds nothing, with only some it fails. A bundle whose versionCode Play has already is
+reported and not uploaded again. An app that was never published takes only a draft release, which
+the script says; where Play Console's managed publishing is on, the edit is committed without being
+sent for review, and the change is sent in Play Console. By hand:
+`gh workflow run release.yml -f version=<X.Y.Z> -f apps=play` from `main`, or
+`npm run play -- --aab <file> --version <version> --channel <latest|next> --notes <text> --key <JSON key>`.
+
+What Play Console needs once, by hand: the app record for `dev.pmndre.pine` (free), its store
+listing, the App content declarations (privacy policy `docs/privacy.md`, Data safety: no data
+collected or shared, no ads, the content rating questionnaire, target audience), the first bundle
+uploaded with Play App Signing on, and the service account invited (Users and permissions) with
+the permissions to release to testing tracks and to production. The service account belongs to a
+Google Cloud project with the Google Play Android Developer API turned on.
+
 The App Links statement that lets a scanned link open the Android app is served by the meeting
-service when `ANDROID_CERT_SHA256` is set ([dev/web.md](web.md), "Deploying it").
+service with the keys `ANDROID_CERT_SHA256` names: the release key and Play's app signing key
+([dev/web.md](web.md), "Deploying it").

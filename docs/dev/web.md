@@ -47,14 +47,14 @@ Logs off.
 |---|---|
 | `RELAY` | `on` serves the SSH relay at `/ssh`; anything else refuses it. With the meeting service and the relay off, the web client offers pairing alone. On in `wrangler.jsonc`, so on every channel |
 | `ICE` | The servers that help two devices connect directly, as `RTCIceServer`s, handed out by `GET /meet/config`. Default: `stun:stun.cloudflare.com:3478`. Only `urls` is handed on, so a TURN entry cannot work |
-| `ANDROID_CERT_SHA256` | The SHA-256 fingerprint of the Android release key (`AA:BB:...`, from `keytool -list -v` or `apksigner verify --print-certs`). Public: a variable, not a secret. With it the service serves `/.well-known/assetlinks.json` and its pairing links open the Pine app on Android; without it, or with a value that is not a fingerprint, they open the browser. Not set in `wrangler.jsonc` yet |
-| `/.well-known/assetlinks.json` | The App Links statement: the app `dev.pmndre.pine`, signed with the key `ANDROID_CERT_SHA256` names; 404 without one. The app declares only `pine-main`'s address, so another deployment that serves it still opens the browser |
+| `ANDROID_CERT_SHA256` | The SHA-256 fingerprints of the keys the Android app is signed with (`AA:BB:...`, from `keytool -list -v` or `apksigner verify --print-certs`), separated by commas: the release key of the APKs on GitHub, and Google Play's app signing key (Play Console > Test and release > App integrity > App signing). Public: a variable, not a secret. With them the service serves `/.well-known/assetlinks.json` and its pairing links open the Pine app on Android; without them, or with a value that is not a list of up to four fingerprints, they open the browser. Set in `wrangler.jsonc` |
+| `/.well-known/assetlinks.json` | The App Links statement: the app `dev.pmndre.pine`, signed with one of the keys `ANDROID_CERT_SHA256` names; 404 without them. The app declares only `pine-main`'s address, so another deployment that serves it still opens the browser |
 | `RELAY_ALLOW_LOOPBACK` | The smoke's one way to the loopback, given to `wrangler dev` on its command line: a relay itself served on the loopback may reach the loopback. Never in a deployed configuration: `web/relay/test/loopback.test.ts` fails when `wrangler.jsonc`, `.dev.vars` or `.env` names it |
 
-To make the official service's links open the Android app: take the release key's fingerprint,
-write it as `ANDROID_CERT_SHA256` under `vars` in `web/relay/wrangler.jsonc`, push to `main`, and
-check that `https://pine-main.drcmda.workers.dev/.well-known/assetlinks.json` answers it. Phones
-check again at the app's next install or update.
+When a key of the Android app changes (or Play's app signing key is first known): write its
+fingerprint into `ANDROID_CERT_SHA256` under `vars` in `web/relay/wrangler.jsonc`, push to `main`,
+and check that `https://pine-main.drcmda.workers.dev/.well-known/assetlinks.json` answers it.
+Phones check again at the app's next install or update.
 
 ## Previews of a pull request, of `next` and of `main`
 

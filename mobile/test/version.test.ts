@@ -1,10 +1,10 @@
 // The Android version of a release, what the release job hands the Gradle build, and the iOS
-// version of a release or a preview, what it hands xcodebuild.
+// version of a release or a preview, what it hands xcodebuild, and the versionCode of a build for Google Play.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
-import { iosVersion, versionCode } from "../scripts/version-code.ts";
+import { iosVersion, playVersionCode, versionCode } from "../scripts/version-code.ts";
 
 test("versionCode is major * 1 000 000 + minor * 1 000 + patch", () => {
 	assert.equal(versionCode("0.38.0"), 38000);
@@ -56,4 +56,14 @@ test("an N out of 1..998 or what is no release or preview is refused, saying wha
 	for (const bad of ["", "1.2", "v1.2.3", "1.2.3-next", "1.2.3-next.", "1.2.3-beta.1", "1.2.3-next.1.2", "1.1000.0-next.1", "0.0.0"]) {
 		assert.throws(() => iosVersion(bad), /version/, bad);
 	}
+});
+
+test("Play's versionCode is the iOS build number: a preview below its release, every upload a number of its own", () => {
+	assert.equal(playVersionCode("0.74.0-next.3"), 74000003);
+	assert.equal(playVersionCode("0.74.0"), 74000999);
+	assert.ok(playVersionCode("0.74.0") > versionCode("0.74.0"), "above the APK's, which Play never had");
+	assert.equal(playVersionCode("2.99.999"), 2099999999);
+	assert.throws(() => playVersionCode("2.100.0"), /2100000000/);
+	const script = path.join(import.meta.dirname, "../scripts/version-code.ts");
+	assert.equal(execFileSync(process.execPath, [script, "--play", "0.38.0-next.4"], { encoding: "utf8" }).trim(), "38000004");
 });
