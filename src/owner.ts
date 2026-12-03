@@ -6,6 +6,7 @@
 // arguments and carried out by the function the tool calls after the owner said yes; what is
 // missing is only the question, because the bearer token is the owner. Nothing in this file
 // decides what is allowed.
+import { ACP_API } from "./acp.ts";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -389,7 +390,9 @@ export class OwnerApi {
 			// a provider that also has a subscription (Anthropic, OpenAI) is not taken for the subscription.
 			const rt = this.manager.models;
 			const via = (id: string) => (rt.hasConfiguredAuth(id) ? (rt.isUsingOAuth(id) ? "oauth" : "api_key") : undefined);
-			return rt.getProviders().map((p: any) => ({ id: p.id, name: p.name, signedIn: rt.hasConfiguredAuth(p.id), via: via(p.id), models: safe(() => p.getModels().length, 0), oauth: Boolean(p.auth?.oauth) })).sort((a: any, b: any) => Number(b.signedIn) - Number(a.signedIn) || a.id.localeCompare(b.id));
+			// An ACP program is a provider of pi's too, but it has its own list and its own sign-in (GET /acp).
+			const acp = (p: any) => safe(() => p.getModels().some((m: any) => m.api === ACP_API), false);
+			return rt.getProviders().filter((p: any) => !acp(p)).map((p: any) => ({ id: p.id, name: p.name, signedIn: rt.hasConfiguredAuth(p.id), via: via(p.id), models: safe(() => p.getModels().length, 0), oauth: Boolean(p.auth?.oauth) })).sort((a: any, b: any) => Number(b.signedIn) - Number(a.signedIn) || a.id.localeCompare(b.id));
 		}
 		if (at === "mcp/states") return serverStates(cfg);
 		if (at === "search") return searchState(cfg);

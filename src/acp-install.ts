@@ -258,7 +258,7 @@ export function remove(cfg: PineConfig, id: string): void {
  * the program's sandbox, with its home as HOME, so the sign-in stays there and the program finds it
  * when it works. pine reads none of it.
  */
-export async function login(cfg: PineConfig, id: string, say: (line: string) => void, method?: string): Promise<void> {
+export async function login(cfg: PineConfig, id: string, say: (line: string) => void, method?: string, io?: SignInIo): Promise<void> {
 	const entry = readAcp(cfg.home).harnesses[id];
 	if (!entry) throw new Error(`no ACP program "${id}" is installed (pine acp add ${id})`);
 	const own = harnessHome(cfg.home, id);
@@ -286,16 +286,135 @@ export async function login(cfg: PineConfig, id: string, say: (line: string) => 
 			for (const [k, v] of Object.entries(m.env && typeof m.env === "object" ? m.env : {})) if (/^[A-Z_][A-Z0-9_]*$/.test(k) && typeof v === "string") extra[k] = v;
 			await new Promise<void>((resolve, reject) => {
 				const argv = [...jail, entry.command, ...(entry.args ?? []), ...args];
-				const run = spawn(argv[0], argv.slice(1), { cwd: own, env: { ...env, ...extra }, stdio: "inherit" });
-				run.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`the sign-in ended with code ${code}`))));
+				const run = spawn(argv[0], argv.slice(1), { cwd: own, env: { ...env, ...extra }, stdio: io ? "pipe" : "inherit" });
+				if (io) {
+					run.stdout!.on("data", (d) => io.out(String(d)));
+					run.stderr!.on("data", (d) => io.out(String(d)));
+					run.stdin!.on("error", () => {});
+					io.started({ write: (text) => run.stdin!.write(text), stop: () => run.kill() });
+				}
+				run.on("exit", (code, sig) => (code === 0 ? resolve() : reject(new Error(sig ? "it was stopped" : `it ended with code ${code}`))));
 				run.on("error", reject);
 			});
-		} else await rpc.request("authenticate", { methodId: m.id });
+		} else {
+			io?.started({ write: () => false, stop: () => child.kill() });
+			await rpc.request("authenticate", { methodId: m.id });
+		}
 		say("Signed in.");
 	} catch (e) {
 		throw new Error(`signing in to ${entry.name} failed: ${errText(e)}`);
 	} finally {
 		rpc.close(new Error("done"));
 		child.kill();
+	}
+}
+
+/** A sign-in that pine runs for a UI instead of a terminal: what the program prints, and a way to type into it. */
+export interface SignInIo {
+	out(text: string): void;
+	started(proc: { write(text: string): unknown; stop(): void }): void;
+}
+
+/** Where a sign-in started from a UI is (`GET /acp`, `signIn`): the address to open, whether it waits for a code, how it ended. */
+export interface AcpSignInState {
+	step: "starting" | "waiting" | "done" | "failed";
+	/** The sign-in method's name, as the program gives it. */
+	method?: string;
+	/** The first https address the program printed: the page to sign in on. Opened only by the owner's click. */
+	url?: string;
+	/** It says it waits for a code to be pasted back. */
+	asks?: boolean;
+	error?: string;
+}
+
+/**
+ * The sign-ins the owner started in a UI (Settings), one per program: `login` with the program's output
+ * read here instead of shown in a terminal. What it prints is kept here and never logged; only the address
+ * and whether it asks for a code leave it. A code the owner pastes goes to the program and nowhere else.
+ */
+export class AcpSignIns {
+	private now = new Map<string, SignInRun>();
+
+	/** Start one; an old one of that program is stopped. `after` runs when it succeeded (ask the program again). */
+	start(cfg: PineConfig, id: string, after: () => Promise<void>, method?: string): AcpSignInState {
+		this.stop(id);
+		const run: SignInRun = { state: { step: "starting" }, text: "", mark: 0 };
+		this.now.set(id, run);
+		const io: SignInIo = {
+			out: (text) => {
+				const more = text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+				const keep = Math.max(0, run.text.length + more.length - 8000);
+				run.text = (run.text + more).slice(keep);
+				run.mark = Math.max(0, run.mark - keep);
+				const url = run.state.url ?? run.text.match(/https:\/\/[^\s"'<>]+/)?.[0];
+				// Waiting for a code is what it printed since the last code it was given.
+				run.state = { ...run.state, step: "waiting", ...(url && webAddress(url) ? { url } : {}), ...(/paste|enter (the |your )?code|code here/i.test(run.text.slice(run.mark)) ? { asks: true } : {}) };
+			},
+			started: (proc) => {
+				run.proc = proc;
+				if (run.state.step === "starting") run.state = { ...run.state, step: "waiting" };
+			},
+		};
+		const say = (line: string) => {
+			const m = line.match(/^Signing in to .*?: (.*?)(?: \(|$)/);
+			if (m) run.state = { ...run.state, method: m[1] };
+		};
+		login(cfg, id, say, method, io)
+			.then(after)
+			.then(
+				() => (run.state = { step: "done", method: run.state.method }),
+				(e) => (run.state = { step: "failed", method: run.state.method, error: errText(e).replace(/^signing in to [^:]*failed: /, "") }),
+			)
+			.finally(() => {
+				run.proc = undefined;
+				// How it ended is kept a while for the UI that asks, then forgotten.
+				run.ended = setTimeout(() => this.now.get(id) === run && this.now.delete(id), 10 * 60_000);
+				run.ended.unref();
+			});
+		return run.state;
+	}
+
+	/** A code the owner pasted, typed into the sign-in. False when none waits. */
+	code(id: string, code: string): boolean {
+		const run = this.now.get(id);
+		if (!run?.proc || run.state.step !== "waiting") return false;
+		run.proc.write(`${code.trim()}\n`);
+		run.mark = run.text.length;
+		run.state = { ...run.state, asks: false };
+		return true;
+	}
+
+	stop(id: string): void {
+		const run = this.now.get(id);
+		run?.proc?.stop();
+		if (run?.ended) clearTimeout(run.ended);
+		this.now.delete(id);
+	}
+
+	stopAll(): void {
+		for (const id of [...this.now.keys()]) this.stop(id);
+	}
+
+	all(): Record<string, AcpSignInState> {
+		return Object.fromEntries([...this.now].map(([id, r]) => [id, r.state]));
+	}
+}
+
+interface SignInRun {
+	state: AcpSignInState;
+	/** What it printed (the end of it), never logged. */
+	text: string;
+	/** Where the text stood when the last code was typed in. */
+	mark: number;
+	proc?: { write(text: string): unknown; stop(): void };
+	ended?: NodeJS.Timeout;
+}
+
+/** An https address and nothing else: what a sign-in page has to be before a UI offers it. */
+function webAddress(url: string): boolean {
+	try {
+		return new URL(url).protocol === "https:";
+	} catch {
+		return false;
 	}
 }

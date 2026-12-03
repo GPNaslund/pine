@@ -235,7 +235,7 @@ export function harnessRoots(cfg: PineConfig, id: string, entry: AcpEntry): Root
 function signInHint(id: string, e: unknown): string {
 	const text = errText(e);
 	const auth = (e as { code?: unknown })?.code === -32000 || /\b(auth(entication)? required|not logged in|log ?in|sign ?in)\b/i.test(text);
-	return auth ? `${text}. Sign in, in a terminal: pine acp login ${id}` : text;
+	return auth ? `${text}. Sign in to it in Settings > Models > Agent Client Protocol, or in a terminal: pine acp login ${id}` : text;
 }
 
 /**

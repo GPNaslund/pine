@@ -586,6 +586,17 @@ export interface AcpPrograms {
 	cannot?: string;
 	/** What an install, or a new question to a program, is at, by the program's id. */
 	progress?: Record<string, AcpProgress>;
+	/** The sign-ins started here, by the program's id, until a while after they ended. */
+	signIn?: Record<string, AcpSignIn>;
+}
+
+/** A sign-in to a program that pine runs: the page to open (https), whether it waits for a code, how it ended. */
+export interface AcpSignIn {
+	step: "starting" | "waiting" | "done" | "failed";
+	method?: string;
+	url?: string;
+	asks?: boolean;
+	error?: string;
 }
 
 /** How far an install is: its step and, while it downloads, how many bytes of how many (`total` when the server said). */
@@ -923,6 +934,9 @@ export const api = {
 	acpInstall: (id: string) => post<AcpAnswer>("/acp/add", { id }),
 	acpRefresh: (id: string) => post<AcpAnswer>("/acp/refresh", { id }),
 	acpRemove: (id: string) => post<{ ok: boolean }>("/acp/remove", { id }),
+	acpLogin: (id: string) => post<AcpSignIn>("/acp/login", { id }),
+	acpLoginCode: (id: string, code: string) => post<{ ok: boolean }>("/acp/login/code", { id, code }),
+	acpLoginCancel: (id: string) => post<{ ok: boolean }>("/acp/login/cancel", { id }),
 	decisions: () => get<Decisions>("/decisions"),
 	addDecision: (body: { name: string; server?: string; url?: string; model?: string; local?: boolean; key?: string }) => post<{ name: string; model: string; where: string; lines: string[] }>("/decisions", body),
 	removeDecision: (name: string) => post<{ removed: boolean }>("/decisions/remove", { name }),

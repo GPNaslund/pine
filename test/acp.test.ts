@@ -235,6 +235,40 @@ test("acp: the sign-in in a terminal is offered to pine and runs behind the prog
 	await h.close();
 });
 
+test("acp: the owner signs in from a UI: the daemon runs the sign-in, says the page to open, and hands the pasted code to the program", { skip }, async () => {
+	const h = await harness({ pine: { http: { port: 0 } }, files: acpFiles({}, { ACP_STANDIN_ASK: "1" }), agents: { main: {} } });
+	const api = async (route: string, body?: unknown) => {
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}${route}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${h.pine.token}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+		return { status: res.status, json: (await res.json()) as any };
+	};
+	const state = async () => (await api("/acp")).json.signIn?.standin;
+	assert.equal((await fetch(`http://127.0.0.1:${h.pine.http!.port}/acp/login`, { method: "POST", body: JSON.stringify({ id: "standin" }) })).status, 401, "the owner's token only");
+	assert.equal((await api("/acp/login/code", { id: "standin", code: "good" })).status, 409, "no sign-in waits yet");
+
+	// A wrong code: it says so, and nothing is kept.
+	assert.equal((await api("/acp/login", { id: "standin" })).status, 200);
+	await until(async () => (await state())?.asks === true, 5000, "it asks for the code");
+	assert.equal((await state()).url, "https://sign-in.example/oauth?state=abc");
+	assert.equal((await state()).method, "Sign in in a terminal");
+	assert.equal((await api("/acp/login/code", { id: "standin", code: "bad" })).status, 200);
+	await until(async () => (await state())?.step === "failed", 5000, "the sign-in fails");
+	assert.ok(!fs.existsSync(path.join(h.home, "acp", "standin", "home", ".standin", "credentials.json")));
+
+	// Again, with the right one: it is kept in the program's home, and the program was asked again.
+	await api("/acp/login", { id: "standin" });
+	await until(async () => (await state())?.asks === true, 5000, "it asks for the code");
+	assert.equal((await api("/acp/login/code", { id: "standin", code: "x\ny" })).status, 400, "one line");
+	assert.equal((await api("/acp/login/code", { id: "standin", code: "good" })).status, 200);
+	await until(async () => (await state())?.step === "done", 5000, "the sign-in is done");
+	assert.deepEqual(await state(), { step: "done", method: "Sign in in a terminal" }, "what it printed is not handed on");
+	assert.ok(fs.existsSync(path.join(h.home, "acp", "standin", "home", ".standin", "credentials.json")));
+	assert.ok(record(h).some((e) => e.kind === "new"), "the program was asked for its models again");
+	// Its sign-in is the program's: it is not one of the providers with a key or an account.
+	const providers = (await api("/models/providers")).json as any[];
+	assert.ok(providers.length > 0 && !providers.some((p) => p.id.startsWith("acp-")), "an ACP program is no provider in that list");
+	await h.close();
+});
+
 test("acp: a request without a conversation (the judge, a summary) is a session of its own without tools, closed after", { skip }, async () => {
 	const h = await harness({ files: acpFiles(), agents: { main: {} } });
 	const runtime: any = h.pine.agents.models;

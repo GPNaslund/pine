@@ -1124,7 +1124,7 @@ async function acpCommand(cfg: PineConfig, rest: string[], flags: Record<string,
 	};
 	const say = (which: string, r: { models?: string[]; signIn?: string }) => {
 		if (r.signIn) out(`It answers, but does not work yet (${r.signIn}). Sign in: pine acp login ${which}`);
-		else out(`Its models: ${["default", ...(r.models ?? [])].map((m) => `acp-${which}/${m}`).join(", ")}. Choose one for an agent: pine agent update <agent> --model acp-${which}/default`);
+		else out(`Its models: ${["default", ...(r.models ?? []).filter((m) => m !== "default")].map((m) => `acp-${which}/${m}`).join(", ")}. Choose one for an agent: pine agent update <agent> --model acp-${which}/default`);
 	};
 	if (sub === "available") {
 		for (const a of await available(cfg.home, flags.any === true)) out(`${a.id}  ${a.name} ${a.version}${a.vendor ? ` (${a.vendor})` : ""}${a.installed ? `  [installed: ${a.installed}]` : ""}${a.cannot ? `  [cannot: ${a.cannot}]` : ""}${a.description ? `\n    ${a.description}` : ""}`);

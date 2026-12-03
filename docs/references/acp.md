@@ -30,9 +30,11 @@ more of those, and `pine acp add <id> --any` installs one anyway.
    registry's checksum, and keeps it in `~/.pine/acp/<id>/`. An npm package is installed with its
    install scripts off (`--scripts` turns them on). Some programs are large (Claude Agent carries all of
    Claude Code, several hundred megabytes): both show how far the download is.
-2. Sign in: `pine acp login antigravity-acp` in a terminal. It runs the program's own sign-in, in the
-   program's sandbox, which opens your browser or prints an address to open (some ask you to paste a
-   code back). What it keeps stays in the program's own home, `~/.pine/acp/<id>/home`, also for a
+2. Sign in: **Sign in** beside the program in Settings > Models > **Agent Client Protocol**, or
+   `pine acp login antigravity-acp` in a terminal. Either runs the program's own sign-in, in the
+   program's sandbox. In the app you open the sign-in page from the dialog, and where the page shows a
+   code at the end you paste it into the dialog; in a terminal the program opens your browser or prints
+   an address, and asks for the code there. What it keeps stays in the program's own home, `~/.pine/acp/<id>/home`, also for a
    program that would keep it in the macOS Keychain elsewhere (Claude Code): the sandbox has no
    Keychain, so it keeps it in a file there. pine never reads it.
 3. Choose a model: the program's models are `acp-<id>/<model>`, and `acp-<id>/default` leaves the
@@ -106,6 +108,6 @@ reaches the program as the tool's answer.
 | What you see | What to do |
 |---|---|
 | `this computer has no sandbox for it` | pine runs ACP programs only in its sandbox: on Linux install bubblewrap (`pine init`) |
-| The answer is an error that the program wants a sign-in (`Authentication required`) | `pine acp login <id>`, then `pine acp models <id>` |
+| The answer is an error that the program wants a sign-in (`Authentication required`) | **Sign in** in Settings > Models > Agent Client Protocol, or `pine acp login <id>` and then `pine acp models <id>` |
 | `... runs on <program>. Choose another model there first.` | Another model for that agent (or the judge, the checker), then remove |
 | A line `[pine: <program> used a tool of its own ...]` | The program acted by itself; the sandbox held it. If it marked the conversation, what it read counts as outside content |

@@ -1507,25 +1507,6 @@ function wherePineRuns(s: { remote?: string; local: boolean; platform: string })
 	return s.remote ? `on ${s.remote}, where pine runs` : s.local ? `on this ${computerWord(s.platform)}` : "on the computer pine runs on";
 }
 
-/** The command that signs a program in, to copy into a terminal, and what that sign-in does. */
-function AcpSignIn({ login }: { login: string }) {
-	const s = useModel(store);
-	return (
-		<>
-			<CodeBlock size="sm" data-acp-login="">
-				<CodeBlockHeader>
-					<CodeBlockTitle>Terminal</CodeBlockTitle>
-					<CodeBlockActions>
-						<CodeBlockCopyButton value={login} />
-					</CodeBlockActions>
-				</CodeBlockHeader>
-				<CodeBlockContent wrap>{login}</CodeBlockContent>
-			</CodeBlock>
-			<FieldDescription>Run this in a terminal {wherePineRuns(s)}. It opens your browser to sign in, and the sign-in stays in pine's home. Then press Ask for models again.</FieldDescription>
-		</>
-	);
-}
-
 /** A program that is installed: its models, whether it runs, who uses it; asked again, or removed when nothing uses it. */
 function AcpProgramRow({ p, acp }: { p: AcpProgram; acp: AcpPrograms }) {
 	const answer = acp.answers.get(p.id);
@@ -1545,6 +1526,7 @@ function AcpProgramRow({ p, acp }: { p: AcpProgram; acp: AcpPrograms }) {
 				...(inUse ? [`Used by ${p.users.join(", ")}. To remove it, choose another model there first.`] : []),
 			]}
 			actions={<>
+				<Button variant="outline" size="sm" data-action="sign-in" disabled={Boolean(acp.busy || acp.signing)} onClick={() => void acp.signIn(p.id)}>Sign in</Button>
 				<Button variant="outline" size="sm" data-action="ask-again" disabled={Boolean(acp.busy)} onClick={() => void acp.refresh(p.id)}>
 					{busy === "refresh" ? <><Spinner data-icon="inline-start" />Asking</> : "Ask for models again"}
 				</Button>
@@ -1563,23 +1545,76 @@ function AcpProgramRow({ p, acp }: { p: AcpProgram; acp: AcpPrograms }) {
 				</AlertDialog>
 			</>}
 		>
-			{answer ? <AcpAnswerNote answer={answer} /> : null}
+			{answer ? <AcpAnswerNote answer={answer} acp={acp} id={p.id} /> : null}
 		</SettingsItem>
 	);
 }
 
 /** What a program said when it was installed or asked again that the owner has to act on: that it needs a sign-in. */
-function AcpAnswerNote({ answer }: { answer: AcpAnswer }) {
+function AcpAnswerNote({ answer, acp, id }: { answer: AcpAnswer; acp: AcpPrograms; id: string }) {
 	if (!answer.signIn) return null;
 	return (
-			<Alert data-acp-answer="sign-in">
-				<InfoIcon />
-				<AlertTitle>{answer.name} needs a sign-in</AlertTitle>
-				<AlertDescription className="flex flex-col gap-2">
-					<span className="wrap-anywhere">It said: {answer.signIn}</span>
-					<AcpSignIn login={answer.login} />
-				</AlertDescription>
-			</Alert>
+		<Alert data-acp-answer="sign-in">
+			<InfoIcon />
+			<AlertTitle>{answer.name} needs a sign-in</AlertTitle>
+			<AlertDescription className="flex flex-col items-start gap-2">
+				<span className="wrap-anywhere">It said: {answer.signIn}</span>
+				<Button size="sm" disabled={Boolean(acp.signing)} onClick={() => void acp.signIn(id)}>Sign in</Button>
+			</AlertDescription>
+		</Alert>
+	);
+}
+
+/**
+ * The program's own sign-in, which pine runs: the page to open in the browser, and the code that page may
+ * show, pasted back here. Closing it stops the sign-in. Done closes it with a notice (`AcpPrograms.signIn`).
+ */
+function AcpSignInDialog({ acp }: { acp: AcpPrograms }) {
+	useModel(acp);
+	const [code, setCode] = useState("");
+	const field = useId();
+	const s = acp.signing;
+	if (!s) return null;
+	const name = acp.list?.installed.find((p) => p.id === s.id)?.name ?? s.id;
+	const send = async () => {
+		if (await acp.sendCode(code)) setCode("");
+	};
+	const host = s.url ? new URL(s.url).host : undefined;
+	return (
+		<Dialog open onOpenChange={(open) => open || void acp.cancelSignIn()}>
+			<DialogContent showCloseButton={false} className="sm:max-w-lg" data-acp-sign-in={s.id}>
+				<DialogHeader>
+					<DialogTitle>Sign in to {name}</DialogTitle>
+					<DialogDescription>Sign in with your account in your browser. The sign-in stays with {name}, in pine's home.</DialogDescription>
+				</DialogHeader>
+				<FieldGroup className="select-text">
+					{s.step === "failed" ? <Failed error={`The sign-in did not work: ${s.error ?? "it ended"}`} /> : null}
+					{s.step !== "failed" && s.url ? (
+						<ItemGroup>
+							<SettingsItem title="Open the sign-in page" description={<span className="font-mono wrap-anywhere">{host}</span>} actions={<Button variant={s.asks ? "outline" : "default"} size="sm" data-action="open-sign-in" onClick={() => void bridge.open(s.url!)}><ExternalLinkIcon data-icon="inline-start" />Open</Button>} />
+						</ItemGroup>
+					) : null}
+					{s.step === "waiting" && s.asks ? (
+						<Field>
+							<FieldLabel htmlFor={`${field}-code`}>Code</FieldLabel>
+							<InputGroup>
+								<InputGroupInput id={`${field}-code`} autoFocus className="font-mono" autoComplete="off" spellCheck={false} value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === "Enter" && code.trim() && void send()} />
+								<InputGroupAddon align="inline-end">
+									<InputGroupButton variant="default" data-action="send-code" disabled={!code.trim()} onClick={() => void send()}>Continue</InputGroupButton>
+								</InputGroupAddon>
+							</InputGroup>
+							<FieldDescription>When you have signed in, the page shows a code. Paste it here.</FieldDescription>
+						</Field>
+					) : s.step !== "failed" ? (
+						<div className="flex items-center gap-2 text-muted-foreground"><Pulse label="Loading" /> {s.url ? "Waiting for you to sign in in the browser…" : "Starting…"}</div>
+					) : null}
+				</FieldGroup>
+				<DialogFooter>
+					{s.step === "failed" ? <Button variant="outline" onClick={() => void acp.signIn(s.id)}>Try again</Button> : null}
+					<Button variant="outline" onClick={() => void acp.cancelSignIn()}>{s.step === "failed" ? "Close" : "Cancel"}</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
 	);
 }
 
@@ -1679,6 +1714,8 @@ function AcpSection() {
 	const [acp] = useState(() => new AcpPrograms());
 	useModel(acp);
 	useEffect(() => void acp.load(), [acp]);
+	// Leaving the page stops a sign-in that is not done, as closing its dialog does.
+	useEffect(() => () => void acp.cancelSignIn(), [acp]);
 	const [installing, setInstalling] = useState(false);
 	const cannot = acp.list?.cannot;
 	return (
@@ -1701,6 +1738,7 @@ function AcpSection() {
 				{(p) => <AcpProgramRow key={p.id} p={p} acp={acp} />}
 			</Listed>
 			{installing ? <AcpInstallDialog acp={acp} close={() => setInstalling(false)} /> : null}
+			<AcpSignInDialog acp={acp} />
 		</Section>
 	);
 }

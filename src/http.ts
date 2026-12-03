@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import { modelsOf, readAcp, cannotRun as acpCannot } from "./acp.ts";
-import { type AcpProgress, available as acpAvailable, install as acpInstall, OFFERED as ACP_OFFERED, remove as acpRemove, usersOf as acpUsers } from "./acp-install.ts";
+import { type AcpProgress, AcpSignIns, available as acpAvailable, install as acpInstall, OFFERED as ACP_OFFERED, remove as acpRemove, usersOf as acpUsers } from "./acp-install.ts";
 import { checkAgentId } from "./admin.ts";
 import { checkNewAgent, instructionsWith } from "./agent-admin.ts";
 import { chromeState, connectChrome, disconnectChrome } from "./chrome.ts";
@@ -70,6 +70,8 @@ export class HttpServer {
 	private hits = new Map<string, number[]>();
 	/** What an install or a new question to an ACP program is at, by the program's id, for `GET /acp`. */
 	private acpBusy = new Map<string, AcpProgress>();
+	/** The sign-ins to ACP programs the owner started in a UI. */
+	private acpSignIns = new AcpSignIns();
 	port = 0;
 
 	private sources?: SourceHost;
@@ -108,6 +110,7 @@ export class HttpServer {
 	}
 
 	async stop(): Promise<void> {
+		this.acpSignIns.stopAll();
 		this.owner.stop();
 		this.server?.closeAllConnections?.();
 		await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()));
@@ -190,7 +193,7 @@ export class HttpServer {
 				if (url.pathname === "/acp") {
 					const running = new Set(this.manager.acp.running());
 					const installed = Object.entries(readAcp(this.cfg.home).harnesses).map(([id, e]) => ({ id, name: e.name, version: e.version, models: modelsOf(e).map((m) => `acp-${id}/${m.id}`), auth: (e.auth ?? []).map((m) => m.name ?? m.id), running: running.has(id), users: acpUsers(this.cfg, id), login: `pine acp login ${id}` }));
-					return send(200, { installed, offered: Object.keys(ACP_OFFERED), ...(this.acpBusy.size ? { progress: Object.fromEntries(this.acpBusy) } : {}), ...(acpCannot() ? { cannot: acpCannot() } : {}) });
+					return send(200, { installed, offered: Object.keys(ACP_OFFERED), ...(this.acpBusy.size ? { progress: Object.fromEntries(this.acpBusy) } : {}), signIn: this.acpSignIns.all(), ...(acpCannot() ? { cannot: acpCannot() } : {}) });
 				}
 				if (url.pathname === "/acp/available") return send(200, await acpAvailable(this.cfg.home, q.get("any") === "1"));
 				if (url.pathname === "/mcp") return send(200, listServers(this.cfg));
@@ -360,6 +363,29 @@ export class HttpServer {
 				const task = this.manager.terminalReport(parts[1], body.session, { command: body.command.slice(0, 4000), state: body.state, code, seconds: n(body.seconds, 1e7) ?? 0, output: typeof body.output === "string" ? body.output.slice(-16_000) : "" });
 				return send(202, { task: task.id });
 			}
+			// The owner signs in to an ACP program from a UI: the program's own sign-in, run behind its sandbox by the daemon.
+			// The UI is told the page to open and whether it waits for a code; the code goes to the program alone.
+			if (url.pathname === "/acp/login" || url.pathname === "/acp/login/code" || url.pathname === "/acp/login/cancel") {
+				const id = typeof body.id === "string" ? body.id : "";
+				if (!readAcp(this.cfg.home).harnesses[id]) throw new HttpError(404, `no ACP program "${id}" is installed`);
+				if (url.pathname === "/acp/login/cancel") {
+					this.acpSignIns.stop(id);
+					return send(200, { ok: true });
+				}
+				if (url.pathname === "/acp/login/code") {
+					if (typeof body.code !== "string" || !body.code.trim() || body.code.length > 4000 || /[\r\n]/.test(body.code.trim())) throw new HttpError(400, "send the code the sign-in page showed, as one line");
+					if (!this.acpSignIns.code(id, body.code)) throw new HttpError(409, "no sign-in of it waits for a code. Start it again.");
+					return send(200, { ok: true });
+				}
+				const after = async () => {
+					// What runs of it was started before the sign-in: it is asked again, anew.
+					await this.manager.acp.drop(id);
+					await this.manager.reloadModels();
+					await this.manager.acp.probe(id).catch(() => undefined);
+					await this.manager.reloadModels();
+				};
+				return send(200, this.acpSignIns.start(this.cfg, id, after, typeof body.method === "string" ? body.method : undefined));
+			}
 			// The owner installs, asks again or removes an ACP program (src/acp-install.ts). No tool reaches these.
 			if (url.pathname === "/acp/add" || url.pathname === "/acp/refresh" || url.pathname === "/acp/remove") {
 				const id = typeof body.id === "string" ? body.id : "";
@@ -368,6 +394,7 @@ export class HttpServer {
 				try {
 					if (url.pathname === "/acp/remove") {
 						acpRemove(this.cfg, id);
+						this.acpSignIns.stop(id);
 						await this.manager.acp.drop(id);
 						await this.manager.reloadModels();
 						return send(200, { ok: true });

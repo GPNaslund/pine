@@ -98,3 +98,27 @@ test("an install shows how far its download is while it runs, and says when it i
 	assert.ok(p.toasts.some((x) => /Installed Claude Agent/.test(String(x.title ?? x.description))), JSON.stringify(p.toasts));
 	assert.deepEqual(acp.list!.installed.map((x) => x.id), ["claude-acp"]);
 });
+
+test("signing in from Settings: the page to open, the code pasted back, a notice when it is done; closing it stops the sign-in", { skip }, async (t) => {
+	const files = { "acp/acp.json": JSON.stringify({ harnesses: { standin: { name: "Stand-in", dir: path.dirname(STANDIN), command: process.execPath, args: [STANDIN], env: { ACP_STANDIN_ASK: "1" } } } }) };
+	const p = await openPage({ files, agents: { main: {} } });
+	t.after(() => p.close());
+	const { AcpPrograms } = await p.load<typeof import("../../src/acp-programs.ts")>("acp-programs.ts");
+	const acp = new AcpPrograms();
+	await acp.load();
+
+	await acp.signIn("standin");
+	await p.until(() => acp.signing?.asks, "the sign-in asks for its code");
+	assert.equal(acp.signing!.url, "https://sign-in.example/oauth?state=abc");
+	assert.equal(await acp.sendCode("good"), true);
+	await p.until(() => !acp.signing, "the sign-in ends");
+	assert.ok(p.toasts.some((x) => /Signed in to Stand-in/.test(String(x.title ?? x.description))), JSON.stringify(p.toasts));
+
+	// Closed before it is done: the daemon's sign-in is stopped too.
+	await acp.signIn("standin");
+	await p.until(() => acp.signing?.asks, "the sign-in asks for its code");
+	await acp.cancelSignIn();
+	assert.equal(acp.signing, undefined);
+	const { api } = await p.load<typeof import("../../src/api.ts")>("api.ts");
+	assert.deepEqual((await api.acp()).signIn, {});
+});

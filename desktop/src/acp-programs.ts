@@ -2,7 +2,7 @@
 // ACP Registry offers (read only when the owner asks: it is on the web), and what a program said when
 // it was installed or asked again (its models, or that it needs a sign-in). The daemon does each step
 // (src/acp-install.ts); here is what the page holds of it. No React: the section subscribes (`useModel`).
-import { type AcpAnswer, type AcpAvailable, type AcpProgress, type AcpPrograms as Listed, api } from "./api.ts";
+import { type AcpAnswer, type AcpAvailable, type AcpProgress, type AcpPrograms as Listed, type AcpSignIn, api } from "./api.ts";
 import { Model, store } from "./model.ts";
 import { errText } from "./text.ts";
 
@@ -39,6 +39,9 @@ export class AcpPrograms extends Model {
 	busy?: { id: string; step: AcpStep };
 	/** How far the step under way is, as the daemon says while it works. */
 	progress?: AcpProgress;
+	/** The sign-in under way here: whose, and where it is (the page to open, a code it waits for). */
+	signing?: { id: string } & AcpSignIn;
+	private watching?: ReturnType<typeof setInterval>;
 	/** What a program said that the owner still has to act on (a sign-in it needs), by its id. */
 	answers = new Map<string, AcpAnswer>();
 
@@ -119,6 +122,65 @@ export class AcpPrograms extends Model {
 		const list = await api.acp().catch(() => undefined);
 		if (this.busy?.id !== id || !list?.progress?.[id]) return;
 		this.progress = list.progress[id];
+		this.touch();
+	}
+
+	/**
+	 * Sign in to a program: pine runs its own sign-in, and says the page to open and whether it waits for
+	 * a code (`signing`). Ends with a notice when it worked, and with what it said when it did not.
+	 */
+	async signIn(id: string): Promise<void> {
+		this.stopWatching();
+		const state = await store.attempt(() => api.acpLogin(id));
+		if (!state) return;
+		this.signing = { id, ...state };
+		this.touch();
+		this.watching = setInterval(() => void this.followSignIn(id), PROGRESS_EVERY_MS);
+	}
+
+	/** The code the sign-in page showed, handed to the program. */
+	async sendCode(code: string): Promise<boolean> {
+		const id = this.signing?.id;
+		if (!id || !code.trim()) return false;
+		const ok = await store.attempt(() => api.acpLoginCode(id, code.trim()));
+		if (ok && this.signing?.id === id) {
+			this.signing = { ...this.signing, asks: false };
+			this.touch();
+		}
+		return Boolean(ok);
+	}
+
+	/** Stop the sign-in under way (the owner closed it). */
+	async cancelSignIn(): Promise<void> {
+		const id = this.signing?.id;
+		this.stopWatching();
+		this.signing = undefined;
+		this.touch();
+		if (id) await api.acpLoginCancel(id).catch(() => undefined);
+	}
+
+	private stopWatching(): void {
+		if (this.watching) clearInterval(this.watching);
+		this.watching = undefined;
+	}
+
+	private async followSignIn(id: string): Promise<void> {
+		const list = await api.acp().catch(() => undefined);
+		if (this.signing?.id !== id || !list) return;
+		const state = list.signIn?.[id];
+		if (!state) return;
+		this.signing = { id, ...state };
+		if (state.step === "done" || state.step === "failed") {
+			this.stopWatching();
+			this.list = list;
+			if (state.step === "done") {
+				const name = list.installed.find((p) => p.id === id)?.name ?? id;
+				this.signing = undefined;
+				this.answers.delete(id);
+				store.flash(`Signed in to ${name}.`);
+				await this.after();
+			}
+		}
 		this.touch();
 	}
 

@@ -22,8 +22,23 @@ import path from "node:path";
 
 // `--login`: what its sign-in in a terminal does, then exits: keeps "a sign-in" in its HOME, and tries to write
 // pine.json of the pine home its HOME lies in (<home>/acp/<id>/home), which the sandbox refuses.
+// With ACP_STANDIN_ASK=1 it does what Claude Code's does: prints the page to sign in on, then waits for the code
+// that page shows, and takes only "good".
 if (process.argv.includes("--login")) {
 	const home = process.env.HOME ?? ".";
+	if (process.env.ACP_STANDIN_ASK === "1") {
+		process.stdout.write("Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://sign-in.example/oauth?state=abc\nPaste code here if prompted > ");
+		let typed = "";
+		for await (const chunk of process.stdin) {
+			typed += chunk;
+			if (typed.includes("\n")) break;
+		}
+		if (typed.trim() !== "good") {
+			process.stdout.write("\nThat code is not valid.\n");
+			process.exit(1);
+		}
+		process.stdout.write("\nLogin successful.\n");
+	}
 	fs.mkdirSync(path.join(home, ".standin"), { recursive: true });
 	fs.writeFileSync(path.join(home, ".standin", "credentials.json"), JSON.stringify({ token: "signed-in" }));
 	let pine = "written";
