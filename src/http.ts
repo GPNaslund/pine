@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import http from "node:http";
+import { modelsOf, readAcp, cannotRun as acpCannot } from "./acp.ts";
+import { available as acpAvailable, install as acpInstall, OFFERED as ACP_OFFERED, remove as acpRemove, usersOf as acpUsers } from "./acp-install.ts";
 import { checkAgentId } from "./admin.ts";
 import { checkNewAgent, instructionsWith } from "./agent-admin.ts";
 import { chromeState, connectChrome, disconnectChrome } from "./chrome.ts";
@@ -182,6 +184,13 @@ export class HttpServer {
 				}
 				if (url.pathname === "/tasks") return send(200, this.tasks.list({ agent: q.get("agent") ?? undefined, session: q.get("session") ?? undefined, status: (q.get("status") as any) ?? undefined, limit: num("limit") }));
 				if (url.pathname === "/models") return send(200, await this.manager.availableModels());
+				// Agent Client Protocol: the programs installed, and what the registry offers (read only when asked).
+				if (url.pathname === "/acp") {
+					const running = new Set(this.manager.acp.running());
+					const installed = Object.entries(readAcp(this.cfg.home).harnesses).map(([id, e]) => ({ id, name: e.name, version: e.version, models: modelsOf(e).map((m) => `acp-${id}/${m.id}`), auth: (e.auth ?? []).map((m) => m.name ?? m.id), running: running.has(id), users: acpUsers(this.cfg, id), login: `pine acp login ${id}` }));
+					return send(200, { installed, offered: Object.keys(ACP_OFFERED), ...(acpCannot() ? { cannot: acpCannot() } : {}) });
+				}
+				if (url.pathname === "/acp/available") return send(200, await acpAvailable(this.cfg.home, q.get("any") === "1"));
 				if (url.pathname === "/mcp") return send(200, listServers(this.cfg));
 				if (url.pathname === "/sources") return send(200, this.sources?.list() ?? []);
 				if (parts[0] === "agents" && parts[2] === "sources" && parts.length === 3) {
@@ -348,6 +357,28 @@ export class HttpServer {
 				const code = typeof body.code === "number" && Number.isInteger(body.code) && body.code >= 0 && body.code < 256 ? body.code : undefined;
 				const task = this.manager.terminalReport(parts[1], body.session, { command: body.command.slice(0, 4000), state: body.state, code, seconds: n(body.seconds, 1e7) ?? 0, output: typeof body.output === "string" ? body.output.slice(-16_000) : "" });
 				return send(202, { task: task.id });
+			}
+			// The owner installs, asks again or removes an ACP program (src/acp-install.ts). No tool reaches these.
+			if (url.pathname === "/acp/add" || url.pathname === "/acp/refresh" || url.pathname === "/acp/remove") {
+				const id = typeof body.id === "string" ? body.id : "";
+				if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(id)) throw new HttpError(400, "send the program's id, as the registry names it");
+				try {
+					if (url.pathname === "/acp/remove") {
+						acpRemove(this.cfg, id);
+						await this.manager.acp.drop(id);
+						await this.manager.reloadModels();
+						return send(200, { ok: true });
+					}
+					const entry = url.pathname === "/acp/add" ? await acpInstall(this.cfg, id, { any: body.any === true, scripts: body.scripts === true }) : readAcp(this.cfg.home).harnesses[id];
+					if (!entry) throw new Error(`no ACP program "${id}" is installed`);
+					await this.manager.acp.drop(id);
+					await this.manager.reloadModels();
+					const probe = await this.manager.acp.probe(id).catch((e) => ({ models: [], auth: [], signIn: errText(e) }));
+					await this.manager.reloadModels();
+					return send(200, { name: entry.name, version: entry.version, ...probe, login: `pine acp login ${id}` });
+				} catch (e) {
+					throw new HttpError(400, errText(e));
+				}
 			}
 			if (url.pathname === "/models/refresh") {
 				// The owner signed in, or added or removed a model server, with the pine command.

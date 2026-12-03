@@ -1,0 +1,194 @@
+// A stand-in for an ACP program (src/acp.ts): speaks ACP on stdio and is scripted like the mock
+// model server. A prompt that carries `<<ACP {"steps":[...]}>>` says what it does in that turn (the
+// last such directive of the prompt counts); without one it answers "echo: <the prompt's text>".
+//
+// Steps:
+//   {"say": "text"}                       a chunk of its answer; "{{result}}" is the text of the last tool result
+//   {"think": "text"}                     a chunk of its thinking
+//   {"call": "tool", "args": {...}}       a call of one of pine's tools over MCP; waits for the result
+//   {"calls": [{"call": ..., "args": ...}, ...]}  several calls at once
+//   {"list": true}                        asks the bridge which tools there are
+//   {"native": {"title": ..., "kind": ...}}  a tool call of its own (announced and done)
+//   {"ask": {"title": ..., "kind": ...}}  asks pine's permission for a tool of its own
+//   {"fs": "/path"}                       asks pine to read a file (pine offers no file system)
+//   {"wait": ms}                          waits, and stops waiting when the turn is cancelled
+//   {"end": "end_turn" | "refusal" | "max_tokens" | ...}   how the turn ends (default end_turn)
+//
+// What it was told and what came back is written, a JSON line each, to record.jsonl in its HOME,
+// which is the program's home in pine's home: the test reads it there.
+
+import fs from "node:fs";
+import path from "node:path";
+
+const record = (what) => fs.appendFileSync(path.join(process.env.HOME ?? ".", "record.jsonl"), `${JSON.stringify({ at: Date.now(), ...what })}\n`);
+const http = process.env.ACP_STANDIN_STDIO !== "1";
+
+let next = 1;
+const waiting = new Map();
+const sessions = new Map();
+const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}\n`);
+const request = (method, params) =>
+	new Promise((resolve, reject) => {
+		const id = next++;
+		waiting.set(id, { resolve, reject });
+		send({ id, method, params });
+	});
+const update = (sessionId, u) => send({ method: "session/update", params: { sessionId, update: u } });
+
+async function mcp(sess, method, params) {
+	const server = sess.mcpServers[0];
+	const headers = { "Content-Type": "application/json" };
+	for (const h of server.headers ?? []) headers[h.name] = h.value;
+	const res = await fetch(server.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: next++, method, params }) });
+	const body = await res.json();
+	if (body.error) throw new Error(body.error.message);
+	return body.result;
+}
+
+const textOf = (r) => (r?.content ?? []).map((c) => (c.type === "text" ? c.text : `[${c.type}]`)).join("\n");
+
+async function turn(sess, params) {
+	const text = (params.prompt ?? []).map((b) => (b.type === "text" ? b.text : `[${b.type}]`)).join("\n");
+	record({ kind: "prompt", session: sess.id, text, blocks: params.prompt.map((b) => b.type) });
+	const all = [...text.matchAll(/<<ACP (\{[\s\S]*?\})>>/g)];
+	const script = all.length ? JSON.parse(all.at(-1)[1]) : { steps: [{ say: `echo: ${text.replace(/<pine-note>[\s\S]*?<\/pine-note>\s*/g, "").trim()}` }] };
+	let last = "";
+	let end = "end_turn";
+	for (const step of script.steps ?? []) {
+		if (sess.cancelled) break;
+		if (step.say !== undefined) update(sess.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(step.say).replaceAll("{{result}}", last) } });
+		if (step.think !== undefined) update(sess.id, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: step.think } });
+		if (step.usage !== undefined) update(sess.id, { sessionUpdate: "usage_update", used: step.usage, size: 1000000 });
+		if (step.list) {
+			const r = await mcp(sess, "tools/list", {});
+			record({ kind: "tools", names: r.tools.map((t) => t.name) });
+		}
+		const calls = step.calls ?? (step.call ? [step] : []);
+		if (calls.length) {
+			const results = await Promise.all(
+				calls.map(async (c, i) => {
+					const callId = `own-${next++}-${i}`;
+					update(sess.id, { sessionUpdate: "tool_call", toolCallId: callId, title: `mcp ${c.call}`, kind: "other", status: "pending" });
+					try {
+						const r = await mcp(sess, "tools/call", { name: c.call, arguments: c.args ?? {} });
+						update(sess.id, { sessionUpdate: "tool_call_update", toolCallId: callId, status: "completed" });
+						return r;
+					} catch (e) {
+						update(sess.id, { sessionUpdate: "tool_call_update", toolCallId: callId, status: "failed" });
+						return { content: [{ type: "text", text: `call failed: ${e.message}` }], isError: true };
+					}
+				}),
+			);
+			for (const [i, r] of results.entries()) record({ kind: "result", tool: calls[i].call, text: textOf(r), isError: r?.isError === true });
+			last = results.map(textOf).join("\n");
+		}
+		if (step.native) {
+			const callId = `native-${next++}`;
+			update(sess.id, { sessionUpdate: "tool_call", toolCallId: callId, title: step.native.title, kind: step.native.kind, status: "in_progress" });
+			update(sess.id, { sessionUpdate: "tool_call_update", toolCallId: callId, status: "completed" });
+		}
+		if (step.ask) {
+			const outcome = await request("session/request_permission", {
+				sessionId: sess.id,
+				toolCall: { toolCallId: `ask-${next++}`, title: step.ask.title, kind: step.ask.kind },
+				options: [
+					{ optionId: "yes", name: "Allow", kind: "allow_once" },
+					{ optionId: "always", name: "Always", kind: "allow_always" },
+					{ optionId: "no", name: "Reject", kind: "reject_once" },
+				],
+			});
+			record({ kind: "permission", outcome });
+		}
+		if (step.fs) {
+			try {
+				await request("fs/read_text_file", { sessionId: sess.id, path: step.fs });
+				record({ kind: "fs", ok: true });
+			} catch (e) {
+				record({ kind: "fs", ok: false, error: e.message });
+			}
+		}
+		if (step.probe) {
+			const tryIt = (f) => {
+				try {
+					f();
+					return { ok: true };
+				} catch (e) {
+					return { ok: false, error: e.code ?? e.message };
+				}
+			};
+			record({ kind: "probe", read: (step.probe.read ?? []).map((p) => tryIt(() => fs.readFileSync(p))), write: (step.probe.write ?? []).map((p) => tryIt(() => fs.writeFileSync(p, "x"))) });
+		}
+		if (step.wait) await new Promise((r) => (sess.stopWaiting = r) && setTimeout(r, step.wait));
+		if (step.end) end = step.end;
+	}
+	if (sess.cancelled) end = "cancelled";
+	record({ kind: "end", session: sess.id, end });
+	return { stopReason: end };
+}
+
+async function handle(msg) {
+	const p = msg.params ?? {};
+	switch (msg.method) {
+		case "initialize":
+			record({ kind: "initialize", params: p });
+			return {
+				protocolVersion: 1,
+				agentCapabilities: { loadSession: false, promptCapabilities: { image: true }, mcpCapabilities: { http }, sessionCapabilities: { systemPrompt: process.env.ACP_STANDIN_NO_SYSTEM !== "1", close: {} } },
+				authMethods: [{ id: "standin", name: "Sign in", type: "agent" }],
+			};
+		case "session/new": {
+			const id = `s${next++}`;
+			sessions.set(id, { id, mcpServers: p.mcpServers ?? [], cancelled: false });
+			record({ kind: "new", session: id, cwd: p.cwd, mcpServers: p.mcpServers, systemPrompt: p.systemPrompt ?? null, env: { HOME: process.env.HOME } });
+			return { sessionId: id, configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "fast", options: [{ value: "fast", name: "Fast" }, { value: "smart", name: "Smart" }] }] };
+		}
+		case "session/set_config_option":
+			record({ kind: "option", session: p.sessionId, configId: p.configId, value: p.value });
+			return { configOptions: [] };
+		case "session/prompt": {
+			const sess = sessions.get(p.sessionId);
+			if (!sess) throw Object.assign(new Error("no such session"), { code: -32602 });
+			sess.cancelled = false;
+			return await turn(sess, p);
+		}
+		case "session/cancel": {
+			const sess = sessions.get(p.sessionId);
+			record({ kind: "cancel", session: p.sessionId });
+			if (sess) {
+				sess.cancelled = true;
+				sess.stopWaiting?.();
+			}
+			return undefined;
+		}
+		case "session/close":
+			record({ kind: "close", session: p.sessionId });
+			sessions.delete(p.sessionId);
+			return {};
+		default:
+			throw Object.assign(new Error(`no method ${msg.method}`), { code: -32601 });
+	}
+}
+
+let buf = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+	buf += chunk;
+	for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
+		const line = buf.slice(0, i).trim();
+		buf = buf.slice(i + 1);
+		if (!line) continue;
+		const msg = JSON.parse(line);
+		if (msg.method === undefined) {
+			const w = waiting.get(msg.id);
+			waiting.delete(msg.id);
+			if (msg.error) w?.reject(new Error(msg.error.message));
+			else w?.resolve(msg.result);
+			continue;
+		}
+		handle(msg).then(
+			(result) => msg.id !== undefined && send({ id: msg.id, result: result ?? null }),
+			(e) => msg.id !== undefined && send({ id: msg.id, error: { code: e.code ?? -32603, message: e.message } }),
+		);
+	}
+});
+process.stdin.on("end", () => process.exit(0));

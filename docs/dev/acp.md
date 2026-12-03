@@ -1,0 +1,60 @@
+# ACP programs inside
+
+How an Agent Client Protocol program runs as a model (`src/acp.ts`, `src/acp-install.ts`,
+`mcp/acp-bridge.ts`). What owners read is [docs/references/acp.md](../references/acp.md); why it is
+built this way is [ADR 0008](../adr/0008-acp-programs-as-models.md); the rule is 18 in AGENTS.md.
+
+## The parts
+
+| Part | Where |
+|---|---|
+| The installed programs | `<home>/acp/acp.json` (`AcpFile`): name, version, install folder, command and arguments, models, sign-in methods, `toolPatienceSec`; `idleMinutes` for all |
+| A provider of pi's per program | `AcpHost.register`: `registerProvider("acp-<id>", { api: "pine-acp", streamSimple, models })`, called by `AgentManager.init` and `reloadModels`. `default` is always a model; the rest come from the program's option of category `model`, asked by `probe` |
+| JSON-RPC, a line each | `Rpc`, both ways over the child's stdin and stdout |
+| One process per program | `AcpHost.proc`/`start`: `sandboxArgv(..., network = true)` with `harnessRoots`, HOME its home, stopped after `idleMinutes` without a prompt or a held call |
+| A session per conversation | `sessionFor`: found by pi's `options.sessionId` (`AgentManager.acpConversation` looks the Live up); `session/new` with the conversation's folder as `cwd` (a name only: the sandbox does not open it) and the bridge as its one MCP server |
+| A step | `step`: new user words become `session/prompt`; results answer held calls; `consume` passes text and thinking on until a call (`toolUse`) or the end of the prompt |
+| The bridge | `serve`/`mcp`: one HTTP door on the loopback, `/mcp/<word>` per session, `tools/list` from `getCurrentTools`, `tools/call` held as a tool call of the step |
+| Install, remove, sign in | `src/acp-install.ts`, for `pine acp` and `/acp/*` in `src/http.ts` |
+
+## Lining up two loops
+
+pi calls `streamSimple` once per step; the program runs its whole turn inside one `session/prompt`.
+What the program says goes into a queue (`Sess.queue`); a step reads from it. A prompt has a number
+(`Sess.seq`), and the end of a prompt that is not the current one, or that was stopped, is skipped.
+
+- A call of one of pine's tools is held (`Held`). Calls that come within 40 ms end one step together.
+- A call pine has not answered `patienceOf(entry)` seconds later (the program's `toolPatienceSec`
+  less 30, or 80% when it is a minute or less) is answered as still running and noted in
+  `Sess.released`; its result goes into the next prompt as a message of pine's (`Sess.late`), or a
+  new prompt is sent at once when the program has ended its turn meanwhile.
+- pi's abort signal is watched for the whole run (`watched`): a stop between steps cancels the
+  program's turn and answers what is held with "Stopped by the owner".
+- A session remembers how many messages it was given and their roles and times (`seen`, `print`).
+  A conversation whose beginning no longer matches (undo, a branch, a move, another program) gets a
+  new session, and the first prompt carries the conversation so far as text (`transcript`).
+
+pi's `onPayload` is not called: `steady()` and `slotted()` never see an ACP request.
+
+## The stand-in
+
+`test/support/acp-agent.mjs` speaks ACP and is scripted by `<<ACP {"steps":[...]}>>` in a prompt
+(its header lists the steps). It writes what it was told to `record.jsonl` in its HOME, which the
+tests read from `<home>/acp/<id>/home/`. `ACP_STANDIN_NO_SYSTEM=1` makes it take no system prompt,
+`ACP_STANDIN_STDIO=1` says it starts MCP servers itself (the stand-in speaks only HTTP to the
+bridge, so that path has no test yet). `PINE_ACP_REGISTRY` (tests only) names a registry file.
+
+## Adding a program pine offers
+
+Add its registry id to `OFFERED` in `src/acp-install.ts` with its vendor and how long it waits for
+an MCP call. Install it by hand, sign in, and run one turn with one tool call; look in pine's log
+for lines about tools of its own.
+
+## Not done yet
+
+- Taking a session up with `session/load` or `session/resume` after a restart: pine tells the
+  conversation again instead.
+- Turning a program's own tools off by its own settings (a recipe per program): today they are
+  refused (no capability, every permission refused) and held by the sandbox.
+- The Keychain on macOS for programs that keep their sign-in there.
+- `uvx` packages.

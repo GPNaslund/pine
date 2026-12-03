@@ -1,0 +1,260 @@
+// Installing, removing and signing in to ACP programs (src/acp.ts): the owner's hand only, through
+// `pine acp` and the control API. No tool of an agent's reaches anything here.
+//
+// What there is comes from the ACP Registry, read when the owner asks for the list and never by
+// itself. pine offers the programs it knows (`OFFERED`). A program's archive is checked against the
+// registry's sha256 before anything of it is unpacked, an npm package is installed with its scripts
+// off, and either goes into `<home>/acp/<id>/<version>/`, which no agent writes. Nothing updates by
+// itself: `pine acp add` again installs the registry's version of that moment.
+
+import { execFileSync, spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { type AcpEntry, acpDir, cannotRun, harnessEnv, harnessHome, ID, readAcp, Rpc, writeAcp } from "./acp.ts";
+import type { PineConfig } from "./config.ts";
+import { isInside, realish } from "./security.ts";
+import { errText } from "./util.ts";
+
+export const REGISTRY = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
+
+/**
+ * The programs pine offers, by their id in the registry: whose they are, and how long each waits for
+ * a call of an MCP tool before it gives up on it (pine answers a call that takes longer as still
+ * running, a little before). Another program of the registry can be installed by its id with
+ * `--any`: the dialog then says that pine knows nothing of it.
+ */
+export const OFFERED: Record<string, { vendor: string; toolPatienceSec: number }> = {
+	"antigravity-acp": { vendor: "Google", toolPatienceSec: 180 },
+	gemini: { vendor: "Google", toolPatienceSec: 300 },
+	"claude-acp": { vendor: "Anthropic", toolPatienceSec: 300 },
+	"codex-acp": { vendor: "OpenAI", toolPatienceSec: 300 },
+};
+
+export interface RegistryEntry {
+	id: string;
+	name: string;
+	version: string;
+	description?: string;
+	website?: string;
+	license_url?: string;
+	distribution: {
+		binary?: Record<string, { archive: string; cmd: string; args?: string[]; env?: Record<string, string>; sha256?: string }>;
+		npx?: { package: string; args?: string[]; env?: Record<string, string> };
+		uvx?: unknown;
+	};
+}
+
+/** The registry's list. A test names a file of its own (`PINE_ACP_REGISTRY`, for tests only). */
+export async function registry(): Promise<RegistryEntry[]> {
+	const where = process.env.PINE_ACP_REGISTRY ?? REGISTRY;
+	const text = /^https?:/.test(where) ? await (await fetch(where, { signal: AbortSignal.timeout(20_000) })).text() : fs.readFileSync(where, "utf8");
+	const json = JSON.parse(text);
+	return (Array.isArray(json?.agents) ? json.agents : []).filter((a: any) => typeof a?.id === "string" && ID.test(a.id) && typeof a.version === "string" && a.distribution);
+}
+
+/** This computer as the registry names systems ("darwin-aarch64"). */
+export function platformKey(): string {
+	const os_ = process.platform === "darwin" ? "darwin" : process.platform === "win32" ? "windows" : "linux";
+	const arch = process.arch === "arm64" ? "aarch64" : process.arch === "x64" ? "x86_64" : process.arch;
+	return `${os_}-${arch}`;
+}
+
+export interface Available {
+	id: string;
+	name: string;
+	version: string;
+	description?: string;
+	vendor?: string;
+	terms?: string;
+	/** The version installed now, if any. */
+	installed?: string;
+	/** Why it cannot be installed here, if it cannot. */
+	cannot?: string;
+}
+
+/** What the owner can install: the programs pine offers, as the registry has them now. */
+export async function available(home: string, any = false): Promise<Available[]> {
+	const installed = readAcp(home).harnesses;
+	const why = cannotRun();
+	return (await registry())
+		.filter((e) => any || OFFERED[e.id])
+		.map((e) => ({
+			id: e.id,
+			name: e.name,
+			version: e.version,
+			description: e.description,
+			vendor: OFFERED[e.id]?.vendor,
+			terms: e.license_url,
+			installed: installed[e.id]?.version,
+			cannot: why ?? howTo(e).cannot,
+		}));
+}
+
+function howTo(e: RegistryEntry): { binary?: NonNullable<RegistryEntry["distribution"]["binary"]>[string]; npx?: RegistryEntry["distribution"]["npx"]; cannot?: string } {
+	const binary = e.distribution.binary?.[platformKey()];
+	if (binary) return binary.sha256 ? { binary } : { cannot: "the registry gives no checksum for its program on this system" };
+	if (e.distribution.npx?.package) return { npx: e.distribution.npx };
+	return { cannot: e.distribution.uvx ? "it is a Python package, which pine does not install yet" : `the registry has no program of it for ${platformKey()}` };
+}
+
+/**
+ * Install a program from the registry into pine's home, replacing an older version of it. Returns
+ * its entry in acp.json; its models and sign-in methods are asked of it afterwards (`AcpHost.probe`).
+ */
+export async function install(cfg: PineConfig, id: string, opts: { any?: boolean; scripts?: boolean } = {}): Promise<AcpEntry> {
+	const why = cannotRun();
+	if (why) throw new Error(`ACP programs cannot run here: ${why}.`);
+	if (!opts.any && !OFFERED[id]) throw new Error(`pine does not offer "${id}". Those it offers: ${Object.keys(OFFERED).join(", ")} (pine acp available).`);
+	const e = (await registry()).find((a) => a.id === id);
+	if (!e) throw new Error(`the ACP Registry has no program "${id}"`);
+	const how = howTo(e);
+	if (how.cannot) throw new Error(`${e.name} cannot be installed here: ${how.cannot}.`);
+	const root = path.join(acpDir(cfg.home), id);
+	const dir = path.join(root, e.version.replace(/[^\w.+-]/g, "_"));
+	const temp = fs.mkdtempSync(path.join(os.tmpdir(), "pine-acp-"));
+	try {
+		const staged = path.join(temp, "program");
+		fs.mkdirSync(staged);
+		let command: string;
+		let args: string[];
+		let env: Record<string, string> | undefined;
+		if (how.binary) {
+			const b = how.binary;
+			const file = path.join(temp, path.basename(new URL(b.archive).pathname) || "archive");
+			const bytes = Buffer.from(await (await fetchOk(b.archive)).arrayBuffer());
+			const sum = crypto.createHash("sha256").update(bytes).digest("hex");
+			if (sum !== String(b.sha256).toLowerCase()) throw new Error(`the download of ${e.name} is not what the registry says (sha256 ${sum}, expected ${b.sha256}). Nothing was installed.`);
+			fs.writeFileSync(file, bytes);
+			unpack(file, staged);
+			const cmd = path.resolve(staged, b.cmd);
+			if (!isInside(staged, cmd) || !fs.existsSync(cmd)) throw new Error(`${e.name}'s archive has no ${b.cmd}`);
+			if (process.platform !== "win32") fs.chmodSync(cmd, fs.statSync(cmd).mode | 0o100);
+			command = path.join(dir, path.relative(staged, cmd));
+			args = b.args ?? [];
+			env = b.env;
+		} else {
+			const n = how.npx!;
+			const pkg = n.package;
+			if (!/^(@[\w.-]+\/)?[\w.-]+(@[\w.+-]+)?$/.test(pkg)) throw new Error(`"${pkg}" is not an npm package name`);
+			execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["install", "--prefix", staged, "--no-audit", "--no-fund", "--omit=dev", ...(opts.scripts ? [] : ["--ignore-scripts"]), pkg], { stdio: ["ignore", "ignore", "pipe"], timeout: 600_000 });
+			const name = pkg.replace(/@[^@/]+$/, "");
+			const meta = JSON.parse(fs.readFileSync(path.join(staged, "node_modules", name, "package.json"), "utf8"));
+			const bins = typeof meta.bin === "string" ? { [name.split("/").pop()!]: meta.bin } : (meta.bin ?? {});
+			const bin = bins[name.split("/").pop()!] ?? Object.values(bins)[0];
+			if (typeof bin !== "string") throw new Error(`${pkg} names no program to run`);
+			const main = path.resolve(staged, "node_modules", name, bin);
+			if (!isInside(staged, main)) throw new Error(`${pkg} names a program outside itself`);
+			command = process.execPath;
+			args = [path.join(dir, path.relative(staged, main)), ...(n.args ?? [])];
+			env = n.env;
+		}
+		// Only now does anything reach pine's home, and the version before goes.
+		fs.rmSync(dir, { recursive: true, force: true });
+		fs.mkdirSync(root, { recursive: true });
+		fs.renameSync(staged, dir);
+		for (const old of fs.readdirSync(root)) if (old !== "home" && path.join(root, old) !== dir) fs.rmSync(path.join(root, old), { recursive: true, force: true });
+		fs.mkdirSync(harnessHome(cfg.home, id), { recursive: true, mode: 0o700 });
+		const file = readAcp(cfg.home);
+		const before = file.harnesses[id];
+		const entry: AcpEntry = { name: e.name, version: e.version, dir, command, args, ...(env ? { env } : {}), toolPatienceSec: OFFERED[id]?.toolPatienceSec ?? 180, ...(before?.models ? { models: before.models } : {}), ...(before?.auth ? { auth: before.auth } : {}) };
+		file.harnesses[id] = entry;
+		writeAcp(cfg.home, file);
+		return entry;
+	} finally {
+		fs.rmSync(temp, { recursive: true, force: true });
+	}
+}
+
+async function fetchOk(url: string): Promise<Response> {
+	if (!/^https:\/\//.test(url) && !(process.env.PINE_ACP_REGISTRY && /^http:\/\/127\.0\.0\.1:/.test(url))) throw new Error(`pine downloads programs over https only, not ${url}`);
+	const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(600_000) });
+	if (!res.ok) throw new Error(`the download of ${url} failed: HTTP ${res.status}`);
+	return res;
+}
+
+/** An archive unpacked by the system's own tools, which put nothing outside the folder. Then checked: no link that leads out. */
+function unpack(file: string, into: string): void {
+	if (/\.zip$/i.test(file)) execFileSync("unzip", ["-q", "-o", file, "-d", into], { stdio: "pipe" });
+	else if (/\.(tar\.gz|tgz|tar\.bz2|tar\.xz|tar)$/i.test(file)) execFileSync("tar", ["-xf", file, "-C", into, "--no-same-owner"], { stdio: "pipe" });
+	else throw new Error(`pine cannot unpack ${path.basename(file)}`);
+	const real = realish(into);
+	const walk = (dir: string) => {
+		for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+			const p = path.join(dir, d.name);
+			if (d.isSymbolicLink() && !isInside(real, realish(p))) throw new Error(`the archive has a link that leads outside it (${d.name})`);
+			if (d.isDirectory()) walk(p);
+		}
+	};
+	walk(into);
+}
+
+/** The agents that run on a program, by the default or their own model. */
+export function usersOf(cfg: PineConfig, id: string): string[] {
+	const on = (ref: string | undefined) => ref?.startsWith(`acp-${id}/`) === true;
+	const out = Object.values(cfg.agents)
+		.filter((a) => on(a.model ?? cfg.defaults.model))
+		.map((a) => a.id);
+	for (const [what, ref] of [
+		["the judge of goals", cfg.defaults.judge],
+		["the checker of swarms", cfg.defaults.checker],
+	] as const)
+		if (on(ref)) out.push(what);
+	return out;
+}
+
+/** Remove a program with its sign-in. Refused while an agent runs on it: choose another model for it first. */
+export function remove(cfg: PineConfig, id: string): void {
+	const file = readAcp(cfg.home);
+	if (!file.harnesses[id]) throw new Error(`no ACP program "${id}" is installed`);
+	const users = usersOf(cfg, id);
+	if (users.length) throw new Error(`${users.join(", ")} ${users.length === 1 ? "runs" : "run"} on ${file.harnesses[id].name}. Choose another model there first.`);
+	delete file.harnesses[id];
+	writeAcp(cfg.home, file);
+	fs.rmSync(path.join(acpDir(cfg.home), id), { recursive: true, force: true });
+}
+
+/**
+ * Sign in, the program's own way, in the owner's terminal: a method of type `terminal` runs its
+ * command, any other is `authenticate` with the program started here. Its home is its HOME, so the
+ * sign-in stays there. pine reads none of it. Not sandboxed: the owner runs it, and a sign-in opens
+ * the owner's browser.
+ */
+export async function login(cfg: PineConfig, id: string, say: (line: string) => void, method?: string): Promise<void> {
+	const entry = readAcp(cfg.home).harnesses[id];
+	if (!entry) throw new Error(`no ACP program "${id}" is installed (pine acp add ${id})`);
+	const own = harnessHome(cfg.home, id);
+	fs.mkdirSync(path.join(own, "tmp"), { recursive: true, mode: 0o700 });
+	const env = harnessEnv(own, entry);
+	const child = spawn(entry.command, entry.args ?? [], { cwd: own, env, stdio: ["pipe", "pipe", "inherit"] });
+	const rpc = new Rpc(child.stdin!, child.stdout!, async (m) => {
+		throw Object.assign(new Error(`pine offers no ${m} while signing in`), { code: -32601 });
+	});
+	child.on("exit", () => rpc.close(new Error(`${entry.name} ended`)));
+	try {
+		const caps: any = await rpc.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "pine", version: "0" } });
+		const methods: any[] = Array.isArray(caps?.authMethods) ? caps.authMethods : [];
+		if (!methods.length) return say(`${entry.name} asks for no sign-in of pine's: it signs in by itself, or uses one it has.`);
+		const m = (method ? methods.find((x) => x.id === method) : undefined) ?? methods.find((x) => x.type === "terminal") ?? methods[0];
+		say(`Signing in to ${entry.name}: ${m.name ?? m.id}${m.description ? ` (${m.description})` : ""}`);
+		if (m.type === "terminal") {
+			rpc.close(new Error("done"));
+			child.kill();
+			const args = Array.isArray(m.args) ? m.args.filter((a: unknown) => typeof a === "string") : [];
+			const extra: Record<string, string> = {};
+			for (const [k, v] of Object.entries(m.env && typeof m.env === "object" ? m.env : {})) if (/^[A-Z_][A-Z0-9_]*$/.test(k) && typeof v === "string") extra[k] = v;
+			await new Promise<void>((resolve, reject) => {
+				const run = spawn(entry.command, [...(entry.args ?? []), ...args], { cwd: own, env: { ...env, ...extra }, stdio: "inherit" });
+				run.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`the sign-in ended with code ${code}`))));
+				run.on("error", reject);
+			});
+		} else await rpc.request("authenticate", { methodId: m.id });
+		say("Signed in.");
+	} catch (e) {
+		throw new Error(`signing in to ${entry.name} failed: ${errText(e)}`);
+	} finally {
+		rpc.close(new Error("done"));
+		child.kill();
+	}
+}

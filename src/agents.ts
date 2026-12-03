@@ -58,6 +58,7 @@ import type { Notices } from "./notices.ts";
 import { homePath } from "./workspace-view.ts";
 import { branchFile, onBranch, ownerMessage, redoMessage, sessionFile, standingBefore, Turns, type TurnView, type UndoHost, undoMessage, type UndoResult, undoTo } from "./undo.ts";
 import { maybeSilent, silent } from "./silent.ts";
+import { AcpHost, type Conversation as AcpConversation, cannotRun as acpCannotRun } from "./acp.ts";
 import { classify, LOOK_TOOLS, pineOwn, pineOwnRefusal, PLAN_REFUSAL, SETUP_TOOLS, ROUTERS } from "./actions.ts";
 import { type Quota, Quotas } from "./quota.ts";
 import { Type } from "typebox";
@@ -612,6 +613,8 @@ export class AgentManager {
 	schedules?: Scheduler;
 	private modelRuntime!: ModelRuntime;
 	private lives = new Map<string, Live>();
+	/** The ACP programs the owner installed, as providers of pi's (src/acp.ts). */
+	readonly acp: AcpHost;
 	private creating = new Map<string, Promise<Live>>();
 	private lanes = new Map<string, Promise<void>>();
 	private quieting = new Map<string, Promise<void>>();
@@ -780,6 +783,7 @@ export class AgentManager {
 		this.boards.onChange = (board, what, item, cause) => this.boardChanged(board, what, item, cause as PineEvent | null | undefined);
 		this.approvals = deps.approvals;
 		this.log = deps.log;
+		this.acp = new AcpHost(deps.cfg, deps.log, (id) => this.acpConversation(id));
 		this.limiter = new Limiter(deps.cfg.limits.maxConcurrentRuns);
 		this.slots = new SlotBook(
 			this.kv.get<Record<string, Array<Occupant | undefined>>>("slots") ?? undefined,
@@ -964,6 +968,7 @@ export class AgentManager {
 	async init(): Promise<void> {
 		// models.json is only needed for your own model servers; pi's built-in providers work without it.
 		this.modelRuntime = await modelRuntime(this.cfg.home, (problem) => this.log.warn(problem));
+		this.acp.register(this.modelRuntime);
 		// Fail early on unknown models. No model at all is how a new home starts: a sign-in chooses one (settleModel in src/owner.ts).
 		for (const a of Object.values(this.cfg.agents)) if (a.model ?? this.cfg.defaults.model) this.modelFor(a);
 		// What the owner allowed a conversation holds until the daemon restarts: nothing is left over from the last run.
@@ -986,6 +991,16 @@ export class AgentManager {
 	/** Read models.json again: a model server was added or removed. Conversations use it from their next start, which a change of model is. */
 	async reloadModels(): Promise<void> {
 		this.modelRuntime = await modelRuntime(this.cfg.home, (problem) => this.log.warn(problem));
+		this.acp.register(this.modelRuntime);
+	}
+
+	/** The conversation a request to an ACP program is for, by pi's id of its session. */
+	private acpConversation(piSession: string): AcpConversation | undefined {
+		for (const live of this.lives.values()) {
+			if (live.session?.sessionManager?.getSessionId?.() !== piSession) continue;
+			return { agent: live.agent.id, key: `${live.agent.id}:${live.key}`, cwd: live.folder ?? live.agent.workspace, taint: (reason) => live.taint(reason) };
+		}
+		return undefined;
 	}
 
 	get models(): ModelRuntime {
@@ -1072,7 +1087,9 @@ export class AgentManager {
 				? `${ref} is not a model pine knows.`
 				: !available.has(ref)
 					? `${ref} needs a sign-in to ${provider} or a key for it, and there is none.`
-					: provider === "dev" && !claude
+					: provider.startsWith("acp-") && acpCannotRun()
+						? `${ref} is an ACP program, and ${acpCannotRun()}.`
+						: provider === "dev" && !claude
 						? `${ref} is Claude through the "claude" command of Claude Code, and this computer has no such command.`
 						: undefined;
 	}
@@ -3562,6 +3579,7 @@ export class AgentManager {
 		await Promise.race([Promise.allSettled([...this.lanes.values()]), new Promise((r) => (grace = setTimeout(r, 5000)))]);
 		clearTimeout(grace);
 		await Promise.allSettled([...this.lives.values()].map((l) => this.dispose(l)));
+		await this.acp.stop();
 	}
 
 	private enqueue(task: Task): void {

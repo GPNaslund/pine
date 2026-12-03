@@ -562,6 +562,58 @@ export interface Provider {
 	oauth: boolean;
 }
 
+/** A program of the Agent Client Protocol the owner installed (src/acp.ts): another company's agent, used as a model. */
+export interface AcpProgram {
+	id: string;
+	name: string;
+	version?: string;
+	/** Its models as an agent names them: `acp-<id>/default` first, then the ones it named. */
+	models: string[];
+	/** The ways it signs in, as it named them. */
+	auth: string[];
+	running: boolean;
+	/** Who runs on it: agents, and pine's own model calls ("the judge of goals"). It cannot be removed while there are any. */
+	users: string[];
+	/** The command that signs it in, in a terminal. */
+	login: string;
+}
+
+export interface AcpPrograms {
+	installed: AcpProgram[];
+	/** The ids of the programs pine offers. */
+	offered: string[];
+	/** Why no program can run on this computer. */
+	cannot?: string;
+}
+
+/** A program the ACP Registry has, as pine offers it (`GET /acp/available`). */
+export interface AcpAvailable {
+	id: string;
+	name: string;
+	version: string;
+	description?: string;
+	/** Whose program it is ("Google"). */
+	vendor?: string;
+	/** The address of its terms. */
+	terms?: string;
+	/** The version installed now, if any. */
+	installed?: string;
+	/** Why it cannot be installed here. */
+	cannot?: string;
+}
+
+/** What a program said when it was installed or asked again: its models, or that it needs a sign-in. */
+export interface AcpAnswer {
+	name: string;
+	version?: string;
+	/** Its models by their own names (without `acp-<id>/`). */
+	models: string[];
+	auth: string[];
+	/** Set when it answered but needs a sign-in first: what it said. */
+	signIn?: string;
+	login: string;
+}
+
 export interface LoginState {
 	lines: string[];
 	url?: string;
@@ -855,6 +907,13 @@ export const api = {
 	limitModel: (name: string, model: string, limit: number | null) => post<{ name: string; model: string; limit?: number; runs: number }>("/models/servers/limit", { name, model, limit }),
 	removeModelServer: (name: string) => post<{ removed: boolean }>("/models/servers/remove", { name }),
 	providers: () => get<Provider[]>("/models/providers"),
+	/** The programs of the Agent Client Protocol that are installed. */
+	acp: () => get<AcpPrograms>("/acp"),
+	/** What can be installed: read from the ACP Registry on the web, so only when the owner asks. */
+	acpAvailable: () => get<AcpAvailable[]>("/acp/available"),
+	acpInstall: (id: string) => post<AcpAnswer>("/acp/add", { id }),
+	acpRefresh: (id: string) => post<AcpAnswer>("/acp/refresh", { id }),
+	acpRemove: (id: string) => post<{ ok: boolean }>("/acp/remove", { id }),
 	decisions: () => get<Decisions>("/decisions"),
 	addDecision: (body: { name: string; server?: string; url?: string; model?: string; local?: boolean; key?: string }) => post<{ name: string; model: string; where: string; lines: string[] }>("/decisions", body),
 	removeDecision: (name: string) => post<{ removed: boolean }>("/decisions/remove", { name }),
