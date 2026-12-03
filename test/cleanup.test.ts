@@ -34,6 +34,18 @@ function scratch(t: { after(fn: () => void): void }, where = os.tmpdir()): strin
 	return dir;
 }
 
+/** pine's database in a folder of the test's own. It is closed before the folder goes: after-hooks run in the order they
+ * were added, and Windows does not remove a folder with an open file in it. */
+function scratchDb(t: { after(fn: () => void): void }): { dir: string; db: ReturnType<typeof openDb> } {
+	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-cleanup-")));
+	const db = openDb(dir);
+	t.after(() => {
+		db.close();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+	return { dir, db };
+}
+
 /** Write a file and say it was last written `days` ago. */
 function aged(file: string, days: number, content: string | Buffer = "x"): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -60,9 +72,7 @@ test("cleanup: the log keeps its newer half, from the start of a line", (t) => {
 });
 
 test("cleanup: the database gives back what deleted events held", (t) => {
-	const dir = scratch(t);
-	const db = openDb(dir);
-	t.after(() => db.close());
+	const { dir, db } = scratchDb(t);
 	const add = db.prepare("INSERT INTO events (ts, topic, source, payload) VALUES (?, 't', 's', ?)");
 	for (let i = 0; i < 4000; i++) add.run(1, "p".repeat(2000));
 	assert.equal(compact(db), false, "nothing is free yet");
@@ -657,8 +667,11 @@ test("cleanup: the main agent sets another agent's cleanup with that agent's own
 	assert.match(out, /Your owner said: what nothing used for 2 days can go, this time\. Your owner wants to see what would go first: nothing is removed now\./);
 	assert.match(out, /clean_workspace with "agent", "dry": true, "days": 2 and/);
 	// Only the main agent starts it.
-	await h.pine.agents.run({ agent: "voice", prompt: "hello", ...owner });
-	assert.doesNotMatch(JSON.stringify(h.mock.state.requests.at(-1).body.tools ?? []), /"review"/);
+	await h.pine.agents.run({ agent: "voice", prompt: "only voice says this", ...owner });
+	// The voice run's own request: the main agent's conversation may still be making one of its own.
+	const asksVoice = h.mock.state.requests.filter((r: any) => JSON.stringify(r.body.messages ?? []).includes("only voice says this"));
+	assert.ok(asksVoice.length > 0);
+	assert.doesNotMatch(JSON.stringify(asksVoice.at(-1).body.tools ?? []), /"review"/);
 });
 
 test("cleanup: in a run pine started by itself, an agent's cleanup does not change to delete sooner", async (t) => {
@@ -714,9 +727,7 @@ test("cleanup: the control API says what pine's home holds, tidies now, empties 
 });
 
 test("cleanup: a notice tells of a worktree that was left behind, with a number and nothing else, until it is seen or settled", async (t) => {
-	const dir = scratch(t);
-	const db = openDb(dir);
-	t.after(() => db.close());
+	const { dir, db } = scratchDb(t);
 	const { Kv } = await import("../src/store.ts");
 	const notices = new Notices({ home: dir } as any, new Kv(db), async () => ({ version: "1.0.0", browser: true, chrome: { browsers: [], connected: false, store: undefined } }) as any);
 	assert.deepEqual(await notices.open(), []);
