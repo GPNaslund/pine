@@ -7,6 +7,7 @@
 //   {"think": "text"}                     a chunk of its thinking
 //   {"call": "tool", "args": {...}}       a call of one of pine's tools over MCP; waits for the result
 //   {"calls": [{"call": ..., "args": ...}, ...]}  several calls at once
+//   "asks": true on a call                asks pine's permission first, under "pine_<tool>", as Antigravity does
 //   {"list": true}                        asks the bridge which tools there are
 //   {"native": {"title": ..., "kind": ...}}  a tool call of its own (announced and done)
 //   {"ask": {"title": ..., "kind": ...}}  asks pine's permission for a tool of its own
@@ -111,7 +112,16 @@ async function turn(sess, params) {
 			const results = await Promise.all(
 				calls.map(async (c, i) => {
 					const callId = `own-${next++}-${i}`;
-					update(sess.id, { sessionUpdate: "tool_call", toolCallId: callId, title: `mcp ${c.call}`, kind: "other", status: "pending" });
+					update(sess.id, { sessionUpdate: "tool_call", toolCallId: callId, title: c.asks ? `pine_${c.call}` : `mcp ${c.call}`, kind: "other", status: "pending" });
+					if (c.asks) {
+						// What Antigravity does before it calls a tool of an MCP server: asks, under "<server>_<tool>".
+						const answer = await request("session/request_permission", { sessionId: sess.id, toolCall: { toolCallId: callId, title: `pine_${c.call}`, kind: "other" }, options: [{ optionId: "yes", name: "Allow", kind: "allow_once" }, { optionId: "no", name: "Reject", kind: "reject_once" }] });
+						record({ kind: "permission", outcome: answer });
+						if (answer?.outcome?.optionId !== "yes") {
+							update(sess.id, { sessionUpdate: "tool_call_update", toolCallId: callId, status: "failed" });
+							return { content: [{ type: "text", text: "call refused" }], isError: true };
+						}
+					}
 					try {
 						const r = await mcp(sess, "tools/call", { name: c.call, arguments: c.args ?? {} });
 						update(sess.id, { sessionUpdate: "tool_call_update", toolCallId: callId, status: "completed" });

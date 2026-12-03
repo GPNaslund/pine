@@ -185,6 +185,20 @@ test("acp: the program's own tools: a permission is refused, no file system is o
 	await h.close();
 });
 
+test("acp: a program that asks before it calls one of pine's tools (Antigravity) is let through to pine's gate, and it is no tool of its own", { skip }, async () => {
+	const h = await harness({ files: acpFiles(), agents: { main: { agent: { model: "acp-standin/default" } } } });
+	const r = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: `look ${acp([{ call: "manual", args: { query: "acp" }, asks: true }, { say: "read: {{result}}" }])}` });
+	assert.equal(r.status, "done", r.error ?? "");
+	assert.deepEqual(record(h).find((e) => e.kind === "permission").outcome, { outcome: { outcome: "selected", optionId: "yes" } });
+	assert.equal(record(h).find((e) => e.kind === "result")?.isError, false, "the call reached pine's tool");
+	assert.doesNotMatch(r.text, /tool of its own/);
+	assert.equal(h.pine.agents.outsideMark("main", "s"), undefined);
+	// A name that is not one of pine's tools stays its own, and is refused.
+	const n = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: `other ${acp([{ ask: { title: "pine_rm_everything", kind: "other" } }, { say: "ok" }])}` });
+	assert.match(n.text, /asked to use a tool of its own, "pine_rm_everything", and was refused/);
+	await h.close();
+});
+
 test("acp: the program runs in a sandbox of its own: no workspace, no pine.json, its home is its own", { skip }, async () => {
 	const h = await harness({ files: acpFiles(), agents: { main: { agent: { model: "acp-standin/default" }, files: { "notes.txt": "WS" } } } });
 	const ws = h.workspace("main");

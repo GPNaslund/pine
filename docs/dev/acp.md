@@ -98,6 +98,9 @@ Found on Google Antigravity 1.5.2 (`agy_acp_server.par`):
   For a UI pine reads its stderr like a terminal's output, so the address reaches the dialog; the
   stand-in's `authenticate` does the same, and its test sends the browser's way back through the sandbox.
 - Without a Keychain it keeps the sign-in in a file of its home (`.gemini/`).
+- It asks `session/request_permission` before it calls a tool of an MCP server, titled `<server>_<tool>`
+  (`pine_manual`). pine says yes to a title that names one of pine's tools (`pineTool`): the call then comes to
+  the bridge, where pine's gate decides it. Every other permission is refused.
 
 ## Not done yet
 
