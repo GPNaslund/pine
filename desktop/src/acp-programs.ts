@@ -2,11 +2,27 @@
 // ACP Registry offers (read only when the owner asks: it is on the web), and what a program said when
 // it was installed or asked again (its models, or that it needs a sign-in). The daemon does each step
 // (src/acp-install.ts); here is what the page holds of it. No React: the section subscribes (`useModel`).
-import { type AcpAnswer, type AcpAvailable, type AcpPrograms as Listed, api } from "./api.ts";
+import { type AcpAnswer, type AcpAvailable, type AcpProgress, type AcpPrograms as Listed, api } from "./api.ts";
 import { Model, store } from "./model.ts";
 import { errText } from "./text.ts";
 
 export type AcpStep = "install" | "refresh" | "remove";
+
+export const PROGRESS_EVERY_MS = 500;
+
+/** What a step under way is doing, in words for the owner. */
+export function progressText(p: AcpProgress | undefined): string {
+	if (!p) return "Getting ready";
+	if (p.step === "download") return p.total ? `Downloading ${megabytes(p.done ?? 0)} of ${megabytes(p.total)}` : `Downloading${p.done ? ` ${megabytes(p.done)}` : ""}`;
+	return { unpack: "Unpacking", npm: "Installing", ask: "Starting it" }[p.step];
+}
+
+/** How much of a download is done, from 0 to 100; null where nobody knows (another step, or no size). */
+export function progressValue(p: AcpProgress | undefined): number | null {
+	return p?.step === "download" && p.total ? Math.min(100, Math.floor(((p.done ?? 0) / p.total) * 100)) : null;
+}
+
+const megabytes = (n: number) => `${Math.round(n / 1e6)} MB`;
 
 export class AcpPrograms extends Model {
 	/** What is installed, and whether anything can run here. Not there until it loaded. */
@@ -21,7 +37,9 @@ export class AcpPrograms extends Model {
 	lookError?: string;
 	/** The program a step is under way for. */
 	busy?: { id: string; step: AcpStep };
-	/** What each program said the last time it was installed or asked again, by its id. */
+	/** How far the step under way is, as the daemon says while it works. */
+	progress?: AcpProgress;
+	/** What a program said that the owner still has to act on (a sign-in it needs), by its id. */
 	answers = new Map<string, AcpAnswer>();
 
 	async load(): Promise<void> {
@@ -78,16 +96,30 @@ export class AcpPrograms extends Model {
 	private async ask(id: string, step: AcpStep, call: () => Promise<AcpAnswer>): Promise<AcpAnswer | undefined> {
 		if (this.busy) return undefined;
 		this.busy = { id, step };
+		this.progress = undefined;
 		this.answers.delete(id);
 		this.touch();
+		// A program can be hundreds of megabytes: what the daemon is at is asked while it works.
+		const watch = setInterval(() => void this.follow(id), PROGRESS_EVERY_MS);
 		const answer = await store.attempt(call);
+		clearInterval(watch);
 		this.busy = undefined;
+		this.progress = undefined;
 		if (answer) {
-			this.answers.set(id, answer);
+			if (answer.signIn) this.answers.set(id, answer);
 			if (this.available) this.available = this.available.map((a) => (a.id === id ? { ...a, installed: answer.version ?? a.version } : a));
+			const name = answer.name ?? this.list?.installed.find((p) => p.id === id)?.name ?? id;
+			store.flash(answer.signIn ? `${name} needs a sign-in.` : step === "install" ? `Installed ${name}.` : `${name}'s models are up to date.`);
 		}
 		await this.after();
 		return answer;
+	}
+
+	private async follow(id: string): Promise<void> {
+		const list = await api.acp().catch(() => undefined);
+		if (this.busy?.id !== id || !list?.progress?.[id]) return;
+		this.progress = list.progress[id];
+		this.touch();
 	}
 
 	/** The list again, and the agents, whose model may answer now (or no more). */

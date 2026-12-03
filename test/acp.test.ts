@@ -232,27 +232,11 @@ test("acp: a request without a conversation (the judge, a summary) is a session 
 	await h.close();
 });
 
-test("acp: the owner installs a program from the registry, checked against its sha256; a wrong one installs nothing; removal waits for its agents", { skip }, async (t) => {
-	const { platformKey } = await import("../src/acp-install.ts");
-	const http = await import("node:http");
-	const crypto = await import("node:crypto");
-	const { execFileSync } = await import("node:child_process");
-	const os = await import("node:os");
-	const work = fs.mkdtempSync(path.join(os.tmpdir(), "pine-acp-reg-"));
-	t.after(() => fs.rmSync(work, { recursive: true, force: true }));
-	const pack = path.join(work, "pack");
-	fs.mkdirSync(pack);
-	fs.writeFileSync(path.join(pack, "standin.mjs"), `#!/usr/bin/env node\n${fs.readFileSync(STANDIN, "utf8")}`, { mode: 0o755 });
-	const archive = path.join(work, "standin.tar.gz");
-	execFileSync("tar", ["-czf", archive, "-C", pack, "standin.mjs"]);
-	const bytes = fs.readFileSync(archive);
-	const server = http.createServer((_req, res) => res.end(bytes)).listen(0, "127.0.0.1");
-	await new Promise((r) => server.once("listening", r));
-	t.after(() => server.close());
-	const url = `http://127.0.0.1:${(server.address() as any).port}/standin.tar.gz`;
-	const registryFile = path.join(work, "registry.json");
-	const writeRegistry = (sha256: string) => fs.writeFileSync(registryFile, JSON.stringify({ version: "1", agents: [{ id: "claude-acp", name: "Claude Agent", version: "9.9.9", distribution: { binary: { [platformKey()]: { archive: url, cmd: "./standin.mjs", sha256 } } } }] }));
-	process.env.PINE_ACP_REGISTRY = registryFile;
+test("acp: the owner installs a program from the registry, checked against its sha256 while it downloads, which the owner sees; a wrong one installs nothing; removal waits for its agents", { skip }, async (t) => {
+	const { standInRegistry } = await import("./support/acp-registry.ts");
+	const reg = await standInRegistry();
+	t.after(() => reg.close());
+	process.env.PINE_ACP_REGISTRY = reg.file;
 	t.after(() => delete process.env.PINE_ACP_REGISTRY);
 
 	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: {} } });
@@ -261,7 +245,7 @@ test("acp: the owner installs a program from the registry, checked against its s
 		return { status: res.status, json: (await res.json()) as any };
 	};
 	assert.equal((await fetch(`http://127.0.0.1:${h.pine.http!.port}/acp/add`, { method: "POST", body: "{}" })).status, 401, "the owner's token only");
-	writeRegistry("0".repeat(64));
+	reg.write("0".repeat(64));
 	const offered = (await api("/acp/available")).json;
 	assert.deepEqual(offered.map((a: any) => a.id), ["claude-acp"]);
 	const bad = await api("/acp/add", { id: "claude-acp" });
@@ -269,9 +253,21 @@ test("acp: the owner installs a program from the registry, checked against its s
 	assert.match(bad.json.error, /not what the registry says/);
 	assert.ok(!fs.existsSync(path.join(h.home, "acp", "acp.json")), "nothing was installed");
 
-	writeRegistry(crypto.createHash("sha256").update(bytes).digest("hex"));
-	const ok = await api("/acp/add", { id: "claude-acp" });
+	// While it downloads, how far it is shows in the list, and a second install of it is refused.
+	reg.write();
+	reg.hold();
+	const adding = api("/acp/add", { id: "claude-acp" });
+	let seen: any;
+	for (let i = 0; i < 200 && !seen?.done; i++) {
+		seen = (await api("/acp")).json.progress?.["claude-acp"];
+		if (!seen?.done) await new Promise((r) => setTimeout(r, 20));
+	}
+	assert.deepEqual(seen, { step: "download", done: 100, total: reg.bytes.length });
+	assert.equal((await api("/acp/add", { id: "claude-acp" })).status, 409);
+	reg.release();
+	const ok = await adding;
 	assert.equal(ok.status, 200, JSON.stringify(ok.json));
+	assert.equal((await api("/acp")).json.progress, undefined, "nothing is under way any more");
 	assert.deepEqual(ok.json.models, ["fast", "smart"], "its models were asked of it");
 	const listed = (await api("/acp")).json;
 	assert.deepEqual(listed.installed[0].models, ["acp-claude-acp/default", "acp-claude-acp/fast", "acp-claude-acp/smart"]);

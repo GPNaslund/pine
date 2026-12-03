@@ -1065,6 +1065,32 @@ main().catch((e) => {
 	process.exit(1);
 });
 
+/**
+ * How far `pine acp add` is, on one line of stderr that is written over in a terminal, and a line per
+ * step otherwise. Called without a value, it ends the line.
+ */
+function progressLine(): (p?: { step: string; done?: number; total?: number }) => void {
+	const tty = process.stderr.isTTY;
+	let last = "";
+	let open = false;
+	const mb = (n: number) => `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`;
+	const words: Record<string, string> = { unpack: "Unpacking", npm: "Installing the npm package", ask: "Starting it and asking for its models" };
+	return (p) => {
+		if (!p) {
+			if (open) process.stderr.write("\n");
+			open = false;
+			return;
+		}
+		const line = p.step === "download" ? `Downloading ${p.done !== undefined ? mb(p.done) : ""}${p.total ? ` of ${mb(p.total)} (${Math.floor(((p.done ?? 0) / p.total) * 100)}%)` : ""}` : `${words[p.step] ?? p.step}…`;
+		if (line === last) return;
+		if (tty) {
+			process.stderr.write(`\r\x1b[2K${line}`);
+			open = true;
+		} else if (p.step !== "download" || !last.startsWith("Downloading")) process.stderr.write(`${p.step === "download" ? "Downloading…" : line}\n`);
+		last = line;
+	};
+}
+
 /** `pine acp`: the owner's hand on ACP programs (src/acp-install.ts). A running daemon is told, and asks the program itself. */
 async function acpCommand(cfg: PineConfig, rest: string[], flags: Record<string, string | boolean>, out: (s: string) => void): Promise<void> {
 	const { AcpHost, modelsOf, readAcp } = await import("./acp.ts");
@@ -1107,12 +1133,26 @@ async function acpCommand(cfg: PineConfig, rest: string[], flags: Record<string,
 	}
 	if (sub === "add") {
 		const which = need();
-		const told = await daemon("/acp/add", { id: which, any: flags.any === true, scripts: flags.scripts === true });
+		const shown = progressLine();
+		// While a daemon installs it, what it is at is asked of the daemon.
+		const watch = setInterval(() => {
+			Promise.resolve()
+				.then(() => client(cfg).get("/acp"))
+				.then((l: any) => l.progress?.[which] && shown(l.progress[which]))
+				.catch(() => {});
+		}, 500);
+		let told: any;
+		try {
+			told = await daemon("/acp/add", { id: which, any: flags.any === true, scripts: flags.scripts === true });
+		} finally {
+			clearInterval(watch);
+			shown();
+		}
 		if (told) {
 			out(`Installed ${told.name} ${told.version ?? ""}.`);
 			return say(which, told);
 		}
-		const e = await install(cfg, which, { any: flags.any === true, scripts: flags.scripts === true });
+		const e = await install(cfg, which, { any: flags.any === true, scripts: flags.scripts === true, progress: shown }).finally(() => shown());
 		out(`Installed ${e.name} ${e.version ?? ""}.`);
 		return say(which, await probe(which));
 	}

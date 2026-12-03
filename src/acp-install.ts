@@ -7,11 +7,12 @@
 // off, and either goes into `<home>/acp/<id>/<version>/`, which no agent writes. Nothing updates by
 // itself: `pine acp add` again installs the registry's version of that moment.
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { type AcpEntry, acpDir, cannotRun, harnessEnv, harnessHome, ID, readAcp, Rpc, writeAcp } from "./acp.ts";
 import type { PineConfig } from "./config.ts";
 import { isInside, realish } from "./security.ts";
@@ -99,11 +100,25 @@ function howTo(e: RegistryEntry): { binary?: NonNullable<RegistryEntry["distribu
 	return { cannot: e.distribution.uvx ? "it is a Python package, which pine does not install yet" : `the registry has no program of it for ${platformKey()}` };
 }
 
+const run = promisify(execFile);
+
+/**
+ * How far an install is, for the owner's UIs (`GET /acp`, `pine acp add`): the step it is at and, while
+ * it downloads, how many bytes of how many (`total` is missing when the server does not say).
+ */
+export interface AcpProgress {
+	step: "download" | "unpack" | "npm" | "ask";
+	done?: number;
+	total?: number;
+}
+
 /**
  * Install a program from the registry into pine's home, replacing an older version of it. Returns
  * its entry in acp.json; its models and sign-in methods are asked of it afterwards (`AcpHost.probe`).
+ * Nothing here holds up the daemon: a program can be hundreds of megabytes.
  */
-export async function install(cfg: PineConfig, id: string, opts: { any?: boolean; scripts?: boolean } = {}): Promise<AcpEntry> {
+export async function install(cfg: PineConfig, id: string, opts: { any?: boolean; scripts?: boolean; progress?: (p: AcpProgress) => void } = {}): Promise<AcpEntry> {
+	const tell = opts.progress ?? (() => {});
 	const why = cannotRun();
 	if (why) throw new Error(`ACP programs cannot run here: ${why}.`);
 	if (!opts.any && !OFFERED[id]) throw new Error(`pine does not offer "${id}". Those it offers: ${Object.keys(OFFERED).join(", ")} (pine acp available).`);
@@ -123,11 +138,10 @@ export async function install(cfg: PineConfig, id: string, opts: { any?: boolean
 		if (how.binary) {
 			const b = how.binary;
 			const file = path.join(temp, path.basename(new URL(b.archive).pathname) || "archive");
-			const bytes = Buffer.from(await (await fetchOk(b.archive)).arrayBuffer());
-			const sum = crypto.createHash("sha256").update(bytes).digest("hex");
+			const sum = await download(b.archive, file, tell);
 			if (sum !== String(b.sha256).toLowerCase()) throw new Error(`the download of ${e.name} is not what the registry says (sha256 ${sum}, expected ${b.sha256}). Nothing was installed.`);
-			fs.writeFileSync(file, bytes);
-			unpack(file, staged);
+			tell({ step: "unpack" });
+			await unpack(file, staged);
 			const cmd = path.resolve(staged, b.cmd);
 			if (!isInside(staged, cmd) || !fs.existsSync(cmd)) throw new Error(`${e.name}'s archive has no ${b.cmd}`);
 			if (process.platform !== "win32") fs.chmodSync(cmd, fs.statSync(cmd).mode | 0o100);
@@ -138,7 +152,8 @@ export async function install(cfg: PineConfig, id: string, opts: { any?: boolean
 			const n = how.npx!;
 			const pkg = n.package;
 			if (!/^(@[\w.-]+\/)?[\w.-]+(@[\w.+-]+)?$/.test(pkg)) throw new Error(`"${pkg}" is not an npm package name`);
-			execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["install", "--prefix", staged, "--no-audit", "--no-fund", "--omit=dev", ...(opts.scripts ? [] : ["--ignore-scripts"]), pkg], { stdio: ["ignore", "ignore", "pipe"], timeout: 600_000 });
+			tell({ step: "npm" });
+			await run(process.platform === "win32" ? "npm.cmd" : "npm", ["install", "--prefix", staged, "--no-audit", "--no-fund", "--omit=dev", ...(opts.scripts ? [] : ["--ignore-scripts"]), pkg], { timeout: 600_000, maxBuffer: 16 << 20, shell: process.platform === "win32" });
 			const name = pkg.replace(/@[^@/]+$/, "");
 			const meta = JSON.parse(fs.readFileSync(path.join(staged, "node_modules", name, "package.json"), "utf8"));
 			const bins = typeof meta.bin === "string" ? { [name.split("/").pop()!]: meta.bin } : (meta.bin ?? {});
@@ -174,10 +189,32 @@ async function fetchOk(url: string): Promise<Response> {
 	return res;
 }
 
+/** The archive written to `file` as it comes, its sha256 worked out on the way, the bytes told as they come. */
+async function download(url: string, file: string, tell: (p: AcpProgress) => void): Promise<string> {
+	const res = await fetchOk(url);
+	const length = Number(res.headers.get("content-length"));
+	const total = Number.isFinite(length) && length > 0 ? length : undefined;
+	const hash = crypto.createHash("sha256");
+	const out = fs.createWriteStream(file);
+	let done = 0;
+	tell({ step: "download", done, total });
+	try {
+		for await (const chunk of res.body ?? []) {
+			hash.update(chunk);
+			done += chunk.length;
+			if (!out.write(chunk)) await new Promise((r) => out.once("drain", r));
+			tell({ step: "download", done, total });
+		}
+	} finally {
+		await new Promise((r) => out.end(r));
+	}
+	return hash.digest("hex");
+}
+
 /** An archive unpacked by the system's own tools, which put nothing outside the folder. Then checked: no link that leads out. */
-function unpack(file: string, into: string): void {
-	if (/\.zip$/i.test(file)) execFileSync("unzip", ["-q", "-o", file, "-d", into], { stdio: "pipe" });
-	else if (/\.(tar\.gz|tgz|tar\.bz2|tar\.xz|tar)$/i.test(file)) execFileSync("tar", ["-xf", file, "-C", into, "--no-same-owner"], { stdio: "pipe" });
+async function unpack(file: string, into: string): Promise<void> {
+	if (/\.zip$/i.test(file)) await run("unzip", ["-q", "-o", file, "-d", into], { maxBuffer: 16 << 20 });
+	else if (/\.(tar\.gz|tgz|tar\.bz2|tar\.xz|tar)$/i.test(file)) await run("tar", ["-xf", file, "-C", into, "--no-same-owner"], { maxBuffer: 16 << 20 });
 	else throw new Error(`pine cannot unpack ${path.basename(file)}`);
 	const real = realish(into);
 	const walk = (dir: string) => {
