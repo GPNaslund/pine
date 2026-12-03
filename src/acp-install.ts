@@ -13,7 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { type AcpEntry, acpDir, cannotRun, harnessEnv, harnessHome, ID, readAcp, Rpc, writeAcp } from "./acp.ts";
+import { type AcpEntry, acpDir, cannotRun, harnessArgv, harnessEnv, harnessHome, ID, readAcp, Rpc, writeAcp } from "./acp.ts";
 import type { PineConfig } from "./config.ts";
 import { isInside, realish } from "./security.ts";
 import { errText } from "./util.ts";
@@ -253,10 +253,10 @@ export function remove(cfg: PineConfig, id: string): void {
 }
 
 /**
- * Sign in, the program's own way, in the owner's terminal: a method of type `terminal` runs its
- * command, any other is `authenticate` with the program started here. Its home is its HOME, so the
- * sign-in stays there. pine reads none of it. Not sandboxed: the owner runs it, and a sign-in opens
- * the owner's browser.
+ * Sign in, the program's own way, in the owner's terminal: a method of type `terminal` runs the
+ * program with its arguments, any other is `authenticate` with the program started here. Both behind
+ * the program's sandbox, with its home as HOME, so the sign-in stays there and the program finds it
+ * when it works. pine reads none of it.
  */
 export async function login(cfg: PineConfig, id: string, say: (line: string) => void, method?: string): Promise<void> {
 	const entry = readAcp(cfg.home).harnesses[id];
@@ -264,13 +264,16 @@ export async function login(cfg: PineConfig, id: string, say: (line: string) => 
 	const own = harnessHome(cfg.home, id);
 	fs.mkdirSync(path.join(own, "tmp"), { recursive: true, mode: 0o700 });
 	const env = harnessEnv(own, entry);
-	const child = spawn(entry.command, entry.args ?? [], { cwd: own, env, stdio: ["pipe", "pipe", "inherit"] });
+	// Behind the program's own sandbox, as when it works: what the sign-in keeps lands in its home, where it is read
+	// then (a program that would use the macOS Keychain finds none there and keeps it in a file of its home).
+	const jail = harnessArgv(cfg, id, entry);
+	const child = spawn(jail[0] ?? entry.command, [...jail.slice(1), ...(jail.length ? [entry.command] : []), ...(entry.args ?? [])], { cwd: own, env, stdio: ["pipe", "pipe", "inherit"] });
 	const rpc = new Rpc(child.stdin!, child.stdout!, async (m) => {
 		throw Object.assign(new Error(`pine offers no ${m} while signing in`), { code: -32601 });
 	});
 	child.on("exit", () => rpc.close(new Error(`${entry.name} ended`)));
 	try {
-		const caps: any = await rpc.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "pine", version: "0" } });
+		const caps: any = await rpc.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true } }, clientInfo: { name: "pine", version: "0" } });
 		const methods: any[] = Array.isArray(caps?.authMethods) ? caps.authMethods : [];
 		if (!methods.length) return say(`${entry.name} asks for no sign-in of pine's: it signs in by itself, or uses one it has.`);
 		const m = (method ? methods.find((x) => x.id === method) : undefined) ?? methods.find((x) => x.type === "terminal") ?? methods[0];
@@ -282,7 +285,8 @@ export async function login(cfg: PineConfig, id: string, say: (line: string) => 
 			const extra: Record<string, string> = {};
 			for (const [k, v] of Object.entries(m.env && typeof m.env === "object" ? m.env : {})) if (/^[A-Z_][A-Z0-9_]*$/.test(k) && typeof v === "string") extra[k] = v;
 			await new Promise<void>((resolve, reject) => {
-				const run = spawn(entry.command, [...(entry.args ?? []), ...args], { cwd: own, env: { ...env, ...extra }, stdio: "inherit" });
+				const argv = [...jail, entry.command, ...(entry.args ?? []), ...args];
+				const run = spawn(argv[0], argv.slice(1), { cwd: own, env: { ...env, ...extra }, stdio: "inherit" });
 				run.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`the sign-in ended with code ${code}`))));
 				run.on("error", reject);
 			});

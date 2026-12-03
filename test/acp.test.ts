@@ -40,13 +40,15 @@ test("acp: a message goes to the program as a prompt, and what it says is the an
 	assert.equal(r.text, "HELLO THERE");
 	const rec = record(h);
 	const init = rec.find((e) => e.kind === "initialize");
-	assert.deepEqual(init.params.clientCapabilities, { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, "no file system, no terminal");
+	assert.deepEqual(init.params.clientCapabilities, { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true } }, "no file system, no terminal; a sign-in in a terminal is the owner's");
 	assert.equal(init.params.clientInfo.name, "pine");
 	const opened = rec.find((e) => e.kind === "new");
 	assert.equal(opened.mcpServers.length, 1, "pine's bridge is its one MCP server");
 	assert.equal(opened.mcpServers[0].type, "http");
 	assert.match(opened.mcpServers[0].url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\/[\w-]+$/);
-	assert.ok(opened.systemPrompt, "pine's prompt goes in as the session's system prompt");
+	assert.equal(opened.systemPrompt?.mode, "override", "pine's prompt goes in as the session's system prompt, in place of the program's");
+	assert.match(opened.systemPrompt.content[0].text, /\S/);
+	assert.equal(opened.cwd, path.join(h.home, "acp", "standin", "home"), "it works in its own home: the conversation's folder is closed to it");
 	assert.equal(opened.env.HOME, path.join(h.home, "acp", "standin", "home"), "it lives in a home of its own");
 	// The bridge's door answers the session's word and nothing else, and no page in a browser.
 	const door = opened.mcpServers[0].url as string;
@@ -217,6 +219,19 @@ test("acp: a sub-agent is one more session of the same program", { skip }, async
 	assert.match(r.text, /parent got: [\s\S]*CHILD-ANSWER/);
 	assert.equal(record(h).filter((e) => e.kind === "initialize").length, 1, "one process");
 	assert.equal(new Set(record(h).filter((e) => e.kind === "new").map((e) => e.session)).size, 2, "two sessions");
+	await h.close();
+});
+
+test("acp: the sign-in in a terminal is offered to pine and runs behind the program's sandbox, so it stays in its home", { skip }, async () => {
+	const h = await harness({ files: acpFiles(), agents: { main: {} } });
+	const { login } = await import("../src/acp-install.ts");
+	const said: string[] = [];
+	await login(h.pine.cfg, "standin", (l) => said.push(l), "standin-terminal");
+	assert.ok(said.some((l) => /Sign in in a terminal/.test(l)), said.join("\n"));
+	const own = path.join(h.home, "acp", "standin", "home");
+	assert.ok(fs.existsSync(path.join(own, ".standin", "credentials.json")), "what it keeps is in its own home");
+	assert.notEqual(JSON.parse(fs.readFileSync(path.join(own, "login.json"), "utf8")).pine, "written", "pine.json is closed to it");
+	assert.doesNotMatch(fs.readFileSync(path.join(h.home, "pine.json"), "utf8"), / $/);
 	await h.close();
 });
 

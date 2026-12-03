@@ -231,6 +231,28 @@ export function harnessRoots(cfg: PineConfig, id: string, entry: AcpEntry): Root
 	};
 }
 
+/** What a program's refusal says, and where it wants a sign-in (ACP's auth_required, -32000), the command that does it. */
+function signInHint(id: string, e: unknown): string {
+	const text = errText(e);
+	const auth = (e as { code?: unknown })?.code === -32000 || /\b(auth(entication)? required|not logged in|log ?in|sign ?in)\b/i.test(text);
+	return auth ? `${text}. Sign in, in a terminal: pine acp login ${id}` : text;
+}
+
+/**
+ * How a program takes pine's prompt for a session: in place of its own (`override`), else after it
+ * (`append`), as its capabilities list them. Nothing where it takes none: pine's prompt is then the
+ * first words of the first prompt.
+ */
+function promptMode(proc: Proc): "override" | "append" | undefined {
+	const modes = proc.caps?.agentCapabilities?.sessionCapabilities?.systemPrompt?.mode;
+	return modes?.override ? "override" : modes?.append ? "append" : undefined;
+}
+
+/** What a program's command is put behind: its sandbox (`harnessRoots`), with the network. Its sign-in runs behind it too. */
+export function harnessArgv(cfg: PineConfig, id: string, entry: AcpEntry): string[] {
+	return sandboxArgv(cfg, harnessAgent(cfg), harnessRoots(cfg, id, entry), "normal", true);
+}
+
 /** The agent settings the sandbox reads, for a process that is no agent's. */
 function harnessAgent(cfg: PineConfig): AgentConfig {
 	const any = Object.values(cfg.agents)[0];
@@ -307,7 +329,7 @@ export interface Conversation {
 	agent: string;
 	/** "agent:session" */
 	key: string;
-	/** The folder its tools start in. Told to the program as its folder; the program cannot read it. */
+	/** The folder its tools start in. Not the program's folder: the program cannot read it. */
 	cwd: string;
 	/** Mark the conversation as having read outside content. */
 	taint(reason: string): void;
@@ -467,7 +489,7 @@ export class AcpHost {
 			if (!conv || !options?.sessionId) return await this.once(id, model, context, options, msg, out);
 			const sess = await this.sessionFor(id, conv, options.sessionId, model, context, options);
 			await this.step(sess, context, options, msg, out);
-		})().catch((e) => fail(options?.signal?.aborted ? "aborted" : "error", `${this.nameOf(id)}: ${errText(e)}`));
+		})().catch((e) => fail(options?.signal?.aborted ? "aborted" : "error", `${this.nameOf(id)}: ${signInHint(id, e)}`));
 		return out;
 	}
 
@@ -504,7 +526,9 @@ export class AcpHost {
 		if (!sess) {
 			const proc = await this.proc(id);
 			const word = crypto.randomBytes(18).toString("base64url");
-			const created: any = await proc.rpc.request("session/new", { cwd: conv.cwd, mcpServers: [await this.bridgeFor(proc, word)], ...this.systemPrompt(proc, context) });
+			// Its own home, not the conversation's folder: its sandbox closes that, and a program that checks its folder (Claude Code)
+			// refuses one it cannot read. pine's tools work in the conversation's folder, and the note before each message names it.
+			const created: any = await proc.rpc.request("session/new", { cwd: realish(harnessHome(this.cfg.home, id)), mcpServers: [await this.bridgeFor(proc, word)], ...this.systemPrompt(proc, context) });
 			sess = this.newSess(id, proc, created, pi, conv);
 			sess.word = word;
 			this.byWord.set(word, sess);
@@ -559,13 +583,15 @@ export class AcpHost {
 	}
 
 	/** pine's prompt, where the program takes one for a session. */
-	private systemPrompt(proc: Proc, context: TranscriptContext): { systemPrompt?: string } {
-		return proc.caps?.agentCapabilities?.sessionCapabilities?.systemPrompt ? { systemPrompt: systemText(context.messages) } : {};
+	private systemPrompt(proc: Proc, context: TranscriptContext): { systemPrompt?: { mode: string; content: Array<{ type: "text"; text: string }> } } {
+		const mode = promptMode(proc);
+		const text = systemText(context.messages);
+		return mode && text ? { systemPrompt: { mode, content: [{ type: "text", text }] } } : {};
 	}
 
 	/** pine's prompt as the first words of the first prompt, where the program takes none for a session. */
 	private systemFallback(proc: Proc, context: TranscriptContext, first: boolean): any[] {
-		if (!first || proc.caps?.agentCapabilities?.sessionCapabilities?.systemPrompt) return [];
+		if (!first || promptMode(proc)) return [];
 		const text = systemText(context.messages);
 		return text ? [{ type: "text", text: `<instructions from the owner of this session>\n${text}\n</instructions from the owner of this session>` }] : [];
 	}
@@ -632,7 +658,7 @@ export class AcpHost {
 			.request("session/prompt", { sessionId: sess.id, prompt })
 			.then(
 				(r: any) => this.push(sess, { t: "end", seq, reason: String(r?.stopReason ?? "end_turn") }),
-				(e) => this.push(sess, { t: "end", seq, reason: "error", error: errText(e) }),
+				(e) => this.push(sess, { t: "end", seq, reason: "error", error: signInHint(sess.harness, e) }),
 			)
 			.finally(() => {
 				if (sess.seq !== seq) return;
@@ -830,8 +856,7 @@ export class AcpHost {
 		if (!entry) throw new Error(`no ACP program "${id}" is installed`);
 		const own = harnessHome(this.cfg.home, id);
 		fs.mkdirSync(path.join(own, "tmp"), { recursive: true, mode: 0o700 });
-		const roots = harnessRoots(this.cfg, id, entry);
-		const argv = [...sandboxArgv(this.cfg, harnessAgent(this.cfg), roots, "normal", true), entry.command, ...(entry.args ?? [])];
+		const argv = [...harnessArgv(this.cfg, id, entry), entry.command, ...(entry.args ?? [])];
 		const child = spawn(argv[0], argv.slice(1), { cwd: own, env: harnessEnv(own, entry), stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
 		const log = this.log.child(`acp:${id}`);
 		let err = "";
@@ -862,7 +887,8 @@ export class AcpHost {
 		proc.caps = await proc.rpc.request("initialize", {
 			protocolVersion: 1,
 			// No file system and no terminal: the program acts only through pine's tools.
-			clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+			// A sign-in in a terminal is one pine runs, by the owner's hand (`pine acp login`): so its methods are listed.
+			clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true } },
 			clientInfo: { name: "pine", title: "pine", version: pineVersion() },
 		});
 		log.info(`started ${entry.name}${entry.version ? ` ${entry.version}` : ""}`);

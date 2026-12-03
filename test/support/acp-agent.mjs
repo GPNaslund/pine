@@ -20,6 +20,22 @@
 import fs from "node:fs";
 import path from "node:path";
 
+// `--login`: what its sign-in in a terminal does, then exits: keeps "a sign-in" in its HOME, and tries to write
+// pine.json of the pine home its HOME lies in (<home>/acp/<id>/home), which the sandbox refuses.
+if (process.argv.includes("--login")) {
+	const home = process.env.HOME ?? ".";
+	fs.mkdirSync(path.join(home, ".standin"), { recursive: true });
+	fs.writeFileSync(path.join(home, ".standin", "credentials.json"), JSON.stringify({ token: "signed-in" }));
+	let pine = "written";
+	try {
+		fs.appendFileSync(path.join(home, "..", "..", "..", "pine.json"), " ");
+	} catch (e) {
+		pine = e.code ?? e.message;
+	}
+	fs.writeFileSync(path.join(home, "login.json"), JSON.stringify({ pine }));
+	process.exit(0);
+}
+
 const record = (what) => fs.appendFileSync(path.join(process.env.HOME ?? ".", "record.jsonl"), `${JSON.stringify({ at: Date.now(), ...what })}\n`);
 const http = process.env.ACP_STANDIN_STDIO !== "1";
 
@@ -133,10 +149,20 @@ async function handle(msg) {
 			record({ kind: "initialize", params: p });
 			return {
 				protocolVersion: 1,
-				agentCapabilities: { loadSession: false, promptCapabilities: { image: true }, mcpCapabilities: { http }, sessionCapabilities: { systemPrompt: process.env.ACP_STANDIN_NO_SYSTEM !== "1", close: {} } },
-				authMethods: [{ id: "standin", name: "Sign in", type: "agent" }],
+				// As Claude Agent says it: the modes of a system prompt it takes. Its sign-in in a terminal only for a client that runs one.
+				agentCapabilities: { loadSession: false, promptCapabilities: { image: true }, mcpCapabilities: { http }, sessionCapabilities: { ...(process.env.ACP_STANDIN_NO_SYSTEM === "1" ? {} : { systemPrompt: { mode: { override: {} } } }), close: {} } },
+				authMethods: [{ id: "standin", name: "Sign in", type: "agent" }, ...(p.clientCapabilities?.auth?.terminal ? [{ id: "standin-terminal", name: "Sign in in a terminal", type: "terminal", args: ["--login"] }] : [])],
 			};
 		case "session/new": {
+			// What Claude Agent refuses: a system prompt that is not {mode, content}, and a folder it cannot read.
+			const sp = p.systemPrompt;
+			if (sp != null && (typeof sp !== "object" || sp.mode !== "override" || !Array.isArray(sp.content) || !sp.content.length || sp.content.some((b) => b?.type !== "text")))
+				throw Object.assign(new Error("Invalid params"), { code: -32602 });
+			try {
+				fs.readdirSync(p.cwd);
+			} catch (e) {
+				throw Object.assign(new Error(`Invalid params: Can't read the current directory (${e.code})`), { code: -32602 });
+			}
 			const id = `s${next++}`;
 			sessions.set(id, { id, mcpServers: p.mcpServers ?? [], cancelled: false });
 			record({ kind: "new", session: id, cwd: p.cwd, mcpServers: p.mcpServers, systemPrompt: p.systemPrompt ?? null, env: { HOME: process.env.HOME } });

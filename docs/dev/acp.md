@@ -50,11 +50,26 @@ Add its registry id to `OFFERED` in `src/acp-install.ts` with its vendor and how
 an MCP call. Install it by hand, sign in, and run one turn with one tool call; look in pine's log
 for lines about tools of its own.
 
+## What the real programs expect
+
+Found on Claude Agent 0.114.0 (`@agentclientprotocol/claude-agent-acp`), and kept in the stand-in
+(`test/support/acp-agent.mjs`), which refuses what it refuses:
+
+- `systemPrompt` of `session/new` is `{ mode, content: [text blocks] }`, with a mode its capability
+  lists (`sessionCapabilities.systemPrompt.mode.override` or `.append`). A string is "Invalid params".
+- `cwd` has to be a folder it can read: a session starts in its own home, never the conversation's
+  folder, which its sandbox closes.
+- Its sign-in methods are listed only for a client with `clientCapabilities.auth.terminal`. The
+  subscription's is `--cli auth login --claudeai`, run as the program with those arguments.
+- Claude Code keeps its sign-in in the Keychain through the `security` command and falls back to
+  `~/.claude/.credentials.json` when that fails. Behind the sandbox it fails, so the sign-in, run
+  there too, is a file in the program's home, which the program reads when it works.
+- Without a sign-in a prompt is refused with `Authentication required`.
+
 ## Not done yet
 
 - Taking a session up with `session/load` or `session/resume` after a restart: pine tells the
   conversation again instead.
 - Turning a program's own tools off by its own settings (a recipe per program): today they are
   refused (no capability, every permission refused) and held by the sandbox.
-- The Keychain on macOS for programs that keep their sign-in there.
 - `uvx` packages.
