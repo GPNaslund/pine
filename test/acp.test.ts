@@ -339,6 +339,27 @@ test("acp: the owner signs in from a UI: the daemon runs the sign-in, says the p
 	await h.close();
 });
 
+test("acp: a sign-in the program does over ACP shows the page it printed, and the browser's way back reaches it in its sandbox", { skip }, async () => {
+	const h = await harness({ pine: { http: { port: 0 } }, files: acpFiles(), agents: { main: {} } });
+	const api = async (route: string, body?: unknown) => {
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}${route}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${h.pine.token}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+		return { status: res.status, json: (await res.json()) as any };
+	};
+	const state = async () => (await api("/acp")).json.signIn?.standin;
+	assert.equal((await api("/acp/login", { id: "standin", method: "standin" })).status, 200);
+	await until(async () => Boolean((await state())?.url), 5000, "the page to sign in on is handed on");
+	const url = new URL((await state()).url);
+	assert.equal(url.host, "sign-in.example");
+	assert.equal((await state()).method, "Sign in");
+	// What the browser does after the sign-in: back to the program's port with a code.
+	const back = new URL(url.searchParams.get("redirect_uri")!);
+	back.searchParams.set("code", "good");
+	assert.equal((await fetch(back)).status, 200);
+	await until(async () => (await state())?.step === "done", 5000, "the sign-in is done");
+	assert.ok(fs.existsSync(path.join(h.home, "acp", "standin", "home", ".standin", "credentials.json")), "kept in its own home");
+	await h.close();
+});
+
 test("acp: a request without a conversation (the judge, a summary) is a session of its own without tools, closed after", { skip }, async () => {
 	const h = await harness({ files: acpFiles(), agents: { main: {} } });
 	const runtime: any = h.pine.agents.models;

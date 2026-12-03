@@ -18,6 +18,9 @@
 //   {"limit": {...}}                      a usage limit, as Claude Agent reports one (`_meta["_claude/rateLimit"]` of a usage_update)
 //   {"limited": {...}}                    the turn fails at a usage limit, as Claude Agent's does (-32603, data.errorKind "rate_limit")
 //
+// `authenticate` (its method "standin") signs in as Antigravity does: the page on stderr, the browser back to a
+// loopback port.
+//
 // It keeps a note of each session in its HOME, and takes one up again with session/resume (as Claude Agent does
 // from its transcripts), unless ACP_STANDIN_NO_RESUME=1.
 //
@@ -25,6 +28,7 @@
 // which is the program's home in pine's home: the test reads it there.
 
 import fs from "node:fs";
+import { createServer } from "node:http";
 import path from "node:path";
 
 // `--login`: what its sign-in in a terminal does, then exits: keeps "a sign-in" in its HOME, and tries to write
@@ -239,6 +243,24 @@ async function handle(msg) {
 			record({ kind: "close", session: p.sessionId });
 			sessions.delete(p.sessionId);
 			return {};
+		case "authenticate": {
+			// What Antigravity does: the page to sign in on goes to stderr (stdout is the protocol), and the browser comes
+			// back to a port on the loopback that it listens on; it answers once that page sent "good".
+			const home = process.env.HOME ?? ".";
+			const server = createServer();
+			await new Promise((r) => server.listen(0, "127.0.0.1", r));
+			const back = `http://127.0.0.1:${server.address().port}/`;
+			process.stderr.write(`I1203 credential_manager.py:561] Launching browser login flow...\nOpen the following link to authenticate the ACP server: https://sign-in.example/agent?redirect_uri=${encodeURIComponent(back)}\n`);
+			const code = await new Promise((resolve) => server.on("request", (req, res) => {
+				res.end("You can close this page.");
+				resolve(new URL(req.url, back).searchParams.get("code"));
+			}));
+			server.close();
+			if (code !== "good") throw Object.assign(new Error("Authentication failed"), { code: -32603 });
+			fs.mkdirSync(path.join(home, ".standin"), { recursive: true });
+			fs.writeFileSync(path.join(home, ".standin", "credentials.json"), JSON.stringify({ token: "signed-in" }));
+			return {};
+		}
 		default:
 			throw Object.assign(new Error(`no method ${msg.method}`), { code: -32601 });
 	}

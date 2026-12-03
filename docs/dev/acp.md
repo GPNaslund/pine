@@ -90,6 +90,15 @@ Found on Claude Agent 0.114.0 (`@agentclientprotocol/claude-agent-acp`), and kep
   `data.errorKind: "rate_limit"`, `data.rateLimit`. pine takes only those values (`limitOf`), keeps
   the last one per program in memory (`AcpHost.limit`) and hands it to `GET /acp`.
 
+Found on Google Antigravity 1.5.2 (`agy_acp_server.par`):
+
+- It signs in over ACP (`authenticate` with `oauth-personal`), not in a terminal: it prints "Open the
+  following link to authenticate ..." with the Google address to stderr, tries to open a browser
+  (which does not get out of its sandbox), and listens on a loopback port for the browser to come back.
+  For a UI pine reads its stderr like a terminal's output, so the address reaches the dialog; the
+  stand-in's `authenticate` does the same, and its test sends the browser's way back through the sandbox.
+- Without a Keychain it keeps the sign-in in a file of its home (`.gemini/`).
+
 ## Not done yet
 
 - Turning the own tools off for programs other than Claude Agent (Gemini CLI, Antigravity, Codex): there

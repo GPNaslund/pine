@@ -267,7 +267,11 @@ export async function login(cfg: PineConfig, id: string, say: (line: string) => 
 	// Behind the program's own sandbox, as when it works: what the sign-in keeps lands in its home, where it is read
 	// then (a program that would use the macOS Keychain finds none there and keeps it in a file of its home).
 	const jail = harnessArgv(cfg, id, entry);
-	const child = spawn(jail[0] ?? entry.command, [...jail.slice(1), ...(jail.length ? [entry.command] : []), ...(entry.args ?? [])], { cwd: own, env, stdio: ["pipe", "pipe", "inherit"] });
+	// stdout is the protocol. A program that signs in itself over ACP (Antigravity) prints the page to sign in on to
+	// stderr, and its own way to open a browser does not get out of its sandbox: for a UI that is read like a
+	// terminal's output.
+	const child = spawn(jail[0] ?? entry.command, [...jail.slice(1), ...(jail.length ? [entry.command] : []), ...(entry.args ?? [])], { cwd: own, env, stdio: ["pipe", "pipe", io ? "pipe" : "inherit"] });
+	child.stderr?.on("data", (d) => io?.out(String(d)));
 	const rpc = new Rpc(child.stdin!, child.stdout!, async (m) => {
 		throw Object.assign(new Error(`pine offers no ${m} while signing in`), { code: -32601 });
 	});
