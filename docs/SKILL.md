@@ -53,6 +53,7 @@ The manual has six parts. Each chapter is one file in `references/`.
 | [Teams of agents: boards and swarms](references/boards.md) | Agents and sub-agents sharing a job on a board; swarms |
 | [Working on code](references/coding.md) | Folders and worktrees, the code pane, programs left running, `/undo` |
 | [Cleanup and storage](references/cleanup.md) | What pine removes by itself and after how long, what takes how much disk space, tidying an agent's workspace, worktrees nobody works in |
+| [Agent Client Protocol](references/acp.md) | Another vendor's agent program (Antigravity, Gemini CLI, Claude Code, Codex) as an agent's model, signed in with your plan |
 | [MCP servers, web search and the browser](references/mcp.md) | Adding MCP servers; web search, page reading and the bundled browser |
 | [Operating apps on the computer](references/computer.md) | Reading windows, clicking, typing; who may |
 

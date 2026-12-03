@@ -11,6 +11,7 @@ what owners and agents read; the `manual` tool does not index this folder. The r
 | [operations.md](operations.md) | Running pine from a checkout, `pine dev-model`, how a version reaches an owner |
 | [stack.md](stack.md) | The libraries, how pi is embedded, what the baseline found, the request pi sends |
 | [security.md](security.md) | The gate, action classes, levels and variants, the sandbox on macOS and Linux, writes on the owner's behalf |
+| [acp.md](acp.md) | ACP programs as models: the provider, the bridge, lining up two loops, the stand-in |
 | [agents.md](agents.md) | Tool families, a request that begins the same, llama.cpp slots |
 | [boards.md](boards.md) | Where boards live in the code; the pool benchmark |
 | [coding.md](coding.md) | Folders, worktrees, background commands and undo inside |

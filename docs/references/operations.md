@@ -76,8 +76,9 @@ pine login openai-codex
 
 The first asks for an API key; the other two open a browser sign-in for a Claude or ChatGPT
 subscription. Credentials go to `~/.pine/auth.json` (mode 600). `pine login <unknown>` lists every
-provider. Gemini is `google` with an API key from Google AI Studio; there is no sign-in with a
-Gemini subscription (Gemini CLI, Antigravity).
+provider. Gemini is `google` with an API key from Google AI Studio. A plan that works only in the
+vendor's own program (a Gemini plan through Antigravity or Gemini CLI, a Claude plan through Claude
+Code) runs through that program over the Agent Client Protocol ([acp.md](acp.md)).
 
 After you sign in to a subscription or add a server, agents use the first model you connect as the
 default. If the model in force cannot

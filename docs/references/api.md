@@ -15,6 +15,11 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 | `GET /status`, `/agents`, `/approvals` | As the CLI commands; an approval has `critical` and `tainted` where its `why` warns of either; `modelProblem` says why an agent's model cannot answer. `/status` has `approvals` (open approvals) and `questions` (open questions of agents: those of a conversation's latest turn, until you write again) |
 | `GET /models` | Models with credentials, as `provider/id` |
 | `POST /models/refresh` | Reads `models.json` and `.env` again |
+| `GET /acp` | The ACP programs installed: id, name, version, models, whether it runs, which agents use it ([acp.md](acp.md)) |
+| `GET /acp/available` | What the ACP Registry offers that pine runs (`?any=1`: everything it lists). Reads the registry |
+| `POST /acp/add` | `{id}`: installs a program from the registry, checked against its checksum, and asks it for its models. Answers with them, or with `signIn` where it wants a sign-in first |
+| `POST /acp/refresh` | `{id}`: asks an installed program again for its models and sign-in methods |
+| `POST /acp/remove` | `{id}`: removes a program with its sign-in; refused while an agent runs on it |
 | `GET /manual` | The manual's chapters in index order, with their part (`group`) and sections, for the Manual tab |
 | `GET /manual/chapter?id=<id>` | One chapter: each section's id, title, heading level and Markdown |
 | `GET /manual/search?q=<words>` | A search like the agents' `manual` tool: chapter, section and matching line per hit |

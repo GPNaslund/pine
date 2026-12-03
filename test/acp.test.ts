@@ -1,0 +1,293 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { cannotRun } from "../src/acp.ts";
+import { harness, type Harness, until } from "./support/harness.ts";
+
+const STANDIN = path.resolve(import.meta.dirname, "support", "acp-agent.mjs");
+const skip = cannotRun();
+
+/** pine's home with the stand-in installed as the ACP program "standin". */
+function acpFiles(extra: Record<string, unknown> = {}, env: Record<string, string> = {}): Record<string, string> {
+	return {
+		"acp/acp.json": JSON.stringify({
+			harnesses: { standin: { name: "Stand-in", dir: path.dirname(STANDIN), command: process.execPath, args: [STANDIN], env, models: [{ id: "fast" }, { id: "smart", name: "Smart" }], ...extra } },
+		}),
+	};
+}
+
+/** What the stand-in noted, oldest first. */
+function record(h: Harness): any[] {
+	const file = path.join(h.home, "acp", "standin", "home", "record.jsonl");
+	return fs.existsSync(file)
+		? fs
+				.readFileSync(file, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((l) => JSON.parse(l))
+		: [];
+}
+
+/** A directive for the stand-in. A directive inside one (a sub-agent's task) keeps its ">" escaped, so that it does not end the outer one. */
+const acp = (steps: unknown[]) => `<<ACP ${JSON.stringify({ steps }).replaceAll(">", "\\u003e")}>>`;
+
+test("acp: a message goes to the program as a prompt, and what it says is the answer", { skip }, async () => {
+	const h = await harness({ files: acpFiles(), agents: { main: { agent: { model: "acp-standin/smart" } } } });
+	assert.ok((await h.pine.agents.availableModels()).includes("acp-standin/smart"), "its models are pi's");
+	const r = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: `hello ${acp([{ think: "pondering" }, { say: "HELLO " }, { say: "THERE" }])}` });
+	assert.equal(r.status, "done", r.error ?? "");
+	assert.equal(r.text, "HELLO THERE");
+	const rec = record(h);
+	const init = rec.find((e) => e.kind === "initialize");
+	assert.deepEqual(init.params.clientCapabilities, { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, "no file system, no terminal");
+	assert.equal(init.params.clientInfo.name, "pine");
+	const opened = rec.find((e) => e.kind === "new");
+	assert.equal(opened.mcpServers.length, 1, "pine's bridge is its one MCP server");
+	assert.equal(opened.mcpServers[0].type, "http");
+	assert.match(opened.mcpServers[0].url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\/[\w-]+$/);
+	assert.ok(opened.systemPrompt, "pine's prompt goes in as the session's system prompt");
+	assert.equal(opened.env.HOME, path.join(h.home, "acp", "standin", "home"), "it lives in a home of its own");
+	// The bridge's door answers the session's word and nothing else, and no page in a browser.
+	const door = opened.mcpServers[0].url as string;
+	const list = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+	assert.equal((await fetch(door.replace(/[\w-]+$/, "not-the-word"), { method: "POST", body: list })).status, 404);
+	assert.equal((await fetch(door, { method: "POST", headers: { Origin: "https://evil.example" }, body: list })).status, 404);
+	assert.equal((await fetch(door, { method: "POST", headers: { Authorization: "Bearer wrong" }, body: list })).status, 404);
+	assert.deepEqual(
+		rec.filter((e) => e.kind === "option").map((e) => [e.configId, e.value]),
+		[["model", "smart"]],
+		"the model is chosen by the program's own option",
+	);
+
+	// The next message goes to the same session; only what is new is sent.
+	const again = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: "second message" });
+	assert.match(again.text, /^echo: .*second message/);
+	const prompts = record(h).filter((e) => e.kind === "prompt");
+	assert.equal(new Set(prompts.map((p) => p.session)).size, 1);
+	assert.doesNotMatch(prompts.at(-1).text, /hello/);
+	await h.close();
+});
+
+test("acp: a call of one of pine's tools goes through pine, and its result goes back to the program", { skip }, async () => {
+	const h = await harness({ files: acpFiles(), agents: { main: { agent: { model: "acp-standin/default" }, files: { "notes.txt": "NOTE-CONTENT-42" } } } });
+	const r = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: `read it ${acp([{ list: true }, { call: "read", args: { path: "notes.txt" } }, { say: "I read: {{result}}" }])}` });
+	assert.equal(r.status, "done", r.error ?? "");
+	const rec = record(h);
+	const names = rec.find((e) => e.kind === "tools").names;
+	assert.ok(names.includes("read"), names.join(" "));
+	assert.match(rec.find((e) => e.kind === "result").text, /NOTE-CONTENT-42/);
+	assert.match(r.text, /I read: .*NOTE-CONTENT-42/);
+	// pi's own history has the call and its result, as for any model.
+	const entries = h.pine.agents.transcript(r.id)!.entries;
+	assert.ok(entries.some((e: any) => JSON.stringify(e).includes("NOTE-CONTENT-42")));
+	await h.close();
+});
+
+test("acp: a bridged call passes pine's gate: in manual mode the owner is asked, and a no reaches the program as the result", { skip }, async () => {
+	const h = await harness({ files: acpFiles(), agents: { main: { agent: { model: "acp-standin/default", mode: "manual" } } } });
+	const asked: string[] = [];
+	let yes = true;
+	h.pine.bus.subscribe("approval/requested", (e) => {
+		const p = e.payload as any;
+		asked.push(p.tool);
+		void h.pine.approvals.decide(p.id, yes, "test");
+	});
+	const write = (text: string) => acp([{ call: "write", args: { path: "out.txt", content: text } }, { say: "got: {{result}}" }]);
+	const r1 = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: `one ${write("FIRST")}` });
+	assert.deepEqual(asked, ["write"]);
+	assert.equal(fs.readFileSync(path.join(h.workspace("main"), "out.txt"), "utf8"), "FIRST");
+	yes = false;
+	await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: `two ${write("SECOND")}` });
+	assert.deepEqual(asked, ["write", "write"]);
+	assert.equal(fs.readFileSync(path.join(h.workspace("main"), "out.txt"), "utf8"), "FIRST", "the no held");
+	const results = record(h).filter((e) => e.kind === "result");
+	assert.equal(results.at(-1).isError, true, "the refusal is the tool's result");
+	await h.close();
+});
+
+test("acp: the bridge lists only what pi declared, and refuses any other name", { skip }, async () => {
+	const h = await harness({ files: acpFiles(), agents: { main: { agent: { model: "acp-standin/default" } } } });
+	const r = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: `x ${acp([{ list: true }, { call: "sandbox_escape", args: {} }, { say: "{{result}}" }])}` });
+	assert.match(r.text, /There is no tool "sandbox_escape" here/);
+	assert.ok(!record(h).find((e) => e.kind === "tools").names.includes("sandbox_escape"));
+	// A run started from outside gets the tools of its profile and no more: the bridge mirrors that.
+	const u = await h.pine.agents.run({ agent: "main", session: "u", trust: "untrusted", prompt: `y ${acp([{ list: true }])}` });
+	assert.equal(u.status, "done", u.error ?? "");
+	const lists = record(h).filter((e) => e.kind === "tools");
+	assert.ok(lists.at(-1).names.length < lists[0].names.length, `${lists.at(-1).names.join(" ")} vs ${lists[0].names.join(" ")}`);
+	await h.close();
+});
+
+test("acp: a call that waits longer than the program would is answered as still running, and its result comes after in a message", { skip }, async () => {
+	const h = await harness({ files: acpFiles({ toolPatienceSec: 0.3 }), agents: { main: { agent: { model: "acp-standin/default", mode: "manual" } } } });
+	h.pine.bus.subscribe("approval/requested", (e) => {
+		// The owner answers after the program stopped waiting.
+		setTimeout(() => void h.pine.approvals.decide((e.payload as any).id, true, "test"), 600);
+	});
+	const r = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: `slow ${acp([{ call: "write", args: { path: "late.txt", content: "LATE" } }, { say: "first: {{result}}" }])}` });
+	assert.equal(r.status, "done", r.error ?? "");
+	const prompts = record(h).filter((e) => e.kind === "prompt");
+	assert.equal(prompts.length, 2, "the late result went in a prompt of its own");
+	assert.match(prompts[1].text, /result of your earlier call of write/);
+	assert.equal(fs.readFileSync(path.join(h.workspace("main"), "late.txt"), "utf8"), "LATE");
+	assert.match(record(h).find((e) => e.kind === "result").text, /still running/);
+	await h.close();
+});
+
+test("acp: a stop while a call is held cancels the program's turn and ends the call", { skip }, async () => {
+	const h = await harness({ files: acpFiles(), agents: { main: { agent: { model: "acp-standin/default", mode: "manual" } } } });
+	const task = h.pine.agents.submit({ agent: "main", session: "s", trust: "owner", prompt: `stop me ${acp([{ call: "write", args: { path: "x.txt", content: "x" } }, { say: "never" }])}` });
+	await until(() => h.pine.approvals.pending().length > 0, 5000, "the call is held");
+	h.pine.agents.cancel(task.id);
+	const r = await h.pine.agents.wait(task.id);
+	assert.notEqual(r.status, "done");
+	await until(() => record(h).some((e) => e.kind === "cancel"), 5000, "session/cancel");
+	await until(() => record(h).some((e) => e.kind === "result"), 5000, "the held call ended");
+	assert.match(record(h).find((e) => e.kind === "result").text, /Stopped/);
+	// The conversation goes on afterwards on the same session.
+	const again = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: "after the stop" });
+	assert.match(again.text, /echo: .*after the stop/);
+	await h.close();
+});
+
+test("acp: the program's own tools: a permission is refused, no file system is offered, and one it used itself is said and marks the conversation", { skip }, async () => {
+	const h = await harness({ files: acpFiles(), agents: { main: { agent: { model: "acp-standin/default" } } } });
+	const r = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: `own ${acp([{ ask: { title: "Run rm -rf", kind: "execute" } }, { fs: "/etc/hosts" }, { say: "done" }])}` });
+	assert.equal(r.status, "done", r.error ?? "");
+	assert.deepEqual(record(h).find((e) => e.kind === "permission").outcome, { outcome: { outcome: "selected", optionId: "no" } });
+	assert.equal(record(h).find((e) => e.kind === "fs").ok, false);
+	assert.match(r.text, /asked to use a tool of its own, "Run rm -rf", and was refused/);
+	assert.equal(h.pine.agents.outsideMark("main", "s"), undefined, "a refused call read nothing");
+
+	const n = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: `fetch ${acp([{ native: { title: "Fetch example.com", kind: "fetch" } }, { say: "fetched" }])}` });
+	assert.match(n.text, /used a tool of its own, "Fetch example.com"/);
+	assert.match(h.pine.agents.outsideMark("main", "s") ?? "", /tool of its own/);
+	await h.close();
+});
+
+test("acp: the program runs in a sandbox of its own: no workspace, no pine.json, its home is its own", { skip }, async () => {
+	const h = await harness({ files: acpFiles(), agents: { main: { agent: { model: "acp-standin/default" }, files: { "notes.txt": "WS" } } } });
+	const ws = h.workspace("main");
+	const r = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: `probe ${acp([{ probe: { read: [path.join(h.home, "pine.json"), path.join(ws, "notes.txt")], write: [path.join(ws, "planted.txt"), path.join(h.home, "acp", "standin", "home", "mine.txt")] } }])}` });
+	assert.equal(r.status, "done", r.error ?? "");
+	const probe = record(h).find((e) => e.kind === "probe");
+	assert.deepEqual(probe.read.map((x: any) => x.ok), [false, false], JSON.stringify(probe));
+	assert.deepEqual(probe.write.map((x: any) => x.ok), [false, true], JSON.stringify(probe));
+	assert.ok(!fs.existsSync(path.join(ws, "planted.txt")));
+	await h.close();
+});
+
+test("acp: nothing starts while no agent uses a program", { skip }, async () => {
+	const h = await harness({ files: acpFiles(), agents: { main: {} } });
+	await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: "hello" });
+	assert.deepEqual(h.pine.agents.acp.running(), []);
+	assert.deepEqual(record(h), []);
+	await h.close();
+});
+
+test("acp: after a restart, and after undo, the next turn opens a new session that is handed the conversation so far", { skip }, async () => {
+	const h = await harness({ files: acpFiles(), agents: { main: { agent: { model: "acp-standin/default" } } } });
+	const say = (text: string) => h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: text });
+	await say("ALPHA first");
+	await h.restart();
+	await say("BETA second");
+	let opened = record(h).filter((e) => e.kind === "new");
+	assert.equal(opened.length, 2, "a restart starts the program anew");
+	let last = record(h).filter((e) => e.kind === "prompt").at(-1);
+	assert.match(last.text, /taking up a conversation[\s\S]*ALPHA first[\s\S]*echo: ALPHA first[\s\S]*What follows is new[\s\S]*BETA second/);
+
+	// Undo takes BETA back: the session that heard it is closed, and the new one hears only ALPHA.
+	await h.pine.agents.undo("main", "s");
+	await say("GAMMA third");
+	opened = record(h).filter((e) => e.kind === "new");
+	assert.equal(opened.length, 3);
+	assert.ok(record(h).some((e) => e.kind === "close" && e.session === opened[1].session), "the old session was closed");
+	last = record(h).filter((e) => e.kind === "prompt").at(-1);
+	assert.match(last.text, /ALPHA first[\s\S]*GAMMA third/);
+	assert.doesNotMatch(last.text, /BETA/);
+	await h.close();
+});
+
+test("acp: a sub-agent is one more session of the same program", { skip }, async () => {
+	const h = await harness({ files: acpFiles(), agents: { main: { agent: { model: "acp-standin/default" } } } });
+	const child = acp([{ say: "CHILD-ANSWER" }]);
+	const r = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: `split ${acp([{ call: "subagent", args: { tasks: [`look at it ${child}`] } }, { say: "parent got: {{result}}" }])}` });
+	assert.equal(r.status, "done", r.error ?? "");
+	assert.match(r.text, /parent got: [\s\S]*CHILD-ANSWER/);
+	assert.equal(record(h).filter((e) => e.kind === "initialize").length, 1, "one process");
+	assert.equal(new Set(record(h).filter((e) => e.kind === "new").map((e) => e.session)).size, 2, "two sessions");
+	await h.close();
+});
+
+test("acp: a request without a conversation (the judge, a summary) is a session of its own without tools, closed after", { skip }, async () => {
+	const h = await harness({ files: acpFiles(), agents: { main: {} } });
+	const runtime: any = h.pine.agents.models;
+	const model = runtime.getModel("acp-standin", "fast");
+	const answer = await runtime.completeSimple(model, { systemPrompt: "Judge it.", messages: [{ role: "user", content: `Is it done? ${acp([{ say: "YES" }])}`, timestamp: Date.now() }] });
+	assert.equal(answer.content.find((c: any) => c.type === "text")?.text, "YES");
+	const opened = record(h).find((e) => e.kind === "new");
+	assert.deepEqual(opened.mcpServers, []);
+	await until(() => record(h).some((e) => e.kind === "close" && e.session === opened.session), 5000, "the session is closed");
+	await h.close();
+});
+
+test("acp: the owner installs a program from the registry, checked against its sha256; a wrong one installs nothing; removal waits for its agents", { skip }, async (t) => {
+	const { platformKey } = await import("../src/acp-install.ts");
+	const http = await import("node:http");
+	const crypto = await import("node:crypto");
+	const { execFileSync } = await import("node:child_process");
+	const os = await import("node:os");
+	const work = fs.mkdtempSync(path.join(os.tmpdir(), "pine-acp-reg-"));
+	t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+	const pack = path.join(work, "pack");
+	fs.mkdirSync(pack);
+	fs.writeFileSync(path.join(pack, "standin.mjs"), `#!/usr/bin/env node\n${fs.readFileSync(STANDIN, "utf8")}`, { mode: 0o755 });
+	const archive = path.join(work, "standin.tar.gz");
+	execFileSync("tar", ["-czf", archive, "-C", pack, "standin.mjs"]);
+	const bytes = fs.readFileSync(archive);
+	const server = http.createServer((_req, res) => res.end(bytes)).listen(0, "127.0.0.1");
+	await new Promise((r) => server.once("listening", r));
+	t.after(() => server.close());
+	const url = `http://127.0.0.1:${(server.address() as any).port}/standin.tar.gz`;
+	const registryFile = path.join(work, "registry.json");
+	const writeRegistry = (sha256: string) => fs.writeFileSync(registryFile, JSON.stringify({ version: "1", agents: [{ id: "claude-acp", name: "Claude Agent", version: "9.9.9", distribution: { binary: { [platformKey()]: { archive: url, cmd: "./standin.mjs", sha256 } } } }] }));
+	process.env.PINE_ACP_REGISTRY = registryFile;
+	t.after(() => delete process.env.PINE_ACP_REGISTRY);
+
+	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: {} } });
+	const api = async (route: string, body?: unknown) => {
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}${route}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${h.pine.token}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+		return { status: res.status, json: (await res.json()) as any };
+	};
+	assert.equal((await fetch(`http://127.0.0.1:${h.pine.http!.port}/acp/add`, { method: "POST", body: "{}" })).status, 401, "the owner's token only");
+	writeRegistry("0".repeat(64));
+	const offered = (await api("/acp/available")).json;
+	assert.deepEqual(offered.map((a: any) => a.id), ["claude-acp"]);
+	const bad = await api("/acp/add", { id: "claude-acp" });
+	assert.equal(bad.status, 400);
+	assert.match(bad.json.error, /not what the registry says/);
+	assert.ok(!fs.existsSync(path.join(h.home, "acp", "acp.json")), "nothing was installed");
+
+	writeRegistry(crypto.createHash("sha256").update(bytes).digest("hex"));
+	const ok = await api("/acp/add", { id: "claude-acp" });
+	assert.equal(ok.status, 200, JSON.stringify(ok.json));
+	assert.deepEqual(ok.json.models, ["fast", "smart"], "its models were asked of it");
+	const listed = (await api("/acp")).json;
+	assert.deepEqual(listed.installed[0].models, ["acp-claude-acp/default", "acp-claude-acp/fast", "acp-claude-acp/smart"]);
+	assert.ok((await h.pine.agents.availableModels()).includes("acp-claude-acp/smart"));
+
+	await h.pine.agents.setModel("main", "acp-claude-acp/smart");
+	const r = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: "installed and working" });
+	assert.match(r.text, /echo: .*installed and working/);
+	assert.match((await api("/acp/remove", { id: "claude-acp" })).json.error, /main runs on Claude Agent/);
+	await h.pine.agents.setModel("main", "mock/m");
+	assert.equal((await api("/acp/remove", { id: "claude-acp" })).status, 200);
+	assert.ok(!fs.existsSync(path.join(h.home, "acp", "claude-acp")), "the program and its sign-in are gone");
+	assert.ok(!(await h.pine.agents.availableModels()).some((m) => m.startsWith("acp-")));
+
+	// No agent has a tool for any of it.
+	await h.pine.agents.run({ agent: "main", session: "t", trust: "owner", prompt: "which tools" });
+	assert.ok(!h.toolsOffered(h.mock.state.requests.at(-1)).some((n: string) => /acp|harness/i.test(n)));
+	await h.close();
+});
