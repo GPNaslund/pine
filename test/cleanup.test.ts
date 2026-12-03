@@ -441,6 +441,56 @@ test("cleanup: with automatic tidying nobody is asked, and only what the agent i
 	assert.equal(Boolean(kv.get("verdict:speaker")), false);
 });
 
+test("cleanup: a file goes only when each conversation that used it said it can go, asked in a copy of itself that leaves the conversation as it was", async (t) => {
+	// What each conversation answers when pine asks a copy of it: the copy is told apart by the conversation's first message.
+	const answers: Record<string, any[]> = {
+		"in-the-show": [{ tools: [call("release_files", { keep: ["intro.mp3"] })] }, { text: "intro stays" }],
+		"in-the-draft": [{ tools: [call("release_files", { remove: ["take.mp3", "only.mp3"] })] }, { text: "both can go" }],
+	};
+	const pick = ({ before }: { before: unknown[] }) => Object.entries(answers).find(([mark]) => JSON.stringify(before).includes(mark))?.[1];
+	const h = await harness({ pine: { main: "main" }, agents: { main: {}, voice: {} }, mockOptions: { pick } } as any);
+	t.after(() => h.close());
+	const ws = h.workspace("voice");
+	const voice = (session: string, tools: any[], mark = "") => h.pine.agents.run({ agent: "voice", session, prompt: mockMsg([{ tools }], mark), ...owner });
+	await h.pine.agents.tidy();
+	for (const name of ["intro.mp3", "take.mp3", "loose.mp3", "only.mp3"]) aged(path.join(ws, name), 30);
+	// Two conversations use files; a third has read outside content.
+	await voice("show", [call("read", { path: "intro.mp3" })], "in-the-show ");
+	await voice("draft", [call("read", { path: "take.mp3" }), call("read", { path: "only.mp3" })], "in-the-draft ");
+	h.pine.agents.kv.set("taint:voice:draft", "a web page");
+	const plan = async (names: string[]) => {
+		const p = await h.pine.agents.planClean("voice", names, { idleDays: 0 });
+		return { go: p.targets.map((x) => x.path).sort(), stay: p.left.map((x) => x.path).sort() };
+	};
+	const waits = async () => Object.fromEntries((await h.pine.agents.workspaceFiles("voice")).entries.filter((e) => e.waits).map((e) => [e.path, e.waits]));
+
+	// The agent releases them in a conversation of its own: what another conversation used stays for it.
+	await voice("tidy", [call("release_files", { remove: ["intro.mp3", "take.mp3", "loose.mp3"] })]);
+	assert.deepEqual(await waits(), { "intro.mp3": ["show"], "take.mp3": ["draft"], "only.mp3": ["draft"] });
+	assert.deepEqual(await plan(["intro.mp3", "take.mp3", "loose.mp3"]), { go: ["loose.mp3"], stay: ["intro.mp3", "take.mp3"] });
+
+	// The main agent has the conversations asked, each about what it used, in a copy of itself.
+	const history = (session: string) => {
+		const dir = path.join(h.pine.cfg.agents.voice.dir, "sessions", session);
+		return fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).sort().map((f) => fs.readFileSync(path.join(dir, f), "utf8"));
+	};
+	const before = { list: h.pine.agents.conversations("voice").map((c) => [c.session, c.tasks]).sort(), show: history("show"), draft: history("draft") };
+	await h.pine.agents.run({ agent: "main", session: "tidy", prompt: mockMsg([{ tools: [call("workspace_files", { agent: "voice", ask: true })] }]), ...owner });
+	assert.deepEqual({ list: h.pine.agents.conversations("voice").map((c) => [c.session, c.tasks]).sort(), show: history("show"), draft: history("draft") }, before, "no conversation was added to, and no copy is left");
+	assert.deepEqual(await waits(), {});
+	const keeps = (await h.pine.agents.workspaceFiles("voice")).entries.filter((e) => e.keeps).map((e) => e.path);
+	assert.deepEqual(keeps, ["intro.mp3"]);
+	// take.mp3: released by the agent and by the conversation that used it. only.mp3: released by that conversation
+	// alone, which had read outside content (and so had its copy): that does not go without the owner.
+	assert.deepEqual(await plan(["take.mp3", "loose.mp3", "only.mp3"]), { go: ["loose.mp3", "take.mp3"], stay: ["only.mp3"] });
+	await assert.rejects(h.pine.agents.planClean("voice", ["intro.mp3"], { idleDays: 0 }), Error);
+
+	// A conversation that uses a file again after it said it can go holds it again.
+	await voice("draft", [call("read", { path: "take.mp3" })], "in-the-draft ");
+	assert.deepEqual(await waits(), { "take.mp3": ["draft"] });
+	assert.deepEqual(await plan(["take.mp3"]), { go: [], stay: ["take.mp3"] });
+});
+
 test("cleanup: in the tidying pine starts by itself nothing waits for an answer: what would ask is refused at once", async (t) => {
 	const h = await harness({ pine: { main: "main" }, agents: { main: {}, voice: {}, asks: { agent: { cleanup: { tidy: "ask" } } } } } as any);
 	t.after(() => h.close());

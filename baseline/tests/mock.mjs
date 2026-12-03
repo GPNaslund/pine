@@ -7,7 +7,8 @@
 //   is sent and nothing more until reasoningUntil() is true; the first piece of its text is sent and nothing
 //   more until textUntil() is true. The test says when it has looked, and no clock decides.)
 // Step index = number of assistant messages after the directive message.
-// Without a directive the server echoes the last user text. Requests without tools get a summary reply.
+// Without a directive the server echoes the last user text, unless opts.pick chooses steps for it.
+// Requests without tools get a summary reply.
 import http from "node:http";
 
 const textOf = (content) =>
@@ -124,7 +125,12 @@ export async function startMock(opts = {}) {
 		const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
 		const m = lastUserText.match(/<<MOCK (.*?)>>/s);
 		const ref = m ? null : lastUserText.match(/@@REF:(\w+)@@/);
-		if (ref && hasTools) {
+		// opts.pick: for a run whose message is the host's own words (pine asks a conversation something), the steps
+		// a test chose by what the request holds (the messages before it, names it gave the run). undefined: as usual.
+		const picked = !m && !ref && hasTools && typeof opts.pick === "function" ? opts.pick({ user: lastUserText, messages, before: messages.slice(0, lastUserIdx) }) : undefined;
+		if (picked) {
+			step = picked[assistantCount] ?? { text: `FINAL:: ${toolResults.map((t) => t.slice(0, 2000)).join(" || ")}` };
+		} else if (ref && hasTools) {
 			step = (state.scripts[ref[1]] ?? [{ text: `UNKNOWN-REF ${ref[1]}` }])[assistantCount] ?? {
 				text: `FINAL:: ${toolResults.map((t) => t.slice(0, 2000)).join(" || ")}`,
 			};

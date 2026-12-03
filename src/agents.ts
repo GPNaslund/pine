@@ -307,11 +307,33 @@ interface Released {
 	at: number;
 	since?: number;
 	tainted?: boolean;
+	/**
+	 * The conversations that said it can go, in themselves or in a copy pine asked (`TaskMeta.copyOf`): when, and
+	 * when the run that said so began. A conversation that used the file has to be among them before it goes.
+	 */
+	by?: Record<string, Said>;
+}
+interface Said {
+	at: number;
+	since?: number;
+	/** Said in a copy of the conversation pine asked: its answer is not in the conversation, so the review ends with the release. */
+	copy?: boolean;
 }
 /** How long after a release the run that made it may still name or read the file without that being a use: its answer. */
 const REVIEW_AFTER_MS = 10 * 60_000;
-/** The stretch of time in which a file's use is the review that released it. */
-const reviewOf = (r: Released | undefined) => (r ? { from: r.since ?? r.at, to: r.at + REVIEW_AFTER_MS } : undefined);
+type Window = { from: number; to: number };
+const windowOf = (s: Said): Window => ({ from: s.since ?? s.at, to: s.at + (s.copy ? 0 : REVIEW_AFTER_MS) });
+/** The stretches of time in which a read of the file is a review that released it: the agent's, and each conversation's. */
+const reviewOf = (r: Released | undefined): Window[] => (r ? [windowOf(r), ...Object.values(r.by ?? {}).map(windowOf)] : []);
+/**
+ * The stretches in which a conversation's naming of the file is that conversation's own review. A release noted
+ * before pine noted which conversation said it stands for all of them.
+ */
+const namingOf =
+	(r: Released | undefined) =>
+	(session: string): Window[] =>
+		!r ? [] : !r.by ? [windowOf(r)] : r.by[session] ? [windowOf(r.by[session])] : [];
+const inWindows = (at: number, ws: Window[]) => ws.some((w) => at >= w.from && at <= w.to);
 /** The most files of a released folder looked at one by one in one tidying. */
 const MAX_FOLDER_FILES = 5000;
 /** The tools of a review: a call of one names files without using them. */
@@ -324,6 +346,8 @@ export type ReviewEntry = WorkspaceEntry & {
 	/** In how many conversations that are kept the agent used it, and when last. */
 	used: number;
 	last?: number;
+	/** The conversations (their keys) that used it and have not said since that it can go: it stays for them. */
+	waits?: string[];
 	/** It lies in a folder that is emptied by age, after this many days. */
 	swept?: number;
 	/** The agent said it relies on it, or on something in it. */
@@ -428,6 +452,8 @@ export interface SubmitOptions {
 	thinking?: string;
 	/** pine started it by itself and nobody is there to answer (`TaskMeta.unattended`). */
 	unattended?: boolean;
+	/** See TaskMeta.copyOf: with session "new" only. */
+	copyOf?: string;
 	label?: string;
 	/** The folder of the conversation that hands this task on (delegation). */
 	folder?: string;
@@ -1227,6 +1253,9 @@ export class AgentManager {
 				thinking: o.leaf ? o.thinking : undefined,
 				label: o.label,
 				...(o.unattended ? { unattended: true } : {}),
+				// A conversation of the owner's own that there is, by its key as pine lists it: never what outside content
+				// started (`~u`) or a one-off.
+				...(ephemeral && trust === "owner" && o.copyOf && !o.copyOf.endsWith("~u") && this.tasks.sessions(agent.id).some((x) => x.session === o.copyOf) ? { copyOf: o.copyOf } : {}),
 				requeued: o.requeued,
 				compact: o.compact,
 				via: trust === "owner" && o.via === "app" ? "app" : undefined,
@@ -3241,10 +3270,10 @@ export class AgentManager {
 
 	/**
 	 * What pine itself knows about the use of an agent's files, asked by name: whether the agent's own
-	 * files (instructions, memory) or one of its schedules name it, and in how many of the conversations
+	 * files (instructions, memory) or one of its schedules name it, and in which of the conversations
 	 * that are kept the agent used it (`doings`), and when last. Read once for a whole review.
 	 */
-	private async evidence(agent: AgentConfig): Promise<(name: string, but?: { from: number; to: number }) => { noted: string[]; used: number; last: number }> {
+	private async evidence(agent: AgentConfig): Promise<(name: string, but?: (session: string) => Window[]) => { noted: string[]; used: number; last: number; uses: Array<{ session: string; last: number }> }> {
 		const workspace = realish(agent.workspace);
 		const texts: Array<[string, string]> = [];
 		for (const f of WORKSPACE_FILES) {
@@ -3256,24 +3285,25 @@ export class AgentManager {
 			}
 		}
 		for (const sc of agent.schedules) if (sc.task) texts.push([`the schedule ${sc.name}`, sc.task]);
-		const kept: Array<{ whole: string; parts: Array<{ at: number; text: string }> }> = [];
+		const kept: Array<{ session: string; whole: string; parts: Array<{ at: number; text: string }> }> = [];
 		for (const c of this.tasks.sessions(agent.id)) {
 			const parts = await this.doings(agent, c.session);
-			if (parts.length) kept.push({ whole: parts.map((p) => p.text).join("\n"), parts });
+			if (parts.length) kept.push({ session: c.session, whole: parts.map((p) => p.text).join("\n"), parts });
 		}
-		// `but`: a stretch of time that does not count, which is the review itself (what the agent wrote while it said what can go).
-		return (name, but) => {
+		// `but`: for each conversation, the stretches of time that do not count, which are its reviews (what the agent wrote there while it said what can go).
+		return (name, but = () => []) => {
 			const noted = texts.filter(([f, t]) => f !== name && names(t, name)).map(([f]) => f);
-			let used = 0;
 			let last = 0;
+			const uses: Array<{ session: string; last: number }> = [];
 			for (const c of kept) {
 				if (!names(c.whole, name)) continue;
-				const at = c.parts.findLast((p) => !(but && p.at >= but.from && p.at <= but.to) && names(p.text, name))?.at;
+				const skip = but(c.session);
+				const at = c.parts.findLast((p) => !inWindows(p.at, skip) && names(p.text, name))?.at;
 				if (at === undefined) continue;
-				used++;
+				uses.push({ session: c.session, last: at });
 				last = Math.max(last, at);
 			}
-			return { noted, used, last };
+			return { noted, used: uses.length, last, uses };
 		};
 	}
 
@@ -3300,8 +3330,10 @@ export class AgentManager {
 	 * An agent says which files of its own workspace it no longer needs and which it relies on. A name that
 	 * is not there is told back and not noted; so is one of its own files, which never go. `tainted`: it
 	 * said so in a conversation that had read outside content, which may be where the wish came from.
+	 * `conversation`: the conversation that said it, itself or in a copy pine asked; a release from one that had
+	 * read outside content does not take the place of one from one that had not.
 	 */
-	releaseFiles(agentId: string, o: { remove?: unknown; keep?: unknown; tainted?: boolean; since?: number }): { released: string[]; kept: string[]; refused: string[] } {
+	releaseFiles(agentId: string, o: { remove?: unknown; keep?: unknown; tainted?: boolean; since?: number; conversation?: string; copy?: boolean }): { released: string[]; kept: string[]; refused: string[] } {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
 		const workspace = realish(agent.workspace);
@@ -3342,19 +3374,39 @@ export class AgentManager {
 			// (Named in both lists: it is kept.)
 			if (out.kept.includes(r)) continue;
 			delete v.kept[r];
-			v.released[r] = { at: Date.now(), ...(o.since ? { since: Math.min(o.since, Date.now()) } : {}), ...(o.tainted ? { tainted: true } : {}) };
+			const now: Said = { at: Date.now(), ...(o.since ? { since: Math.min(o.since, Date.now()) } : {}) };
+			const was = v.released[r];
+			const by = { ...(was?.by ?? {}), ...(o.conversation ? { [o.conversation]: o.copy ? { ...now, copy: true } : now } : {}) };
+			// What was said after outside content does not take the place of a release that was not.
+			const base = was && !was.tainted && o.tainted ? { at: was.at, ...(was.since ? { since: was.since } : {}) } : { ...now, ...(o.tainted ? { tainted: true } : {}) };
+			v.released[r] = { ...base, ...(Object.keys(by).length ? { by } : {}) };
 			out.released.push(r);
 		}
 		this.kv.set(`verdict:${agentId}`, Object.keys(v.released).length || Object.keys(v.kept).length ? v : null);
 		return out;
 	}
 
-	/** What the agent said of a file or a folder: of itself, or of a folder it lies in; and whether it holds something the agent keeps. */
+	/**
+	 * What the agent said of a file or a folder: of itself, or of a folder it lies in; and whether it holds
+	 * something the agent keeps. The conversations that released it are those of every release that covers it.
+	 */
 	private saidOf(v: Verdict, rel: string): { released?: Released; kept?: string } {
 		const above = (r: string) => r === rel || rel.startsWith(`${r}/`);
 		const kept = Object.keys(v.kept).find((r) => above(r) || r.startsWith(`${rel}/`));
-		const from = Object.keys(v.released).filter(above).sort((a, b) => b.length - a.length)[0];
-		return { ...(kept ? { kept } : {}), ...(from ? { released: v.released[from] } : {}) };
+		const covering = Object.keys(v.released).filter(above).sort((a, b) => b.length - a.length);
+		if (!covering.length) return kept ? { kept } : {};
+		const by: Record<string, Said> = {};
+		for (const r of covering) for (const [c, said] of Object.entries(v.released[r].by ?? {})) if (!by[c] || by[c].at < said.at) by[c] = said;
+		const released = { ...v.released[covering[0]], ...(Object.keys(by).length ? { by } : {}) };
+		return { ...(kept ? { kept } : {}), released };
+	}
+
+	/**
+	 * The conversations of the owner's that used a file and have not said since that it can go. What outside
+	 * content started (`~u`) is not asked, and holds a file only by a recent use.
+	 */
+	private waitingOn(uses: Array<{ session: string; last: number }>, r: Released | undefined): string[] {
+		return uses.filter((u) => !u.session.endsWith("~u") && !((r?.by?.[u.session]?.at ?? 0) >= u.last)).map((u) => u.session);
 	}
 
 	/**
@@ -3384,10 +3436,12 @@ export class AgentManager {
 			const e = shielded && !raw.own ? { ...raw, own: `protected ("${shielded}" is never removed)` } : raw;
 			const said = this.saidOf(v, rel);
 			// What the agent wrote while it said what it thinks of the file is that review, not a use of the file.
-			const k = knows(path.basename(rel), reviewOf(said.released));
+			const k = knows(path.basename(rel), namingOf(said.released));
 			const swept = Object.entries(rules.folders).find(([f]) => f === rel || rel.startsWith(`${f}/`))?.[1];
 			const holds = holdsProtected(rules.protect, rel);
-			entries.push({ ...e, noted: k.noted, used: k.used, ...(k.last ? { last: k.last } : {}), ...(swept ? { swept } : {}), ...(said.kept ? { keeps: true } : {}), ...(said.released ? { released: said.released.at } : {}), ...(holds ? { holds } : {}) });
+			// (What the agent keeps stays whatever anybody says: nobody is waited for.)
+			const waits = said.kept ? [] : this.waitingOn(k.uses, said.released);
+			entries.push({ ...e, noted: k.noted, used: k.used, ...(k.last ? { last: k.last } : {}), ...(waits.length ? { waits } : {}), ...(swept ? { swept } : {}), ...(said.kept ? { keeps: true } : {}), ...(said.released ? { released: said.released.at } : {}), ...(holds ? { holds } : {}) });
 			await new Promise((r) => setImmediate(r));
 		}
 		return { entries, total: listed.total, trash: await sizeOf(path.join(workspace, TRASH)), rules };
@@ -3402,7 +3456,8 @@ export class AgentManager {
 	 * How it goes on is the owner's setting for that agent (`cleanup.tidy`). "ask": the owner confirms
 	 * the list (`auto` false). "auto": nobody is asked, and so only what both agents named goes: the
 	 * agent itself released it (`release_files`, not in a conversation that had read outside content),
-	 * nothing changed or used it since, nothing wrote or used it for `idleDays` before that, and neither
+	 * every conversation of the owner's that used it said so too (`waitingOn`), nothing changed or used it
+	 * since, nothing wrote or used it for `idleDays` before that, and neither
 	 * the agent's memory or instructions nor a schedule names it. What fails one of these is `left`, with
 	 * why. `ask` puts the whole list to the owner all the same, for when they are there and want that.
 	 */
@@ -3478,12 +3533,15 @@ export class AgentManager {
 			const held = this.saidOf(v, rel).kept;
 			if (held) return `${agentId} said it relies on ${held === rel ? "it" : held}`;
 			if (st.mtimeMs > r.at) return `it was changed after ${agentId} released it`;
-			const review = reviewOf(r)!;
-			const k = knows(path.basename(rel), review);
-			// A read during the review is the review, and one in a pass over most of the workspace (a backup, a copy, the
+			const review = reviewOf(r);
+			const k = knows(path.basename(rel), namingOf(r));
+			// A read during a review is the review, and one in a pass over most of the workspace (a backup, a copy, the
 			// system's index) is that program's; the system's note of a read is only ever a hint of a use.
-			const read = (st.atimeMs >= review.from && st.atimeMs <= review.to) || scanned(scans, st.atimeMs) ? 0 : st.atimeMs;
+			const read = inWindows(st.atimeMs, review) || scanned(scans, st.atimeMs) ? 0 : st.atimeMs;
 			if (read > r.at || k.last > r.at) return `it was used after ${agentId} released it`;
+			// Only a conversation that used it knows what it is for: each of them has to have said it can go.
+			const waits = this.waitingOn(k.uses, r).map((c) => this.nameOf(agentId, c) ?? c);
+			if (waits.length) return `${waits.length === 1 ? "the conversation" : "the conversations"} ${waits.map((c) => `"${c}"`).join(", ")} of ${agentId} used it and ${waits.length === 1 ? "has" : "have"} not said that it can go`;
 			if (k.noted.length) return `${k.noted.join(" and ")} of ${agentId} still name${k.noted.length === 1 ? "s" : ""} it`;
 			const touched = Math.max(st.mtimeMs, read, k.last);
 			if (Date.now() - touched < idle) {
@@ -4517,6 +4575,9 @@ export class AgentManager {
 						)
 				: [];
 		live.leaf = profile.leaf;
+		// A copy of a conversation reads what it read: it carries its outside-content mark, never less.
+		const copiedMark = task.meta.copyOf ? this.outsideMark(agent.id, task.meta.copyOf) : undefined;
+		if (copiedMark) live.taint(copiedMark);
 		live.answers = new Set([...(fam?.names ?? []), ...stubs.map((t) => t.name)]);
 		const customTools = [...own, ...(fam ? fam.tools : []), ...stubs];
 
@@ -4566,7 +4627,12 @@ export class AgentManager {
 			const created = await createAgentSessionFromServices({ services, sessionManager: o.sessionManager, sessionStartEvent: o.sessionStartEvent, model, thinkingLevel: (live.thinking ?? agent.thinking) as any, excludeTools, customTools });
 			return { ...created, services, diagnostics: services.diagnostics };
 		};
-		const sessionManager = ephemeral ? SessionManager.create(cwd, sessionDir) : SessionManager.continueRecent(cwd, sessionDir);
+		// A run that answers for a conversation begins with a copy of what was said there, made in its own folder:
+		// the conversation's file is only read.
+		const copied = ephemeral && task.meta.copyOf ? branchFile(sessionFile(path.join(agent.dir, "sessions", task.meta.copyOf)), undefined, sessionDir, cwd) : undefined;
+		// Without what was said there it would answer for a conversation it knows nothing of: it does not answer.
+		if (task.meta.copyOf && !copied) throw new Error(`the conversation ${task.meta.copyOf} of ${agent.id} has no history pine could copy`);
+		const sessionManager = ephemeral && !copied ? SessionManager.create(cwd, sessionDir) : SessionManager.continueRecent(cwd, sessionDir);
 		const runtime = await createAgentSessionRuntime(createRuntime as any, { cwd, agentDir: agent.dir, sessionManager });
 		await runtime.session.bindExtensions({ onError: (e: any) => this.log.warn(`extension error in ${agent.id} (${e.event ?? "?"})`, String(e.error ?? e)) });
 		// The built-in tools are the ones this profile lists, and no other. Said here every time:

@@ -94,6 +94,12 @@ export interface TaskMeta {
 	label?: string;
 	/** A run pine started by itself, with nobody there to answer (the weekly tidying): nothing in it asks the owner. */
 	unattended?: boolean;
+	/**
+	 * A one-off run that begins with a copy of what was said in this conversation of its agent's, and answers
+	 * for it: pine asking a conversation which files it still needs, without writing into it. The conversation
+	 * itself stays as it was.
+	 */
+	copyOf?: string;
 	/** This message was given to a task that was already working (that task's id) instead of becoming work of its own. */
 	steered?: number;
 	/** When the work a steered message was given to read it (ms). */

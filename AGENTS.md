@@ -1087,15 +1087,24 @@ These are invariants. A change that breaks one needs a test that shows why it is
    without following a link, since every agent there has the owner's account already. An agent that is
    working is left alone.
    What else lies in a workspace only the agent knows the use of. Nobody is there to be asked when pine
-   tidies, so what stands in for the owner's yes is the owner's setting (`cleanup.tidy`) and three things
-   that pine itself checks, in `planClean`: the agent said the file can go, the main agent named it, and
-   nothing wrote or used it for `idleDays`. Keep all three, and keep each where it is:
+   tidies, so what stands in for the owner's yes is the owner's setting (`cleanup.tidy`) and four things
+   that pine itself checks, in `planClean`: the agent said the file can go, every conversation of the
+   owner's that used it said so too, the main agent named it, and nothing wrote or used it for `idleDays`.
+   Keep all four, and keep each where it is:
    - The agent's word is `release_files`, noted by pine under the agent's name (kv `verdict:`, which
      `eraseAgent` and `renameAgent` carry) where the agent cannot write. It is registered in the owner's
      conversations only, never for a run started from outside or a sub-agent, and what was said in a
      conversation that had read outside content is noted as that and never goes without the owner. The
      main agent's telling that "the agent agreed" is never taken for it, and no tool lets the main agent
      release another agent's files.
+   - A conversation's word is the same `release_files`, noted with the conversation that spoke (`by` of a
+     release; `waitingOn`): said there, or in a copy of it that pine asks (`workspace_files` with `ask`).
+     The copy is a one-off run (`_t`, `TaskMeta.copyOf`) that begins with a copy of the conversation's
+     file (`branchFile` into its own folder; the conversation's file is only read), carries the
+     conversation's outside-content mark, and leaves nothing in the conversation or in the owner's list.
+     A conversation that used the file after it spoke holds it again. A release said only after outside
+     content does not take the place of one that was not; it counts as that conversation not holding the
+     file. What outside content started (`~u`) is not asked and holds a file only by a recent use.
    - The main agent's word is `clean_workspace`: its alone, class `setup`. A name that is not there is
      refused whole (a list written from memory does not pass), and so are the agent's own files, its skill
      folders (`ownIn`), what is in the trash and what the agent keeps. With `tidy` "ask", or `ask` on the
@@ -1104,8 +1113,8 @@ These are invariants. A change that breaks one needs a test that shows why it is
      (`Size.read`, which can only show a use, never the lack of one) and the agent's last naming of the
      file in its own tool calls and answers of the conversations that are kept (`doings`: never what a
      tool returned or what the agent was told). The review itself is no use (`REVIEW_TOOLS`, and what the
-     run that released it did, from that run's start: `reviewOf`); a use before that run counts, however
-     shortly before. A file changed or used after its release is released no more, and one its memory,
+     run that released it did, from that run's start: `reviewOf` for reads, `namingOf` for what that
+     conversation itself wrote); a use before that run counts, however shortly before. A file changed or used after its release is released no more, and one its memory,
      instructions or a schedule names stays. A released folder is checked file by file (`planClean`), so
      that a folder its instructions name as the place to write keeps its new files and loses its old.
    What is taken is moved into the workspace's `.trash`, where it lay, for `trashDays`: that and the

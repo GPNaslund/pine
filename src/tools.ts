@@ -53,6 +53,15 @@ const reviewLines = (entries: ReviewEntry[]): string[] =>
 const reviewAsk = (lines: string[]) =>
 	`[from pine] Your workspace is being tidied, and only you know which of your files you still need. Go through the list below. Then call release_files once: "keep" lists what you rely on, "remove" lists what you no longer need. Use the names exactly as they stand here. Leave out what you are not sure about: it stays. Nothing is deleted by what you say: a file you release waits in a trash folder first, and only if nothing has used it for a while. Answer in a few words of text, and make nothing new while you do this (no recordings, no files).\n\n${lines.join("\n")}`;
 
+/**
+ * What a conversation is asked, in a copy of itself, about the files it used: pine's own words and those names.
+ * The copy holds the conversation, so it knows what the files were for; what it answers is not added to it.
+ */
+const copyAsk = (files: string[]) =>
+	`[from pine] Your workspace is being tidied. This is a copy of a conversation in which you used the files below: you answer for that conversation here, and nothing said here is added to it. Say which of these files that conversation still needs. Call release_files once: "keep" lists what it relies on or may need again, "remove" lists what it no longer needs. Use the names exactly as they stand here. Leave out what you are not sure about: it stays. Nothing is deleted by what you say. Do nothing else (no other tools, no files), and answer in a few words.\n\n${files.join("\n")}`;
+/** The most conversations asked about their files in one review of a workspace: the most recently used first. */
+const MAX_ASKED = 12;
+
 const parseLoose = (s: string | undefined): unknown => {
 	if (s === undefined || s === "") return undefined;
 	try {
@@ -725,10 +734,12 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					keep: Type.Optional(Type.Array(Type.String(), { description: 'What you rely on and want left alone, for example ["templates", "contacts.csv"]' })),
 				}),
 				execute: async (_id, p) => {
-					run();
+					const r = run();
 					if (!p.remove?.length && !p.keep?.length) throw new Error('give "remove" (what you no longer need) or "keep" (what you rely on), or both');
+					// The conversation that says it: this one, or the one this run is a copy of. A one-off run speaks for none.
+					const conversation = r.task.meta.copyOf ?? (live.ephemeral ? undefined : live.key);
 					// The run that says it: what it does with the files meanwhile is the review, not a use of them.
-					const done = manager.releaseFiles(agent.id, { remove: p.remove, keep: p.keep, tainted: Boolean(live.tainted), since: run().task.started ?? Date.now() });
+					const done = manager.releaseFiles(agent.id, { remove: p.remove, keep: p.keep, tainted: Boolean(live.tainted), since: r.task.started ?? Date.now(), ...(conversation ? { conversation, copy: Boolean(r.task.meta.copyOf) } : {}) });
 					const said = [
 						done.released.length && `No longer needed: ${done.released.join(", ")}.`,
 						done.kept.length && `Relied on, and left alone: ${done.kept.join(", ")}.`,
@@ -2513,11 +2524,11 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 				defineTool({
 					name: "workspace_files",
 					label: "Workspace files",
-					description: 'List what lies in an agent\'s workspace, by name: each file and folder with its size, when it was last written and read, and what pine knows about it (named in the agent\'s memory or instructions, used by a schedule, used by the agent in a conversation that is kept, what the agent itself said of it, deleted by age already, or one that always stays). It reads no file. The first step of tidying a workspace. With "ask": true pine first has the agent itself go through its files and say which it still needs and which can go (this takes a while); what it said then stands in the list. Then clean_workspace takes away what you both agree can go. With "folder": what is inside one folder. What this returns counts as outside content: a name can come from a web page or a mail.',
+					description: 'List what lies in an agent\'s workspace, by name: each file and folder with its size, when it was last written and read, and what pine knows about it (named in the agent\'s memory or instructions, used by a schedule, used by the agent in a conversation that is kept, what the agent itself said of it, deleted by age already, or one that always stays). It reads no file. The first step of tidying a workspace. With "ask": true pine first has the agent itself go through its files and say which it still needs and which can go, and asks each of its conversations that used one of them too (this takes a while); what they said then stands in the list. Then clean_workspace takes away what you both agree can go. With "folder": what is inside one folder. What this returns counts as outside content: a name can come from a web page or a mail.',
 					parameters: Type.Object({
 						agent: Type.Optional(Type.String({ description: `The agent whose workspace it is. Leave out for your own. Agents: ${Object.keys(cfg.agents).join(", ")}` })),
 						folder: Type.Optional(Type.String({ description: "A folder in the workspace, from its top, to list what is inside it. Leave out for the top" })),
-						ask: Type.Optional(Type.Boolean({ description: "true: first have the agent itself say which of its files it still needs and which can go. Not for your own workspace: there you say it yourself, with release_files" })),
+						ask: Type.Optional(Type.Boolean({ description: "true: first have the agent and its conversations that used the files say which they still need and which can go. Not for your own workspace: there you say it yourself, with release_files" })),
 					}),
 					execute: async (_id, p, signal) => {
 						const r = run();
@@ -2529,11 +2540,33 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						if (p.ask === true && !mine) {
 							// The agent is asked in pine's own words, with the names of its own files: nothing of this conversation
 							// reaches it, so it is asked also after this conversation has read outside content.
-							const lines = reviewLines((await manager.workspaceFiles(a.id, folder)).entries);
+							const entries = (await manager.workspaceFiles(a.id, folder)).entries.filter((e) => !e.own).slice(0, 150);
+							const lines = reviewLines(entries);
 							if (lines.length) {
-								const child = manager.submit({ agent: a.id, prompt: reviewAsk(lines), session: "new", kind: "delegate", parent: r.task, level: manager.effectiveLevel(agent, live), label: "which files are still needed" });
-								const res = await manager.awaitChildren(r, [child.id], signal);
-								answer = res[0].status === "done" ? `\n\n${a.id} went through its files. What it said of each stands in the list. Its own words: ${truncate(res[0].text || "(none)", 600)}` : `\n\n${a.id} did not get through its files (${res[0].status}): ${truncate(res[0].error ?? "no details", 200)}. Nothing it has not released goes without your owner's yes.`;
+								const level = manager.effectiveLevel(agent, live);
+								// Each conversation that used one of them is asked too, about those files, in a copy of itself: it
+								// knows what they were for. One that works right now is asked next time; until then the files stay.
+								const convs = manager.conversations(a.id);
+								const asks = new Map<string, string[]>();
+								for (const e of entries) for (const c of e.waits ?? []) asks.set(c, [...(asks.get(c) ?? []), e.path]);
+								const order = [...asks.keys()].filter((c) => !convs.find((x) => x.session === c)?.working).sort((x, y) => (convs.find((c) => c.session === y)?.last ?? 0) - (convs.find((c) => c.session === x)?.last ?? 0));
+								const children: Array<{ id: number; conversation?: string }> = [];
+								for (const c of order.slice(0, MAX_ASKED)) {
+									try {
+										children.push({ id: manager.submit({ agent: a.id, prompt: copyAsk(asks.get(c)!), session: "new", copyOf: c, kind: "delegate", parent: r.task, level, label: `which files "${manager.nameOf(a.id, c) ?? c}" still needs` }).id, conversation: c });
+									} catch {
+										// (Too much waits for that agent: the conversation is asked next time, and its files stay until then.)
+									}
+								}
+								children.push({ id: manager.submit({ agent: a.id, prompt: reviewAsk(lines), session: "new", kind: "delegate", parent: r.task, level, label: "which files are still needed" }).id });
+								const res = await manager.awaitChildren(r, children.map((c) => c.id), signal);
+								const own = res.at(-1)!;
+								answer = own.status === "done" ? `\n\n${a.id} went through its files. What it said of each stands in the list. Its own words: ${truncate(own.text || "(none)", 600)}` : `\n\n${a.id} did not get through its files (${own.status}): ${truncate(own.error ?? "no details", 200)}. Nothing it has not released goes without your owner's yes.`;
+								const name = (c: string) => `"${manager.nameOf(a.id, c) ?? c}"`;
+								const answered = children.filter((c, i) => c.conversation && res[i].status === "done").map((c) => name(c.conversation!));
+								const silent = [...asks.keys()].map(name).filter((n) => !answered.includes(n));
+								if (answered.length) answer += ` Its conversations that used them said which they still need: ${answered.join(", ")}.`;
+								if (silent.length) answer += ` Not asked or no answer this time: ${silent.join(", ")}; what they used stays until they are asked again.`;
 							}
 						}
 						const w = await manager.workspaceFiles(a.id, folder);
@@ -2551,6 +2584,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 								e.swept && `deleted by age already, after ${e.swept} ${e.swept === 1 ? "day" : "days"}`,
 								e.noted.length && `named in ${e.noted.join(", ")}`,
 								e.used && `${who} used it in ${e.used} conversation${e.used === 1 ? "" : "s"} that ${e.used === 1 ? "is" : "are"} kept${e.last ? `, last ${agoText(e.last)}` : ""}`,
+								e.waits?.length && `the conversation${e.waits.length === 1 ? "" : "s"} ${e.waits.map((c) => `"${manager.nameOf(a.id, c) ?? c}"`).join(", ")} used it and ${e.waits.length === 1 ? "has" : "have"} not said it can go`,
 								// A read after the last write: something opened it since.
 								e.read - e.changed > 60_000 && `last read ${agoText(e.read)}`,
 							].filter(Boolean);
