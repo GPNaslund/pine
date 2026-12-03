@@ -357,6 +357,8 @@ export class AcpHost {
 	private procs = new Map<string, Promise<Proc>>();
 	private bySess = new Map<string, Sess>();
 	private byWord = new Map<string, Sess>();
+	/** The tools of a session that is being opened, by its word: what the bridge lists before the session is there. */
+	private early = new Map<string, Sess["tools"]>();
 	private door?: http.Server;
 	private doorPort = 0;
 	private file: AcpFile = { harnesses: {} };
@@ -526,9 +528,17 @@ export class AcpHost {
 		if (!sess) {
 			const proc = await this.proc(id);
 			const word = crypto.randomBytes(18).toString("base64url");
+			// A program may connect to the bridge while it opens the session (Claude Code does, and lists the tools then):
+			// the door knows the word and the tools before session/new returns.
+			this.early.set(word, getCurrentTools(context.messages));
 			// Its own home, not the conversation's folder: its sandbox closes that, and a program that checks its folder (Claude Code)
 			// refuses one it cannot read. pine's tools work in the conversation's folder, and the note before each message names it.
-			const created: any = await proc.rpc.request("session/new", { cwd: realish(harnessHome(this.cfg.home, id)), mcpServers: [await this.bridgeFor(proc, word)], ...this.systemPrompt(proc, context) });
+			let created: any;
+			try {
+				created = await proc.rpc.request("session/new", { cwd: realish(harnessHome(this.cfg.home, id)), mcpServers: [await this.bridgeFor(proc, word)], ...this.systemPrompt(proc, context) });
+			} finally {
+				this.early.delete(word);
+			}
 			sess = this.newSess(id, proc, created, pi, conv);
 			sess.word = word;
 			this.byWord.set(word, sess);
@@ -888,7 +898,8 @@ export class AcpHost {
 			protocolVersion: 1,
 			// No file system and no terminal: the program acts only through pine's tools.
 			// A sign-in in a terminal is one pine runs, by the owner's hand (`pine acp login`): so its methods are listed.
-			clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true } },
+			// Its notices (a server that did not start, another model it fell back to) come apart from its answer, into pine's log.
+			clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true }, session: { notices: {} } },
 			clientInfo: { name: "pine", title: "pine", version: pineVersion() },
 		});
 		log.info(`started ${entry.name}${entry.version ? ` ${entry.version}` : ""}`);
@@ -970,6 +981,12 @@ export class AcpHost {
 			case "tool_call_update":
 				if (u.status === "completed" || u.status === "failed") this.toolDone(sess, u.toolCallId);
 				break;
+			case "notice": {
+				// What the program says about itself, not to the owner: the log has it, the answer does not.
+				const say = [u.title, u.description].filter((t) => typeof t === "string" && t.trim()).join(": ").replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 500);
+				if (say) this.log[u.severity === "warning" || u.severity === "error" ? "warn" : "info"](`ACP ${sess.harness} in ${sess.conv.key || "a request of pine's"}: ${say}`);
+				break;
+			}
 		}
 	}
 
@@ -1019,7 +1036,8 @@ export class AcpHost {
 
 	private serve(req: http.IncomingMessage, res: http.ServerResponse): void {
 		const m = /^\/mcp\/([\w-]+)$/.exec(req.url ?? "");
-		const sess = m ? this.byWord.get(m[1]) : undefined;
+		const early = m ? this.early.get(m[1]) : undefined;
+		const sess: Sess | undefined = m ? (this.byWord.get(m[1]) ?? (early ? ({ tools: early } as Sess) : undefined)) : undefined;
 		const word = m?.[1];
 		const auth = String(req.headers.authorization ?? "");
 		// A page in a browser names its origin; the program does not. Its word is in the address, and in the header where it sends one.
@@ -1072,6 +1090,8 @@ export class AcpHost {
 				const name = String(m.params?.name ?? "");
 				// Only what pi declared for this conversation: a session's tools are its registration (rule 4).
 				if (!sess.tools.some((t) => t.name === name)) return { result: { content: [{ type: "text", text: `There is no tool "${name}" here.` }], isError: true } };
+				// Listed while its session was being opened: a call waits for the session's turn.
+				if (!sess.proc) return { result: { content: [{ type: "text", text: "The session is not open yet. Call the tool again in your turn." }], isError: true } };
 				const args = m.params?.arguments && typeof m.params.arguments === "object" && !Array.isArray(m.params.arguments) ? m.params.arguments : {};
 				sess.bridged++;
 				const result = await new Promise<McpResult>((resolve) => {

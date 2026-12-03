@@ -12,6 +12,8 @@
 //   {"ask": {"title": ..., "kind": ...}}  asks pine's permission for a tool of its own
 //   {"fs": "/path"}                       asks pine to read a file (pine offers no file system)
 //   {"wait": ms}                          waits, and stops waiting when the turn is cancelled
+//   {"notice": "text"}                    a notice about itself, as Claude Agent sends one: apart from the answer where
+//                                         the client takes notices (session.notices), else in the answer as a quote
 //   {"end": "end_turn" | "refusal" | "max_tokens" | ...}   how the turn ends (default end_turn)
 //
 // What it was told and what came back is written, a JSON line each, to record.jsonl in its HOME,
@@ -55,6 +57,7 @@ const record = (what) => fs.appendFileSync(path.join(process.env.HOME ?? ".", "r
 const http = process.env.ACP_STANDIN_STDIO !== "1";
 
 let next = 1;
+let notices = false;
 const waiting = new Map();
 const sessions = new Map();
 const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}\n`);
@@ -149,6 +152,10 @@ async function turn(sess, params) {
 			};
 			record({ kind: "probe", read: (step.probe.read ?? []).map((p) => tryIt(() => fs.readFileSync(p))), write: (step.probe.write ?? []).map((p) => tryIt(() => fs.writeFileSync(p, "x"))) });
 		}
+		if (step.notice !== undefined) {
+			if (notices) update(sess.id, { sessionUpdate: "notice", severity: "warning", title: step.notice, description: "Its tools are unavailable in this session." });
+			else update(sess.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `\n\n> **${step.notice}:** Its tools are unavailable in this session.\n\n` } });
+		}
 		if (step.wait) await new Promise((r) => (sess.stopWaiting = r) && setTimeout(r, step.wait));
 		if (step.end) end = step.end;
 	}
@@ -162,6 +169,7 @@ async function handle(msg) {
 	switch (msg.method) {
 		case "initialize":
 			record({ kind: "initialize", params: p });
+			notices = typeof p.clientCapabilities?.session?.notices === "object";
 			return {
 				protocolVersion: 1,
 				// As Claude Agent says it: the modes of a system prompt it takes. Its sign-in in a terminal only for a client that runs one.
@@ -180,6 +188,15 @@ async function handle(msg) {
 			}
 			const id = `s${next++}`;
 			sessions.set(id, { id, mcpServers: p.mcpServers ?? [], cancelled: false });
+			// What Claude Code does: it connects to its MCP servers and lists their tools while it opens the session.
+			if (http && p.mcpServers?.[0]?.url) {
+				try {
+					const r = await mcp(sessions.get(id), "tools/list", {});
+					record({ kind: "early", ok: true, names: r.tools.map((t) => t.name) });
+				} catch (e) {
+					record({ kind: "early", ok: false, error: e.message });
+				}
+			}
 			record({ kind: "new", session: id, cwd: p.cwd, mcpServers: p.mcpServers, systemPrompt: p.systemPrompt ?? null, env: { HOME: process.env.HOME } });
 			return { sessionId: id, configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "fast", options: [{ value: "fast", name: "Fast" }, { value: "smart", name: "Smart" }] }] };
 		}

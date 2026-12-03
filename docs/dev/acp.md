@@ -65,6 +65,12 @@ Found on Claude Agent 0.114.0 (`@agentclientprotocol/claude-agent-acp`), and kep
   `~/.claude/.credentials.json` when that fails. Behind the sandbox it fails, so the sign-in, run
   there too, is a file in the program's home, which the program reads when it works.
 - Without a sign-in a prompt is refused with `Authentication required`.
+- Claude Code connects to its MCP servers, and lists their tools, while `session/new` is still open:
+  the bridge's door knows a session's word and its tools before `session/new` returns (`early`),
+  else it answers 404 and Claude Code says `ENDPOINT_NOT_FOUND` and goes on without pine's tools.
+- Its notices (an MCP server that did not start, a fallback to another model after a refusal) are
+  quoted into its answer as `> **Title:** ...` unless the client has
+  `clientCapabilities.session.notices`; pine has it, takes them as `notice` updates and logs them.
 
 ## Not done yet
 

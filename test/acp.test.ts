@@ -40,11 +40,14 @@ test("acp: a message goes to the program as a prompt, and what it says is the an
 	assert.equal(r.text, "HELLO THERE");
 	const rec = record(h);
 	const init = rec.find((e) => e.kind === "initialize");
-	assert.deepEqual(init.params.clientCapabilities, { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true } }, "no file system, no terminal; a sign-in in a terminal is the owner's");
+	assert.deepEqual(init.params.clientCapabilities, { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true }, session: { notices: {} } }, "no file system, no terminal; a sign-in in a terminal is the owner's; notices apart from the answer");
 	assert.equal(init.params.clientInfo.name, "pine");
 	const opened = rec.find((e) => e.kind === "new");
 	assert.equal(opened.mcpServers.length, 1, "pine's bridge is its one MCP server");
 	assert.equal(opened.mcpServers[0].type, "http");
+	const early = rec.find((e) => e.kind === "early");
+	assert.ok(early?.ok, `the bridge answers while the session is being opened (Claude Code connects then): ${early?.error ?? ""}`);
+	assert.ok(early.names.includes("manual"), "and lists the conversation's tools then");
 	assert.match(opened.mcpServers[0].url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\/[\w-]+$/);
 	assert.equal(opened.systemPrompt?.mode, "override", "pine's prompt goes in as the session's system prompt, in place of the program's");
 	assert.match(opened.systemPrompt.content[0].text, /\S/);
@@ -61,6 +64,10 @@ test("acp: a message goes to the program as a prompt, and what it says is the an
 		[["model", "smart"]],
 		"the model is chosen by the program's own option",
 	);
+
+	// What the program says about itself goes to pine's log, not into the answer.
+	const noted = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: acp([{ notice: 'MCP server "x" failed to start' }, { say: "fine" }]) });
+	assert.equal(noted.text, "fine");
 
 	// The next message goes to the same session; only what is new is sent.
 	const again = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: "second message" });
