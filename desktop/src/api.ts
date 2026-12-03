@@ -584,6 +584,15 @@ export interface AcpPrograms {
 	offered: string[];
 	/** Why no program can run on this computer. */
 	cannot?: string;
+	/** What an install, or a new question to a program, is at, by the program's id. */
+	progress?: Record<string, AcpProgress>;
+}
+
+/** How far an install is: its step and, while it downloads, how many bytes of how many (`total` when the server said). */
+export interface AcpProgress {
+	step: "download" | "unpack" | "npm" | "ask";
+	done?: number;
+	total?: number;
 }
 
 /** A program the ACP Registry has, as pine offers it (`GET /acp/available`). */

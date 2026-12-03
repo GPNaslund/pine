@@ -28,7 +28,8 @@ more of those, and `pine acp add <id> --any` installs one anyway.
 1. Install: `pine acp add antigravity-acp`, or Settings > Models > **Agent Client Protocol** in the
    Pine app. pine downloads the program the registry names for your system, checks it against the
    registry's checksum, and keeps it in `~/.pine/acp/<id>/`. An npm package is installed with its
-   install scripts off (`--scripts` turns them on).
+   install scripts off (`--scripts` turns them on). Some programs are large (Claude Agent carries all of
+   Claude Code, several hundred megabytes): both show how far the download is.
 2. Sign in: `pine acp login antigravity-acp` in a terminal. It runs the program's own sign-in, which
    opens your browser. What it keeps stays in the program's own home, `~/.pine/acp/<id>/home`. pine
    never reads it.

@@ -17,6 +17,7 @@ import { Sidebar as SidebarRoot, SidebarContent, SidebarGroup, SidebarGroupConte
 import { Pulse } from "@/components/pulse";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "cn";
 import { Activity, type ComponentProps, Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -26,7 +27,7 @@ import { AgentFiles, changedFiles, FilesSkeleton, FileTabs, UnsavedBar } from ".
 import { Editor } from "./Editor.tsx";
 import { Model, store, type UpdatePhase, useModel, useSignal } from "./model.ts";
 import { SignInRun } from "./sign-in.ts";
-import { AcpPrograms } from "./acp-programs.ts";
+import { AcpPrograms, progressText, progressValue } from "./acp-programs.ts";
 
 /** What a part follows while what it follows is not there yet. */
 const IDLE = new Model();
@@ -1540,9 +1541,8 @@ function AcpProgramRow({ p, acp }: { p: AcpProgram; acp: AcpPrograms }) {
 					{p.running ? <Badge>running</Badge> : null}
 				</>}
 			description={[
-				<span key="models" className="font-mono">{p.models.join(", ")}</span>,
-				inUse ? `Used by ${p.users.join(", ")}. To remove it, choose another model there first.` : "No agent uses it yet. Choose one of its models on an agent's page.",
-				...(p.running ? [] : ["Not running now. It starts when an agent needs it."]),
+				`Models: ${p.models.map((m) => m.slice(`acp-${p.id}/`.length)).join(", ")}`,
+				...(inUse ? [`Used by ${p.users.join(", ")}. To remove it, choose another model there first.`] : []),
 			]}
 			actions={<>
 				<Button variant="outline" size="sm" data-action="ask-again" disabled={Boolean(acp.busy)} onClick={() => void acp.refresh(p.id)}>
@@ -1568,10 +1568,10 @@ function AcpProgramRow({ p, acp }: { p: AcpProgram; acp: AcpPrograms }) {
 	);
 }
 
-/** What a program said when it was installed or asked again: that it needs a sign-in, or its models. */
+/** What a program said when it was installed or asked again that the owner has to act on: that it needs a sign-in. */
 function AcpAnswerNote({ answer }: { answer: AcpAnswer }) {
-	if (answer.signIn)
-		return (
+	if (!answer.signIn) return null;
+	return (
 			<Alert data-acp-answer="sign-in">
 				<InfoIcon />
 				<AlertTitle>{answer.name} needs a sign-in</AlertTitle>
@@ -1580,11 +1580,6 @@ function AcpAnswerNote({ answer }: { answer: AcpAnswer }) {
 					<AcpSignIn login={answer.login} />
 				</AlertDescription>
 			</Alert>
-		);
-	return (
-		<ItemDescription data-acp-answer="models" className="line-clamp-none wrap-anywhere">
-			{answer.models.length ? `It answered with ${plural(answer.models.length, "model")}: ${answer.models.join(", ")}. Choose one as an agent's model on the agent's page, or in the bar under a conversation.` : "It answered, and leaves the choice of model to itself. Choose its default model for an agent."}
-		</ItemDescription>
 	);
 }
 
@@ -1596,37 +1591,17 @@ function AcpInstallDialog({ acp, close }: { acp: AcpPrograms; close: () => void 
 	useModel(acp);
 	const s = useModel(store);
 	const [picked, setPicked] = useState<AcpAvailable>();
-	const [done, setDone] = useState<AcpAnswer>();
 	const busy = acp.busy?.step === "install";
 	const install = async () => {
 		if (!picked) return;
-		const answer = await acp.install(picked.id);
-		if (answer) setDone(answer);
+		// Done is said in a notice, and a sign-in it needs on its row: there is nothing more to show here.
+		if (await acp.install(picked.id)) close();
 	};
 	const whose = picked ? (picked.vendor ?? picked.name) : "";
 	return (
 		<Dialog open onOpenChange={(open) => open || busy || close()}>
 			<DialogContent showCloseButton={false} className="sm:max-w-xl">
-				{done && picked ? (
-					<>
-						<DialogHeader>
-							<DialogTitle>{done.name} is installed</DialogTitle>
-							{done.signIn ? null : <DialogDescription>Its models are now listed with the others. Choose one as an agent's model, on the agent's page or in the bar under a conversation.</DialogDescription>}
-						</DialogHeader>
-						<FieldGroup className="select-text">
-							{done.signIn ? <AcpAnswerNote answer={done} /> : (
-								<ItemGroup>
-									{["default", ...done.models.filter((m) => m !== "default")].map((m) => (
-										<SettingsItem key={m} title={<span className="font-mono wrap-anywhere">acp-{picked.id}/{m}</span>} description={m === "default" ? "Leaves the choice of model to the program." : undefined} />
-									))}
-								</ItemGroup>
-							)}
-						</FieldGroup>
-						<DialogFooter>
-							<Button onClick={close}>Done</Button>
-						</DialogFooter>
-					</>
-				) : picked ? (
+				{picked ? (
 					<>
 						<DialogHeader>
 							<DialogTitle>Install {picked.name}?</DialogTitle>
@@ -1638,6 +1613,12 @@ function AcpInstallDialog({ acp, close }: { acp: AcpPrograms; close: () => void 
 							<ItemGroup className="select-text">
 								<SettingsItem title="Its terms" description={<span className="font-mono">{picked.terms}</span>} actions={<Button variant="outline" size="sm" onClick={() => void bridge.open(picked.terms!)}><ExternalLinkIcon data-icon="inline-start" />Open</Button>} />
 							</ItemGroup>
+						) : null}
+						{busy ? (
+							<Progress data-acp-progress="" value={progressValue(acp.progress)}>
+								<ProgressLabel>{progressText(acp.progress)}</ProgressLabel>
+								{progressValue(acp.progress) === null ? null : <ProgressValue />}
+							</Progress>
 						) : null}
 						<DialogFooter>
 							<Button variant="outline" disabled={busy} onClick={() => setPicked(undefined)}>Back</Button>

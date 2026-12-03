@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import { cannotRun } from "../../../src/acp.ts";
+import { standInRegistry } from "../../../test/support/acp-registry.ts";
 import { openPage } from "../support/page.ts";
 
 const STANDIN = path.resolve(import.meta.dirname, "..", "..", "..", "test", "support", "acp-agent.mjs");
@@ -22,7 +23,7 @@ const installed = {
 	}),
 };
 
-test("the programs installed are listed with their models and who runs on them, and asking one again keeps what it answered", { skip }, async (t) => {
+test("the programs installed are listed with their models and who runs on them, and asking one again says so, keeping only a sign-in it needs", { skip }, async (t) => {
 	const p = await openPage({ files: installed, agents: { main: {}, scout: { agent: { model: "acp-standin/fast" } } } });
 	t.after(() => p.close());
 	const { AcpPrograms } = await p.load<typeof import("../../src/acp-programs.ts")>("acp-programs.ts");
@@ -41,7 +42,8 @@ test("the programs installed are listed with their models and who runs on them, 
 	assert.ok(answer, JSON.stringify(p.toasts));
 	assert.deepEqual(answer.models, ["fast", "smart"]);
 	assert.equal(answer.signIn, undefined);
-	assert.equal(acp.answers.get("standin"), answer, "the answer stays with its row");
+	assert.equal(acp.answers.get("standin"), undefined, "nothing is left to do on its row");
+	assert.ok(p.toasts.some((x) => /Stand-in/.test(String(x.title ?? x.description))), JSON.stringify(p.toasts));
 	assert.equal(acp.busy, undefined);
 	assert.ok(acp.list!.installed.some((x) => x.id === "standin"), "the list was asked again");
 
@@ -68,4 +70,31 @@ test("a program an agent runs on is not removed, and one nothing runs on is", { 
 	assert.equal(await acp.remove("broken"), true);
 	assert.deepEqual(acp.list!.installed.map((x) => x.id), ["standin"]);
 	assert.equal(acp.busy, undefined);
+});
+
+test("an install shows how far its download is while it runs, and says when it is done", { skip }, async (t) => {
+	const reg = await standInRegistry();
+	t.after(() => reg.close());
+	process.env.PINE_ACP_REGISTRY = reg.file;
+	t.after(() => delete process.env.PINE_ACP_REGISTRY);
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const { AcpPrograms, progressText, progressValue } = await p.load<typeof import("../../src/acp-programs.ts")>("acp-programs.ts");
+	const acp = new AcpPrograms();
+	await acp.load();
+
+	reg.hold();
+	const installing = acp.install("claude-acp");
+	await p.until(() => acp.progress?.step === "download" && acp.progress.done === 100, "the download's progress");
+	assert.equal(acp.progress!.total, reg.bytes.length);
+	assert.equal(progressValue(acp.progress), Math.floor((100 / reg.bytes.length) * 100));
+	assert.match(progressText(acp.progress), /^Downloading 0 MB of 0 MB$/);
+	reg.release();
+	const answer = await installing;
+	assert.ok(answer, JSON.stringify(p.toasts));
+	assert.equal(acp.progress, undefined);
+	assert.equal(acp.busy, undefined);
+	assert.equal(acp.answers.size, 0, "nothing more to show: no sign-in needed");
+	assert.ok(p.toasts.some((x) => /Installed Claude Agent/.test(String(x.title ?? x.description))), JSON.stringify(p.toasts));
+	assert.deepEqual(acp.list!.installed.map((x) => x.id), ["claude-acp"]);
 });
