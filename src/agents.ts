@@ -53,7 +53,7 @@ import { INTRODUCE, introducedKey } from "./hatch.ts";
 import { BACKGROUND_HELP, BACKGROUND_NOT_HERE, BACKGROUND_PARAM, backgroundRefused, endedLabel, endedNotice, endedReport, startedText, tailOf, terminalNotice, terminalReport, type TerminalRun, TIMEOUT_HINT } from "./background.ts";
 import { Snapshots } from "./snapshots.ts";
 import * as worktrees from "./worktrees.ts";
-import { caches, capCaches, clearCaches, emptyTrash, listWorkspace, nameIn, removeAll, removeOld, type Size, sizeOf, sizeText, toTrash, type WorkspaceEntry } from "./cleanup.ts";
+import { caches, capCaches, clearCaches, emptyTrash, listWorkspace, nameIn, removeAll, removeOld, scanMinutes, scanned, type Size, sizeOf, sizeText, toTrash, type WorkspaceEntry } from "./cleanup.ts";
 import type { Notices } from "./notices.ts";
 import { homePath } from "./workspace-view.ts";
 import { branchFile, onBranch, ownerMessage, redoMessage, sessionFile, standingBefore, Turns, type TurnView, type UndoHost, undoMessage, type UndoResult, undoTo } from "./undo.ts";
@@ -262,19 +262,32 @@ function names(text: string, name: string): boolean {
  * What the main agent is told when pine has it tidy the workspaces: pine's own words and the names of agents.
  * Nobody is there to answer, so it is told to ask nothing.
  */
-const reviewTask = (main: string, agents: string[], attended = false) => {
+/** An agent the review leaves out, and why, in words for the main agent to pass on. */
+export interface Skipped {
+	agent: string;
+	why: string;
+}
+
+/**
+ * What the main agent is told to do in a review of the agents' workspaces. `here`: in the conversation the
+ * owner asked in, where they watch each agent's run; otherwise in a run of its own that pine started.
+ */
+export const reviewTask = (main: string, agents: string[], o: { attended?: boolean; here?: boolean; dry?: boolean; days?: number; skipped?: Skipped[] } = {}) => {
 	const others = agents.filter((a) => a !== main);
 	const own = agents.includes(main)
-		? `First your own workspace, before anything else: look at it (ls), and say with release_files what you no longer need and what you rely on. Then clean_workspace without "agent", with the names you released.\n\n`
+		? `First your own workspace, before anything else: look at it (ls), and say with release_files what you no longer need and what you rely on. Then clean_workspace without "agent", with the names you released${o.dry ? ', and "dry": true' : ""}${o.days !== undefined ? `, and "days": ${o.days}` : ""}.\n\n`
 		: "";
 	const rest = others.length
-		? `${agents.includes(main) ? "Then for" : "For"} each of these agents: ${others.join(", ")}.\n1. workspace_files with "agent" and "ask": true. The agent goes through its own files and says what it still needs and what can go; the list then says so for each name.\n2. clean_workspace with "agent" and the names the agent said can go, where you agree that they are of no more use. Leave out what it keeps, what its memory or a schedule names, and what you are unsure of.\n\n`
+		? `${agents.includes(main) ? "Then for" : "For"} each of these agents, one after the other: ${others.join(", ")}.\n1. workspace_files with "agent" and "ask": true. The agent goes through its own files and says what it still needs and what can go; the list then says so for each name.\n2. clean_workspace with "agent"${o.dry ? ', "dry": true' : ""}${o.days !== undefined ? `, "days": ${o.days}` : ""} and the names the agent said can go, where you agree that they are of no more use. Leave out what it keeps, what its memory or a schedule names, and what you are unsure of.\n\n`
 		: "";
-	const why = attended ? "Your owner asked for the agents' workspaces to be tidied now." : "It is time to tidy the agents' workspaces, as your owner's cleanup settings say (cleanup.reviewDays).";
-	const asking = attended
-		? "Where an agent's tidying asks your owner, clean_workspace puts the list to them; that is expected."
+	const why = o.here ? "Go through the agents' workspaces now, here, as your owner asked. Your owner watches each agent's answer in this conversation." : o.attended ? "Your owner asked for the agents' workspaces to be tidied now." : "It is time to tidy the agents' workspaces, as your owner's cleanup settings say (cleanup.reviewDays).";
+	const asking = o.attended || o.here
+		? "Where an agent's tidying asks your owner, clean_workspace puts the list to them; that is expected. Where clean_workspace leaves files only because they are too new, it says how to put them to your owner."
 		: 'Nobody is there to answer a question: ask none, and do not use "ask" of clean_workspace.';
-	return `[from pine] ${why}\n\n${own}${rest}${asking} pine takes only what the agent itself released and nothing has used for a while; what it leaves, leave too. At the end say in a few lines what went for each agent and what stayed.`;
+	const days = o.days !== undefined ? ` Your owner said: what nothing used for ${o.days} ${o.days === 1 ? "day" : "days"} can go, this time.` : "";
+	const skipped = o.skipped?.length ? `\n\nNot gone through, and why (say this too):\n${o.skipped.map((x) => `- ${x.agent}: ${x.why}`).join("\n")}` : "";
+	if (o.dry) return `[from pine] ${why}${days} Your owner wants to see what would go first: nothing is removed now. "dry": true on clean_workspace shows what it would take and what it would leave, and takes nothing.\n\n${own}${rest}At the end list for each agent what would go (with sizes) and what would stay and why. Your owner says what happens then.${skipped}`;
+	return `[from pine] ${why}${days}\n\n${own}${rest}${asking} pine takes only what the agent itself released and nothing has used for a while; what it leaves, leave too. At the end say in a few lines what went for each agent and what stayed.${skipped}`;
 };
 
 /** What an agent said of its own files, by their path from the top of its workspace (`AgentManager.releaseFiles`). */
@@ -325,13 +338,15 @@ export interface CleanPlan {
 	agent: AgentConfig;
 	targets: Array<{ path: string; full: string; bytes: number; files: number; folder: boolean }>;
 	/** With `auto`: what was named and does not go without a question. */
-	left: Array<{ path: string; why: string }>;
+	left: Array<{ path: string; why: string; young?: boolean; folder?: string }>;
 	/** Nobody is asked: the agent's setting says so. */
 	auto: boolean;
 	/** The agent takes its own files away now, because it was asked to. */
 	now: boolean;
 	bytes: number;
 	trashDays: number;
+	/** The agent's own "unused for at least" (the setting, not a number given for one tidying). */
+	idleDays: number;
 }
 
 /** What pine's home holds, by what it is: for the owner's storage page and `pine storage`. */
@@ -3145,25 +3160,64 @@ export class AgentManager {
 	 * with none there is no run. The task is pine's own words and agents' names, in a conversation of its
 	 * own each time, so that what an earlier one read does not stand in it. Returns the task, if one was started.
 	 */
-	async startReview(o: { attended?: boolean; notify?: { agent: string; session: string } } = {}): Promise<number | undefined> {
-		const main = mainAgentId(this.cfg);
+	/**
+	 * Which agents a review of the workspaces goes through, and which it leaves out and why. An agent is gone
+	 * through when its tidying is on (one that asks the owner only when they are there) and something in its
+	 * workspace, apart from its own files, was last written `idleDays` ago or longer: nothing younger can go.
+	 */
+	async reviewDue(attended: boolean, idleDays?: number): Promise<{ due: string[]; skipped: Skipped[] }> {
 		const due: string[] = [];
-		// Started by the owner's word (the main agent asked, Review workspaces, pine storage review): the next one by
-		// itself comes its days from now.
-		if (o.attended) this.kv.set("chore:review", Date.now());
+		const skipped: Skipped[] = [];
 		for (const agent of Object.values(this.cfg.agents)) {
 			const rules = cleanupOf(this.cfg, agent);
+			if (rules.tidy === "off") {
+				skipped.push({ agent: agent.id, why: "tidying is switched off for it" });
+				continue;
+			}
 			// With the owner there, an agent whose tidying asks is gone through too; with nobody there it would only wait.
-			if (rules.tidy === "off" || (rules.tidy === "ask" && !o.attended)) continue;
+			if (rules.tidy === "ask" && !attended) {
+				skipped.push({ agent: agent.id, why: "its tidying asks your owner, and nobody is there" });
+				continue;
+			}
 			const listed = await listWorkspace(realish(agent.workspace), "", this.ownIn(agent)).catch(() => undefined);
-			const old = Date.now() - rules.idleDays * 86_400_000;
-			if (listed?.entries.some((e) => !e.own && (e.folder ? (e.oldest ?? Date.now()) : e.changed) < old)) due.push(agent.id);
+			const others = (listed?.entries ?? []).filter((e) => !e.own && !isProtected(rules.protect, e.path.replace(/\/$/, "")));
+			const written = others.map((e) => (e.folder ? (e.oldest ?? Date.now()) : e.changed));
+			const oldest = written.length ? Math.min(...written) : undefined;
+			const idle = idleDays ?? rules.idleDays;
+			if (oldest !== undefined && oldest < Date.now() - idle * 86_400_000) {
+				due.push(agent.id);
+				continue;
+			}
+			const days = oldest === undefined ? 0 : Math.floor((Date.now() - oldest) / 86_400_000);
+			const why = !listed?.entries.length
+				? "its workspace is empty"
+				: oldest === undefined
+					? "it holds only files that always stay (its own, or protected)"
+					: `nothing in it is ${idle} ${idle === 1 ? "day" : "days"} old yet (the oldest was written ${days ? `${days} day${days === 1 ? "" : "s"}` : "less than a day"} ago)`;
+			skipped.push({ agent: agent.id, why });
 		}
+		return { due, skipped };
+	}
+
+	/** The owner started a review: the next one by itself comes its days from now. */
+	reviewedNow(): void {
+		this.kv.set("chore:review", Date.now());
+	}
+
+	/**
+	 * A review of the agents' workspaces in a run of the main agent's own: pine's weekly one, or one the owner
+	 * started outside a conversation (Settings, `pine storage review`). In a conversation the main agent goes
+	 * through them itself, where the owner watches (the cleanup tool's "review").
+	 */
+	async startReview(o: { attended?: boolean; notify?: { agent: string; session: string } } = {}): Promise<number | undefined> {
+		const main = mainAgentId(this.cfg);
+		if (o.attended) this.reviewedNow();
+		const { due, skipped } = await this.reviewDue(Boolean(o.attended));
 		if (!due.length) {
 			this.log.info("the workspaces were looked at: nothing in them is old enough to be tidied");
 			return undefined;
 		}
-		const task = this.submit({ agent: main, session: "new", kind: "notify", trust: "owner", prompt: reviewTask(main, due, Boolean(o.attended)), label: "tidying the agents' workspaces", ...(o.attended ? {} : { unattended: true }), ...(o.notify ? { notify: o.notify } : {}) });
+		const task = this.submit({ agent: main, session: "new", kind: "notify", trust: "owner", prompt: reviewTask(main, due, { attended: Boolean(o.attended), skipped }), label: "tidying the agents' workspaces", ...(o.attended ? {} : { unattended: true }), ...(o.notify ? { notify: o.notify } : {}) });
 		this.log.info(`the main agent goes through the workspaces of ${due.join(", ")} (task #${task.id})`);
 		return task.id;
 	}
@@ -3302,8 +3356,11 @@ export class AgentManager {
 		const rules = cleanupOf(this.cfg, agent);
 		const knows = await this.evidence(agent);
 		const v = this.verdict(agent);
+		const scans = await scanMinutes(workspace);
 		const entries: ReviewEntry[] = [];
-		for (const raw of listed.entries.slice(0, 400)) {
+		for (const listedEntry of listed.entries.slice(0, 400)) {
+			// A read by a program that went through the whole folder is no use: it is not shown as one.
+			const raw = scanned(scans, listedEntry.read) ? { ...listedEntry, read: 0 } : listedEntry;
 			const rel = raw.path.replace(/\/$/, "");
 			// Protected by its cleanup settings: it stays as its own files do, and the agent is not asked about it.
 			const shielded = isProtected(rules.protect, rel);
@@ -3332,7 +3389,7 @@ export class AgentManager {
 	 * the agent's memory or instructions nor a schedule names it. What fails one of these is `left`, with
 	 * why. `ask` puts the whole list to the owner all the same, for when they are there and want that.
 	 */
-	async planClean(agentId: string, paths: unknown, o: { self?: boolean; ask?: boolean; now?: boolean; except?: number } = {}): Promise<CleanPlan> {
+	async planClean(agentId: string, paths: unknown, o: { self?: boolean; ask?: boolean; now?: boolean; except?: number; idleDays?: number } = {}): Promise<CleanPlan> {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`there is no agent "${agentId}". Agents: ${Object.keys(this.cfg.agents).join(", ")}`);
 		const rules = cleanupOf(this.cfg, agent);
@@ -3385,11 +3442,16 @@ export class AgentManager {
 				const s = await sizeOf(full);
 				targets.push({ path: relOf(full), full, bytes: s.bytes, files: s.files, folder: fs.lstatSync(full).isDirectory() });
 			}
-			return { agent, targets, left, auto, now: Boolean(o.now), bytes: targets.reduce((n, t) => n + t.bytes, 0), trashDays: rules.trashDays };
+			return { agent, targets, left, auto, now: Boolean(o.now), bytes: targets.reduce((n, t) => n + t.bytes, 0), trashDays: rules.trashDays, idleDays: rules.idleDays };
 		}
 		const knows = await this.evidence(agent);
+		const scans = await scanMinutes(workspace);
 		const days = (ms: number) => Math.floor(ms / 86_400_000);
-		const idle = rules.idleDays * 86_400_000;
+		// The owner's number for this one tidying, where they gave one ("older than 2 days"); the tool asks them first.
+		const idleDays = o.idleDays ?? rules.idleDays;
+		const idle = idleDays * 86_400_000;
+		// The reasons that are only "too new": released, and nothing else holds it. The owner can let those go now.
+		const young = new Set<string>();
 		/** Why one file stays, or undefined: it goes. `r` is the release that covers it (its own, or its folder's). */
 		const stays = (rel: string, st: fs.Stats, r: Released | undefined): string | undefined => {
 			const shielded = isProtected(rules.protect, rel);
@@ -3401,12 +3463,17 @@ export class AgentManager {
 			if (st.mtimeMs > r.at) return `it was changed after ${agentId} released it`;
 			const review = reviewOf(r)!;
 			const k = knows(path.basename(rel), review);
-			// A read during the review is the review; the system's note of a read is only ever a hint of a use.
-			const read = st.atimeMs >= review.from && st.atimeMs <= review.to ? 0 : st.atimeMs;
+			// A read during the review is the review, and one in a pass over most of the workspace (a backup, a copy, the
+			// system's index) is that program's; the system's note of a read is only ever a hint of a use.
+			const read = (st.atimeMs >= review.from && st.atimeMs <= review.to) || scanned(scans, st.atimeMs) ? 0 : st.atimeMs;
 			if (read > r.at || k.last > r.at) return `it was used after ${agentId} released it`;
 			if (k.noted.length) return `${k.noted.join(" and ")} of ${agentId} still name${k.noted.length === 1 ? "s" : ""} it`;
 			const touched = Math.max(st.mtimeMs, read, k.last);
-			if (Date.now() - touched < idle) return `it was last written or used ${days(Date.now() - touched) ? `${days(Date.now() - touched)} day${days(Date.now() - touched) === 1 ? "" : "s"}` : "less than a day"} ago, and goes only after ${rules.idleDays} days without`;
+			if (Date.now() - touched < idle) {
+				const why = `it was last written or used ${days(Date.now() - touched) ? `${days(Date.now() - touched)} day${days(Date.now() - touched) === 1 ? "" : "s"}` : "less than a day"} ago, and goes only after ${idleDays} ${idleDays === 1 ? "day" : "days"} without`;
+				young.add(why);
+				return why;
+			}
 			return undefined;
 		};
 		for (const full of fulls) {
@@ -3415,7 +3482,7 @@ export class AgentManager {
 			const top = fs.lstatSync(full);
 			if (!top.isDirectory()) {
 				const why = stays(rel, top, r);
-				if (why) left.push({ path: rel, why });
+				if (why) left.push({ path: rel, why, ...(young.has(why) ? { young: true } : {}) });
 				else targets.push({ path: rel, full, bytes: top.size, files: 1, folder: false });
 				continue;
 			}
@@ -3456,11 +3523,11 @@ export class AgentManager {
 				}
 			};
 			await walk(full);
-			for (const [why, n] of Object.entries(kept)) left.push({ path: `${rel}/ (${n} file${n === 1 ? "" : "s"} in it)`, why });
+			for (const [why, n] of Object.entries(kept)) left.push({ path: `${rel}/ (${n} file${n === 1 ? "" : "s"} in it)`, why, ...(young.has(why) ? { young: true, folder: rel } : {}) });
 			if (looked >= MAX_FOLDER_FILES) left.push({ path: `${rel}/`, why: `it holds more than ${MAX_FOLDER_FILES} files: the rest is looked at next time` });
 			if (targets.length === before && !Object.keys(kept).length && looked < MAX_FOLDER_FILES) left.push({ path: `${rel}/`, why: "it is empty" });
 		}
-		return { agent, targets, left, auto, now: false, bytes: targets.reduce((n, t) => n + t.bytes, 0), trashDays: rules.trashDays };
+		return { agent, targets, left, auto, now: false, bytes: targets.reduce((n, t) => n + t.bytes, 0), trashDays: rules.trashDays, idleDays: rules.idleDays };
 	}
 
 	/** Do what `planClean` checked: into the workspace's trash, or deleted at once where the trash keeps nothing. Returns where they are now. */

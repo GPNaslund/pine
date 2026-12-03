@@ -95,7 +95,9 @@ Every agent has the `cleanup` tool for itself. Tell it in your own words; it tur
 | `now` | Clean up now: old temp files, caches over the cap, folders cleared by age, old trash, conversations and sub-agent records that are due |
 | `remove` | Files and folders of its own workspace, into its trash now |
 | `agent` | Main agent only: do it for another agent |
-| `review` | Main agent only: start the whole tidying of the workspaces now ("The weekly review") |
+| `review` | Main agent only: go through all workspaces now, in this conversation ("Tidying on request") |
+| `dry` | With `review`: only show what would go and what would stay. Nothing is removed |
+| `days` | With `review`: "unused for at least" for this time only, such as "files older than 2 days". Nothing is saved |
 
 What keeps things longer or protects them holds at once. What lets pine delete sooner (fewer days,
 a folder cleared by age, tidying switched to `auto`, a path no longer protected) is put to you:
@@ -150,7 +152,7 @@ agent is told why.
 |---|---|---|
 | `release_files` [`remove`] [`keep`] | Every agent | The agent says which files of its own workspace it no longer needs and which it relies on. It deletes nothing |
 | `workspace_files` [`agent`] [`folder`] [`ask`] | The main agent | Lists a workspace by name with what pine knows of each entry. With `ask`, pine first has the agent go through its own files and call `release_files`. It reads no file. Its result counts as outside content, since a name can come from a web page or a mail |
-| `clean_workspace` [`agent`] `remove` [`why`] [`ask`] | The main agent | Takes the named files and folders out of a workspace. A name that is not there is refused, and nothing is removed |
+| `clean_workspace` [`agent`] `remove` [`why`] [`ask`] [`dry`] [`days`] | The main agent | Takes the named files and folders out of a workspace. A name that is not there is refused, and nothing is removed. `dry` only shows what would go and what would stay. `days` replaces `idleDays` this time only; fewer days than the setting are put to you |
 | `storage` | The main agent | What pine's home holds and what goes by itself |
 
 What happens at `clean_workspace` is the agent's `cleanup.tidy`:
@@ -163,8 +165,10 @@ What happens at `clean_workspace` is the agent's `cleanup.tidy`:
 
 With `ask: true` on `clean_workspace` the main agent puts a list to you also where tidying is
 automatic, for a file the agent has not released. That is for when you are there and ask for it.
-In the weekly review, which runs with nobody there, nothing waits for an answer: `ask`, and an
-agent whose `cleanup.tidy` is `ask`, are refused at once and left for when you ask.
+When a file the agent released stays only because it is too new, `clean_workspace` says so, and
+with you there the main agent can put just those files to you (`ask`). In the weekly review, which
+runs with nobody there, nothing waits for an answer: `ask`, `days`, and an agent whose
+`cleanup.tidy` is `ask`, are refused at once and left for when you ask.
 
 What always stays: the agent's own files (`AGENTS.md`, `SOUL.md`, `TOOLS.md`, `MEMORY.md`), its
 skill folders, and what it said it relies on. An agent that is working is not tidied. What an agent
@@ -177,7 +181,7 @@ It does not know. It has three signs, and a file counts as used at the latest of
 | Sign | How far to trust it |
 |---|---|
 | Last written | Always there |
-| Last read, as the system notes it | Linux notes a read about once a day. macOS notes only the first read after a file was written. A disk may be set up to note none. So it can show that a file was used, never that it was not |
+| Last read, as the system notes it | Linux notes a read about once a day. macOS notes only the first read after a file was written. A disk may be set up to note none. So it can show that a file was used, never that it was not. A program that reads most of a workspace within a few minutes (a backup, a copy, a search, the system's index) is not counted as a use |
 | Last named by the agent in a tool call or an answer | Only for conversations that are kept. A sub-agent's reading, and what a removed conversation did, leave no trace |
 
 That is why the agent has to release a file itself, and why the trash keeps it for a while.
@@ -192,10 +196,25 @@ It counts from when it last ran, not from a fixed weekday.
 Only agents with `cleanup.tidy` `auto` are gone through, and only if their workspace holds
 something older than `idleDays`. With none, nothing runs and no model is called. What the review
 did is a task of the main agent (`pine tasks`), and every removal is a line in the log.
-`pine storage review`, Review workspaces in the app, or the main agent's `cleanup` with `review`
-("tidy all the workspaces now") starts one now, with you there: an agent whose `cleanup.tidy` is
-`ask` is gone through too, and its list is put to you. The answer comes back to the conversation
-that asked, and the next one by itself is `reviewDays` from then. `0` turns it off.
+`pine storage review` and Review workspaces in the app start one now in the same way, with you
+there: an agent whose `cleanup.tidy` is `ask` is gone through too, and its list is put to you.
+The next one by itself is `reviewDays` from then. `0` turns it off.
+
+### Tidying on request
+
+Ask the main agent ("clean up all the agents' files") and it goes through the workspaces in your
+conversation (`cleanup` with `review`). Each agent's look at its own files is a delegated task
+there, which you can open to read what it said. The main agent's answer names every agent it
+left out and why: tidying off, an empty workspace, or nothing in it as old as `idleDays`. An
+agent with nothing that old is not asked, since nothing of it could go.
+
+You can also say:
+
+| You say | What happens |
+|---|---|
+| "Show me what would go, don't delete" | `dry`: the agents go through their files, and the main agent lists what would go and what would stay. Nothing is removed. Say "go ahead" afterwards and it does it |
+| "Clean up files older than 2 days" | `days: 2`: for this time only, a file nothing used for 2 days can go. It still has to be one the agent released. Fewer days than the setting are put to you as a list first. The setting stays as it was |
+| "Remove those too" (after it said some are too new) | `clean_workspace` with `ask`: you see those files and say yes |
 
 ## Abandoned worktrees
 
@@ -232,6 +251,8 @@ once your repository has merged it.
 | An agent downloads the same packages again and again | Its caches go over `cleanup.cacheMb`. Raise it for that agent |
 | A file an agent needs was tidied away | Move it back out of `.trash/<number>/` in its workspace. Have the agent call `release_files` with `keep` for it, or note it in its `MEMORY.md`: both keep it from then on |
 | Nothing is ever tidied out of a workspace | The agent has released nothing, or its `cleanup.tidy` is `ask` or `off`. Ask the main agent to tidy that workspace and read why it left each file |
+| The agent released files but they stayed | They are newer than `idleDays`. Ask the main agent to remove them anyway (it asks you with the list), or to clean up with a number of days ("older than 2 days") |
+| A cleanup skipped some agents | Nothing in their workspace was as old as `idleDays`, so nothing could go. The main agent's answer names each one and why |
 | I do not want an agent's files touched | Set its `cleanup.tidy` to `off`, or tell it to protect what matters (`protect`) |
 | `clean_workspace` refuses a name | It is not in the workspace as written. The main agent has to name files exactly as `workspace_files` lists them |
 | A sub-agent's steps cannot be opened any more | Its record is older than `cleanup.runDays`. Its answer is still in the conversation |

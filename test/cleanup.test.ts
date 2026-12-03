@@ -34,6 +34,18 @@ function scratch(t: { after(fn: () => void): void }, where = os.tmpdir()): strin
 	return dir;
 }
 
+/** pine's database in a folder of the test's own. It is closed before the folder goes: after-hooks run in the order they
+ * were added, and Windows does not remove a folder with an open file in it. */
+function scratchDb(t: { after(fn: () => void): void }): { dir: string; db: ReturnType<typeof openDb> } {
+	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-cleanup-")));
+	const db = openDb(dir);
+	t.after(() => {
+		db.close();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+	return { dir, db };
+}
+
 /** Write a file and say it was last written `days` ago. */
 function aged(file: string, days: number, content: string | Buffer = "x"): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -60,9 +72,7 @@ test("cleanup: the log keeps its newer half, from the start of a line", (t) => {
 });
 
 test("cleanup: the database gives back what deleted events held", (t) => {
-	const dir = scratch(t);
-	const db = openDb(dir);
-	t.after(() => db.close());
+	const { dir, db } = scratchDb(t);
 	const add = db.prepare("INSERT INTO events (ts, topic, source, payload) VALUES (?, 't', 's', ?)");
 	for (let i = 0; i < 4000; i++) add.run(1, "p".repeat(2000));
 	assert.equal(compact(db), false, "nothing is free yet");
@@ -510,7 +520,7 @@ test("cleanup: pine starts the tidying of the workspaces itself when its days ar
 	due();
 	assert.equal(started().length, 1, "not again before its days are up");
 	const told = started()[0];
-	assert.match(told.prompt, /For each of these agents: voice\.\n1\. workspace_files with "agent" and "ask": true/, "only an agent whose tidying asks nobody, and that has something old");
+	assert.match(told.prompt, /For each of these agents, one after the other: voice\.\n1\. workspace_files with "agent" and "ask": true/, "only an agent whose tidying asks nobody, and that has something old");
 	assert.match(told.prompt, /Nobody is there to answer a question: ask none/);
 	assert.equal(told.meta.trust, "owner");
 	assert.equal(told.meta.unattended, true, "nothing in it asks the owner");
@@ -612,7 +622,7 @@ test("cleanup: an agent sets its own cleanup; keeping longer holds at once, dele
 	assert.equal(asked.length, 2, "cleaning up and removing its own files ask nobody");
 });
 
-test("cleanup: the main agent sets another agent's cleanup with that agent's own tool, cleans up for it, and starts the whole tidying now", async (t) => {
+test("cleanup: the main agent sets another agent's cleanup with that agent's own tool, cleans up for it, and goes through all workspaces now", async (t) => {
 	const h = await harness({ pine: { main: "main" }, agents: { main: {}, voice: {}, asks: { agent: { cleanup: { tidy: "ask" } } } } } as any);
 	t.after(() => h.close());
 	const asked: any[] = [];
@@ -641,21 +651,27 @@ test("cleanup: the main agent sets another agent's cleanup with that agent's own
 	// update_agent no longer has a road of its own for this.
 	assert.doesNotMatch(await h.about("update_agent"), /"cleanup"/);
 
-	// The whole tidying now: the same run as every week, with the owner there, so an agent whose tidying asks is in it,
-	// and its answer comes back to the conversation that asked.
+	// The whole tidying now: in this conversation, where the owner watches each agent's run, with the owner there, so an
+	// agent whose tidying asks is in it. An agent with nothing old enough is named with why, and no run of its own is started.
 	for (const a of ["voice", "asks"]) aged(path.join(h.workspace(a), "old.txt"), 40);
 	(h.pine as any).agents.kv.set("chore:review", Date.now() - 6 * DAY);
-	await main(call("cleanup", { review: true }));
-	// (The review's own run may have asked the model after this call: its answer is found by what it says.)
-	assert.match(h.toolResult(/tidying of the agents' workspaces started/) ?? "", /^The tidying of the agents' workspaces started \(task #\d+\)/);
-	const review = h.pine.tasks.list({ agent: "main", limit: 20 }).find((x) => x.prompt.startsWith("[from pine] Your owner asked for the agents' workspaces to be tidied now."))!;
-	assert.ok(review, "started in pine's own words");
-	assert.match(review.prompt, /For each of these agents: (voice, asks|asks, voice)\./);
-	assert.equal(review.meta.unattended, undefined, "the owner is there: it may ask them");
+	const before = h.pine.tasks.list({ agent: "main", limit: 50 }).length;
+	[out] = await main(call("cleanup", { review: true }));
+	assert.match(out, /^\[from pine\] Go through the agents' workspaces now, here, as your owner asked\./);
+	assert.match(out, /For each of these agents, one after the other: (voice, asks|asks, voice)\./);
+	assert.match(out, /^- main: (its workspace is empty|it holds only files that always stay \(its own, or protected\))$/m);
+	assert.equal(h.pine.tasks.list({ agent: "main", limit: 50 }).length, before + 1, "no run of its own: only this conversation's");
 	assert.ok(Date.now() - (h.pine as any).agents.kv.get("chore:review") < 60_000, "the next one by itself is a week from now");
+	// Only showing what would go, and a number of days for this time only.
+	[out] = await main(call("cleanup", { review: true, dry: true, days: 2 }));
+	assert.match(out, /Your owner said: what nothing used for 2 days can go, this time\. Your owner wants to see what would go first: nothing is removed now\./);
+	assert.match(out, /clean_workspace with "agent", "dry": true, "days": 2 and/);
 	// Only the main agent starts it.
-	await h.pine.agents.run({ agent: "voice", prompt: "hello", ...owner });
-	assert.doesNotMatch(JSON.stringify(h.mock.state.requests.at(-1).body.tools ?? []), /"review"/);
+	await h.pine.agents.run({ agent: "voice", prompt: "only voice says this", ...owner });
+	// The voice run's own request: the main agent's conversation may still be making one of its own.
+	const asksVoice = h.mock.state.requests.filter((r: any) => JSON.stringify(r.body.messages ?? []).includes("only voice says this"));
+	assert.ok(asksVoice.length > 0);
+	assert.doesNotMatch(JSON.stringify(asksVoice.at(-1).body.tools ?? []), /"review"/);
 });
 
 test("cleanup: in a run pine started by itself, an agent's cleanup does not change to delete sooner", async (t) => {
@@ -711,9 +727,7 @@ test("cleanup: the control API says what pine's home holds, tidies now, empties 
 });
 
 test("cleanup: a notice tells of a worktree that was left behind, with a number and nothing else, until it is seen or settled", async (t) => {
-	const dir = scratch(t);
-	const db = openDb(dir);
-	t.after(() => db.close());
+	const { dir, db } = scratchDb(t);
 	const { Kv } = await import("../src/store.ts");
 	const notices = new Notices({ home: dir } as any, new Kv(db), async () => ({ version: "1.0.0", browser: true, chrome: { browsers: [], connected: false, store: undefined } }) as any);
 	assert.deepEqual(await notices.open(), []);
@@ -818,4 +832,95 @@ test("cleanup: a sub-agent's worktree that a stopped pine left is finished like 
 	git("merge", "-q", "--ff-only", "pine/talk-sub");
 	await h.pine.agents.tidyWorktrees();
 	assert.equal(git("branch", "--list", "pine/*").trim(), "");
+});
+
+test("cleanup: an agent asked in a review hangs under the owner's conversation; what would go is shown first; the owner's number of days and their yes take what is too new", async (t) => {
+	const h = await harness({ pine: { main: "main" }, agents: { main: {}, voice: {}, fresh: {} } } as any);
+	t.after(() => h.close());
+	const asked: any[] = [];
+	h.pine.bus.subscribe("approval/requested", (e) => {
+		asked.push(e.payload);
+		h.pine.approvals.decide((e.payload as any).id, true, "test");
+	});
+	const main = async (...tools: any[]) => {
+		await h.pine.agents.run({ agent: "main", session: "admin", prompt: mockMsg([{ tools }]), ...owner });
+		return h.toolResults().slice(-tools.length);
+	};
+	await h.pine.agents.tidy();
+	const ws = h.workspace("voice");
+	aged(path.join(ws, "@@REF:review@@"), 30);
+	aged(path.join(ws, "speech-1.wav"), 5);
+	aged(path.join(ws, "speech-2.wav"), 5);
+	aged(path.join(h.workspace("fresh"), "today.txt"), 0);
+
+	let [out] = await main(call("cleanup", { review: true }));
+	assert.match(out, /For each of these agents, one after the other: voice\./);
+	assert.match(out, /^- fresh: nothing in it is 14 days old yet \(the oldest was written less than a day ago\)$/m);
+
+	// The agent's run is a sub-run of the owner's conversation, so the owner can open it there. It is told to make nothing new.
+	h.mock.state.scripts.review = [{ tools: [call("release_files", { remove: ["speech-1.wav", "speech-2.wav"] })] }, { text: "Those can go." }];
+	await main(call("workspace_files", { agent: "voice", ask: true }));
+	const child = h.pine.tasks.list({ agent: "voice", limit: 20 }).find((x: any) => x.prompt.startsWith("[from pine] Your workspace is being tidied"))!;
+	const asking = h.pine.tasks.get(child.parent!)!;
+	assert.deepEqual([asking.agent, asking.session], ["main", "admin"]);
+	assert.match(child.prompt, /make nothing new while you do this/);
+
+	// Only shown: nothing goes, and what only its age keeps is offered to the owner.
+	[out] = await main(call("clean_workspace", { agent: "voice", remove: ["speech-1.wav", "speech-2.wav"], dry: true }));
+	assert.match(out, /^Nothing was removed: this only shows what would happen\.\nWould go: nothing\.\nWould stay:\n- speech-1\.wav: it was last written or used 5 days ago, and goes only after 14 days without$/m);
+	assert.match(out, /voice released speech-1\.wav, speech-2\.wav, and only their age keeps them\. Your owner can let them go now: clean_workspace with "ask": true and only those names\./);
+	assert.ok(fs.existsSync(path.join(ws, "speech-1.wav")));
+	[out] = await main(call("clean_workspace", { agent: "voice", remove: ["speech-1.wav"], dry: true, days: 2 }));
+	assert.match(out, /^Would go, 1 file or folder, 1 byte:\n- speech-1\.wav {2}1 byte$/m);
+	assert.equal(asked.length, 0, "showing asks nobody");
+
+	// The owner's number for this time: sooner than the setting, so they confirm the list, and the setting stays.
+	[out] = await main(call("clean_workspace", { agent: "voice", remove: ["speech-1.wav"], days: 2 }));
+	assert.equal(asked.length, 1);
+	assert.match(asked[0].summary, /going by 2 days without use this time \(the setting is 14\)/);
+	assert.match(out, /^Your owner confirmed it\. 1 file or folder/);
+	assert.ok(!fs.existsSync(path.join(ws, "speech-1.wav")));
+	assert.equal(cleanupOf(h.pine.cfg, h.pine.cfg.agents.voice).idleDays, 14);
+	// Or without a number: the owner says yes to what only its age keeps.
+	[out] = await main(call("clean_workspace", { agent: "voice", remove: ["speech-2.wav"] }));
+	assert.match(out, /with one exception: voice released speech-2\.wav, and only their age keeps them/);
+	[out] = await main(call("clean_workspace", { agent: "voice", remove: ["speech-2.wav"], ask: true }));
+	assert.equal(asked.length, 2);
+	assert.ok(!fs.existsSync(path.join(ws, "speech-2.wav")));
+
+	// Nobody there: no number of days, and no review of its own inside pine's.
+	h.mock.state.scripts.weekly = [{ tools: [call("clean_workspace", { agent: "voice", remove: ["x"], days: 1 })] }, { tools: [call("cleanup", { review: true })] }, { text: "done" }];
+	const task = h.pine.agents.submit({ agent: "main", session: "new", kind: "notify", trust: "owner", prompt: "[from pine] @@REF:weekly@@", unattended: true } as any);
+	await until(() => ["done", "failed"].includes(h.pine.tasks.get(task.id)!.status), 8000, "the run to end");
+	const [days, again] = h.toolResults().slice(-2);
+	assert.match(days, /"days" is your owner's number for a tidying they asked for, and nobody is there now/);
+	assert.match(again, /This run is the review already/);
+});
+
+test("cleanup: a program that read most of a workspace at once (a backup, a copy) is no use of the files", async (t) => {
+	const h = await harness({ pine: { main: "main" }, agents: { main: {}, voice: {} } } as any);
+	t.after(() => h.close());
+	const main = async (...tools: any[]) => {
+		await h.pine.agents.run({ agent: "main", session: "admin", prompt: mockMsg([{ tools }]), ...owner });
+		return h.toolResults().slice(-tools.length);
+	};
+	await h.pine.agents.tidy();
+	const ws = h.workspace("voice");
+	const scan = new Date(Date.now() - 3_600_000);
+	for (let i = 0; i < 8; i++) {
+		const f = path.join(ws, `take-${i}.wav`);
+		aged(f, 30);
+		fs.utimesSync(f, scan, new Date(Date.now() - 30 * DAY));
+	}
+	// One file read by itself, an hour later than the pass: that is a use.
+	const read = path.join(ws, "read.wav");
+	aged(read, 30);
+	fs.utimesSync(read, new Date(Date.now() - 600_000), new Date(Date.now() - 30 * DAY));
+	await h.pine.agents.run({ agent: "voice", session: "own", prompt: mockMsg([{ tools: [call("release_files", { remove: ["take-0.wav", "read.wav"] })] }]), ...owner });
+	let [out] = await main(call("workspace_files", { agent: "voice" }));
+	assert.doesNotMatch(out, /^take-0\.wav .*last read/m, "the pass is not shown as a read");
+	assert.match(out, /^read\.wav .*last read/m);
+	[out] = await main(call("clean_workspace", { agent: "voice", remove: ["take-0.wav", "read.wav"] }));
+	assert.match(out, /^Taken: take-0\.wav$/m);
+	assert.match(out, /^- read\.wav: it was last written or used less than a day ago/m);
 });
