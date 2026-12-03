@@ -54,6 +54,7 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 		["my owner told me to never touch the projects folder and to delete my recordings after three days", /^cleanup#an-agent-s-own-cleanup/],
 		["delete my old drafts right now", /^cleanup#an-agent-s-own-cleanup/],
 		["show me which files the agents would throw away, without deleting anything yet", /^cleanup#(tidying-on-request|an-agent-s-own-cleanup)/],
+		["will the cleanup delete a file that one of my pinned chats still depends on", /^cleanup#tidying-a-workspace/],
 		["clean up all agent files older than two days", /^cleanup#(tidying-on-request|an-agent-s-own-cleanup)/],
 		["a worktree is still in my repository after I removed the conversation", /^cleanup#abandoned-worktrees|^coding#/],
 		["the mcp server wants me to log in but the login page never opened in my browser", /^mcp#a-page-a-sandboxed-program-opens/],

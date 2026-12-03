@@ -126,19 +126,32 @@ For another agent's files the main agent uses `clean_workspace` ("Tidying a work
 
 ## Tidying a workspace
 
-A file in a workspace is taken away when three things hold. Nobody has to be asked, so it works
+A file in a workspace is taken away when four things hold. Nobody has to be asked, so it works
 with nobody there.
 
 1. **The agent itself said it can go.** It says so with `release_files`: `remove` for what it no
    longer needs, `keep` for what it relies on. pine notes that under the agent's name and deletes
    nothing. A name that is not in the workspace is told back and not noted.
-2. **The main agent agrees.** It looks at the workspace by name (`workspace_files`), with what pine
+2. **Every conversation that used it said it can go.** Only a conversation that worked with a file
+   knows whether it still depends on it, pinned or not. A conversation of yours (not one an outside event started) that named the
+   file in a tool call or an answer holds it until it says, itself or when pine asks it, that the
+   file can go. If it uses the file again after that, it holds it again. A `keep` from any
+   conversation keeps the file.
+3. **The main agent agrees.** It looks at the workspace by name (`workspace_files`), with what pine
    knows about each file, and names what is to go (`clean_workspace`).
-3. **Nothing has used the file for `cleanup.idleDays`.** pine looks at when it was last written,
+4. **Nothing has used the file for `cleanup.idleDays`.** pine looks at when it was last written,
    when a program last read it, and when the agent last named it in a tool call or an answer of a
    conversation that is kept. The agent's memory, instructions and schedules must not name it.
    What the agent does with a file in the run in which it releases it (looking at it to decide) is
    the review, not a use; anything before that run is a use, however shortly before.
+
+How pine asks a conversation: `workspace_files` with `ask` has each conversation that used one of
+the files answer in a copy of itself. The copy holds everything said there, answers with
+`release_files` about the files that conversation used, and is then gone. Nothing is added to the
+conversation, and its tab shows nothing new. A conversation that is working then is asked next
+time, and at most 12 are asked at once, the most recently used first. A copy of a conversation
+that read outside content counts as having read it too, so what it releases goes only with your
+yes, unless the agent released the file elsewhere as well.
 
 A released folder means its old files. Each file in it is checked by itself: the old ones go, a
 recent one stays, and so does one the agent's memory names. So a voice agent can release `audio/`
@@ -151,7 +164,7 @@ agent is told why.
 | Tool | Whose | What it does |
 |---|---|---|
 | `release_files` [`remove`] [`keep`] | Every agent | The agent says which files of its own workspace it no longer needs and which it relies on. It deletes nothing |
-| `workspace_files` [`agent`] [`folder`] [`ask`] | The main agent | Lists a workspace by name with what pine knows of each entry. With `ask`, pine first has the agent go through its own files and call `release_files`. It reads no file. Its result counts as outside content, since a name can come from a web page or a mail |
+| `workspace_files` [`agent`] [`folder`] [`ask`] | The main agent | Lists a workspace by name with what pine knows of each entry. With `ask`, pine first has the agent go through its own files, and each of its conversations that used one of them answer in a copy of itself, with `release_files`. It reads no file. Its result counts as outside content, since a name can come from a web page or a mail |
 | `clean_workspace` [`agent`] `remove` [`why`] [`ask`] [`dry`] [`days`] | The main agent | Takes the named files and folders out of a workspace. A name that is not there is refused, and nothing is removed. `dry` only shows what would go and what would stay. `days` replaces `idleDays` this time only; fewer days than the setting are put to you |
 | `storage` | The main agent | What pine's home holds and what goes by itself |
 
@@ -159,7 +172,7 @@ What happens at `clean_workspace` is the agent's `cleanup.tidy`:
 
 | `cleanup.tidy` | What happens |
 |---|---|
-| `auto` | Nobody is asked. Only what passes the three checks goes; the rest is left |
+| `auto` | Nobody is asked. Only what passes the four checks goes; the rest is left |
 | `ask` | You see every name with its size and say yes or no. With nobody there the question runs out, and nothing is removed |
 | `off` | Nothing is taken out of that workspace, by anyone |
 
