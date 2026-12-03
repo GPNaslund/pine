@@ -15,7 +15,7 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 | `GET /status`, `/agents`, `/approvals` | As the CLI commands; an approval has `critical` and `tainted` where its `why` warns of either; `modelProblem` says why an agent's model cannot answer. `/status` has `approvals` (open approvals) and `questions` (open questions of agents: those of a conversation's latest turn, until you write again) |
 | `GET /models` | Models with credentials, as `provider/id` |
 | `POST /models/refresh` | Reads `models.json` and `.env` again |
-| `GET /acp` | The ACP programs installed: id, name, version, models, whether it runs, which agents use it ([acp.md](acp.md)); while one is installed or asked, `progress` by its id: `step` (`download`, `unpack`, `npm`, `ask`) and of a download the bytes `done` of `total`; while one signs in, `signIn` (`POST /acp/login`) |
+| `GET /acp` | The ACP programs installed: id, name, version, models, whether it runs, which agents use it ([acp.md](acp.md)); while one is installed or asked, `progress` by its id: `step` (`download`, `unpack`, `npm`, `ask`) and of a download the bytes `done` of `total`; while one signs in, `signIn` (`POST /acp/login`); `limit`, its usage limit as it reported it last |
 | `GET /acp/available` | What the ACP Registry offers that pine runs (`?any=1`: everything it lists). Reads the registry |
 | `POST /acp/add` | `{id}`: installs a program from the registry, checked against its checksum, and asks it for its models. Answers with them, or with `signIn` where it wants a sign-in first. A second one for the same program while the first runs is refused (409) |
 | `POST /acp/refresh` | `{id}`: asks an installed program again for its models and sign-in methods |

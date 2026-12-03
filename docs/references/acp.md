@@ -1,10 +1,10 @@
 # Agent Client Protocol: Antigravity, Gemini CLI, Claude Code or Codex as an agent's model
 
 Some plans can be used only through the vendor's own program. Google's AI Pro and Ultra plans work
-outside Google's apps only through Antigravity or Gemini CLI. Anthropic has not said whether a
-Claude plan may be used outside Claude Code. pine can run such a program, unchanged, as the model of
-an agent: it starts the program on your computer, you sign in there with your own account, and pine
-talks to it over ACP, the Agent Client Protocol. The program does the thinking; pine does everything
+outside Google's apps only through Antigravity; Gemini CLI takes no plan, only a paid Gemini API key.
+Anthropic has not said whether a Claude plan may be used outside Claude Code. pine can run such a
+program, unchanged, as the model of an agent: it starts the program on your computer, you sign in
+there with your own account, and pine talks to it over ACP, the Agent Client Protocol. The program does the thinking; pine does everything
 else (tools, approvals, the sandbox, events, boards, sub-agents, the conversation and its history).
 
 Your plan's terms decide whether this use is allowed. pine does not decide that, and does not hide
@@ -15,7 +15,7 @@ anything from the vendor: the program is the vendor's own, signed in as you.
 | Program | Id | Whose |
 |---|---|---|
 | Google Antigravity | `antigravity-acp` | Google |
-| Gemini CLI | `gemini` | Google |
+| Gemini CLI (a Gemini API key, not an AI Pro or Ultra plan) | `gemini` | Google |
 | Claude Agent (Claude Code through its ACP adapter) | `claude-acp` | Anthropic |
 | Codex | `codex-acp` | OpenAI |
 
@@ -84,9 +84,16 @@ reaches the program as the tool's answer.
 - **A long tool call.** A program waits only so long for a tool (`toolPatienceSec`; Antigravity three
   minutes). When a call takes longer, for example because pine waits for your yes, pine tells the
   program that it still runs, and hands it the result in a message when it is there.
-- **History.** pine keeps the conversation as for any model. After a restart, `/undo`, a branch or a
-  move, the program gets a new session and is told the conversation so far as text: what was said
-  and which tools were called, not what they returned.
+- **History.** pine keeps the conversation as for any model. After a restart (of pine or of the
+  program) a conversation takes up the program's own session again where the program can resume one
+  (Claude Agent can) and the conversation is still what that session heard. After `/undo`, a branch
+  or a move, or where the program does not know the session any more, it gets a new session and is
+  told the conversation so far as text: what was said and which tools were called, not what they
+  returned.
+- **Usage limits.** Where a program says how much of its plan's limits is used (Claude Agent: the
+  five-hour and the weekly limit), its row in Settings > Models and `pine acp list` show it, with when
+  it resets. A turn that hits a limit fails with a message that names the limit and when it resets:
+  choose another model for the agent until then, or wait.
 - **Its notices go to pine's log.** What the program says about itself (an MCP server that did not
   start, another model it fell back to after a refusal) is not part of the answer: pine writes it into
   its log (`~/.pine/data/pine.log`, a line `ACP <id> in <conversation>: ...`).

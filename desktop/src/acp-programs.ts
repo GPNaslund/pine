@@ -2,7 +2,7 @@
 // ACP Registry offers (read only when the owner asks: it is on the web), and what a program said when
 // it was installed or asked again (its models, or that it needs a sign-in). The daemon does each step
 // (src/acp-install.ts); here is what the page holds of it. No React: the section subscribes (`useModel`).
-import { type AcpAnswer, type AcpAvailable, type AcpProgress, type AcpPrograms as Listed, type AcpSignIn, api } from "./api.ts";
+import { type AcpAnswer, type AcpAvailable, type AcpLimit, type AcpProgress, type AcpPrograms as Listed, type AcpSignIn, api } from "./api.ts";
 import { Model, store } from "./model.ts";
 import { errText } from "./text.ts";
 
@@ -11,6 +11,21 @@ export type AcpStep = "install" | "refresh" | "remove";
 export const PROGRESS_EVERY_MS = 500;
 
 /** What a step under way is doing, in words for the owner. */
+const LIMIT_NAMES: Record<string, string> = { five_hour: "5-hour limit", seven_day: "Weekly limit", seven_day_opus: "Weekly Opus limit", seven_day_sonnet: "Weekly Sonnet limit", overage: "Extra usage" };
+
+/** A program's usage limit in a line: "5-hour limit: 72% used, resets at 23:00". */
+export function limitText(limit: AcpLimit, now = Date.now()): string {
+	const name = limit.type ? (LIMIT_NAMES[limit.type] ?? `${limit.type.replace(/_/g, " ")} limit`) : "Usage limit";
+	const state = limit.status === "rejected" ? "used up" : limit.used !== undefined ? `${limit.used}% used` : limit.status === "allowed_warning" ? "nearly used up" : "not reached";
+	let resets = "";
+	if (limit.resetsAt) {
+		const at = new Date(limit.resetsAt);
+		const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+		resets = at.toDateString() === new Date(now).toDateString() ? `, resets at ${time}` : `, resets ${at.toLocaleDateString([], { weekday: "long" })} at ${time}`;
+	}
+	return `${name}: ${state}${resets}`;
+}
+
 export function progressText(p: AcpProgress | undefined): string {
 	if (!p) return "Getting ready";
 	if (p.step === "download") return p.total ? `Downloading ${megabytes(p.done ?? 0)} of ${megabytes(p.total)}` : `Downloading${p.done ? ` ${megabytes(p.done)}` : ""}`;

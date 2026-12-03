@@ -23,6 +23,7 @@ pine tidies when it starts and every six hours. `pine storage tidy` does it now.
 | pine's log (`data/pine.log`) | Its older half, when the file holds more than a number of megabytes | `cleanup.logMb` |
 | A worktree no conversation works in | When its work is merged. One with work that is not merged is folded after some days | `cleanup.worktreeDays` |
 | Folder states kept for `/undo` | When no message refers to them any more | Nothing to set |
+| Which session of an ACP program a conversation had (`acp/<id>/sessions.json`) | Beyond the 200 most recent. The program keeps its own records in its home (`acp/<id>/home`) and removes them by its own rules ([acp.md](acp.md)) | Nothing to set |
 
 An agent that is working is left alone: its temp files and caches are looked at the next time.
 

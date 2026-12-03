@@ -576,6 +576,20 @@ export interface AcpProgram {
 	users: string[];
 	/** The command that signs it in, in a terminal. */
 	login: string;
+	/** The usage limit of the account it is signed in with, as it last reported it, until it resets. */
+	limit?: AcpLimit;
+}
+
+/** A usage limit as a program reported it (src/acp.ts `AcpLimit`). */
+export interface AcpLimit {
+	/** "allowed", "allowed_warning" (close to it), "rejected" (used up). */
+	status: string;
+	/** "five_hour", "seven_day", "seven_day_opus" … */
+	type?: string;
+	resetsAt?: number;
+	/** Percent used. */
+	used?: number;
+	at: number;
 }
 
 export interface AcpPrograms {

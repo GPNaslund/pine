@@ -15,6 +15,11 @@
 //   {"notice": "text"}                    a notice about itself, as Claude Agent sends one: apart from the answer where
 //                                         the client takes notices (session.notices), else in the answer as a quote
 //   {"end": "end_turn" | "refusal" | "max_tokens" | ...}   how the turn ends (default end_turn)
+//   {"limit": {...}}                      a usage limit, as Claude Agent reports one (`_meta["_claude/rateLimit"]` of a usage_update)
+//   {"limited": {...}}                    the turn fails at a usage limit, as Claude Agent's does (-32603, data.errorKind "rate_limit")
+//
+// It keeps a note of each session in its HOME, and takes one up again with session/resume (as Claude Agent does
+// from its transcripts), unless ACP_STANDIN_NO_RESUME=1.
 //
 // What it was told and what came back is written, a JSON line each, to record.jsonl in its HOME,
 // which is the program's home in pine's home: the test reads it there.
@@ -152,6 +157,8 @@ async function turn(sess, params) {
 			};
 			record({ kind: "probe", read: (step.probe.read ?? []).map((p) => tryIt(() => fs.readFileSync(p))), write: (step.probe.write ?? []).map((p) => tryIt(() => fs.writeFileSync(p, "x"))) });
 		}
+		if (step.limit) update(sess.id, { sessionUpdate: "usage_update", used: 10, size: 1000000, _meta: { "_claude/rateLimit": step.limit } });
+		if (step.limited) throw Object.assign(new Error("Claude AI usage limit reached"), { code: -32603, data: { errorKind: "rate_limit", rateLimit: step.limited } });
 		if (step.notice !== undefined) {
 			if (notices) update(sess.id, { sessionUpdate: "notice", severity: "warning", title: step.notice, description: "Its tools are unavailable in this session." });
 			else update(sess.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `\n\n> **${step.notice}:** Its tools are unavailable in this session.\n\n` } });
@@ -173,7 +180,7 @@ async function handle(msg) {
 			return {
 				protocolVersion: 1,
 				// As Claude Agent says it: the modes of a system prompt it takes. Its sign-in in a terminal only for a client that runs one.
-				agentCapabilities: { loadSession: false, promptCapabilities: { image: true }, mcpCapabilities: { http }, sessionCapabilities: { ...(process.env.ACP_STANDIN_NO_SYSTEM === "1" ? {} : { systemPrompt: { mode: { override: {} } } }), close: {} } },
+				agentCapabilities: { loadSession: false, promptCapabilities: { image: true }, mcpCapabilities: { http }, sessionCapabilities: { ...(process.env.ACP_STANDIN_NO_SYSTEM === "1" ? {} : { systemPrompt: { mode: { override: {} } } }), ...(process.env.ACP_STANDIN_NO_RESUME === "1" ? {} : { resume: {} }), close: {} } },
 				authMethods: [{ id: "standin", name: "Sign in", type: "agent" }, ...(p.clientCapabilities?.auth?.terminal ? [{ id: "standin-terminal", name: "Sign in in a terminal", type: "terminal", args: ["--login"] }] : [])],
 			};
 		case "session/new": {
@@ -186,7 +193,10 @@ async function handle(msg) {
 			} catch (e) {
 				throw Object.assign(new Error(`Invalid params: Can't read the current directory (${e.code})`), { code: -32602 });
 			}
-			const id = `s${next++}`;
+			// Ids that stay unique across its starts: a session is taken up again by its id after a restart.
+			const id = `s${next++}-${process.pid}-${Date.now().toString(36)}`;
+			fs.mkdirSync(path.join(process.env.HOME ?? ".", "sessions"), { recursive: true });
+			fs.writeFileSync(path.join(process.env.HOME ?? ".", "sessions", `${id}.json`), "{}");
 			sessions.set(id, { id, mcpServers: p.mcpServers ?? [], cancelled: false });
 			// What Claude Code does: it connects to its MCP servers and lists their tools while it opens the session.
 			if (http && p.mcpServers?.[0]?.url) {
@@ -199,6 +209,13 @@ async function handle(msg) {
 			}
 			record({ kind: "new", session: id, cwd: p.cwd, mcpServers: p.mcpServers, systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null, env: { HOME: process.env.HOME } });
 			return { sessionId: id, configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "fast", options: [{ value: "fast", name: "Fast" }, { value: "smart", name: "Smart" }] }] };
+		}
+		case "session/resume": {
+			// What it knows of a session is in its HOME: one it never opened is refused.
+			if (!fs.existsSync(path.join(process.env.HOME ?? ".", "sessions", `${p.sessionId}.json`))) throw Object.assign(new Error(`Resource not found: ${p.sessionId}`), { code: -32002 });
+			sessions.set(p.sessionId, { id: p.sessionId, mcpServers: p.mcpServers ?? [], cancelled: false });
+			record({ kind: "resume", session: p.sessionId, mcpServers: p.mcpServers, systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null });
+			return { configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "fast", options: [{ value: "fast", name: "Fast" }, { value: "smart", name: "Smart" }] }] };
 		}
 		case "session/set_config_option":
 			record({ kind: "option", session: p.sessionId, configId: p.configId, value: p.value });
@@ -245,7 +262,7 @@ process.stdin.on("data", (chunk) => {
 		}
 		handle(msg).then(
 			(result) => msg.id !== undefined && send({ id: msg.id, result: result ?? null }),
-			(e) => msg.id !== undefined && send({ id: msg.id, error: { code: e.code ?? -32603, message: e.message } }),
+			(e) => msg.id !== undefined && send({ id: msg.id, error: { code: e.code ?? -32603, message: e.message, ...(e.data ? { data: e.data } : {}) } }),
 		);
 	}
 });

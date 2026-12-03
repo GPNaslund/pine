@@ -27,7 +27,7 @@ import { AgentFiles, changedFiles, FilesSkeleton, FileTabs, UnsavedBar } from ".
 import { Editor } from "./Editor.tsx";
 import { Model, store, type UpdatePhase, useModel, useSignal } from "./model.ts";
 import { SignInRun } from "./sign-in.ts";
-import { AcpPrograms, progressText, progressValue } from "./acp-programs.ts";
+import { AcpPrograms, limitText, progressText, progressValue } from "./acp-programs.ts";
 
 /** What a part follows while what it follows is not there yet. */
 const IDLE = new Model();
@@ -1523,6 +1523,7 @@ function AcpProgramRow({ p, acp }: { p: AcpProgram; acp: AcpPrograms }) {
 				</>}
 			description={[
 				`Models: ${p.models.map((m) => m.slice(`acp-${p.id}/`.length)).join(", ")}`,
+				...(p.limit ? [limitText(p.limit)] : []),
 				...(inUse ? [`Used by ${p.users.join(", ")}. To remove it, choose another model there first.`] : []),
 			]}
 			actions={<>

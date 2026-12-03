@@ -1093,7 +1093,7 @@ function progressLine(): (p?: { step: string; done?: number; total?: number }) =
 
 /** `pine acp`: the owner's hand on ACP programs (src/acp-install.ts). A running daemon is told, and asks the program itself. */
 async function acpCommand(cfg: PineConfig, rest: string[], flags: Record<string, string | boolean>, out: (s: string) => void): Promise<void> {
-	const { AcpHost, modelsOf, readAcp } = await import("./acp.ts");
+	const { AcpHost, limitLine, modelsOf, readAcp } = await import("./acp.ts");
 	const { available, install, login, remove } = await import("./acp-install.ts");
 	const { createLogger } = await import("./util.ts");
 	const sub = rest.shift() ?? "list";
@@ -1170,9 +1170,21 @@ async function acpCommand(cfg: PineConfig, rest: string[], flags: Record<string,
 	if (sub === "list") {
 		const all = Object.entries(readAcp(cfg.home).harnesses);
 		if (!all.length) return out("no ACP programs. pine acp available lists what can be installed; see docs/references/acp.md");
+		// The usage limits are the daemon's: what each program reported while it ran there.
+		const told: any = await (async () => {
+			try {
+				const api = client(cfg);
+				if (!(await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(800) })).ok) return undefined;
+				return await api.get("/acp");
+			} catch {
+				return undefined;
+			}
+		})();
 		for (const [which, e] of all) {
 			out(`${which}  ${e.name}${e.version ? ` ${e.version}` : ""}`);
 			out(`    models: ${modelsOf(e).map((m) => `acp-${which}/${m.id}`).join(", ")}`);
+			const limit = told?.installed?.find((p: any) => p.id === which)?.limit;
+			if (limit) out(`    ${limitLine(limit)}`);
 		}
 		return;
 	}

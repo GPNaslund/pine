@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import http from "node:http";
-import { modelsOf, readAcp, cannotRun as acpCannot } from "./acp.ts";
+import { type AcpLimit, modelsOf, readAcp, cannotRun as acpCannot } from "./acp.ts";
 import { type AcpProgress, AcpSignIns, available as acpAvailable, install as acpInstall, OFFERED as ACP_OFFERED, remove as acpRemove, usersOf as acpUsers } from "./acp-install.ts";
 import { checkAgentId } from "./admin.ts";
 import { checkNewAgent, instructionsWith } from "./agent-admin.ts";
@@ -72,6 +72,12 @@ export class HttpServer {
 	private acpBusy = new Map<string, AcpProgress>();
 	/** The sign-ins to ACP programs the owner started in a UI. */
 	private acpSignIns = new AcpSignIns();
+
+	/** The usage limit a program last reported, while it has not reset. */
+	private acpLimit(id: string): { limit?: AcpLimit } {
+		const limit = this.manager.acp.limit(id);
+		return limit && !(limit.resetsAt && limit.resetsAt <= Date.now()) ? { limit } : {};
+	}
 	port = 0;
 
 	private sources?: SourceHost;
@@ -192,7 +198,7 @@ export class HttpServer {
 				// Agent Client Protocol: the programs installed, and what the registry offers (read only when asked).
 				if (url.pathname === "/acp") {
 					const running = new Set(this.manager.acp.running());
-					const installed = Object.entries(readAcp(this.cfg.home).harnesses).map(([id, e]) => ({ id, name: e.name, version: e.version, models: modelsOf(e).map((m) => `acp-${id}/${m.id}`), auth: (e.auth ?? []).map((m) => m.name ?? m.id), running: running.has(id), users: acpUsers(this.cfg, id), login: `pine acp login ${id}` }));
+					const installed = Object.entries(readAcp(this.cfg.home).harnesses).map(([id, e]) => ({ id, name: e.name, version: e.version, models: modelsOf(e).map((m) => `acp-${id}/${m.id}`), auth: (e.auth ?? []).map((m) => m.name ?? m.id), running: running.has(id), users: acpUsers(this.cfg, id), login: `pine acp login ${id}`, ...this.acpLimit(id) }));
 					return send(200, { installed, offered: Object.keys(ACP_OFFERED), ...(this.acpBusy.size ? { progress: Object.fromEntries(this.acpBusy) } : {}), signIn: this.acpSignIns.all(), ...(acpCannot() ? { cannot: acpCannot() } : {}) });
 				}
 				if (url.pathname === "/acp/available") return send(200, await acpAvailable(this.cfg.home, q.get("any") === "1"));

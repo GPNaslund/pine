@@ -347,6 +347,79 @@ interface Proc {
 	gone?: string;
 }
 
+/** A usage limit of the account a program is signed in with, as it last reported it (Claude Agent: `_claude/rateLimit`). */
+export interface AcpLimit {
+	/** "allowed", "allowed_warning" (close to it), "rejected" (used up). */
+	status: string;
+	/** Which window: "five_hour", "seven_day", "seven_day_opus" … */
+	type?: string;
+	/** When it resets, in milliseconds. */
+	resetsAt?: number;
+	/** How much of it is used, in percent. */
+	used?: number;
+	/** When pine heard it. */
+	at: number;
+}
+
+/** What a program says about a limit, taken apart into values pine checked: never its text. */
+export function limitOf(raw: unknown, now = Date.now()): AcpLimit | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const r = raw as Record<string, unknown>;
+	const word = (v: unknown) => (typeof v === "string" && /^[a-z][a-z0-9_]{0,39}$/.test(v) ? v : undefined);
+	const status = word(r.status);
+	if (!status) return undefined;
+	const resets = typeof r.resetsAt === "number" && Number.isFinite(r.resetsAt) && r.resetsAt > 0 ? (r.resetsAt < 1e12 ? r.resetsAt * 1000 : r.resetsAt) : undefined;
+	const u = typeof r.utilization === "number" && Number.isFinite(r.utilization) && r.utilization >= 0 ? (r.utilization <= 1 ? r.utilization * 100 : r.utilization) : undefined;
+	return { status, ...(word(r.rateLimitType) ? { type: word(r.rateLimitType) } : {}), ...(resets ? { resetsAt: resets } : {}), ...(u !== undefined ? { used: Math.min(100, Math.round(u)) } : {}), at: now };
+}
+
+/** A limit's window in words. */
+export function limitName(type: string | undefined): string {
+	const names: Record<string, string> = { five_hour: "5-hour limit", seven_day: "weekly limit", seven_day_opus: "weekly Opus limit", seven_day_sonnet: "weekly Sonnet limit", overage: "extra usage" };
+	return type ? (names[type] ?? `${type.replace(/_/g, " ")} limit`) : "usage limit";
+}
+
+/** When a limit resets, in this computer's time: "at 23:00", "on Friday at 09:00". */
+export function resetWhen(ms: number, now = Date.now()): string {
+	const at = new Date(ms);
+	const time = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+	if (at.toDateString() === new Date(now).toDateString()) return `at ${time}`;
+	return `on ${at.toLocaleDateString("en-US", { weekday: "long" })}${ms - now > 6 * 86400_000 ? ` ${at.toLocaleDateString("sv-SE")}` : ""} at ${time}`;
+}
+
+/** A limit as one line for the owner: "5-hour limit: 72% used, resets at 23:00". */
+export function limitLine(limit: AcpLimit, now = Date.now()): string {
+	const state = limit.status === "rejected" ? "used up" : limit.used !== undefined ? `${limit.used}% used` : limit.status === "allowed_warning" ? "nearly used up" : "not reached";
+	return `${limitName(limit.type)}: ${state}${limit.resetsAt ? `, resets ${resetWhen(limit.resetsAt, now)}` : ""}`;
+}
+
+/** Why a turn stopped at a limit, for the conversation. */
+export function limitText(name: string, limit: AcpLimit): string {
+	return `${name}'s ${limitName(limit.type)} is used up${limit.resetsAt ? `; it resets ${resetWhen(limit.resetsAt)}` : ""}. Choose another model for this agent until then, or wait.`;
+}
+
+/** Which session of a program a conversation had: taken up again after a restart where the conversation is still what it heard. */
+interface SessionNote {
+	session: string;
+	seen: number;
+	print: string;
+	at: number;
+}
+
+/** How many conversations' notes a program keeps: the oldest go first. */
+const NOTES_KEPT = 200;
+
+const notesFile = (home: string, id: string) => path.join(acpDir(home), id, "sessions.json");
+
+function readNotes(home: string, id: string): Record<string, SessionNote> {
+	try {
+		const raw = JSON.parse(fs.readFileSync(notesFile(home, id), "utf8"));
+		return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+	} catch {
+		return {};
+	}
+}
+
 const STILL_RUNNING = "This tool is still running. Its result will come in a later message from pine. Go on with something else, or end your turn and wait for it.";
 
 /**
@@ -359,6 +432,8 @@ export class AcpHost {
 	private byWord = new Map<string, Sess>();
 	/** The tools of a session that is being opened, by its word: what the bridge lists before the session is there. */
 	private early = new Map<string, Sess["tools"]>();
+	/** The last usage limit each program reported, by its id. */
+	private limits = new Map<string, AcpLimit>();
 	private door?: http.Server;
 	private doorPort = 0;
 	private file: AcpFile = { harnesses: {} };
@@ -458,6 +533,11 @@ export class AcpHost {
 		if (proc) this.kill(proc, "stopped by the owner");
 	}
 
+	/** The usage limit a program last reported, for the owner's list (`GET /acp`). */
+	limit(id: string): AcpLimit | undefined {
+		return this.limits.get(id);
+	}
+
 	/** Which programs run now, for the owner's overview. */
 	running(): string[] {
 		return [...this.procs.keys()];
@@ -534,12 +614,29 @@ export class AcpHost {
 			// Its own home, not the conversation's folder: its sandbox closes that, and a program that checks its folder (Claude Code)
 			// refuses one it cannot read. pine's tools work in the conversation's folder, and the note before each message names it.
 			let created: any;
+			let resumed: SessionNote | undefined;
 			try {
-				created = await proc.rpc.request("session/new", { cwd: realish(harnessHome(this.cfg.home, id)), mcpServers: [await this.bridgeFor(proc, word)], ...this.systemPrompt(proc, context), ...PLAIN });
+				const open = { cwd: realish(harnessHome(this.cfg.home, id)), mcpServers: [await this.bridgeFor(proc, word)], ...this.systemPrompt(proc, context), ...PLAIN };
+				// The session it had before a restart (or before the program was stopped when idle), where the conversation is still
+				// what that session heard: the program keeps what its tools returned, which a retelling leaves out.
+				const note = readNotes(this.cfg.home, id)[pi];
+				if (note && proc.caps?.agentCapabilities?.sessionCapabilities?.resume && note.seen <= msgs.length && printOf(msgs.slice(0, note.seen)) === note.print) {
+					try {
+						created = { ...(await proc.rpc.request("session/resume", { sessionId: note.session, ...open })), sessionId: note.session };
+						resumed = note;
+					} catch (e) {
+						this.log.info(`ACP ${id}: could not take up the session of ${conv.key} again (${errText(e)}); it is told the conversation anew`);
+					}
+				}
+				created ??= await proc.rpc.request("session/new", open);
 			} finally {
 				this.early.delete(word);
 			}
 			sess = this.newSess(id, proc, created, pi, conv);
+			if (resumed) {
+				sess.seen = resumed.seen;
+				sess.print = resumed.print;
+			}
 			sess.word = word;
 			this.byWord.set(word, sess);
 			this.bySess.set(pi, sess);
@@ -642,6 +739,7 @@ export class AcpHost {
 		const undo = { seen: sess.seen, print: sess.print };
 		sess.seen = msgs.length;
 		sess.print = printOf(msgs);
+		this.note(sess);
 		if (!sess.prompting && !sess.held.size) {
 			const blocks = [...this.systemFallback(sess.proc, context, first)];
 			if (before.length) blocks.push({ type: "text", text: `[pine] You are taking up a conversation that began before this session. What was said, and which tools were called (their results are not repeated; call one again if you need what it returned):\n\n${transcript(before)}\n\n[pine] What follows is new.` });
@@ -668,7 +766,13 @@ export class AcpHost {
 			.request("session/prompt", { sessionId: sess.id, prompt })
 			.then(
 				(r: any) => this.push(sess, { t: "end", seq, reason: String(r?.stopReason ?? "end_turn") }),
-				(e) => this.push(sess, { t: "end", seq, reason: "error", error: signInHint(sess.harness, e) }),
+				(e) => {
+					// A turn stopped at a usage limit: said with the window and when it resets, as the program reported them.
+					const data = (e as { data?: any })?.data;
+					const limit = data?.errorKind === "rate_limit" ? (limitOf(data.rateLimit) ?? { status: "rejected", at: Date.now() }) : undefined;
+					if (limit) this.limits.set(sess.harness, { ...limit, status: "rejected" });
+					this.push(sess, { t: "end", seq, reason: "error", error: limit ? limitText(this.nameOf(sess.harness), limit) : signInHint(sess.harness, e) });
+				},
 			)
 			.finally(() => {
 				if (sess.seq !== seq) return;
@@ -773,7 +877,10 @@ export class AcpHost {
 				if (ev.reason === "cancelled") return abort();
 				close();
 				// A prompt that failed was not heard: pi's retry sends it again.
-				if (ev.reason === "error" && sess.undo) Object.assign(sess, sess.undo);
+				if (ev.reason === "error" && sess.undo) {
+					Object.assign(sess, sess.undo);
+					this.note(sess);
+				}
 				msg.stopReason = "error";
 				msg.errorMessage = ev.reason === "refusal" ? `${this.nameOf(sess.harness)} refused to go on.` : `${this.nameOf(sess.harness)} stopped: ${ev.error ?? ev.reason}`;
 				out.push({ type: "error", reason: "error", error: { ...msg } });
@@ -834,6 +941,24 @@ export class AcpHost {
 			sess.proc.rpc.notify("session/cancel", { sessionId: sess.id });
 		}
 		sess.late = [];
+	}
+
+	/** Note which session the conversation has and what it heard, in the program's folder in pine's home (not the program's own). */
+	private note(sess: Sess): void {
+		if (!sess.pi || !sess.proc.caps?.agentCapabilities?.sessionCapabilities?.resume) return;
+		try {
+			const notes = readNotes(this.cfg.home, sess.harness);
+			notes[sess.pi] = { session: sess.id, seen: sess.seen, print: sess.print, at: Date.now() };
+			const kept = Object.entries(notes)
+				.sort((a, b) => b[1].at - a[1].at)
+				.slice(0, NOTES_KEPT);
+			const file = notesFile(this.cfg.home, sess.harness);
+			const tmp = `${file}.${process.pid}.tmp`;
+			fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(kept)), { mode: 0o600 });
+			fs.renameSync(tmp, file);
+		} catch (e) {
+			this.log.debug(`ACP ${sess.harness}: could not note its session`, errText(e));
+		}
 	}
 
 	private close(sess: Sess): void {
@@ -968,9 +1093,12 @@ export class AcpHost {
 			case "agent_thought_chunk":
 				if (text(u.content)) this.push(sess, { t: "thought", s: text(u.content) });
 				break;
-			case "usage_update":
+			case "usage_update": {
 				if (typeof u.used === "number") this.push(sess, { t: "usage", used: u.used });
+				const limit = limitOf(u._meta?.["_claude/rateLimit"]);
+				if (limit) this.limits.set(sess.harness, limit);
 				break;
+			}
 			case "config_option_update":
 				this.takeOptions(sess, u.configOptions);
 				break;

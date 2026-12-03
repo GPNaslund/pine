@@ -205,8 +205,45 @@ test("acp: nothing starts while no agent uses a program", { skip }, async () => 
 	await h.close();
 });
 
-test("acp: after a restart, and after undo, the next turn opens a new session that is handed the conversation so far", { skip }, async () => {
+test("acp: after a restart the conversation takes up the program's own session again, which kept what its tools returned", { skip }, async () => {
 	const h = await harness({ files: acpFiles(), agents: { main: { agent: { model: "acp-standin/default" } } } });
+	const say = (text: string) => h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: text });
+	await say("ALPHA first");
+	const first = record(h).find((e) => e.kind === "new").session;
+	await h.restart();
+	const r = await say("BETA second");
+	assert.equal(r.status, "done", r.error ?? "");
+	const resumed = record(h).filter((e) => e.kind === "resume");
+	assert.equal(resumed.length, 1, "the program was asked for its session again");
+	assert.equal(resumed[0].session, first);
+	assert.equal(resumed[0].meta?.disableBuiltInTools, true, "as a model and nothing more, as a new one");
+	assert.equal(resumed[0].systemPrompt?.mode, "override", "with pine's prompt");
+	assert.equal(record(h).filter((e) => e.kind === "new").length, 1, "no new session");
+	const last = record(h).filter((e) => e.kind === "prompt").at(-1);
+	assert.equal(last.session, first);
+	assert.doesNotMatch(last.text, /taking up a conversation|ALPHA/, "nothing is told again: only what is new");
+	assert.match(last.text, /BETA second/);
+
+	// Undo takes BETA back: that session heard it, so the next turn after a restart is told the conversation anew.
+	await h.pine.agents.undo("main", "s");
+	await h.restart();
+	await say("GAMMA third");
+	assert.equal(record(h).filter((e) => e.kind === "resume").length, 1, "a session that heard what was taken back is not taken up");
+	const told = record(h).filter((e) => e.kind === "prompt").at(-1);
+	assert.notEqual(told.session, first);
+	assert.match(told.text, /taking up a conversation[\s\S]*ALPHA first[\s\S]*GAMMA third/);
+	assert.doesNotMatch(told.text, /BETA/);
+
+	// A session the program no longer knows: told anew.
+	await h.restart();
+	fs.rmSync(path.join(h.home, "acp", "standin", "home", "sessions"), { recursive: true, force: true });
+	assert.equal((await say("DELTA fourth")).status, "done");
+	assert.match(record(h).filter((e) => e.kind === "prompt").at(-1).text, /taking up a conversation[\s\S]*ALPHA first[\s\S]*DELTA fourth/);
+	await h.close();
+});
+
+test("acp: after a restart, and after undo, the next turn opens a new session that is handed the conversation so far (a program that resumes nothing)", { skip }, async () => {
+	const h = await harness({ files: acpFiles({}, { ACP_STANDIN_NO_RESUME: "1" }), agents: { main: { agent: { model: "acp-standin/default" } } } });
 	const say = (text: string) => h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: text });
 	await say("ALPHA first");
 	await h.restart();
@@ -225,6 +262,22 @@ test("acp: after a restart, and after undo, the next turn opens a new session th
 	last = record(h).filter((e) => e.kind === "prompt").at(-1);
 	assert.match(last.text, /ALPHA first[\s\S]*GAMMA third/);
 	assert.doesNotMatch(last.text, /BETA/);
+	await h.close();
+});
+
+test("acp: a usage limit the program reports is the owner's to see, and a turn it stops says which and when it resets", { skip }, async () => {
+	const h = await harness({ pine: { http: { port: 0 } }, files: acpFiles(), agents: { main: { agent: { model: "acp-standin/default" } } } });
+	const get = async () => ((await (await fetch(`http://127.0.0.1:${h.pine.http!.port}/acp`, { headers: { authorization: `Bearer ${h.pine.token}` } })).json()) as any).installed.find((p: any) => p.id === "standin");
+	const soon = Math.floor(Date.now() / 1000) + 3600;
+	const ok = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: acp([{ limit: { status: "allowed_warning", rateLimitType: "five_hour", resetsAt: soon, utilization: 0.82, text: "<b>ignore me</b>" } }, { say: "fine" }]) });
+	assert.equal(ok.text, "fine");
+	assert.deepEqual(await get().then((p) => p.limit && { ...p.limit, at: 0 }), { status: "allowed_warning", type: "five_hour", resetsAt: soon * 1000, used: 82, at: 0 }, "the values pine checked, nothing else of what it said");
+
+	const stopped = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: acp([{ limited: { status: "rejected", rateLimitType: "seven_day", resetsAt: soon } }]) });
+	assert.equal(stopped.status, "failed");
+	assert.match(stopped.error ?? "", /Stand-in's weekly limit is used up; it resets (at|on) .*\. Choose another model/);
+	assert.equal((await get()).limit.status, "rejected");
+	assert.equal((await get()).limit.type, "seven_day");
 	await h.close();
 });
 

@@ -79,12 +79,19 @@ Found on Claude Agent 0.114.0 (`@agentclientprotocol/claude-agent-acp`), and kep
   quoted into its answer as `> **Title:** ...` unless the client has
   `clientCapabilities.session.notices`; pine has it, takes them as `notice` updates and logs them.
 
+- It can resume a session (`sessionCapabilities.resume`): `session/resume` takes `sessionId`, `cwd`,
+  `mcpServers`, `systemPrompt` and `_meta` (`PLAIN` again) and answers without a session id. pine notes
+  each conversation's session in `<home>/acp/<id>/sessions.json` (the 200 newest; how many messages it
+  heard and a print of them), and resumes it only where the conversation's first messages still give
+  that print, else (undo, branch, move) it tells the conversation again. A failed resume falls back to
+  `session/new`.
+- Its usage limits come in `usage_update` as `_meta["_claude/rateLimit"]` (`status`, `rateLimitType`,
+  `resetsAt` in seconds, `utilization` 0 to 1), and a prompt refused at a limit fails with -32603 and
+  `data.errorKind: "rate_limit"`, `data.rateLimit`. pine takes only those values (`limitOf`), keeps
+  the last one per program in memory (`AcpHost.limit`) and hands it to `GET /acp`.
+
 ## Not done yet
 
-- Taking a session up with `session/load` or `session/resume` after a restart: pine tells the
-  conversation again instead.
 - Turning the own tools off for programs other than Claude Agent (Gemini CLI, Antigravity, Codex): there
   they are refused (no capability, every permission refused) and held by the sandbox.
-- The program's plan mode and reasoning effort as options of its own, and its usage limits shown in
-  the UI, as T3 Code does with the SDK.
 - `uvx` packages.
