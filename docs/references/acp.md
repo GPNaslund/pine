@@ -69,11 +69,11 @@ server of its own: the same tools the agent has on any model. Each call goes thr
 model's would: the sandbox, the approvals, the outside-content mark, plan mode. A no from you
 reaches the program as the tool's answer.
 
-- **Its own tools are off.** Where the program lets pine say so (Claude Agent), a session is opened as
+- **Its own tools are off.** Where the program lets pine say so (Claude Agent, Antigravity), a session is opened as
   a model and nothing more: without the program's own tools, and without what the account it is
   signed in with brings (its settings, its connectors and MCP servers, its skills and instructions), so
   it sees pine's prompt and pine's tools alone. Every program is offered no file system and no
-  terminal, every permission it asks for is refused, and it runs in a sandbox of its own in every mode: it reads its own folder,
+  terminal, every permission it asks for a tool of its own is refused, and it runs in a sandbox of its own in every mode: it reads its own folder,
   writes its own home, and reaches the network (its vendor). It cannot read your files, pine's
   configuration or any agent's workspace. If it uses a tool of its own anyway, the answer says so in
   a line of pine's, and one that may have read something from outside (the web, a command) marks the

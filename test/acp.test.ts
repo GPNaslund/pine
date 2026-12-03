@@ -56,6 +56,7 @@ test("acp: a message goes to the program as a prompt, and what it says is the an
 	// pine's tools declared at once and not asked about twice.
 	const options = opened.meta?.claudeCode?.options;
 	assert.equal(opened.meta?.disableBuiltInTools, true, "none of its own tools");
+	assert.deepEqual(opened.meta?.antigravity, { enabledTools: [], eagerMcpServers: ["pine"] }, "Antigravity's: none of its built-in tools, pine's declared at once");
 	assert.deepEqual(options?.tools, []);
 	assert.deepEqual(options?.settingSources, [], "none of the account's settings, hooks or plugins");
 	assert.equal(options?.strictMcpConfig, true, "no MCP server but pine's");

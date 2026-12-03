@@ -1262,11 +1262,14 @@ export class AcpHost {
  * rather than behind a search of its own. `_meta` is the protocol's room for a program's extensions, and a program that
  * does not know a key ignores it. These are Claude Agent's (`@agentclientprotocol/claude-agent-acp`): `disableBuiltInTools`,
  * and `claudeCode.options`, which it hands to Claude Code. `allowedTools` lets pine's tools through without Claude Code
- * asking pine about them: pine's gate decides each call when it runs it. docs/dev/acp.md, "What the real programs expect".
+ * asking pine about them: pine's gate decides each call when it runs it. `antigravity` is Google Antigravity's:
+ * `enabledTools: []` turns every built-in tool of its own off, and `eagerMcpServers` declares pine's tools to the model
+ * rather than behind its `call_mcp_tool`. docs/dev/acp.md, "What the real programs expect".
  */
 const PLAIN = {
 	_meta: {
 		disableBuiltInTools: true,
+		antigravity: { enabledTools: [], eagerMcpServers: ["pine"] },
 		claudeCode: {
 			options: {
 				tools: [],
