@@ -52,6 +52,16 @@ test("acp: a message goes to the program as a prompt, and what it says is the an
 	assert.equal(opened.systemPrompt?.mode, "override", "pine's prompt goes in as the session's system prompt, in place of the program's");
 	assert.match(opened.systemPrompt.content[0].text, /\S/);
 	assert.equal(opened.cwd, path.join(h.home, "acp", "standin", "home"), "it works in its own home: the conversation's folder is closed to it");
+	// A model and nothing more (Claude Agent's keys): none of its own tools, nothing of the account it is signed in with,
+	// pine's tools declared at once and not asked about twice.
+	const options = opened.meta?.claudeCode?.options;
+	assert.equal(opened.meta?.disableBuiltInTools, true, "none of its own tools");
+	assert.deepEqual(options?.tools, []);
+	assert.deepEqual(options?.settingSources, [], "none of the account's settings, hooks or plugins");
+	assert.equal(options?.strictMcpConfig, true, "no MCP server but pine's");
+	assert.deepEqual(options?.allowedTools, ["mcp__pine"], "pine's tools pass pine's gate, not a second question");
+	assert.equal(options?.env?.ENABLE_CLAUDEAI_MCP_SERVERS, "false", "not the account's connectors");
+	assert.equal(options?.env?.ENABLE_TOOL_SEARCH, "false", "pine's tools declared, not behind a search");
 	assert.equal(opened.env.HOME, path.join(h.home, "acp", "standin", "home"), "it lives in a home of its own");
 	// The bridge's door answers the session's word and nothing else, and no page in a browser.
 	const door = opened.mcpServers[0].url as string;
@@ -284,6 +294,7 @@ test("acp: a request without a conversation (the judge, a summary) is a session 
 	assert.equal(answer.content.find((c: any) => c.type === "text")?.text, "YES");
 	const opened = record(h).find((e) => e.kind === "new");
 	assert.deepEqual(opened.mcpServers, []);
+	assert.equal(opened.meta?.disableBuiltInTools, true, "without its own tools too");
 	await until(() => record(h).some((e) => e.kind === "close" && e.session === opened.session), 5000, "the session is closed");
 	await h.close();
 });

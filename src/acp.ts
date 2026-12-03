@@ -432,7 +432,7 @@ export class AcpHost {
 		let models: Array<{ id: string; name?: string }> | undefined;
 		let signIn: string | undefined;
 		try {
-			const created: any = await proc.rpc.request("session/new", { cwd: realish(harnessHome(this.cfg.home, id)), mcpServers: [] });
+			const created: any = await proc.rpc.request("session/new", { cwd: realish(harnessHome(this.cfg.home, id)), mcpServers: [], ...PLAIN });
 			const option = (Array.isArray(created?.configOptions) ? created.configOptions : []).find((o: any) => o?.category === "model");
 			models = (Array.isArray(option?.options) ? option.options : []).flatMap((v: any) => (Array.isArray(v?.options) ? v.options : [v])).filter((v: any) => typeof v?.value === "string").map((v: any) => ({ id: String(v.value), ...(typeof v.name === "string" ? { name: v.name.slice(0, 80) } : {}) }));
 			if (typeof created?.sessionId === "string" && proc.caps?.agentCapabilities?.sessionCapabilities?.close) await proc.rpc.request("session/close", { sessionId: created.sessionId }).catch(() => {});
@@ -502,7 +502,7 @@ export class AcpHost {
 	/** A request without a conversation (a summary, the judge of a goal): a session of its own, no tools, one prompt, closed after. */
 	private async once(id: string, model: Model<any>, context: TranscriptContext, options: SimpleStreamOptions | undefined, msg: AssistantMessage, out: AssistantMessageEventStream): Promise<void> {
 		const proc = await this.proc(id);
-		const created: any = await proc.rpc.request("session/new", { cwd: realish(harnessHome(this.cfg.home, id)), mcpServers: [], ...this.systemPrompt(proc, context) });
+		const created: any = await proc.rpc.request("session/new", { cwd: realish(harnessHome(this.cfg.home, id)), mcpServers: [], ...this.systemPrompt(proc, context), ...PLAIN });
 		const sess = this.newSess(id, proc, created, "", { agent: "", key: "", cwd: "", taint: () => {} });
 		await this.choose(sess, model, options);
 		const blocks = this.blocks(proc, [...this.systemFallback(proc, context, true), { type: "text", text: transcript(nonSystem(context.messages)) }]);
@@ -535,7 +535,7 @@ export class AcpHost {
 			// refuses one it cannot read. pine's tools work in the conversation's folder, and the note before each message names it.
 			let created: any;
 			try {
-				created = await proc.rpc.request("session/new", { cwd: realish(harnessHome(this.cfg.home, id)), mcpServers: [await this.bridgeFor(proc, word)], ...this.systemPrompt(proc, context) });
+				created = await proc.rpc.request("session/new", { cwd: realish(harnessHome(this.cfg.home, id)), mcpServers: [await this.bridgeFor(proc, word)], ...this.systemPrompt(proc, context), ...PLAIN });
 			} finally {
 				this.early.delete(word);
 			}
@@ -1121,6 +1121,34 @@ export class AcpHost {
 }
 
 // --- Helpers ---
+
+/**
+ * What a session is opened with so that the program is a model and nothing more: none of its own tools, none of the
+ * settings, servers, skills and instructions of the account it is signed in with, and pine's tools declared at once
+ * rather than behind a search of its own. `_meta` is the protocol's room for a program's extensions, and a program that
+ * does not know a key ignores it. These are Claude Agent's (`@agentclientprotocol/claude-agent-acp`): `disableBuiltInTools`,
+ * and `claudeCode.options`, which it hands to Claude Code. `allowedTools` lets pine's tools through without Claude Code
+ * asking pine about them: pine's gate decides each call when it runs it. docs/dev/acp.md, "What the real programs expect".
+ */
+const PLAIN = {
+	_meta: {
+		disableBuiltInTools: true,
+		claudeCode: {
+			options: {
+				tools: [],
+				settingSources: [],
+				strictMcpConfig: true,
+				allowedTools: ["mcp__pine"],
+				env: {
+					ENABLE_TOOL_SEARCH: "false",
+					ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+					CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+					CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+				},
+			},
+		},
+	},
+};
 
 /** Seconds a call of pine's tools is held before it is answered as still running: a little less than the program waits. */
 export function patienceOf(entry: AcpEntry | undefined): number {

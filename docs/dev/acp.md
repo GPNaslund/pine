@@ -68,6 +68,13 @@ Found on Claude Agent 0.114.0 (`@agentclientprotocol/claude-agent-acp`), and kep
 - Claude Code connects to its MCP servers, and lists their tools, while `session/new` is still open:
   the bridge's door knows a session's word and its tools before `session/new` returns (`early`),
   else it answers 404 and Claude Code says `ENDPOINT_NOT_FOUND` and goes on without pine's tools.
+- A session is opened as a model and nothing more by `_meta` on `session/new` (`PLAIN` in
+  `src/acp.ts`): `disableBuiltInTools`, and `claudeCode.options`, which the adapter hands to the SDK's
+  `query()` (`tools: []`, `settingSources: []`, `strictMcpConfig`, `allowedTools: ["mcp__pine"]`, and
+  in `env` `ENABLE_TOOL_SEARCH=false`, `ENABLE_CLAUDEAI_MCP_SERVERS=false`,
+  `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`). Without them Claude Code
+  declares its own tools, puts pine's behind `ToolSearch`, and brings the signed-in account's
+  connectors, skills, agent types and e-mail into the conversation. Other programs ignore these keys.
 - Its notices (an MCP server that did not start, a fallback to another model after a refusal) are
   quoted into its answer as `> **Title:** ...` unless the client has
   `clientCapabilities.session.notices`; pine has it, takes them as `notice` updates and logs them.
@@ -76,6 +83,8 @@ Found on Claude Agent 0.114.0 (`@agentclientprotocol/claude-agent-acp`), and kep
 
 - Taking a session up with `session/load` or `session/resume` after a restart: pine tells the
   conversation again instead.
-- Turning a program's own tools off by its own settings (a recipe per program): today they are
-  refused (no capability, every permission refused) and held by the sandbox.
+- Turning the own tools off for programs other than Claude Agent (Gemini CLI, Antigravity, Codex): there
+  they are refused (no capability, every permission refused) and held by the sandbox.
+- The program's plan mode and reasoning effort as options of its own, and its usage limits shown in
+  the UI, as T3 Code does with the SDK.
 - `uvx` packages.

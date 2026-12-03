@@ -197,7 +197,7 @@ async function handle(msg) {
 					record({ kind: "early", ok: false, error: e.message });
 				}
 			}
-			record({ kind: "new", session: id, cwd: p.cwd, mcpServers: p.mcpServers, systemPrompt: p.systemPrompt ?? null, env: { HOME: process.env.HOME } });
+			record({ kind: "new", session: id, cwd: p.cwd, mcpServers: p.mcpServers, systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null, env: { HOME: process.env.HOME } });
 			return { sessionId: id, configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "fast", options: [{ value: "fast", name: "Fast" }, { value: "smart", name: "Smart" }] }] };
 		}
 		case "session/set_config_option":
