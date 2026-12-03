@@ -42,6 +42,8 @@ test("manual: questions in an agent's own words find the part of pine's manual t
 		["can I use my Gemini subscription with Antigravity in pine", /^acp($|#)/],
 		["how do I run Claude Code as the model of an agent", /^acp($|#)/],
 		["install the agy harness and sign in", /^acp($|#)/],
+		["where do I log in to claude code in the pine app", /^acp($|#)/],
+		["why did claude agent switch to another model", /^acp($|#)/],
 		["my disk is filling up, how do I see what pine and its agents take up", /^cleanup#storage-what-takes-how-much/],
 		["the voice agent keeps piling up mp3 files in its workspace, can old ones be deleted automatically", /^cleanup#(settings|what-goes-by-itself)/],
 		["how do I get rid of old junk files an agent left in its workspace without deleting something it still needs", /^cleanup#tidying-a-workspace/],

@@ -57,7 +57,8 @@ while an agent runs on it.
 | `pine acp remove` | Remove a program with its sign-in |
 
 The control API has the same: `GET /acp`, `GET /acp/available`, `POST /acp/add`,
-`POST /acp/refresh`, `POST /acp/remove` ([api.md](api.md)). No agent has a tool for any of it: only
+`POST /acp/refresh`, `POST /acp/remove`, and for a sign-in `POST /acp/login`, `POST /acp/login/code`
+and `POST /acp/login/cancel` ([api.md](api.md)). No agent has a tool for any of it: only
 you install, sign in and remove.
 
 ## How a conversation runs on it
@@ -83,6 +84,9 @@ reaches the program as the tool's answer.
 - **History.** pine keeps the conversation as for any model. After a restart, `/undo`, a branch or a
   move, the program gets a new session and is told the conversation so far as text: what was said
   and which tools were called, not what they returned.
+- **Its notices go to pine's log.** What the program says about itself (an MCP server that did not
+  start, another model it fell back to after a refusal) is not part of the answer: pine writes it into
+  its log (`~/.pine/data/pine.log`, a line `ACP <id> in <conversation>: ...`).
 - **No compaction by pine.** The program keeps its own context.
 - **The judge of a goal, the checker of a swarm.** Asked as one prompt in a session of its own,
   without tools.
@@ -110,4 +114,5 @@ reaches the program as the tool's answer.
 | `this computer has no sandbox for it` | pine runs ACP programs only in its sandbox: on Linux install bubblewrap (`pine init`) |
 | The answer is an error that the program wants a sign-in (`Authentication required`) | **Sign in** in Settings > Models > Agent Client Protocol, or `pine acp login <id>` and then `pine acp models <id>` |
 | `... runs on <program>. Choose another model there first.` | Another model for that agent (or the judge, the checker), then remove |
+| The agent says pine's tools are not there, or answers differently than the model you chose would | Look for the program's notices in `~/.pine/data/pine.log` (`ACP <id> in ...`): a server that did not start, a fallback to another model |
 | A line `[pine: <program> used a tool of its own ...]` | The program acted by itself; the sandbox held it. If it marked the conversation, what it read counts as outside content |
