@@ -3,7 +3,7 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react";
 import { ArchiveIcon, ArrowUpIcon, ChevronDownIcon, ClockIcon, CpuIcon, EyeIcon, FileIcon, FolderIcon, MicIcon, PlusIcon, ShieldIcon, SparkleIcon, SquareIcon, XIcon } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Attachment as Chip, AttachmentAction, AttachmentActions, AttachmentGroup, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from "@/components/ui/attachment";
+import { Attachment as Chip, AttachmentAction, AttachmentActions, AttachmentGroup, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from "@/components/ui/attachment";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Combobox, ComboboxContent, ComboboxGroup, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
@@ -20,7 +20,7 @@ import { useMediaQuery } from "usehooks-ts";
 import { api } from "./api.ts";
 import { bridge } from "./bridge.ts";
 import { COMMANDS, runSlash } from "./commands.ts";
-import { type Attachment, REASONING_ABOUT, store, type Tab, useModel, useSignal } from "./model.ts";
+import { type Attachment, attachmentMention, REASONING_ABOUT, store, type Tab, useModel, useSignal } from "./model.ts";
 import { baseName, MODES, shortcut, size, tilde } from "./text.ts";
 
 const MAX_FILE = 20 * 1024 * 1024;
@@ -193,14 +193,51 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 		}
 		const mention = /(?:^|\s)@([^\s@]*)$/.exec(before);
 		if (mention) {
-			const found = await api.find(tab.agent, tab.session, mention[1].split("#")[0]).catch(() => ({ files: [] as string[] }));
+			const query = mention[1].split("#")[0];
+			const q = query.toLowerCase();
+			const seen = new Set<string>();
+			const attached: Suggestion[] = [];
+			for (const a of tab.attachments) {
+				if (seen.has(a.name) || (q && !a.name.toLowerCase().includes(q))) continue;
+				const value = attachmentMention(a.name).slice(1);
+				seen.add(a.name);
+				seen.add(value);
+				attached.push({ value, label: a.name, about: "attached" });
+			}
+			const found = await api.find(tab.agent, tab.session, query).catch(() => ({ files: [] as string[] }));
 			// What was typed meanwhile decides whether the answer is still wanted.
 			if (area.current && area.current.value.slice(0, area.current.selectionStart) !== before) return;
 			for (const f of found.files) tab.files.add(f);
+			const files = found.files.filter((f) => !seen.has(f)).map((f) => ({ value: f, label: f }));
 			setKind("file");
-			return setItems(found.files.slice(0, 12).map((f) => ({ value: f, label: f })));
+			return setItems([...attached, ...files].slice(0, 12));
 		}
 		close();
+	};
+
+	const focusAt = (el: HTMLTextAreaElement, whole: string, pos: number) => {
+		// The caret goes after what was inserted at once: a key typed before the next frame would land at the
+		// end, and the caret be put back in front of it. (React writes no value that the field already has.)
+		el.value = whole;
+		el.focus();
+		el.setSelectionRange(pos, pos);
+		// A closing popup or click target may still move it: put back once more, unless something was typed meanwhile.
+		requestAnimationFrame(() => {
+			if (el.value !== whole) return;
+			el.focus();
+			el.setSelectionRange(pos, pos);
+		});
+	};
+
+	const callout = (name: string) => {
+		if (voice !== "off") endVoice(true);
+		recall.current = -1;
+		close();
+		const el = area.current;
+		const start = el ? (el.selectionStart ?? tab.draft.length) : tab.draft.length;
+		const end = el ? (el.selectionEnd ?? start) : start;
+		const pos = tab.mentionAttachment(name, start, end);
+		if (el) focusAt(el, tab.draft, pos);
 	};
 
 	const take = (s: Suggestion) => {
@@ -212,17 +249,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 		const pos = kind === "slash" ? whole.length : next.length;
 		set(whole);
 		close();
-		// The caret goes after what was picked at once: a key typed before the next frame would land at the
-		// end, and the caret be put back in front of it. (React writes no value that the field already has.)
-		el.value = whole;
-		el.focus();
-		el.setSelectionRange(pos, pos);
-		// The list, closing, may still move it: put back once more, unless something was typed meanwhile.
-		requestAnimationFrame(() => {
-			if (el.value !== whole) return;
-			el.focus();
-			el.setSelectionRange(pos, pos);
-		});
+		focusAt(el, whole, pos);
 	};
 
 	// The card above, as it says itself (`HostedCard`): drawn again only when what the composer shows of it changes.
@@ -415,21 +442,28 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 									}}
 								/>
 							))}
-							{tab.attachments.map((f, i) => (
-								<Chip size="sm" key={`${f.name}:${i}`}>
-									<AttachmentMedia variant={f.preview ? "image" : "icon"}>{f.preview ? <img src={f.preview} alt="" /> : <FileIcon />}</AttachmentMedia>
-									<AttachmentContent>
-										<AttachmentTitle>{f.name}</AttachmentTitle>
-										<AttachmentDescription>{size(f.size)}</AttachmentDescription>
-									</AttachmentContent>
-									<AttachmentActions>
+							{tab.attachments.map((f, i) => {
+								const token = attachmentMention(f.name);
+								return (
+									<Chip size="sm" key={`${f.name}:${i}`}>
 										<HoverTooltip>
-											<TooltipTrigger render={<AttachmentAction onClick={() => (tab.attachments.splice(i, 1), tab.touch())} aria-label={`Remove ${f.name}`} />}><XIcon /></TooltipTrigger>
-											<TooltipContent>Remove {f.name}</TooltipContent>
+											<TooltipTrigger render={<AttachmentTrigger onMouseDown={(e) => e.preventDefault()} onClick={() => callout(f.name)} data-action="callout" aria-label={`Mention ${token} in the message`} />} />
+											<TooltipContent>Insert {token} into the message</TooltipContent>
 										</HoverTooltip>
-									</AttachmentActions>
-								</Chip>
-							))}
+										<AttachmentMedia variant={f.preview ? "image" : "icon"}>{f.preview ? <img src={f.preview} alt="" /> : <FileIcon />}</AttachmentMedia>
+										<AttachmentContent>
+											<AttachmentTitle>{f.name}</AttachmentTitle>
+											<AttachmentDescription>{size(f.size)}</AttachmentDescription>
+										</AttachmentContent>
+										<AttachmentActions>
+											<HoverTooltip>
+												<TooltipTrigger render={<AttachmentAction onClick={() => (tab.attachments.splice(i, 1), tab.touch())} aria-label={`Remove ${f.name}`} />}><XIcon /></TooltipTrigger>
+												<TooltipContent>Remove {f.name}</TooltipContent>
+											</HoverTooltip>
+										</AttachmentActions>
+									</Chip>
+								);
+							})}
 							{/* While files are dragged over the input: where they go, as an attachment still to come. */}
 							{over ? (
 								<Chip size="sm" state="idle">

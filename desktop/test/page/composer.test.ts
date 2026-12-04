@@ -145,3 +145,40 @@ test("Stash Message in the menu puts the message aside, and what is put aside st
 	assert.notEqual(p.tab(), tab);
 	assert.deepEqual([p.tab().draft, p.tab().stashes.map((x) => x.draft)], ["still typing", ["for later"]]);
 });
+
+test("clicking an attached file inserts an @ callout into the draft and sends it without confusing it with a workspace file", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const tab = p.tab();
+	await p.until(() => tab.loaded, "the conversation to be read");
+	// Empty draft, then a second callout right after it: single spaces, caret after each.
+	assert.equal(tab.mentionAttachment("foo.png"), "@foo.png ".length);
+	assert.equal(tab.draft, "@foo.png ");
+	assert.equal(tab.mentionAttachment("bar.png"), "@foo.png @bar.png ".length);
+	assert.equal(tab.draft, "@foo.png @bar.png ");
+	// Mid-text insertion: adds a leading space when needed, keeps an existing trailing space, replaces a selection or a bare `@`.
+	tab.draft = "Compare and contrast";
+	assert.equal(tab.mentionAttachment("foo.png", 7, 7), "Compare @foo.png".length);
+	assert.equal(tab.draft, "Compare @foo.png and contrast");
+	tab.draft = "Look at this file";
+	assert.equal(tab.mentionAttachment("foo.png", 8, 12), "Look at @foo.png".length);
+	assert.equal(tab.draft, "Look at @foo.png file");
+	tab.draft = "Check @";
+	assert.equal(tab.mentionAttachment("foo.png"), "Check @foo.png ".length);
+	assert.equal(tab.draft, "Check @foo.png ");
+	// Names with spaces are quoted so the reference stays bounded.
+	tab.draft = "See";
+	assert.equal(tab.mentionAttachment("my photo.png"), 'See @"my photo.png" '.length);
+	assert.equal(tab.draft, 'See @"my photo.png" ');
+	// Sent alongside the attachment, `@foo.png` reaches the agent as the owner wrote it and is not treated as a working-folder mention.
+	tab.files.add("foo.png");
+	tab.attachments.push({ name: "foo.png", size: 3, data: "aGk=" });
+	tab.draft = "Check";
+	tab.mentionAttachment("foo.png");
+	await p.store.submit(tab, mockMsg([{ text: "noted" }], tab.draft));
+	await p.until(() => p.answers().length === 1 && !tab.busy, "the answer");
+	const sent = heard(p).find((s) => s.includes("@foo.png")) ?? "";
+	assert.ok(sent.includes("Check @foo.png"), sent);
+	assert.ok(sent.includes("foo.png"), sent);
+	assert.ok(!sent.includes("points at this file in your working folder"), sent);
+});

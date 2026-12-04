@@ -294,8 +294,8 @@ terminal.
 | `↩` | Sends. While the agent works, the message goes into that work, marked "not read yet" or "read 14:03"; **send now** stops the current step so it is read at once ([agents.md](agents.md#a-message-while-the-agent-works)) |
 | `⌥↩` | Sends a message that waits its turn: it stays below the work going on, marked "queued", until its turn starts. **Go back to before this message** withdraws it (and any queued after it, which are kept as stashes) |
 | `⇧↩`, `↑`, `esc` | A new line; earlier inputs; stops the agent |
-| `/`, `@` | Commands; the folder's files |
-| The bar under the input | `+` attaches files (or drop up to 10, 20 MB each; a dropped folder is opened for the conversation), stash (puts the message aside: "Stashing a message", below), the microphone, model, reasoning, mode and folder. `outside content` shows once the conversation has read something from outside |
+| `/`, `@` | Commands; the folder's files and files attached to this message |
+| The bar under the input | `+` attaches files (or drop up to 10, 20 MB each; a dropped folder is opened for the conversation; click an attached file to insert `@name` into the message), stash (puts the message aside: "Stashing a message", below), the microphone, model, reasoning, mode and folder. `outside content` shows once the conversation has read something from outside |
 | The top right of the window, the radar at the side bar's foot | The side panel (`⌥⌘B`) and the view (`⇧⌘O`): open, close, or bring to front |
 
 `⌘T` (or `+` after the tabs) starts a conversation with the active tab's agent, and `⌘O` starts one in a folder. `⇧⌘T` always asks which agent to use, as does `⌘T` when you're on a tab without one.

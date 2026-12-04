@@ -114,6 +114,9 @@ export interface Attachment {
 	preview?: string;
 }
 
+/** How an attached file is named as a callout in a message: `@foo.png`, or quoted when the name holds whitespace. */
+export const attachmentMention = (name: string): string => (/\s/.test(name) ? `@"${name}"` : `@${name}`);
+
 export type { Bookmark, QuoteSource, SentQuote };
 
 /**
@@ -353,6 +356,22 @@ export class Tab extends Model {
 	dropStash(id: number): void {
 		this.stashes = this.stashes.filter((s) => s.id !== id);
 		this.touch();
+	}
+
+	/** Insert an `@` reference to an attached file at the caret (or end) with single-space boundaries, returning the new caret position. */
+	mentionAttachment(name: string, start = this.draft.length, end = start): number {
+		const from = Math.max(0, Math.min(start, this.draft.length));
+		const to = Math.max(from, Math.min(end, this.draft.length));
+		let before = this.draft.slice(0, from);
+		const after = this.draft.slice(to);
+		// Replacing a lone `@` just typed before clicking avoids `@ @foo.png`.
+		if (/(?:^|\s)@$/.test(before)) before = before.slice(0, -1);
+		const token = attachmentMention(name);
+		const lead = before && !/\s$/.test(before) ? " " : "";
+		const trail = after && /^\s/.test(after) ? "" : " ";
+		this.draft = `${before}${lead}${token}${trail}${after}`;
+		this.touch();
+		return before.length + lead.length + token.length + trail.length;
 	}
 
 	add<T extends Item["t"]>(item: Omit<Of<T>, "id" | "v"> & { t: T }): Of<T> {
@@ -3936,7 +3955,8 @@ export class Store extends Model {
 		this.badge();
 		try {
 			const busy = tab.busy;
-			const mentions = [...typed.matchAll(/(?:^|\s)@([^\s@]+)/g)].map((m) => m[1]).filter((m) => tab.files.has(m.split("#")[0]));
+			const attached = new Set(files.map((f) => f.name));
+			const mentions = [...typed.matchAll(/(?:^|\s)@([^\s@]+)/g)].map((m) => m[1]).filter((m) => !attached.has(m) && tab.files.has(m.split("#")[0]));
 			const { task, steered } = await api.prompt(tab.agent, typed, tab.session, files.length ? files.map((f) => ({ name: f.name, data: f.data })) : undefined, whenBusy, mentions.length ? mentions : undefined, sent, !this.remote);
 			tab.roots.add(task);
 			// A sign-in's choice the owner folded away is set aside by what they wrote: it is closed without an answer, so that
