@@ -79,17 +79,16 @@ export async function sizeOf(target: string, skip?: (full: string) => boolean, e
 		} catch {
 			continue;
 		}
+		const files: string[] = [];
 		for (const e of entries) {
 			const full = path.join(dir, e.name);
 			if (skip?.(full)) continue;
 			if (e.isDirectory()) todo.push(full);
-			else {
-				try {
-					add(await fs.promises.lstat(full));
-				} catch {
-					// gone meanwhile
-				}
-			}
+			else files.push(full);
+		}
+		for (let i = 0; i < files.length; i += 32) {
+			const stats = await Promise.all(files.slice(i, i + 32).map((f) => fs.promises.lstat(f).catch(() => undefined)));
+			for (const st of stats) if (st) add(st);
 		}
 	}
 	return out;
@@ -99,20 +98,33 @@ export async function sizeOf(target: string, skip?: (full: string) => boolean, e
  * Run a program of the system's with fixed arguments in a sandbox that lets it write in `base` and
  * nowhere else. Undefined where there is no sandbox. `lines` counts what it printed.
  */
-function boxed(base: string, argv: string[], timeoutMs = 300_000): Promise<{ code: number; err: string; lines: number }> | undefined {
+function boxed(base: string, argv: string[], timeoutMs = 300_000): Promise<{ code: number; err: string; lines: number; deleteErrors: number }> | undefined {
 	const jail = helperArgv([base]);
 	if (!jail) return undefined;
 	return new Promise((resolve) => {
 		const child = spawn(jail[0], [...jail.slice(1), ...argv], { stdio: ["ignore", "pipe", "pipe"], env: { ...helperBase(), PATH: helperPath(), LC_ALL: "C" } });
 		let err = "";
+		let errTail = "";
+		let deleteErrors = 0;
 		let lines = 0;
 		child.stdout!.on("data", (d: Buffer) => {
 			for (const b of d) if (b === 0) lines++;
 		});
-		child.stderr!.on("data", (d: Buffer) => (err.length < 2000 ? (err += d.toString("utf8")) : undefined));
+		child.stderr!.on("data", (d: Buffer) => {
+			const chunk = d.toString("utf8");
+			if (err.length < 2000) err += chunk.slice(0, 2000 - err.length);
+			// BSD find's -delete returns true even when unlink fails, logging "find: -delete: ..." per file.
+			const parts = (errTail + chunk).split("\n");
+			errTail = parts.pop()!;
+			for (const line of parts) if (line.startsWith("find: -delete:")) deleteErrors++;
+		});
 		const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
-		child.on("error", (e) => (clearTimeout(timer), resolve({ code: 127, err: e.message, lines })));
-		child.on("close", (code) => (clearTimeout(timer), resolve({ code: code ?? 1, err, lines })));
+		child.on("error", (e) => (clearTimeout(timer), resolve({ code: 127, err: e.message, lines, deleteErrors })));
+		child.on("close", (code) => {
+			clearTimeout(timer);
+			if (errTail.startsWith("find: -delete:")) deleteErrors++;
+			resolve({ code: code ?? 1, err, lines, deleteErrors });
+		});
 	});
 }
 
@@ -139,18 +151,18 @@ const literal = (p: string) => p.replace(/[[\]*?\\]/g, "\\$&");
 export async function removeOld(base: string, dir: string, days: number, keep: string[] = []): Promise<number> {
 	if (!(days > 0) || !realFolder(base, dir)) return 0;
 	const root = realish(dir);
-	const kept = [...new Set(keep.map((k) => path.resolve(k)))];
+	const kept = [...new Set(keep.map((k) => realish(k)))];
 	// A folder inside a kept one is not looked at at all.
 	if (kept.some((k) => k === root || isInside(k, root))) return 0;
 	const minutes = Math.max(1, Math.ceil(days * 1440));
 	// (Not -prune: -delete works from the deepest entry up, and -prune does nothing then.)
 	const not = kept.flatMap((k) => ["!", "-path", literal(k), "!", "-path", `${literal(k)}/*`]);
-	const run = boxed(realish(base), [bin("find"), root, "-mindepth", "1", ...not, "(", "-type", "f", "-o", "-type", "l", ")", "-mmin", `+${minutes}`, "-print0", "-delete"]);
+	const run = boxed(realish(base), [bin("find"), root, "-mindepth", "1", ...not, "(", "-type", "f", "-o", "-type", "l", ")", "-mmin", `+${minutes}`, "-delete", "-print0"]);
 	if (run) {
 		const done = await run;
 		// (-delete works from the deepest entry up; a folder that is in use stays, which is no error.)
 		await boxed(realish(base), [bin("find"), root, "-mindepth", "1", ...not, "-depth", "-type", "d", "-empty", "-delete"]);
-		return done.lines;
+		return Math.max(0, done.lines - done.deleteErrors);
 	}
 	// No sandbox on this system: the same in this process, never through a link.
 	let gone = 0;
@@ -170,8 +182,13 @@ export async function removeOld(base: string, dir: string, days: number, keep: s
 				continue;
 			}
 			if (e.isDirectory()) {
-				if (walk(full)) fs.rmdirSync(full);
-				else left++;
+				if (walk(full)) {
+					try {
+						fs.rmdirSync(full);
+					} catch {
+						left++;
+					}
+				} else left++;
 				continue;
 			}
 			try {
@@ -192,7 +209,14 @@ export async function removeOld(base: string, dir: string, days: number, keep: s
 /** Remove these files and folders, each with what is in it, all of them inside `base`. A link is removed itself, never what it points at. */
 export async function removeAll(base: string, targets: string[]): Promise<void> {
 	const real = realish(base);
-	const inside = targets.map((t) => path.resolve(t)).filter((t) => t !== real && isInside(real, t) && (realish(path.dirname(t)) === real || isInside(real, realish(path.dirname(t)))));
+	// Resolve symlinks on the parent chain so a symlinked `base` (e.g. /var -> /private/var) matches,
+	// while keeping the final entry name untouched so a link is removed itself, never its target.
+	const inside = targets
+		.map((t) => {
+			const abs = path.resolve(t);
+			return path.join(realish(path.dirname(abs)), path.basename(abs));
+		})
+		.filter((t) => t !== real && isInside(real, t) && (realish(path.dirname(t)) === real || isInside(real, realish(path.dirname(t)))));
 	if (!inside.length) return;
 	if (helperArgv([real])) {
 		for (let i = 0; i < inside.length; i += 400) {
@@ -207,7 +231,24 @@ export async function removeAll(base: string, targets: string[]): Promise<void> 
 // ---- caches ----------------------------------------------------------------------------------------
 
 /** Folders in an agent's private home that hold only what a program can fetch or build again. */
-const CACHES = [".npm", ".bun/install/cache", ".cargo/registry", ".gradle/caches", ".m2/repository", ".pnpm-store", ".local/share/pnpm/store", ".yarn/cache", ".nuget/packages"];
+const CACHES = [
+	".npm",
+	".bun/install/cache",
+	".cargo/registry",
+	".gradle/caches",
+	".m2/repository",
+	".pnpm-store",
+	".local/share/pnpm/store",
+	"Library/pnpm/store",
+	".yarn/cache",
+	".nuget/packages",
+	"go/pkg/mod/cache",
+	"AppData/Local/npm-cache",
+	"AppData/Local/pnpm/store",
+	"AppData/Local/Yarn/Cache",
+	"AppData/Local/pip/Cache",
+	"AppData/Local/go-build",
+];
 /** Folders whose every entry is such a cache, one per program. */
 const CACHE_FOLDERS = [".cache", "Library/Caches"];
 
@@ -218,7 +259,13 @@ export async function caches(home: string): Promise<Array<{ path: string } & Siz
 	for (const rel of CACHE_FOLDERS) {
 		const dir = path.join(home, rel);
 		if (!realFolder(home, dir)) continue;
-		for (const name of fs.readdirSync(dir)) found.push(path.join(dir, name));
+		let names: string[];
+		try {
+			names = fs.readdirSync(dir);
+		} catch {
+			continue;
+		}
+		for (const name of names) found.push(path.join(dir, name));
 	}
 	return Promise.all(found.map(async (p) => ({ path: p, ...(await sizeOf(p)) })));
 }
@@ -253,6 +300,8 @@ export async function clearCaches(home: string): Promise<number> {
 
 // ---- the log ---------------------------------------------------------------------------------------
 
+const ROLL_CHUNK = 1024 * 1024;
+
 /**
  * Keep pine's log under `capMb`: once it holds more, its newer half stays, from the start of a
  * line. The log is appended to by its path, so the next line goes into the new file.
@@ -268,19 +317,70 @@ export function rollLog(file: string, capMb: number): boolean {
 	}
 	if (size <= cap) return false;
 	const keep = Math.floor(cap / 2);
-	const buf = Buffer.alloc(keep);
-	const fd = fs.openSync(file, "r");
-	let read = 0;
-	try {
-		read = fs.readSync(fd, buf, 0, keep, size - keep);
-	} finally {
-		fs.closeSync(fd);
-	}
-	const tail = buf.subarray(0, read);
-	const cut = tail.indexOf(10);
+	const from = size - keep;
+	const buf = Buffer.allocUnsafe(Math.max(1, Math.min(ROLL_CHUNK, keep)));
 	const fresh = `${file}.rolling`;
-	fs.writeFileSync(fresh, cut >= 0 ? tail.subarray(cut + 1) : tail, { mode: 0o600 });
-	fs.renameSync(fresh, file);
+	const rfd = fs.openSync(file, "r");
+	try {
+		let start = from;
+		let pos = from;
+		while (pos < size) {
+			const n = fs.readSync(rfd, buf, 0, Math.min(buf.length, size - pos), pos);
+			if (n <= 0) break;
+			const cut = buf.subarray(0, n).indexOf(10);
+			if (cut >= 0) {
+				start = pos + cut + 1;
+				break;
+			}
+			pos += n;
+		}
+		const wfd = fs.openSync(fresh, "w", 0o600);
+		try {
+			let cur = start;
+			while (cur < size) {
+				const n = fs.readSync(rfd, buf, 0, Math.min(buf.length, size - cur), cur);
+				if (n <= 0) break;
+				let off = 0;
+				while (off < n) off += fs.writeSync(wfd, buf, off, n - off);
+				cur += n;
+			}
+		} finally {
+			fs.closeSync(wfd);
+		}
+	} catch (e) {
+		try {
+			fs.unlinkSync(fresh);
+		} catch {}
+		throw e;
+	} finally {
+		fs.closeSync(rfd);
+	}
+	try {
+		fs.renameSync(fresh, file);
+	} catch (e) {
+		const code = (e as NodeJS.ErrnoException).code;
+		if (code !== "EBUSY" && code !== "EPERM") {
+			try {
+				fs.unlinkSync(fresh);
+			} catch {}
+			throw e;
+		}
+		const sfd = fs.openSync(fresh, "r");
+		const dfd = fs.openSync(file, "w", 0o600);
+		try {
+			let n: number;
+			while ((n = fs.readSync(sfd, buf, 0, buf.length, null)) > 0) {
+				let off = 0;
+				while (off < n) off += fs.writeSync(dfd, buf, off, n - off);
+			}
+		} finally {
+			fs.closeSync(sfd);
+			fs.closeSync(dfd);
+			try {
+				fs.unlinkSync(fresh);
+			} catch {}
+		}
+	}
 	return true;
 }
 
@@ -347,7 +447,13 @@ export async function toTrash(workspace: string, targets: string[], now = Date.n
 export function trashed(workspace: string): Array<{ path: string; at: number }> {
 	const trash = path.join(realish(workspace), TRASH);
 	if (!realFolder(workspace, trash)) return [];
-	return fs.readdirSync(trash).map((name) => {
+	let names: string[];
+	try {
+		names = fs.readdirSync(trash);
+	} catch {
+		return [];
+	}
+	return names.map((name) => {
 		const full = path.join(trash, name);
 		let at = /^\d{10,16}$/.test(name) ? Number(name) : 0;
 		if (!at) {
@@ -363,7 +469,8 @@ export function trashed(workspace: string): Array<{ path: string; at: number }> 
 
 /** Delete what has waited in a workspace's trash for `days`; all of it with `days` 0. Returns how many batches went. */
 export async function emptyTrash(workspace: string, days: number): Promise<number> {
-	const going = trashed(workspace).filter((t) => Date.now() - t.at >= days * DAY);
+	const all = trashed(workspace);
+	const going = days <= 0 ? all : all.filter((t) => Date.now() - t.at >= days * DAY);
 	if (!going.length) return 0;
 	await removeAll(workspace, going.map((t) => t.path));
 	return going.length;
@@ -387,7 +494,13 @@ export async function scanMinutes(workspace: string): Promise<Set<number>> {
 	});
 	const least = Math.max(SCAN_LEAST, Math.ceil(s.files * SCAN_SHARE));
 	const out = new Set<number>();
-	for (const m of counts.keys()) if ((counts.get(m - 1) ?? 0) + counts.get(m)! + (counts.get(m + 1) ?? 0) >= least) out.add(m);
+	for (const m of counts.keys()) {
+		if ((counts.get(m - 1) ?? 0) + counts.get(m)! + (counts.get(m + 1) ?? 0) >= least) {
+			if (counts.has(m - 1)) out.add(m - 1);
+			out.add(m);
+			if (counts.has(m + 1)) out.add(m + 1);
+		}
+	}
 	return out;
 }
 

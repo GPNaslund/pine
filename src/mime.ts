@@ -358,20 +358,26 @@ export function keepFiles(dir: string, mail: Mail): { attachments: KeptFile[]; i
 	return { attachments, ...(images.length ? { images } : {}) };
 }
 
-/** Delete what a source kept for longer than `keepMs`. */
-export function pruneFiles(dir: string, keepMs: number): void {
+/** Delete what a source kept for longer than `keepMs`. Returns how many files were removed. */
+export function pruneFiles(dir: string, keepMs: number): number {
+	if (!Number.isFinite(keepMs) || keepMs <= 0) return 0;
 	let names: string[] = [];
 	try {
 		names = fs.readdirSync(dir);
 	} catch {
-		return;
+		return 0;
 	}
+	let gone = 0;
 	for (const name of names) {
 		const file = path.join(dir, name);
 		try {
-			if (Date.now() - fs.lstatSync(file).mtimeMs > keepMs) fs.rmSync(file, { force: true });
+			if (Date.now() - fs.lstatSync(file).mtimeMs > keepMs) {
+				fs.rmSync(file, { force: true });
+				gone++;
+			}
 		} catch {
 			// gone already
 		}
 	}
+	return gone;
 }

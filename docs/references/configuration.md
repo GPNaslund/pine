@@ -117,7 +117,7 @@ settings").
 | `limits.maxEventChars` | `20000` | Longest untrusted event text in a prompt (at least 1000); your messages and delegated tasks may be ten times as long. |
 | `limits.modelHeadersTimeoutMs` | `10m` | How long a model server may take to start answering. |
 | `limits.modelStreamIdleMs` | `5m` | How long a started answer may go silent before the request is dropped. |
-| `cleanup` | see [cleanup.md](cleanup.md) | What pine removes by itself and after how long: `conversationDays` (7), `runDays` (7), `scratchDays` (7), `cacheMb` (1024), `tidy` (`auto`), `idleDays` (14), `trashDays` (7), `receivedDays` (7), `reviewDays` (7), `worktreeDays` (7), `eventDays` (30), `logMb` (10). An agent's `agent.json` takes the first eight and `folders`. `limits.conversationDays` and `limits.eventRetentionDays` are the old names of two of them, still read. |
+| `cleanup` | see [cleanup.md](cleanup.md) | What pine removes by itself and after how long (whole numbers): `conversationDays` (7), `runDays` (7), `scratchDays` (7), `cacheMb` (1024), `tidy` (`auto`), `idleDays` (14), `trashDays` (7), `receivedDays` (7), `reviewDays` (7), `worktreeDays` (7), `eventDays` (30), `logMb` (10). An agent's `agent.json` takes the first eight, `folders` and `protect`. `limits.conversationDays` and `limits.eventRetentionDays` are the old names of two of them, still read. |
 | `limits.goalRounds` | `20` | Goal mode: rounds (whole turns) before a goal waits for `/goal resume`, which gives as many again. |
 | `limits.goalIdleRounds` | `3` | Goal mode: rounds in a row "not met" without a tool call before the goal pauses. `0`: never. |
 | `limits.goalJudgeTimeout` | `90s` | Goal mode: how long the judge may take; longer pauses the goal. |

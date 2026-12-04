@@ -244,6 +244,8 @@ export interface OwnerDeps {
 	log: Logger;
 	/** In place of pi's sign-in flow, for a test. */
 	loginRunner?: LoginRunner;
+	/** Full periodic tidy pass (events, db compact, media, log, agents, sources, worktrees). */
+	tidy?: () => Promise<Record<string, unknown>>;
 }
 
 export class OwnerApi {
@@ -253,6 +255,7 @@ export class OwnerApi {
 	private schedules?: Scheduler;
 	private router?: Router;
 	private log: Logger;
+	private runTidy?: () => Promise<Record<string, unknown>>;
 	readonly logins: Logins;
 
 	constructor(deps: OwnerDeps) {
@@ -262,6 +265,7 @@ export class OwnerApi {
 		this.schedules = deps.schedules;
 		this.router = deps.router;
 		this.log = deps.log;
+		this.runTidy = deps.tidy;
 		const standIn = process.env.PINE_LOGIN_STAND_IN;
 		this.logins = new Logins(deps.loginRunner ?? (standIn ? browserStandIn(this.cfg, standIn) : (provider, type, prompter, signal) => login(this.cfg, provider, type, prompter, signal)), {
 			// A key that was typed is a secret from then on, wherever it might turn up.
@@ -435,7 +439,7 @@ export class OwnerApi {
 		// The tidying, now: what goes by the settings goes (the same pass pine makes every few hours).
 		if (at === "storage/tidy") {
 			long();
-			return manager.tidy();
+			return this.runTidy ? this.runTidy() : manager.tidy();
 		}
 		// The main agent goes through the agents' workspaces with them, now: what pine starts by itself every cleanup.reviewDays.
 		if (at === "storage/review") {

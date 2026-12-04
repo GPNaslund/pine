@@ -56,7 +56,7 @@ import * as worktrees from "./worktrees.ts";
 import { caches, capCaches, clearCaches, emptyTrash, listWorkspace, nameIn, removeAll, removeOld, scanMinutes, scanned, type Size, sizeOf, sizeText, toTrash, type WorkspaceEntry } from "./cleanup.ts";
 import type { Notices } from "./notices.ts";
 import { homePath } from "./workspace-view.ts";
-import { branchFile, onBranch, ownerMessage, redoMessage, sessionFile, standingBefore, Turns, type TurnView, type UndoHost, undoMessage, type UndoResult, undoTo } from "./undo.ts";
+import { branchFile, onBranch, onBranchEntries, ownerMessage, redoMessage, sessionFile, standingBefore, Turns, type TurnView, type UndoHost, undoMessage, type UndoResult, undoTo } from "./undo.ts";
 import { maybeSilent, silent } from "./silent.ts";
 import { AcpHost, type Conversation as AcpConversation, cannotRun as acpCannotRun } from "./acp.ts";
 import { classify, LOOK_TOOLS, pineOwn, pineOwnRefusal, PLAN_REFUSAL, SETUP_TOOLS } from "./actions.ts";
@@ -246,17 +246,31 @@ const treeKey = (kind: "orphan" | "task-worktree", folder: string) => `${kind}:$
  * is an everyday word as often as not ("notes", "said"), so it counts only where it is written as
  * a path: with a slash before or after it.
  */
+/** Common basenames that are too ambiguous to match without their folder path when nested. */
+const GENERIC_NAMES = new Set(["index.html", "index.js", "index.ts", "index.json", "index.md", "readme.md", "package.json", "output.json", "output.txt", "result.json", "result.txt", "data.json", "config.json", "notes.txt", "notes.md", "test.txt", "temp.txt"]);
+
 function names(text: string, name: string): boolean {
-	if (name.length < 3) return false;
+	if (name.length < 2) return false;
 	const inName = (c: string | undefined) => c !== undefined && /[A-Za-z0-9_-]/.test(c);
 	const dotted = name.includes(".");
+	const slashed = name.includes("/");
 	for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
 		const before = text[at - 1];
 		const after = text[at + name.length];
 		if (inName(before) || before === "." || inName(after)) continue;
-		if (dotted || before === "/" || after === "/") return true;
+		const quoted = (before === '"' && after === '"') || (before === "'" && after === "'") || (before === "`" && after === "`");
+		if (dotted || slashed || before === "/" || after === "/" || quoted) return true;
 	}
 	return false;
+}
+
+/** Whether `text` names the workspace-relative path `rel` (or its basename, unless nested and generic). */
+function matchesPath(text: string, rel: string): boolean {
+	if (names(text, rel)) return true;
+	if (!rel.includes("/")) return false;
+	const base = path.basename(rel);
+	if (GENERIC_NAMES.has(base.toLowerCase())) return false;
+	return names(text, base);
 }
 
 /**
@@ -393,7 +407,7 @@ export interface Storage {
 		caches: number;
 		/** The rest of its private home. */
 		home: number;
-		cleanup: Cleanup & { folders: Record<string, number> };
+		cleanup: Cleanup & { folders: Record<string, number>; protect: string[] };
 		/** What it says itself, as against pine's settings. */
 		own: string[];
 	}>;
@@ -633,6 +647,7 @@ export class AgentManager {
 	/** What pine tells its owner at a start (src/notices.ts): told when a worktree is left behind. */
 	notices?: Notices;
 	private tidying: Promise<void> = Promise.resolve();
+	private doingsCache = new Map<string, { mtimeMs: number; size: number; entries: Array<{ at: number; text: string }> }>();
 	/** The worktrees of tasks whose call is committing and removing them right now (`finishTaskWorktree`). */
 	private gathering = new Set<string>();
 	/** Set by pine.ts. Routes of pine.json that are added or removed while the daemon runs go through it. */
@@ -1521,16 +1536,27 @@ export class AgentManager {
 	}
 
 	/** Remove kept tool pictures that are older than the event log reaches back. */
-	pruneMedia(olderThanMs: number): void {
+	pruneMedia(olderThanMs: number): number {
 		const dir = path.join(this.cfg.dataDir, "media", "tool");
+		let names: string[];
 		try {
-			for (const name of fs.readdirSync(dir)) {
-				const file = path.join(dir, name);
-				if (Date.now() - fs.statSync(file).mtimeMs > olderThanMs) fs.rmSync(file, { force: true });
-			}
+			names = fs.readdirSync(dir);
 		} catch {
-			// nothing kept yet
+			return 0;
 		}
+		let gone = 0;
+		for (const name of names) {
+			const file = path.join(dir, name);
+			try {
+				if (Date.now() - fs.lstatSync(file).mtimeMs > olderThanMs) {
+					fs.rmSync(file, { force: true });
+					gone++;
+				}
+			} catch {
+				// gone meanwhile
+			}
+		}
+		return gone;
 	}
 
 	status() {
@@ -1980,7 +2006,10 @@ export class AgentManager {
 		const list = this.tasks.sessions(agentId).map((s) => {
 			const base = s.session.replace(/~u$/, "");
 			const group = this.groupOf(agentId, s.session);
-			const stays = base === "main" || pinned.includes(`${agentId}:${s.session}`) || open.includes(s.session) || group !== undefined || agent.subscribe.some((x) => x.session === base) || agent.schedules.some((x) => x.session === base) || !(days > 0);
+			const routed = this.cfg.routes.some((r) => (r.agent ?? (r.prompt ? r.of : undefined)) === agentId && r.session === base);
+			const hasGoal = ["active", "paused"].includes(this.goals.get(agentId, base)?.status ?? "");
+			const hasSwarm = ["active", "waiting", "paused"].includes(this.swarms.get(agentId, base)?.status ?? "");
+			const stays = base === "main" || pinned.includes(`${agentId}:${s.session}`) || open.includes(s.session) || group !== undefined || routed || hasGoal || hasSwarm || agent.subscribe.some((x) => x.session === base) || agent.schedules.some((x) => x.session === base) || !(days > 0);
 			const working = [...this.running.values()].some((r) => r.task.agent === agentId && r.task.session === s.session);
 			const name = s.session.endsWith("~u") ? undefined : this.nameOf(agentId, s.session);
 			const topic = s.session.endsWith("~u") ? undefined : s.topic;
@@ -2402,6 +2431,22 @@ export class AgentManager {
 			// What the conversation left running goes with it.
 			this.programs.stopAll(`${agentId}:${key}`);
 		}
+		// Drop references to the removed conversation from workspace release records.
+		const verdict = this.kv.get<Verdict>(`verdict:${agentId}`);
+		if (verdict?.released) {
+			let dirty = false;
+			for (const r of Object.values(verdict.released)) {
+				if (!r.by) continue;
+				for (const key of keys) {
+					if (key in r.by) {
+						delete r.by[key];
+						dirty = true;
+					}
+				}
+				if (!Object.keys(r.by).length) delete r.by;
+			}
+			if (dirty) this.kv.set(`verdict:${agentId}`, Object.keys(verdict.released).length || Object.keys(verdict.kept ?? {}).length ? verdict : null);
+		}
 		const detached = this.detachedOf(agentId, keys);
 		if (this.tasks.forget(agentId, keys)) removed = true;
 		for (const id of detached) this.cancel(id);
@@ -2674,6 +2719,21 @@ export class AgentManager {
 		if (tree) this.kv.set(`worktree:${agentId}:${b}`, tree);
 		this.goals.rename(agentId, a, b);
 		this.swarms.rename(agentId, a, b);
+		const verdict = this.kv.get<Verdict>(`verdict:${agentId}`);
+		if (verdict?.released) {
+			let dirty = false;
+			for (const r of Object.values(verdict.released)) {
+				if (!r.by) continue;
+				for (const end of ["", "~u"]) {
+					if (`${a}${end}` in r.by) {
+						r.by[`${b}${end}`] = r.by[`${a}${end}`];
+						delete r.by[`${a}${end}`];
+						dirty = true;
+					}
+				}
+			}
+			if (dirty) this.kv.set(`verdict:${agentId}`, verdict);
+		}
 		this.kv.set("conversations:pinned", this.pinned().map((x) => (x === `${agentId}:${from}` ? `${agentId}:${b}` : x)));
 		const ui = this.uiTabs();
 		this.saveUiTabs(ui.tabs.map((t) => (t.agent === agentId && t.session === from ? { agent: agentId, session: b } : t)), ui.active);
@@ -2898,7 +2958,8 @@ export class AgentManager {
 		const root = path.join(agent.dir, "sessions", "_tasks");
 		const days = cleanupOf(this.cfg, agent).runDays;
 		// A message that was taken back waits for a redo with its tasks out of the list (src/undo.ts): what they did stays until then.
-		const waiting = new Set(this.kv.keys(`undone:${agent.id}:`).flatMap((k) => (this.kv.get<Array<{ rows?: Task[] }>>(k) ?? []).flatMap((u) => (u.rows ?? []).map((r) => String(r.id)))));
+		const waitingIds = new Set(this.kv.keys(`undone:${agent.id}:`).flatMap((k) => (this.kv.get<Array<{ rows?: Task[] }>>(k) ?? []).flatMap((u) => (u.rows ?? []).map((r) => r.id))));
+		const waiting = new Set([...waitingIds].map(String));
 		let gone = 0;
 		for (const name of fs.existsSync(root) ? fs.readdirSync(root) : []) {
 			if (waiting.has(name)) continue;
@@ -2907,6 +2968,21 @@ export class AgentManager {
 			if (task && !over) continue;
 			fs.rmSync(path.join(root, name), { recursive: true, force: true });
 			gone++;
+		}
+		return gone;
+	}
+
+	/**
+	 * Prune old completed standalone one-off task rows (weekly reviews, `session: "new"` schedules,
+	 * etc.) from `tasks` once they age past `olderThanMs` (pine's `cleanup.eventDays` window), while
+	 * keeping anything that belongs to a kept conversation or waits for undo.
+	 */
+	pruneOneOff(olderThanMs: number): number {
+		if (!(olderThanMs > 0)) return 0;
+		let gone = 0;
+		for (const agent of Object.values(this.cfg.agents)) {
+			const waitingIds = new Set(this.kv.keys(`undone:${agent.id}:`).flatMap((k) => (this.kv.get<Array<{ rows?: Task[] }>>(k) ?? []).flatMap((u) => (u.rows ?? []).map((r) => r.id))));
+			gone += this.tasks.pruneOneOff(agent.id, olderThanMs, waitingIds);
 		}
 		return gone;
 	}
@@ -2950,15 +3026,16 @@ export class AgentManager {
 	 * cap, the folders emptied by age and what has waited long enough in its trash. `except`: the run that
 	 * asks for it, which does not count as the agent working.
 	 */
-	async tidyNow(agentId: string, except?: number): Promise<{ conversations: number; runs: number; scratch: number; caches: number; folders: number; trash: number }> {
+	async tidyNow(agentId: string, except?: number): Promise<{ conversations: number; runs: number; scratch: number; caches: number; folders: number; trash: number; sources: number }> {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`there is no agent "${agentId}". Agents: ${Object.keys(this.cfg.agents).join(", ")}`);
 		if (this.workingNow(agentId, except)) throw new Error(`${agentId} is working right now. Clean up when it is done`);
 		const conversations = await this.pruneConversations(agentId);
 		const runs = this.tidyRuns(agent);
 		const a = await this.tidyAgent(agent, except);
-		this.log.info(`cleaned up for ${agentId} now: ${conversations} conversations, ${runs} sub-agent records, ${a.scratch} temp files, ${sizeText(a.caches)} of caches, ${a.folders} files in folders emptied by age, ${a.trash} batches of trash`);
-		return { conversations, runs, ...a };
+		const sources = this.sources?.pruneReceived(agentId) ?? 0;
+		this.log.info(`cleaned up for ${agentId} now: ${conversations} conversations, ${runs} sub-agent records, ${a.scratch} temp files, ${sizeText(a.caches)} of caches, ${a.folders} files in folders emptied by age, ${a.trash} batches of trash${sources ? `, ${sources} received files` : ""}`);
+		return { conversations, runs, ...a, sources };
 	}
 
 	/** Whether a conversation was given this folder to work in, or something inside it. */
@@ -3083,16 +3160,21 @@ export class AgentManager {
 	 * (`pruneConversations`), then what each agent left behind, then the worktrees that are nobody's.
 	 * One step that fails says so and does not stop the others.
 	 */
-	async tidy(): Promise<{ conversations: number; runs: number; scratch: number; caches: number; folders: number; trash: number; worktrees: number }> {
+	async tidy(): Promise<{ conversations: number; runs: number; scratch: number; caches: number; folders: number; trash: number; worktrees: number; sources: number }> {
 		// One at a time: a second call waits for the one that runs, then does its own pass.
 		const before = this.tidying;
 		let done!: () => void;
 		this.tidying = new Promise<void>((r) => (done = r));
 		await before;
-		const out = { conversations: 0, runs: 0, scratch: 0, caches: 0, folders: 0, trash: 0, worktrees: 0 };
+		const out = { conversations: 0, runs: 0, scratch: 0, caches: 0, folders: 0, trash: 0, worktrees: 0, sources: 0 };
+		if (this.stopping) {
+			done();
+			return out;
+		}
 		try {
 			out.conversations = await this.pruneConversations();
 			for (const agent of Object.values(this.cfg.agents)) {
+				if (this.stopping) break;
 				try {
 					out.runs += this.tidyRuns(agent);
 					const a = await this.tidyAgent(agent);
@@ -3104,11 +3186,20 @@ export class AgentManager {
 					this.log.warn(`could not tidy what ${agent.id} left behind: ${errText(e)}`);
 				}
 			}
-			try {
-				const w = await this.tidyWorktrees();
-				out.worktrees = w.removed + w.folded;
-			} catch (e) {
-				this.log.warn(`could not tidy the worktrees: ${errText(e)}`);
+			if (!this.stopping) {
+				try {
+					out.sources = this.sources?.pruneReceived() ?? 0;
+				} catch (e) {
+					this.log.warn(`could not tidy files received by event sources: ${errText(e)}`);
+				}
+			}
+			if (!this.stopping) {
+				try {
+					const w = await this.tidyWorktrees();
+					out.worktrees = w.removed + w.folded;
+				} catch (e) {
+					this.log.warn(`could not tidy the worktrees: ${errText(e)}`);
+				}
 			}
 		} finally {
 			done();
@@ -3126,20 +3217,28 @@ export class AgentManager {
 		for (const agent of Object.values(this.cfg.agents)) {
 			const home = path.join(this.cfg.home, "sandbox", agent.id);
 			const sessions = path.join(agent.dir, "sessions");
-			const runs = await of(path.join(sessions, "_tasks"));
+			const tasksDir = path.join(sessions, "_tasks");
+			const runs = await of(tasksDir);
+			const conversations = (await sizeOf(sessions, (f) => f === tasksDir)).bytes;
 			const workspace = realish(agent.workspace);
-			const trash = await of(path.join(workspace, TRASH));
-			const kept = (await caches(home)).reduce((n, c) => n + c.bytes, 0);
-			const scratch = await of(path.join(home, "tmp"));
+			const trashDir = path.join(workspace, TRASH);
+			const trash = await of(trashDir);
+			const workspaceBytes = (await sizeOf(workspace, (f) => f === trashDir)).bytes;
+			const cacheList = await caches(home);
+			const kept = cacheList.reduce((n, c) => n + c.bytes, 0);
+			const cachePaths = new Set(cacheList.map((c) => c.path));
+			const tmpDir = path.join(home, "tmp");
+			const scratch = await of(tmpDir);
+			const homeBytes = (await sizeOf(home, (f) => f === tmpDir || cachePaths.has(f))).bytes;
 			agents.push({
 				id: agent.id,
-				conversations: (await of(sessions)) - runs,
+				conversations,
 				runs,
-				workspace: (await of(workspace)) - trash,
+				workspace: workspaceBytes,
 				trash,
 				scratch,
 				caches: kept,
-				home: Math.max(0, (await of(home)) - scratch - kept),
+				home: homeBytes,
 				cleanup: cleanupOf(this.cfg, agent),
 				own: [...Object.keys(agent.cleanup).filter((k) => k !== "folders" && k !== "protect" && agent.cleanup[k as keyof typeof agent.cleanup] !== undefined), ...(Object.keys(agent.cleanup.folders).length ? ["folders"] : []), ...(agent.cleanup.protect?.length ? ["protect"] : [])],
 			});
@@ -3170,11 +3269,17 @@ export class AgentManager {
 		if (what !== "scratch") throw new Error('what: "caches", "scratch" or "trash"');
 		const tmp = path.join(home, "tmp");
 		const before = (await sizeOf(tmp)).bytes;
-		const keep = new Set(this.programs.outputs(agentId).map((p) => path.resolve(p)));
+		const keep = this.programs.outputs(agentId).map((p) => realish(p));
 		const entries = fs.existsSync(tmp) ? fs.readdirSync(tmp).map((n) => path.join(tmp, n)) : [];
 		// The folder of background output stays while a command writes there.
-		await removeAll(home, entries.filter((e) => ![...keep].some((k) => k === e || isInside(e, k))));
-		return before - (await sizeOf(tmp)).bytes;
+		await removeAll(
+			home,
+			entries.filter((e) => {
+				const re = realish(e);
+				return !keep.some((k) => k === re || isInside(re, k));
+			}),
+		);
+		return Math.max(0, before - (await sizeOf(tmp)).bytes);
 	}
 
 	// ---- a workspace's review --------------------------------------------------------------------
@@ -3198,29 +3303,51 @@ export class AgentManager {
 	 */
 	private async doings(agent: AgentConfig, session: string): Promise<Array<{ at: number; text: string }>> {
 		const dir = path.join(agent.dir, "sessions", session);
-		let lines: string[] = [];
+		const MAX_BYTES = 64 * 1024 * 1024;
+		let file: string;
+		let st: fs.Stats;
 		try {
 			const newest = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).sort().at(-1);
-			if (newest && fs.statSync(path.join(dir, newest)).size < 64 * 1024 * 1024) lines = (await fs.promises.readFile(path.join(dir, newest), "utf8")).split("\n");
+			if (!newest) return [];
+			file = path.join(dir, newest);
+			st = await fs.promises.stat(file);
 		} catch {
-			// nothing said there yet
+			return [];
+		}
+		const cached = this.doingsCache.get(file);
+		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached.entries;
+		let raw = "";
+		try {
+			if (st.size <= MAX_BYTES) {
+				raw = await fs.promises.readFile(file, "utf8");
+			} else {
+				// Large conversation: read the newest 64 MB tail from the first full line so recent file usage is never missed.
+				const fh = await fs.promises.open(file, "r");
+				try {
+					const buf = Buffer.allocUnsafe(MAX_BYTES);
+					const { bytesRead } = await fh.read(buf, 0, MAX_BYTES, st.size - MAX_BYTES);
+					const slice = buf.subarray(0, bytesRead);
+					const cut = slice.indexOf(10);
+					raw = (cut >= 0 ? slice.subarray(cut + 1) : slice).toString("utf8");
+				} finally {
+					await fh.close();
+				}
+			}
+		} catch {
+			return [];
 		}
 		const out: Array<{ at: number; text: string }> = [];
-		for (const line of onBranch(lines)) {
-			// (Only an agent's own turns are of interest: a cheap look before the line is read.)
-			if (!line.includes('"assistant"')) continue;
-			let e: any;
-			try {
-				e = JSON.parse(line);
-			} catch {
-				continue;
-			}
+		const review = (part: any) => REVIEW_TOOLS.includes(String(part.name)) || REVIEW_TOOLS.includes(String(part.arguments?.action));
+		for (const e of onBranchEntries(raw.split("\n"))) {
 			if (e?.message?.role !== "assistant" || !Array.isArray(e.message.content)) continue;
-			// Saying that a file can go, or looking at the list of them, is no use of it.
-			const review = (part: any) => REVIEW_TOOLS.includes(String(part.name)) || REVIEW_TOOLS.includes(String(part.arguments?.action));
 			const text = e.message.content.map((part: any) => (part?.type === "text" ? String(part.text ?? "") : part?.type === "toolCall" && !review(part) ? JSON.stringify(part.arguments ?? {}) : "")).join("\n");
 			if (text.trim()) out.push({ at: Date.parse(e.timestamp) || 0, text });
 		}
+		if (this.doingsCache.size >= 200) {
+			const oldestKey = this.doingsCache.keys().next().value;
+			if (oldestKey !== undefined) this.doingsCache.delete(oldestKey);
+		}
+		this.doingsCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, entries: out });
 		return out;
 	}
 
@@ -3251,20 +3378,47 @@ export class AgentManager {
 				skipped.push({ agent: agent.id, why: "its tidying asks your owner, and nobody is there" });
 				continue;
 			}
-			const listed = await listWorkspace(realish(agent.workspace), "", this.ownIn(agent)).catch(() => undefined);
-			const others = (listed?.entries ?? []).filter((e) => !e.own && !isProtected(rules.protect, e.path.replace(/\/$/, "")));
-			const written = others.map((e) => (e.folder ? (e.oldest ?? Date.now()) : e.changed));
-			const oldest = written.length ? Math.min(...written) : undefined;
+			const workspace = realish(agent.workspace);
+			const own = this.ownIn(agent);
+			const sweptFolders = Object.keys(rules.folders);
+			let oldest: number | undefined;
+			let anyEntry = false;
+			const walkOldest = async (dir: string): Promise<void> => {
+				let items: fs.Dirent[];
+				try {
+					items = await fs.promises.readdir(dir, { withFileTypes: true });
+				} catch {
+					return;
+				}
+				for (const item of items) {
+					const full = path.join(dir, item.name);
+					if (dir === workspace && item.name === TRASH) continue;
+					anyEntry = true;
+					const rel = path.relative(workspace, full).split(path.sep).join("/");
+					if (own(full) || isProtected(rules.protect, rel) || sweptFolders.some((f) => f === rel || rel.startsWith(`${f}/`))) continue;
+					if (item.isDirectory()) {
+						await walkOldest(full);
+						continue;
+					}
+					try {
+						const st = await fs.promises.lstat(full);
+						if (oldest === undefined || st.mtimeMs < oldest) oldest = st.mtimeMs;
+					} catch {
+						// gone meanwhile
+					}
+				}
+			};
+			await walkOldest(workspace);
 			const idle = idleDays ?? rules.idleDays;
 			if (oldest !== undefined && oldest < Date.now() - idle * 86_400_000) {
 				due.push(agent.id);
 				continue;
 			}
 			const days = oldest === undefined ? 0 : Math.floor((Date.now() - oldest) / 86_400_000);
-			const why = !listed?.entries.length
+			const why = !anyEntry
 				? "its workspace is empty"
 				: oldest === undefined
-					? "it holds only files that always stay (its own, or protected)"
+					? "it holds only files that always stay (its own, protected, or cleared by age)"
 					: `nothing in it is ${idle} ${idle === 1 ? "day" : "days"} old yet (the oldest was written ${days ? `${days} day${days === 1 ? "" : "s"}` : "less than a day"} ago)`;
 			skipped.push({ agent: agent.id, why });
 		}
@@ -3310,6 +3464,15 @@ export class AgentManager {
 				// none
 			}
 		}
+		// Owner instructions for the agent in pine's home (separate from workspace/AGENTS.md).
+		const homeAgentsMd = path.join(agent.dir, "AGENTS.md");
+		if (realish(homeAgentsMd) !== realish(path.join(workspace, "AGENTS.md"))) {
+			try {
+				if (fs.lstatSync(homeAgentsMd).isFile()) texts.push(["AGENTS.md", fs.readFileSync(homeAgentsMd, "utf8").slice(0, 400_000)]);
+			} catch {
+				// none
+			}
+		}
 		for (const sc of agent.schedules) if (sc.task) texts.push([`the schedule ${sc.name}`, sc.task]);
 		const kept: Array<{ session: string; whole: string; parts: Array<{ at: number; text: string }> }> = [];
 		for (const c of this.tasks.sessions(agent.id)) {
@@ -3317,14 +3480,14 @@ export class AgentManager {
 			if (parts.length) kept.push({ session: c.session, whole: parts.map((p) => p.text).join("\n"), parts });
 		}
 		// `but`: for each conversation, the stretches of time that do not count, which are its reviews (what the agent wrote there while it said what can go).
-		return (name, but = () => []) => {
-			const noted = texts.filter(([f, t]) => f !== name && names(t, name)).map(([f]) => f);
+		return (rel, but = () => []) => {
+			const noted = [...new Set(texts.filter(([f, t]) => f !== rel && matchesPath(t, rel)).map(([f]) => f))];
 			let last = 0;
 			const uses: Array<{ session: string; last: number }> = [];
 			for (const c of kept) {
-				if (!names(c.whole, name)) continue;
+				if (!matchesPath(c.whole, rel)) continue;
 				const skip = but(c.session);
-				const at = c.parts.findLast((p) => !inWindows(p.at, skip) && names(p.text, name))?.at;
+				const at = c.parts.findLast((p) => !inWindows(p.at, skip) && matchesPath(p.text, rel))?.at;
 				if (at === undefined) continue;
 				uses.push({ session: c.session, last: at });
 				last = Math.max(last, at);
@@ -3416,15 +3579,20 @@ export class AgentManager {
 	 * What the agent said of a file or a folder: of itself, or of a folder it lies in; and whether it holds
 	 * something the agent keeps. The conversations that released it are those of every release that covers it.
 	 */
-	private saidOf(v: Verdict, rel: string): { released?: Released; kept?: string } {
+	private saidOf(v: Verdict, rel: string): { released?: Released; kept?: string; holdsKept?: string } {
 		const above = (r: string) => r === rel || rel.startsWith(`${r}/`);
-		const kept = Object.keys(v.kept).find((r) => above(r) || r.startsWith(`${rel}/`));
+		const kept = Object.keys(v.kept).find(above);
+		const holdsKept = Object.keys(v.kept).find((r) => r.startsWith(`${rel}/`));
 		const covering = Object.keys(v.released).filter(above).sort((a, b) => b.length - a.length);
-		if (!covering.length) return kept ? { kept } : {};
+		if (!covering.length) return { ...(kept ? { kept } : {}), ...(holdsKept ? { holdsKept } : {}) };
 		const by: Record<string, Said> = {};
 		for (const r of covering) for (const [c, said] of Object.entries(v.released[r].by ?? {})) if (!by[c] || by[c].at < said.at) by[c] = said;
-		const released = { ...v.released[covering[0]], ...(Object.keys(by).length ? { by } : {}) };
-		return { ...(kept ? { kept } : {}), released };
+		// Prefer the latest clean (untainted) release covering this path; fall back to the latest release overall.
+		const clean = covering.map((r) => v.released[r]).filter((x) => !x.tainted);
+		const pool = clean.length ? clean : covering.map((r) => v.released[r]);
+		const base = pool.reduce((best, cur) => (cur.at > best.at ? cur : best), pool[0]);
+		const released = { ...base, ...(Object.keys(by).length ? { by } : {}) };
+		return { ...(kept ? { kept } : {}), ...(holdsKept ? { holdsKept } : {}), released };
 	}
 
 	/**
@@ -3446,7 +3614,8 @@ export class AgentManager {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`there is no agent "${agentId}". Agents: ${Object.keys(this.cfg.agents).join(", ")}`);
 		const workspace = realish(agent.workspace);
-		const listed = await listWorkspace(workspace, folder, this.ownIn(agent));
+		const own = this.ownIn(agent);
+		const listed = await listWorkspace(workspace, folder, own);
 		if (!listed) throw new Error(`${folder} is not a folder in the workspace of ${agentId}`);
 		const rules = cleanupOf(this.cfg, agent);
 		const knows = await this.evidence(agent);
@@ -3462,11 +3631,40 @@ export class AgentManager {
 			const e = shielded && !raw.own ? { ...raw, own: `protected ("${shielded}" is never removed)` } : raw;
 			const said = this.saidOf(v, rel);
 			// What the agent wrote while it said what it thinks of the file is that review, not a use of the file.
-			const k = knows(path.basename(rel), namingOf(said.released));
+			const k = knows(rel, namingOf(said.released));
 			const swept = Object.entries(rules.folders).find(([f]) => f === rel || rel.startsWith(`${f}/`))?.[1];
 			const holds = holdsProtected(rules.protect, rel);
 			// (What the agent keeps stays whatever anybody says: nobody is waited for.)
-			const waits = said.kept ? [] : this.waitingOn(k.uses, said.released);
+			let waits = said.kept ? [] : this.waitingOn(k.uses, said.released);
+			if (e.folder && !e.own && !said.kept) {
+				const extra = new Set(waits);
+				let looked = 0;
+				const walkWaits = async (dir: string): Promise<void> => {
+					let items: fs.Dirent[];
+					try {
+						items = await fs.promises.readdir(dir, { withFileTypes: true });
+					} catch {
+						return;
+					}
+					for (const item of items) {
+						if (looked >= MAX_FOLDER_FILES) return;
+						const full = path.join(dir, item.name);
+						const frel = path.relative(workspace, full).split(path.sep).join("/");
+						if (own(full) || isProtected(rules.protect, frel)) continue;
+						if (item.isDirectory()) {
+							await walkWaits(full);
+							continue;
+						}
+						looked++;
+						const fsaid = this.saidOf(v, frel);
+						if (fsaid.kept) continue;
+						const fk = knows(frel, namingOf(fsaid.released));
+						for (const c of this.waitingOn(fk.uses, fsaid.released)) extra.add(c);
+					}
+				};
+				await walkWaits(path.join(workspace, rel));
+				waits = [...extra];
+			}
 			entries.push({ ...e, noted: k.noted, used: k.used, ...(k.last ? { last: k.last } : {}), ...(waits.length ? { waits } : {}), ...(swept ? { swept } : {}), ...(said.kept ? { keeps: true } : {}), ...(said.released ? { released: said.released.at } : {}), ...(holds ? { holds } : {}) });
 			await new Promise((r) => setImmediate(r));
 		}
@@ -3511,15 +3709,16 @@ export class AgentManager {
 				continue;
 			}
 			const rel = relOf(full);
-			const holds = this.saidOf(v, rel).kept;
+			const said = this.saidOf(v, rel);
 			const shielded = isProtected(rules.protect, rel);
-			// A folder that holds something protected goes only file by file, which the automatic tidying does.
+			// A folder that holds something protected or kept goes only file by file, which the automatic tidying does.
 			const inside = holdsProtected(rules.protect, rel);
 			if (rel.split("/")[0] === TRASH) kept.push(`${String(p)} (it is in the trash already and goes by itself)`);
 			else if (own(full)) kept.push(`${String(p)} (${own(full)})`);
 			else if (shielded) kept.push(`${String(p)} (protected: "${shielded}" is never removed)`);
 			else if (inside && (o.now || o.ask || rules.tidy !== "auto")) kept.push(`${String(p)} (it holds "${inside}", which is protected: name what in it can go instead)`);
-			else if (holds && !o.now) kept.push(`${String(p)} (${agentId} said it relies on ${holds === rel ? "it" : holds})`);
+			else if (said.kept && !o.now) kept.push(`${String(p)} (${agentId} said it relies on ${said.kept === rel ? "it" : said.kept})`);
+			else if (said.holdsKept && !o.now && (o.ask || rules.tidy !== "auto")) kept.push(`${String(p)} (it holds "${said.holdsKept}", which ${agentId} said it relies on: name what in it can go instead)`);
 			else fulls.push(full);
 		}
 		if (missing.length) throw new Error(`Nothing was removed. These are not in the workspace of ${agentId}: ${missing.join("; ")}. Look at what is there with workspace_files and name only that.`);
@@ -3529,12 +3728,6 @@ export class AgentManager {
 		const auto = rules.tidy === "auto" && !o.ask && !o.now;
 		const targets: CleanPlan["targets"] = [];
 		const left: CleanPlan["left"] = [];
-		if (o.now) {
-			// The agent itself takes these away now, because it was asked to: what it said it keeps no longer holds for them.
-			const v2 = this.verdict(agent);
-			for (const full of fulls) for (const r of Object.keys(v2.kept)) if (r === relOf(full) || r.startsWith(`${relOf(full)}/`)) delete v2.kept[r];
-			this.kv.set(`verdict:${agentId}`, Object.keys(v2.released).length || Object.keys(v2.kept).length ? v2 : null);
-		}
 		if (!auto) {
 			for (const full of fulls) {
 				const s = await sizeOf(full);
@@ -3560,7 +3753,7 @@ export class AgentManager {
 			if (held) return `${agentId} said it relies on ${held === rel ? "it" : held}`;
 			if (st.mtimeMs > r.at) return `it was changed after ${agentId} released it`;
 			const review = reviewOf(r);
-			const k = knows(path.basename(rel), namingOf(r));
+			const k = knows(rel, namingOf(r));
 			// A read during a review is the review, and one in a pass over most of the workspace (a backup, a copy, the
 			// system's index) is that program's; the system's note of a read is only ever a hint of a use.
 			const read = inWindows(st.atimeMs, review) || scanned(scans, st.atimeMs) ? 0 : st.atimeMs;
@@ -3618,15 +3811,16 @@ export class AgentManager {
 					} catch {
 						continue;
 					}
-					const why = stays(relOf(f), st, r);
+					const frel = relOf(f);
+					const why = stays(frel, st, this.saidOf(v, frel).released);
 					if (why) kept[why] = (kept[why] ?? 0) + 1;
-					else targets.push({ path: relOf(f), full: f, bytes: st.size, files: 1, folder: false });
+					else targets.push({ path: frel, full: f, bytes: st.size, files: 1, folder: false });
 				}
 			};
 			await walk(full);
-			for (const [why, n] of Object.entries(kept)) left.push({ path: `${rel}/ (${n} file${n === 1 ? "" : "s"} in it)`, why, ...(young.has(why) ? { young: true, folder: rel } : {}) });
-			if (looked >= MAX_FOLDER_FILES) left.push({ path: `${rel}/`, why: `it holds more than ${MAX_FOLDER_FILES} files: the rest is looked at next time` });
-			if (targets.length === before && !Object.keys(kept).length && looked < MAX_FOLDER_FILES) left.push({ path: `${rel}/`, why: "it is empty" });
+			for (const [why, n] of Object.entries(kept)) left.push({ path: `${rel}/ (${n} file${n === 1 ? "" : "s"} in it)`, why, folder: rel, ...(young.has(why) ? { young: true } : {}) });
+			if (looked >= MAX_FOLDER_FILES) left.push({ path: `${rel}/`, why: `it holds more than ${MAX_FOLDER_FILES} files: the rest is looked at next time`, folder: rel });
+			if (targets.length === before && !Object.keys(kept).length && looked < MAX_FOLDER_FILES) left.push({ path: `${rel}/`, why: "it is empty", folder: rel });
 		}
 		return { agent, targets, left, auto, now: false, bytes: targets.reduce((n, t) => n + t.bytes, 0), trashDays: rules.trashDays, idleDays: rules.idleDays };
 	}
@@ -3638,14 +3832,21 @@ export class AgentManager {
 		// Looked at once more: the owner may have taken a while to answer.
 		const targets = plan.targets.map((t) => nameIn(workspace, t.path));
 		const how = plan.now ? "by the agent itself, asked to clean up" : plan.auto ? "without a question, as its cleanup setting says" : "after the owner's yes";
+		let trash: string | undefined;
 		if (plan.trashDays > 0) {
-			const trash = await toTrash(workspace, targets);
+			trash = await toTrash(workspace, targets);
 			this.log.info(`${targets.length} file${targets.length === 1 ? "" : "s"} or folders of ${plan.agent.id}'s workspace were moved to its trash (${trash}), ${sizeText(plan.bytes)}, ${how}`);
-			return { trash };
+		} else {
+			await removeAll(workspace, targets);
+			this.log.info(`${targets.length} file${targets.length === 1 ? "" : "s"} or folders of ${plan.agent.id}'s workspace were deleted, ${sizeText(plan.bytes)}, ${how}`);
 		}
-		await removeAll(workspace, targets);
-		this.log.info(`${targets.length} file${targets.length === 1 ? "" : "s"} or folders of ${plan.agent.id}'s workspace were deleted, ${sizeText(plan.bytes)}, ${how}`);
-		return {};
+		if (plan.now) {
+			// The agent itself took these away now: clear any kept verdicts that covered them after the removal succeeded.
+			const v2 = this.verdict(plan.agent);
+			for (const t of plan.targets) for (const r of Object.keys(v2.kept)) if (r === t.path || r.startsWith(`${t.path}/`)) delete v2.kept[r];
+			this.kv.set(`verdict:${plan.agent.id}`, Object.keys(v2.released).length || Object.keys(v2.kept).length ? v2 : null);
+		}
+		return trash ? { trash } : {};
 	}
 
 	async stop(): Promise<void> {
@@ -3660,7 +3861,7 @@ export class AgentManager {
 			void r.live?.session.abort().catch(() => {});
 		}
 		let grace: NodeJS.Timeout | undefined;
-		await Promise.race([Promise.allSettled([...this.lanes.values()]), new Promise((r) => (grace = setTimeout(r, 5000)))]);
+		await Promise.race([Promise.allSettled([...this.lanes.values(), this.tidying]), new Promise((r) => (grace = setTimeout(r, 5000)))]);
 		clearTimeout(grace);
 		await Promise.allSettled([...this.lives.values()].map((l) => this.dispose(l)));
 		this.openWords.clear();

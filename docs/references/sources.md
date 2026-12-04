@@ -238,7 +238,8 @@ clip, a scanned PDF, a photo you sent) in `data/sources/<name>/`, and the event 
 open. An agent reads the files of its own sources and of those it is subscribed to (`read`, `cp`,
 `ffmpeg`), but cannot change them. Access ends with the subscription, other uploads in pine's data
 folder are blocked, and pine deletes files after `cleanup.receivedDays` (7; an agent can have its
-own number, [cleanup.md](cleanup.md)).
+own number, [cleanup.md](cleanup.md)) — even while a source is stopped. Removing a source deletes
+its received files right away.
 
 Only a picture (jpg, png, webp, gif, under 10 MB) is shown to the model with the event, not a
 video clip, sound or PDF. For a video, the agent takes frames into its workspace

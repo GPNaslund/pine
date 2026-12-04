@@ -85,7 +85,7 @@ export function FilesSkeleton() {
  * changed, Discard and Save changes. It sticks over the page as it scrolls, so it has the page's own ground
  * and a shadow, and stays above what scrolls under it.
  */
-export function UnsavedBar({ busy, discard, save, children }: { busy: boolean; discard: () => void; save: () => void; children: ReactNode }) {
+export function UnsavedBar({ busy, invalid, discard, save, children }: { busy: boolean; invalid?: boolean; discard: () => void; save: () => void; children: ReactNode }) {
 	return (
 		<Item variant="outline" size="sm" data-unsaved="" className="sticky bottom-4 z-10 bg-background shadow-lg">
 			<ItemContent>
@@ -93,7 +93,7 @@ export function UnsavedBar({ busy, discard, save, children }: { busy: boolean; d
 			</ItemContent>
 			<ItemActions>
 				<Button variant="ghost" disabled={busy} onClick={discard}>Discard</Button>
-				<Button disabled={busy} onClick={save}>{busy ? <><Pulse label="Saving" data-icon="inline-start" />Saving…</> : "Save changes"}</Button>
+				<Button disabled={busy || invalid} onClick={save}>{busy ? <><Pulse label="Saving" data-icon="inline-start" />Saving…</> : "Save changes"}</Button>
 			</ItemActions>
 		</Item>
 	);

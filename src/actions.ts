@@ -218,6 +218,18 @@ export function classify(tool: string, input: any, ctx: ActionContext): Action {
 	// tell its owner what it saw without the owner having to be there to allow it.
 	if (ctx.sends) return tool === "send" && ctx.toOwner ? { cls: "tell", note: "a message to the owner, through a source that reaches nobody else" } : { cls: "send" };
 	if (tool === "add_skill") return { cls: "own", note: "a skill is part of what the agent is told" };
+	// Reading one's own cleanup settings only looks; changing them, tidying or removing files is setup.
+	if (tool === "cleanup") {
+		const mutates =
+			input &&
+			typeof input === "object" &&
+			["conversationDays", "runDays", "scratchDays", "cacheMb", "idleDays", "trashDays", "receivedDays", "tidy", "sweep", "unsweep", "protect", "unprotect", "now", "remove", "review"].some(
+				(k) => input[k] !== undefined && input[k] !== "",
+			);
+		return { cls: mutates ? "setup" : "look" };
+	}
+	// Asking another agent and its conversations to classify files starts delegated runs and updates verdicts.
+	if (tool === "workspace_files" && input?.ask === true) return { cls: "setup" };
 	// Subscribing changes what wakes the agent. The gate asks about it where the conversation has read outside content.
 	if (SETUP_TOOLS.includes(tool) || tool === "subscribe" || tool === "unsubscribe") return { cls: "setup" };
 	if (LOOK_TOOLS.includes(tool)) return { cls: "look" };

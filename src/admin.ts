@@ -250,7 +250,7 @@ export function checkAgentChange(cfg: PineConfig, agent: AgentConfig, change: Ag
 				for (const [name, days] of Object.entries(value)) {
 					const folder = sweepFolder(name);
 					if (!folder) throw new Error(`"${name}" is not a folder of the workspace. Name it from the top of the workspace, for example "audio" or "out/sound"; the whole workspace and its trash cannot be swept`);
-					if (!(typeof days === "number" && Number.isFinite(days) && days > 0 && days <= 3650)) throw new Error(`the folder "${name}" needs a number of days above 0`);
+					if (!(typeof days === "number" && Number.isInteger(days) && days > 0 && days <= 3650)) throw new Error(`the folder "${name}" needs a whole number of days from 1 to 3650`);
 					const full = path.join(realish(agent.workspace), folder);
 					if (skillFolders(cfg, agent).some((sk) => sk === full || isInside(sk, full) || isInside(full, sk))) throw new Error(`"${name}" holds skills of the agent's: what lies there is read as instructions and is not swept by age`);
 					next[folder] = days;
@@ -303,7 +303,7 @@ export function checkAgentChange(cfg: PineConfig, agent: AgentConfig, change: Ag
 			const k = key as (typeof CLEANUP_KEYS)[number];
 			const none = value === "default" || value === "" || value === null;
 			const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
-			if (!none && !(typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= CLEANUP_MOST[k])) throw new Error(`"${key}" is a number from 0 to ${CLEANUP_MOST[k]}, or "default" for pine's setting (${cfg.cleanup[k]})`);
+			if (!none && !(typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= CLEANUP_MOST[k])) throw new Error(`"${key}" is a whole number from 0 to ${CLEANUP_MOST[k]}, or "default" for pine's setting (${cfg.cleanup[k]})`);
 			const said = (v: number) => cleanupValue(k, v);
 			lines.push(`${CLEANUP_TITLES[k]}: ${said(now[k])}${agent.cleanup[k] === undefined ? " (default)" : ""} -> ${none ? `${said(cfg.cleanup[k])} (default)` : said(n as number)}`);
 			steps.push((raw) => {
@@ -424,7 +424,7 @@ export function eraseAgent(cfg: PineConfig, store: { kv: Kv; tasks: TaskStore; b
 	unname(cfg, id);
 	// A worktree of one of its conversations stays in the owner's repository, which is not pine's to
 	// empty; `pine worktrees` (GET /worktrees) lists it as no conversation's.
-	for (const prefix of ["taint", "keep", "folder", "group", "worktree", "todos", "turns", "undone", "prefix", "note", "branch", "visited", "bookmarks", "name"]) store.kv.forget(`${prefix}:${id}:`);
+	for (const prefix of [...BY_CONVERSATION, "chrome"]) store.kv.forget(`${prefix}:${id}:`);
 	// Its groups of conversations, and how its list was sorted.
 	store.kv.set(`groups:${id}`, null);
 	// What it said of its own files.
@@ -432,8 +432,8 @@ export function eraseAgent(cfg: PineConfig, store: { kv: Kv; tasks: TaskStore; b
 	// Which slot of a model server held one of its conversations (src/slots.ts).
 	const slots = store.kv.get<Record<string, Array<{ who?: string } | null | undefined>>>("slots");
 	if (slots) store.kv.set("slots", Object.fromEntries(Object.entries(slots).map(([server, held]) => [server, held.map((o) => (o && String(o.who).startsWith(`${id}:`) ? null : o))])));
-	const pages = store.kv.get<Record<string, Array<{ who?: string } | null | undefined>>>("slot-pages");
-	if (pages) store.kv.set("slot-pages", Object.fromEntries(Object.entries(pages).map(([server, kept]) => [server, kept.map((o) => (o && String(o.who).startsWith(`${id}:`) ? null : o))])));
+	const pages = store.kv.get<Record<string, Array<{ who?: string; what?: string } | null | undefined>>>("slot-pages");
+	if (pages) store.kv.set("slot-pages", Object.fromEntries(Object.entries(pages).map(([server, kept]) => [server, kept.map((o) => (o && (String(o.who).startsWith(`${id}:`) || String(o.what).startsWith(`${id}:`)) ? null : o))])));
 	for (const key of store.kv.keys("timer:")) if (key.endsWith(`@${id}`)) store.kv.set(key, null);
 	for (const key of store.kv.keys("source:")) if (key.slice("source:".length).split(":")[0].endsWith(`@${id}`)) store.kv.forget(key);
 	const pinned = store.kv.get<string[]>("conversations:pinned");

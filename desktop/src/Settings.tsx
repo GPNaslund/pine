@@ -56,7 +56,7 @@ import { subscriber } from "./lenses.ts";
 import { changed, DECIDE_ANSWERS, goTo, LISTS, OPENED, openThing, routeOf, routeSaid, span, wakes } from "./things.ts";
 import { type Entry, entries, GROUPS, LABELS, type Lists, search } from "./settings-index.ts";
 import { providerAbout, providerName, providerWords, SUBSCRIPTIONS } from "./providers.ts";
-import { CLEANUP_FIELDS, type CleanupKey, foldersChange, foldersText, numberChange, protectChange, sizeText, TIDY } from "./cleanup-fields.ts";
+import { CLEANUP_FIELDS, type CleanupKey, foldersChange, foldersText, numberChange, protectChange, sizeText, TIDY, tidySummary } from "./cleanup-fields.ts";
 import { NearbyComputers, PairLinkField } from "./Pairing.tsx";
 
 const SECTIONS: Array<{ id: string; label: string; icon: LucideIcon }> = (
@@ -628,6 +628,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 	};
 	const cleanText = (key: CleanupKey | "folders" | "protect") => cleaning[key] ?? (key === "folders" ? foldersText(ownCleanup.folders) : key === "protect" ? (ownCleanup.protect ?? []).join(", ") : ownCleanup[key] === undefined ? "" : String(ownCleanup[key]));
 	const cleanBad = (key: CleanupKey | "folders" | "protect") => (key === "folders" ? foldersChange(cleanText(key), ownCleanup.folders) : key === "protect" ? protectChange(cleanText(key), ownCleanup.protect ?? []) : numberChange(key, cleanText(key), ownCleanup[key])).invalid === true;
+	const anyCleanBad = CLEANUP_FIELDS.some((f) => cleanBad(f.key)) || cleanBad("folders") || cleanBad("protect");
 	// How its workspace is tidied: its own way, or the one for all agents.
 	const tidyAll = TIDY.find((x) => x.value === (d.defaultCleanup?.tidy ?? "auto"));
 	const tidyChange = (change.cleanup as Record<string, unknown> | undefined)?.tidy as string | undefined;
@@ -820,7 +821,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 									<FieldDescription>{f.about} {f.zero}</FieldDescription>
 								</FieldContent>
 								<Control>
-									<Input id={`${field}-${f.key}`} className={CONTROL} inputMode="decimal" aria-invalid={cleanBad(f.key) || undefined} placeholder={all === undefined ? "Default" : `Default (${all})`} value={cleanText(f.key)} onChange={(e) => clean(f.key, e.target.value)} />
+									<Input id={`${field}-${f.key}`} className={CONTROL} inputMode="numeric" aria-invalid={cleanBad(f.key) || undefined} placeholder={all === undefined ? "Default" : `Default (${all})`} value={cleanText(f.key)} onChange={(e) => clean(f.key, e.target.value)} />
 								</Control>
 							</Field>
 						);
@@ -900,7 +901,11 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 			)}
 
 			{/* While something is changed, the way to keep it stays in sight at the foot of the page, wherever the change was made. */}
-			{dirty ? <UnsavedBar busy={busy} discard={() => (setChange({}), setTexts({}))} save={() => void save()}>Unsaved changes</UnsavedBar> : null}
+			{dirty || anyCleanBad ? (
+				<UnsavedBar busy={busy} invalid={anyCleanBad} discard={() => (setChange({}), setTexts({}), setListening(undefined), setCleaning({}))} save={() => void save()}>
+					{anyCleanBad ? "Fix invalid cleanup fields" : "Unsaved changes"}
+				</UnsavedBar>
+			) : null}
 		</Page>
 	);
 }
@@ -1019,8 +1024,7 @@ function StoragePage() {
 		const done = await store.attempt(() => api.tidy());
 		setBusy(false);
 		if (!done) return;
-		const went = Object.values(done).some((n) => n > 0);
-		store.flash(went ? "Cleaned up." : "Nothing to clean up.", "good", 3500);
+		store.flash(tidySummary(done) ?? "Nothing to clean up.", "good", 4000);
 		storage.reload();
 	};
 	const review = async () => {
