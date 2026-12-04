@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { cannotRun, stopText } from "../src/acp.ts";
+import { cannotRun, pickEffort, promptUsageOf, stopText } from "../src/acp.ts";
 import { harness, type Harness, until } from "./support/harness.ts";
 
 const STANDIN = path.resolve(import.meta.dirname, "support", "acp-agent.mjs");
@@ -569,5 +569,110 @@ test("acp: an ACP program needing sign-in is not settled as default until it sig
 	await until(() => h.pine.cfg.defaults.model === "acp-standin/default", 5000, "defaults.model settles on acp-standin/default");
 	assert.equal((await api("/acp")).json.installed[0].signIn, undefined, "signIn cleared after successful probe");
 	assert.equal((await h.pine.agents.modelProblems()).main, undefined, "main now has a working default model");
+	await h.close();
+});
+
+test("acp: pickEffort and promptUsageOf map reasoning levels and official ACP token fields", () => {
+	assert.equal(pickEffort("off", ["none", "low", "medium", "high"]), "none");
+	assert.equal(pickEffort("minimal", ["low", "medium", "high"]), "low");
+	assert.equal(pickEffort("max", ["low", "medium", "high"]), "high");
+	assert.equal(pickEffort("max", ["low", "medium", "high", "xhigh"]), "xhigh");
+	assert.equal(pickEffort("xhigh", ["low", "medium", "high", "max"]), "high");
+	assert.equal(pickEffort("high", ["low", "medium", "high"]), "high");
+	assert.equal(pickEffort("off", ["low", "high"]), undefined);
+
+	// Gemini / Antigravity style: inputTokens includes cachedReadTokens; total = inputTokens + outputTokens + thoughtTokens.
+	assert.deepEqual(
+		promptUsageOf({ inputTokens: 1000, cachedReadTokens: 800, outputTokens: 120, thoughtTokens: 300, totalTokens: 1420 }),
+		{ input: 200, output: 420, cacheRead: 800, cacheWrite: 0, reasoning: 300, totalTokens: 1420 },
+	);
+	// ACP RFD style where inputTokens excludes cachedReadTokens and outputTokens already includes thoughtTokens.
+	assert.deepEqual(
+		promptUsageOf({ inputTokens: 200, cachedReadTokens: 800, cachedWriteTokens: 50, outputTokens: 420, thoughtTokens: 300, totalTokens: 1470 }),
+		{ input: 200, output: 420, cacheRead: 800, cacheWrite: 50, reasoning: 300, totalTokens: 1470 },
+	);
+	assert.equal(promptUsageOf(undefined), undefined);
+});
+
+test("acp: reasoning level reaches thought_level, and usage_update size/cost plus PromptResponse.usage surface in stats and status", { skip }, async () => {
+	const h = await harness({
+		files: acpFiles({}, { ACP_STANDIN_EFFORT: "1" }),
+		agents: { main: { agent: { model: "acp-standin/smart", thinking: "medium" } } },
+	});
+	// Turn 1: thinking matches initial currentValue ("medium"), so thought_level is not needlessly resent;
+	// usage_update reports a 200k window and cumulative cost $0.12; PromptResponse.usage reports thoughtTokens.
+	const r1 = await h.pine.agents.run({
+		agent: "main",
+		session: "s",
+		trust: "owner",
+		prompt: acp([
+			{ usage: { used: 50_000, size: 200_000, cost: { amount: 0.12, currency: "USD" } } },
+			{ promptUsage: { inputTokens: 1000, cachedReadTokens: 750, outputTokens: 100, thoughtTokens: 250, totalTokens: 1350 } },
+			{ say: "ONE" },
+		]),
+	});
+	assert.equal(r1.status, "done", r1.error ?? "");
+	const stats1 = h.pine.tasks.get(r1.id)!.meta.stats!;
+	assert.deepEqual(stats1.context, { tokens: 50_000, window: 200_000, percent: 25 }, "context % uses ACP usage_update.size, not pi's 100M guard");
+	assert.equal(stats1.input, 250);
+	assert.equal(stats1.cached, 750);
+	assert.equal(stats1.output, 350);
+	assert.equal(stats1.reasoning, 250);
+	assert.deepEqual(stats1.cost, { turn: 0.12, total: 0.12, currency: "USD" });
+	assert.deepEqual(
+		record(h).filter((e) => e.kind === "option").map((e) => [e.configId, e.value]),
+		[["model", "smart"]],
+		"matching initial thought_level avoids a redundant RPC",
+	);
+
+	// Changing thinking to high sends thought_level; cumulative cost $0.20 yields a $0.08 turn delta and $0.20 session total.
+	await h.pine.agents.setThinking("main", "high");
+	const r2 = await h.pine.agents.run({
+		agent: "main",
+		session: "s",
+		trust: "owner",
+		prompt: acp([
+			{ usage: { used: 80_000, size: 200_000, cost: { amount: 0.2, currency: "USD" } } },
+			{ promptUsage: { inputTokens: 500, outputTokens: 60, thoughtTokens: 40, totalTokens: 600 } },
+			{ say: "TWO" },
+		]),
+	});
+	assert.equal(r2.status, "done", r2.error ?? "");
+	const stats2 = h.pine.tasks.get(r2.id)!.meta.stats!;
+	assert.deepEqual(stats2.context, { tokens: 80_000, window: 200_000, percent: 40 });
+	assert.equal(stats2.reasoning, 40);
+	assert.ok(Math.abs((stats2.cost?.turn ?? 0) - 0.08) < 1e-6, `turn cost delta should be 0.08, got ${stats2.cost?.turn}`);
+	assert.ok(Math.abs((stats2.cost?.total ?? 0) - 0.2) < 1e-6, `session cost total should be 0.20, got ${stats2.cost?.total}`);
+	assert.equal(stats2.cost?.currency, "USD");
+	assert.deepEqual(
+		record(h).filter((e) => e.kind === "option" && e.configId === "reasoning_effort").map((e) => e.value),
+		["high"],
+	);
+
+	// Overview status exposes both the real ACP context and the session cost.
+	const live = h.pine.agents.status().sessions.find((s) => s.agent === "main" && s.session === "s");
+	assert.deepEqual(live?.context, { tokens: 80_000, window: 200_000, percent: 40 });
+	assert.ok(Math.abs((live?.cost?.total ?? 0) - 0.2) < 1e-6);
+
+	// Turning reasoning off sends "none", and resuming after restart keeps cumulative cost delta accurate.
+	await h.pine.agents.setThinking("main", "off");
+	await h.restart();
+	const r3 = await h.pine.agents.run({
+		agent: "main",
+		session: "s",
+		trust: "owner",
+		prompt: acp([
+			{ usage: { used: 90_000, size: 200_000, cost: { amount: 0.25, currency: "USD" } } },
+			{ say: "THREE" },
+		]),
+	});
+	assert.equal(r3.status, "done", r3.error ?? "");
+	const stats3 = h.pine.tasks.get(r3.id)!.meta.stats!;
+	assert.ok(Math.abs((stats3.cost?.turn ?? 0) - 0.05) < 1e-6, `resumed turn cost delta should be 0.05, got ${stats3.cost?.turn}`);
+	assert.ok(Math.abs((stats3.cost?.total ?? 0) - 0.25) < 1e-6, `resumed session total should be 0.25, got ${stats3.cost?.total}`);
+	assert.deepEqual(
+		record(h).filter((e) => e.kind === "option" && e.configId === "reasoning_effort").map((e) => e.value),
+		["high", "none"],
+	);
 	await h.close();
 });

@@ -144,7 +144,14 @@ export interface TaskMeta {
 	 */
 	asked?: AskedQuestion[];
 	/** `input` is what the model server had to read anew; `cached` is what it took from its prompt cache. */
-	stats?: { input: number; output: number; cached?: number; turns: number; tools: string[]; ms: number; context?: ContextUse; timing?: CallTiming };
+	stats?: { input: number; output: number; cached?: number; reasoning?: number; turns: number; tools: string[]; ms: number; context?: ContextUse; timing?: CallTiming; cost?: CostUse };
+}
+
+/** Reported cost of a turn and of the conversation so far, only present when the model or ACP program reports one. */
+export interface CostUse {
+	turn?: number;
+	total: number;
+	currency: string;
 }
 
 /** How full a session's context window is. `percent` is missing right after a compaction. */

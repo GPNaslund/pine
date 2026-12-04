@@ -283,7 +283,79 @@ interface McpResult {
 	isError?: boolean;
 }
 
-type Ev = { t: "text"; s: string } | { t: "thought"; s: string } | { t: "call"; held: Held } | { t: "usage"; used: number } | { t: "end"; seq: number; reason: string; error?: string };
+/** Reasoning levels pi may pass through to ACP programs (`thought_level`). */
+const THINKING_LEVELS: Record<string, string> = { off: "off", minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" };
+const EFFORT_LADDER = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+/** Match a reasoning level of pi's to one the program's `thought_level` option offers. */
+export function pickEffort(want: string, values: string[] | undefined): string | undefined {
+	if (!values?.length) return undefined;
+	if (want === "off") return values.includes("off") ? "off" : values.includes("none") ? "none" : undefined;
+	if (values.includes(want)) return want;
+	const idx = EFFORT_LADDER.indexOf(want as (typeof EFFORT_LADDER)[number]);
+	if (idx < 0) return undefined;
+	if (want === "minimal") {
+		for (let i = idx + 1; i < EFFORT_LADDER.length; i++) if (values.includes(EFFORT_LADDER[i])) return EFFORT_LADDER[i];
+		return undefined;
+	}
+	for (let i = idx - 1; i >= 0; i--) if (values.includes(EFFORT_LADDER[i])) return EFFORT_LADDER[i];
+	for (let i = idx + 1; i < EFFORT_LADDER.length; i++) if (values.includes(EFFORT_LADDER[i])) return EFFORT_LADDER[i];
+	return undefined;
+}
+
+/** A cumulative session cost as ACP `usage_update` reports it. */
+export interface AcpCost {
+	amount: number;
+	currency: string;
+}
+
+/** End-turn token usage from `PromptResponse.usage` (standard ACP end-turn token usage). */
+export interface AcpPromptUsage {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	reasoning?: number;
+	totalTokens: number;
+}
+
+const nonNeg = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+
+function costOf(raw: unknown): AcpCost | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const r = raw as Record<string, unknown>;
+	const amount = nonNeg(r.amount);
+	const currency = typeof r.currency === "string" && /^[A-Z]{3}$/.test(r.currency.trim().toUpperCase()) ? r.currency.trim().toUpperCase() : undefined;
+	return amount !== undefined && currency ? { amount, currency } : undefined;
+}
+
+/** Parse standard ACP `PromptResponse.usage` into pi's token breakdown. */
+export function promptUsageOf(raw: unknown): AcpPromptUsage | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const r = raw as Record<string, unknown>;
+	const rawIn = nonNeg(r.inputTokens) ?? nonNeg(r.input_tokens);
+	const rawOut = nonNeg(r.outputTokens) ?? nonNeg(r.output_tokens);
+	const rawTotal = nonNeg(r.totalTokens) ?? nonNeg(r.total_tokens);
+	const cacheRead = nonNeg(r.cachedReadTokens) ?? nonNeg(r.cached_read_tokens) ?? 0;
+	const cacheWrite = nonNeg(r.cachedWriteTokens) ?? nonNeg(r.cached_write_tokens) ?? 0;
+	const thought = nonNeg(r.thoughtTokens) ?? nonNeg(r.thought_tokens);
+	if (rawIn === undefined && rawOut === undefined && rawTotal === undefined) return undefined;
+	const inVal = rawIn ?? 0;
+	const outVal = rawOut ?? 0;
+	// Some providers (Gemini) include cachedReadTokens inside inputTokens; others (Anthropic/ACP RFD) report them separately.
+	const input = rawTotal !== undefined && cacheRead > 0 && cacheRead <= inVal && inVal + outVal + cacheRead + cacheWrite > rawTotal ? inVal - cacheRead : inVal;
+	// pi's Usage.output includes reasoning tokens; add thoughtTokens when outputTokens excluded them.
+	const output = thought !== undefined && (thought > outVal || (rawTotal !== undefined && input + cacheRead + cacheWrite + outVal + thought === rawTotal)) ? outVal + thought : outVal;
+	const totalTokens = rawTotal ?? input + output + cacheRead + cacheWrite;
+	return { input, output, cacheRead, cacheWrite, ...(thought !== undefined ? { reasoning: thought } : {}), totalTokens };
+}
+
+type Ev =
+	| { t: "text"; s: string }
+	| { t: "thought"; s: string }
+	| { t: "call"; held: Held }
+	| { t: "usage"; used?: number; size?: number; cost?: AcpCost | null }
+	| { t: "end"; seq: number; reason: string; error?: string; usage?: AcpPromptUsage };
 
 /** One conversation's session with a program. */
 interface Sess {
@@ -321,7 +393,11 @@ interface Sess {
 	model?: string;
 	effort?: string;
 	/** Its options (`configOptions`), by category. */
-	options: Record<string, { id: string; values: string[] }>;
+	options: Record<string, { id: string; values: string[]; current?: string }>;
+	/** Context occupancy and window size as the program last reported them (`usage_update`). */
+	context?: { tokens: number; window: number };
+	/** Cumulative session cost as the program last reported it (`usage_update.cost`), for step deltas. */
+	cost?: AcpCost;
 	/** What the conversation is, for notes and marks. */
 	conv: Conversation;
 }
@@ -406,6 +482,8 @@ interface SessionNote {
 	seen: number;
 	print: string;
 	at: number;
+	context?: { tokens: number; window: number };
+	cost?: AcpCost;
 }
 
 /** How many conversations' notes a program keeps: the oldest go first. */
@@ -473,7 +551,8 @@ export class AcpHost {
 					id: m.id,
 					name: m.name,
 					api: ACP_API,
-					reasoning: false,
+					reasoning: true,
+					thinkingLevelMap: THINKING_LEVELS,
 					input: ["text", "image"],
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 					// Far above any conversation: pi never compacts one. The program keeps its own context.
@@ -542,6 +621,16 @@ export class AcpHost {
 	/** The usage limit a program last reported, for the owner's list (`GET /acp`). */
 	limit(id: string): AcpLimit | undefined {
 		return this.limits.get(id);
+	}
+
+	/** Context occupancy and window size as the conversation's ACP session last reported them (`usage_update`). */
+	context(piSession: string): { tokens: number; window: number } | undefined {
+		return this.bySess.get(piSession)?.context;
+	}
+
+	/** Currency of the conversation's ACP session cost, when the program reported one (`usage_update.cost`). */
+	currency(piSession: string): string | undefined {
+		return this.bySess.get(piSession)?.cost?.currency;
 	}
 
 	/** Which programs run now, for the owner's overview. */
@@ -642,6 +731,8 @@ export class AcpHost {
 			if (resumed) {
 				sess.seen = resumed.seen;
 				sess.print = resumed.print;
+				if (resumed.context) sess.context = resumed.context;
+				if (resumed.cost) sess.cost = resumed.cost;
 			}
 			sess.word = word;
 			this.byWord.set(word, sess);
@@ -670,12 +761,16 @@ export class AcpHost {
 	}
 
 	private takeOptions(sess: Sess, options: unknown): void {
-		if (!Array.isArray(options)) return;
+		if (!Array.isArray(options) || !options.length) return;
+		const next: Sess["options"] = {};
 		for (const o of options) {
-			if (typeof o?.id !== "string" || typeof o?.category !== "string") continue;
+			if (typeof o?.id !== "string") continue;
+			const category = typeof o?.category === "string" ? o.category : o.id === "thought_level" || o.id === "thinking_level" || o.id === "reasoning_effort" ? "thought_level" : undefined;
+			if (!category) continue;
 			const values = (Array.isArray(o.options) ? o.options : []).flatMap((v: any) => (typeof v?.value === "string" ? [v.value] : Array.isArray(v?.options) ? v.options.map((w: any) => w?.value).filter((w: unknown) => typeof w === "string") : []));
-			sess.options[o.category] = { id: o.id, values };
+			next[category] = { id: o.id, values, ...(typeof o.currentValue === "string" ? { current: o.currentValue } : {}) };
 		}
+		if (Object.keys(next).length) sess.options = next;
 	}
 
 	/** The model, and the reasoning level where the program has one, as its options name them. */
@@ -690,9 +785,17 @@ export class AcpHost {
 			this.takeOptions(sess, r?.configOptions);
 			return true;
 		};
-		if (model.id !== DEFAULT_MODEL && sess.model !== model.id && (await set("model", model.id))) sess.model = model.id;
-		const effort = options?.reasoning;
-		if (effort && sess.effort !== effort && (await set("thought_level", effort))) sess.effort = effort;
+		if (model.id !== DEFAULT_MODEL && sess.model !== model.id && (await set("model", model.id))) {
+			sess.model = model.id;
+			sess.effort = undefined;
+		}
+		const want = options?.reasoning ?? "off";
+		const opt = sess.options.thought_level;
+		const picked = pickEffort(want, opt?.values);
+		if (picked && sess.effort !== picked) {
+			if (sess.effort === undefined && opt?.current === picked) sess.effort = picked;
+			else if (await set("thought_level", picked)) sess.effort = picked;
+		}
 	}
 
 	/** pine's prompt, where the program takes one for a session. */
@@ -771,7 +874,7 @@ export class AcpHost {
 		sess.proc.rpc
 			.request("session/prompt", { sessionId: sess.id, prompt })
 			.then(
-				(r: any) => this.push(sess, { t: "end", seq, reason: String(r?.stopReason ?? "end_turn") }),
+				(r: any) => this.push(sess, { t: "end", seq, reason: String(r?.stopReason ?? "end_turn"), usage: promptUsageOf(r?.usage) }),
 				(e) => {
 					// A turn stopped at a usage limit: said with the window and when it resets, as the program reported them.
 					const data = (e as { data?: any })?.data;
@@ -851,6 +954,32 @@ export class AcpHost {
 			out.end({ ...msg });
 		};
 		const calls: Held[] = [];
+		let gotPromptUsage = false;
+		const applyPromptUsage = (u: AcpPromptUsage | undefined) => {
+			if (!u) return;
+			if (!gotPromptUsage) {
+				gotPromptUsage = true;
+				msg.usage = {
+					...msg.usage,
+					input: u.input,
+					output: u.output,
+					cacheRead: u.cacheRead,
+					cacheWrite: u.cacheWrite,
+					...(u.reasoning !== undefined ? { reasoning: u.reasoning } : {}),
+					totalTokens: u.totalTokens,
+				};
+			} else {
+				msg.usage = {
+					...msg.usage,
+					input: msg.usage.input + u.input,
+					output: msg.usage.output + u.output,
+					cacheRead: msg.usage.cacheRead + u.cacheRead,
+					cacheWrite: msg.usage.cacheWrite + u.cacheWrite,
+					...(u.reasoning !== undefined || msg.usage.reasoning !== undefined ? { reasoning: (msg.usage.reasoning ?? 0) + (u.reasoning ?? 0) } : {}),
+					totalTokens: msg.usage.totalTokens + u.totalTokens,
+				};
+			}
+		};
 		for (;;) {
 			const ev = calls.length ? (sess.queue.length ? sess.queue.shift() : await this.settle(sess, signal)) : await this.next(sess, signal);
 			if (signal?.aborted) return abort();
@@ -861,13 +990,23 @@ export class AcpHost {
 			if (ev.t === "text") add("text", ev.s);
 			else if (ev.t === "thought") add("thinking", ev.s);
 			else if (ev.t === "usage") {
-				msg.usage = { ...msg.usage, input: ev.used, totalTokens: ev.used };
+				if (ev.used !== undefined && ev.size !== undefined) sess.context = { tokens: ev.used, window: ev.size };
+				else if (ev.used !== undefined && sess.context?.window) sess.context = { tokens: ev.used, window: sess.context.window };
+				if (ev.used !== undefined && !gotPromptUsage) msg.usage = { ...msg.usage, input: ev.used, totalTokens: ev.used };
+				if (ev.cost === null) sess.cost = undefined;
+				else if (ev.cost) {
+					const prev = sess.cost;
+					const delta = prev && prev.currency === ev.cost.currency && ev.cost.amount >= prev.amount ? ev.cost.amount - prev.amount : ev.cost.amount;
+					sess.cost = ev.cost;
+					if (delta > 0) msg.usage = { ...msg.usage, cost: { ...msg.usage.cost, total: msg.usage.cost.total + delta, totalFromProvider: true } };
+				}
 			} else if (ev.t === "call") calls.push(ev.held);
 			else if (ev.t === "end") {
 				// The end of a prompt that was stopped, or of one before the prompt that runs now.
 				if (ev.seq !== sess.seq || ev.seq === sess.cancelled) continue;
 				// Results that came after the program stopped waiting for them: its turn goes on with them.
 				if (sess.late.length && (ev.reason === "end_turn" || ev.reason === "max_turn_requests") && !calls.length) {
+					applyPromptUsage(ev.usage);
 					const late = sess.late.map((text) => ({ type: "text", text }));
 					sess.late = [];
 					this.prompt(sess, late);
@@ -878,6 +1017,8 @@ export class AcpHost {
 					break;
 				}
 				sess.prompting = false;
+				applyPromptUsage(ev.usage);
+				if (sess.cost || sess.context) this.note(sess);
 				if (ev.reason === "end_turn") return finish("stop");
 				if (ev.reason === "max_tokens" || ev.reason === "max_turn_requests") return finish("length");
 				if (ev.reason === "cancelled") return abort();
@@ -954,7 +1095,7 @@ export class AcpHost {
 		if (!sess.pi || !sess.proc.caps?.agentCapabilities?.sessionCapabilities?.resume) return;
 		try {
 			const notes = readNotes(this.cfg.home, sess.harness);
-			notes[sess.pi] = { session: sess.id, seen: sess.seen, print: sess.print, at: Date.now() };
+			notes[sess.pi] = { session: sess.id, seen: sess.seen, print: sess.print, at: Date.now(), ...(sess.context ? { context: sess.context } : {}), ...(sess.cost ? { cost: sess.cost } : {}) };
 			const kept = Object.entries(notes)
 				.sort((a, b) => b[1].at - a[1].at)
 				.slice(0, NOTES_KEPT);
@@ -1126,16 +1267,21 @@ export class AcpHost {
 	}
 
 	private update(sess: Sess, u: any): void {
-		const text = (c: any) => (c?.type === "text" && typeof c.text === "string" ? c.text : "");
+		const text = (c: any): string => (Array.isArray(c) ? c.map(text).join("") : c?.type === "text" && typeof c.text === "string" ? c.text : "");
 		switch (u.sessionUpdate) {
 			case "agent_message_chunk":
+			case "agent_message":
 				if (text(u.content)) this.push(sess, { t: "text", s: text(u.content) });
 				break;
 			case "agent_thought_chunk":
+			case "agent_thought":
 				if (text(u.content)) this.push(sess, { t: "thought", s: text(u.content) });
 				break;
 			case "usage_update": {
-				if (typeof u.used === "number") this.push(sess, { t: "usage", used: u.used });
+				const used = nonNeg(u.used);
+				const size = typeof u.size === "number" && Number.isFinite(u.size) && u.size > 0 ? u.size : undefined;
+				const cost = u.cost === null ? null : costOf(u.cost);
+				if (used !== undefined || size !== undefined || cost !== undefined) this.push(sess, { t: "usage", used, size, cost });
 				const limit = limitOf(u._meta?.["_claude/rateLimit"]);
 				if (limit) this.limits.set(sess.harness, limit);
 				break;

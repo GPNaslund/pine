@@ -102,11 +102,16 @@ async function turn(sess, params) {
 	const script = all.length ? JSON.parse(all.at(-1)[1]) : { steps: [{ say: `echo: ${text.replace(/<pine-note>[\s\S]*?<\/pine-note>\s*/g, "").trim()}` }] };
 	let last = "";
 	let end = "end_turn";
+	let promptUsage;
 	for (const step of script.steps ?? []) {
 		if (sess.cancelled) break;
 		if (step.say !== undefined) update(sess.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(step.say).replaceAll("{{result}}", last) } });
 		if (step.think !== undefined) update(sess.id, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: step.think } });
-		if (step.usage !== undefined) update(sess.id, { sessionUpdate: "usage_update", used: step.usage, size: 1000000 });
+		if (step.usage !== undefined) {
+			const u = typeof step.usage === "number" ? { used: step.usage, size: 1000000 } : step.usage;
+			update(sess.id, { sessionUpdate: "usage_update", ...u });
+		}
+		if (step.promptUsage !== undefined) promptUsage = step.promptUsage;
 		if (step.list) {
 			const r = await mcp(sess, "tools/list", {});
 			record({ kind: "tools", names: r.tools.map((t) => t.name) });
@@ -186,7 +191,7 @@ async function turn(sess, params) {
 	}
 	if (sess.cancelled) end = "cancelled";
 	record({ kind: "end", session: sess.id, end });
-	return { stopReason: end };
+	return { stopReason: end, ...(promptUsage ? { usage: promptUsage } : {}) };
 }
 
 async function handle(msg) {
@@ -227,7 +232,10 @@ async function handle(msg) {
 			}
 			record({ kind: "new", session: id, cwd: p.cwd, mcpServers: p.mcpServers, systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null, env: { HOME: process.env.HOME, ...(process.env.OPENCODE_CONFIG_CONTENT ? { OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT } : {}) } });
 			const extra = process.env.ACP_STANDIN_SLASH_MODEL === "1" ? [{ value: "anthropic/claude-sonnet-5-5", name: "Anthropic / Claude Sonnet 5.5" }] : [];
-			return { sessionId: id, configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "fast", options: [{ value: "fast", name: "Fast" }, { value: "smart", name: "Smart" }, ...extra] }] };
+			const effort = process.env.ACP_STANDIN_EFFORT === "1"
+				? [{ id: "reasoning_effort", name: "Reasoning Effort", category: "thought_level", type: "select", currentValue: "medium", options: [{ value: "none", name: "None" }, { value: "low", name: "Low" }, { value: "medium", name: "Medium" }, { value: "high", name: "High" }, { value: "xhigh", name: "Max" }] }]
+				: [];
+			return { sessionId: id, configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "fast", options: [{ value: "fast", name: "Fast" }, { value: "smart", name: "Smart" }, ...extra] }, ...effort] };
 		}
 		case "session/resume": {
 			// What it knows of a session is in its HOME: one it never opened is refused.
@@ -235,7 +243,10 @@ async function handle(msg) {
 			sessions.set(p.sessionId, { id: p.sessionId, mcpServers: p.mcpServers ?? [], cancelled: false });
 			record({ kind: "resume", session: p.sessionId, cwd: p.cwd, mcpServers: p.mcpServers, systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null });
 			const extra = process.env.ACP_STANDIN_SLASH_MODEL === "1" ? [{ value: "anthropic/claude-sonnet-5-5", name: "Anthropic / Claude Sonnet 5.5" }] : [];
-			return { configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "fast", options: [{ value: "fast", name: "Fast" }, { value: "smart", name: "Smart" }, ...extra] }] };
+			const effort = process.env.ACP_STANDIN_EFFORT === "1"
+				? [{ id: "reasoning_effort", name: "Reasoning Effort", category: "thought_level", type: "select", currentValue: "medium", options: [{ value: "none", name: "None" }, { value: "low", name: "Low" }, { value: "medium", name: "Medium" }, { value: "high", name: "High" }, { value: "xhigh", name: "Max" }] }]
+				: [];
+			return { configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "fast", options: [{ value: "fast", name: "Fast" }, { value: "smart", name: "Smart" }, ...extra] }, ...effort] };
 		}
 		case "session/set_config_option":
 			record({ kind: "option", session: p.sessionId, configId: p.configId, value: p.value });

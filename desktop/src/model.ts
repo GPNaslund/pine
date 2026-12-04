@@ -8,7 +8,7 @@
 import type { ToolCallsMode } from "./work-runs.ts";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
-import { type AgentInfo, api, type Notice, type Approval, type AskedQuestion, type Conversation, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Quota, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
+import { type AgentInfo, api, type Notice, type Approval, type AskedQuestion, type Conversation, type CostUse, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Quota, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
 import { bridge, type ChromeLayout, type Prefs, type ServiceState, type Update, type WindowDraft, type WindowLayout, type WindowTabRef, type WindowWidths } from "./bridge.ts";
 import { isCodeView, isNonChatTab, type ActiveTabRef, type CodeViewName, type DockItem, type NonChatTab } from "../electron/window-layout.ts";
 import { addPrinted, baseName, childKind, errText, eventBody, isGoalRound, learnHome, localAddress, MODES, oneLine, plural, short, shortcut, type Speed, speedOf, speedText, taskSummary, tilde, took, undoLines } from "./text.ts";
@@ -260,9 +260,13 @@ export class Tab extends Model {
 	unread = false;
 	startedAt = 0;
 	toolCalls = 0;
-	tokens = { input: 0, output: 0, cached: 0 };
+	tokens = { input: 0, output: 0, cached: 0, reasoning: 0 };
 	thinking = false;
 	context?: number;
+	contextTokens?: number;
+	contextWindow?: number;
+	/** Reported cost of the conversation (and last turn), when the model or ACP program supplies one. */
+	cost?: CostUse;
 	/** How much of the usage windows of its provider is used, where the provider has them (Claude, ChatGPT sign-ins). */
 	quota?: Quota;
 	cacheShare?: number;
@@ -3885,6 +3889,9 @@ export class Store extends Model {
 			for (const x of s.sessions) {
 				const open = this.tabs.find((t) => t.kind === "chat" && t.agent === x.agent && t.session === x.session);
 				if (open && x.context?.percent !== undefined) open.context = x.context.percent;
+				if (open && x.context?.tokens !== undefined) open.contextTokens = x.context.tokens;
+				if (open && x.context?.window) open.contextWindow = x.context.window;
+				if (open && x.cost) open.cost = { ...open.cost, ...x.cost };
 				if (open) open.quota = x.quota;
 				if (x.tainted) this.taints.set(`${x.agent}:${x.session}`, x.tainted);
 				this.sessionModes.set(`${x.agent}:${x.session}`, x.mode);
@@ -4087,7 +4094,8 @@ export class Store extends Model {
 
 	private freshen(t: Tab): void {
 		t.clear();
-		t.context = t.cacheShare = t.goal = t.swarm = undefined;
+		t.context = t.contextTokens = t.contextWindow = t.cost = t.cacheShare = t.goal = t.swarm = undefined;
+		t.tokens = { input: 0, output: 0, cached: 0, reasoning: 0 };
 		t.bookmarks = [];
 		const key = `${t.agent}:${t.session}`;
 		this.taints.delete(key);
@@ -5091,7 +5099,7 @@ export class Store extends Model {
 			if (tab.running.size === 1) {
 				tab.startedAt = Date.now();
 				tab.toolCalls = 0;
-				tab.tokens = { input: 0, output: 0, cached: 0 };
+				tab.tokens = { input: 0, output: 0, cached: 0, reasoning: 0 };
 			}
 			this.dirty.add(tab).add(this);
 			return;
@@ -5231,6 +5239,12 @@ export class Store extends Model {
 	private takeStats(tab: Tab, stats: Stats | undefined): void {
 		if (!stats) return;
 		if (stats.context?.percent !== undefined) tab.context = stats.context.percent;
+		if (stats.context?.tokens !== undefined) tab.contextTokens = stats.context.tokens;
+		if (stats.context?.window) tab.contextWindow = stats.context.window;
+		if (stats.cost) tab.cost = stats.cost;
+		if (stats.input || stats.output || stats.cached || stats.reasoning) {
+			tab.tokens = { input: stats.input, output: stats.output, cached: stats.cached ?? 0, reasoning: stats.reasoning ?? 0 };
+		}
 		const total = stats.input + (stats.cached ?? 0);
 		// Shown once the server has reported cached input at least once; a permanent "0%" would say something that is not known.
 		if (total > 0 && (stats.cached || tab.cacheShare !== undefined)) tab.cacheShare = Math.round((100 * (stats.cached ?? 0)) / total);
@@ -5299,8 +5313,11 @@ export class Store extends Model {
 				}
 				this.endAnswer(tab, p.task);
 				if (depth === 0) {
-					tab.tokens = { input: p.input ?? 0, output: p.output ?? 0, cached: p.cached ?? 0 };
+					tab.tokens = { input: p.input ?? 0, output: p.output ?? 0, cached: p.cached ?? 0, reasoning: p.reasoning ?? 0 };
 					if (p.context?.percent !== undefined) tab.context = p.context.percent;
+					if (p.context?.tokens !== undefined) tab.contextTokens = p.context.tokens;
+					if (p.context?.window) tab.contextWindow = p.context.window;
+					if (p.cost) tab.cost = p.cost;
 					// Each answer says it again: one on a model without windows takes away what another provider said.
 					tab.quota = p.quota;
 					if (p.speed && (p.speed.read || p.speed.write)) tab.speed = p.speed;

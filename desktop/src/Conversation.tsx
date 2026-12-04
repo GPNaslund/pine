@@ -32,6 +32,7 @@ import { MessageScroller, MessageScrollerButton, MessageScrollerContent, Message
 import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress";
 import { ScrollContent } from "@/components/scroll-content";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
 import { Toggle } from "@/components/ui/toggle";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { SwirlMarker } from "@/components/swirl-marker";
@@ -49,7 +50,7 @@ import { Markdown, MEDIA } from "./markdown.tsx";
 import { runs, workShown } from "./work-runs.ts";
 import { type Bookmark, isPick, type Item, type Part, type QuoteSource, quoteId, type SentQuote, type Steer, store, type Tab, type Tone, useModel, useSignal } from "./model.ts";
 import { SetupCard, SetupScript } from "./setup/engine.tsx";
-import { ago, childKind, clock, count, oneLine, plural, resetsIn, short, shortcut, speedText, tilde, took } from "./text.ts";
+import { ago, childKind, clock, count, formatCost, oneLine, plural, resetsIn, short, shortcut, speedText, tilde, took } from "./text.ts";
 import { Pulse } from "@/components/pulse";
 import { isQuotePart, sameSource } from "../../src/quotes.ts";
 
@@ -1103,32 +1104,52 @@ const PLANS: Record<string, string> = { anthropic: "Claude", "openai-codex": "Ch
 const toneOf = (percent: number) => (percent >= 85 ? "bad" : percent >= 65 ? "warn" : undefined);
 
 /**
- * How full the conversation's context window is (Context): the share in the head, the rest on hover. Where its
- * provider has usage windows (a Claude or ChatGPT subscription), the card shows them too, and the head names the
- * binding one once it is nearly used up.
+ * How full the conversation's context window is (Context) and what it has cost when reported:
+ * a short line in the head, the breakdown on hover. Where its provider has usage windows (a Claude
+ * or ChatGPT subscription), the card shows them too, and the head names the binding one once it is
+ * nearly used up.
  */
-function ContextUsage({ tab, percent }: { tab: Tab; percent: number }) {
+function ContextUsage({ tab }: { tab: Tab }) {
+	const percent = tab.context;
 	const total = tab.tokens.input + tab.tokens.cached;
+	const ctxTokens = tab.contextTokens ?? (total || undefined);
+	const hasTurnTokens = total > 0 || tab.tokens.output > 0 || tab.tokens.reasoning > 0;
 	const speed = speedText(tab.speed);
 	const quota = tab.quota;
 	const binding = quota?.windows[quota.binding];
 	const quotaTone = binding ? toneOf(binding.used) : undefined;
-	const contextTone = toneOf(percent);
+	const contextTone = percent !== undefined ? toneOf(percent) : undefined;
 	const tone = contextTone === "bad" || quotaTone === "bad" ? "bad" : contextTone ?? quotaTone;
 	const color = tone === "bad" ? "text-destructive" : tone === "warn" ? "text-warn" : "text-muted-foreground";
 	const now = Date.now();
+	const trigger = [
+		percent !== undefined ? `${ctxTokens ? `${count(ctxTokens)} · ` : ""}${Math.round(percent)}%` : "",
+		tab.cost ? formatCost(tab.cost.total, tab.cost.currency) : "",
+		binding && quotaTone ? `${binding.label} ${Math.round(binding.used)}%` : "",
+	].filter(Boolean).join(" · ");
+	const turnParts = [
+		total ? `${count(total)} in` : "",
+		tab.tokens.output ? `${count(tab.tokens.output)} out` : "",
+		tab.tokens.reasoning ? `${count(tab.tokens.reasoning)} thought` : "",
+	].filter(Boolean);
 	return (
 		<HoverCard onOpenChange={(open) => open && void store.lookAtQuota(tab)}>
 			<HoverCardTrigger delay={10} closeDelay={100} data-tone={tone} render={<Button variant="ghost" size="xs" className={cn("tabular-nums", color)} />}>
-				{total ? `${count(total)} · ` : ""}
-				{Math.round(percent)}%
-				{binding && quotaTone ? ` · ${binding.label} ${Math.round(binding.used)}%` : ""}
+				{trigger}
 			</HoverCardTrigger>
 			<HoverCardContent align="end" className="flex flex-col gap-3">
-				<Progress value={Math.min(100, percent)}>
-					<ProgressLabel>Context</ProgressLabel>
-					<ProgressValue>{() => `${total ? `${count(total)} tokens · ` : ""}${Math.round(percent)}% full`}</ProgressValue>
-				</Progress>
+				{percent !== undefined ? (
+					<Progress value={Math.min(100, percent)}>
+						<ProgressLabel>Context</ProgressLabel>
+						<ProgressValue>
+							{() =>
+								ctxTokens && tab.contextWindow
+									? `${count(ctxTokens)} / ${count(tab.contextWindow)} · ${Math.round(percent)}%`
+									: `${ctxTokens ? `${count(ctxTokens)} tokens · ` : ""}${Math.round(percent)}% full`
+							}
+						</ProgressValue>
+					</Progress>
+				) : null}
 				{quota
 					? quota.windows.map((w, i) => (
 							<Progress key={w.label} value={Math.min(100, w.used)} data-quota={w.label} data-binding={i === quota.binding || undefined}>
@@ -1137,6 +1158,30 @@ function ContextUsage({ tab, percent }: { tab: Tab; percent: number }) {
 							</Progress>
 						))
 					: null}
+				{tab.cost || hasTurnTokens ? (
+					<>
+						{percent !== undefined || quota ? <Separator /> : null}
+						<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs tabular-nums">
+							{tab.cost ? (
+								<>
+									<dt className="text-muted-foreground">Cost</dt>
+									<dd className="text-right">
+										{formatCost(tab.cost.total, tab.cost.currency)}
+										{tab.cost.turn && tab.cost.turn > 0 && tab.cost.turn < tab.cost.total ? (
+											<span className="text-muted-foreground"> ({formatCost(tab.cost.turn, tab.cost.currency)} last turn)</span>
+										) : null}
+									</dd>
+								</>
+							) : null}
+							{turnParts.length ? (
+								<>
+									<dt className="text-muted-foreground">Last turn</dt>
+									<dd className="text-right">{turnParts.join(" · ")}</dd>
+								</>
+							) : null}
+						</dl>
+					</>
+				) : null}
 				{tab.cacheShare !== undefined || speed || (quota && now - quota.at >= 120_000) ? (
 					<p className="text-muted-foreground">
 						{tab.cacheShare !== undefined ? `${tab.cacheShare}% of the last request came from the model server's cache.` : ""} {speed}
@@ -1223,7 +1268,7 @@ function ConvHead({ tab }: { tab: Tab }) {
 			{chat && store.pins.has(tab.key) ? <StarIcon className="size-3 text-faint" /> : null}
 			<span className="min-w-0 flex-1" />
 			{chat ? <BookmarkList bookmarks={tab.bookmarks} onOpen={(b) => store.showBookmark(tab.key, b)} onRemove={(b) => void store.removeBookmark(tab, b.id)} /> : null}
-			{tab.context !== undefined ? <ContextUsage tab={tab} percent={tab.context} /> : null}
+			{tab.context !== undefined || tab.cost !== undefined ? <ContextUsage tab={tab} /> : null}
 		</div>
 	);
 }

@@ -251,6 +251,15 @@ export function speedText(s: Speed | undefined): string {
 	return [s.read ? `↑ ${rate(s.read)} t/s` : "", s.write ? `↓ ${rate(s.write)} t/s` : ""].filter(Boolean).join(" ");
 }
 
+/** Short money text for a reported model or ACP session cost: "$0.042", "$1.25", "€0.12", "JPY 12". */
+export function formatCost(amount: number, currency = "USD"): string {
+	const cur = (currency || "USD").toUpperCase();
+	const prefix = cur === "USD" ? "$" : cur === "EUR" ? "€" : cur === "GBP" ? "£" : `${cur} `;
+	const n = Math.max(0, amount);
+	const decimals = n < 0.01 ? 4 : n < 0.1 ? 3 : 2;
+	return `${prefix}${n.toFixed(decimals)}`;
+}
+
 /** A part of an answer that its writer folded away: `<details><summary>what it is</summary> ... </details>`. */
 export interface Fold {
 	/** Where it lies in the text: from its opening tag to the end of its closing tag, or to the end of the text. */

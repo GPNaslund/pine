@@ -158,6 +158,51 @@ test("how full the context is follows what the model server said of the last req
 	await p.until(() => (assert.equal(tab.context, 1), true), "the context to be 1% full");
 });
 
+test("reported model cost and context window accumulate across turns, survive reload, and clear on reset", async (t) => {
+	const WINDOW = 100_000;
+	let p = await openPage({
+		agents: { main: {} },
+		model: { contextWindow: WINDOW, cost: { input: 10, output: 20, cacheRead: 1, cacheWrite: 12.5 } },
+		mockOptions: { promptTokens: () => 50_000 },
+	});
+	t.after(() => p.close());
+	const tab = p.tab();
+	await p.until(() => tab.loaded, "the conversation to be read");
+	assert.equal(tab.cost, undefined);
+
+	await p.store.submit(tab, mockMsg([{ text: "first priced reply" }]));
+	await p.until(() => p.answers().length === 1 && !tab.busy, "first reply");
+	await p.until(() => tab.cost !== undefined && tab.contextWindow === WINDOW, "cost and context window recorded");
+	const firstCost = tab.cost!.total;
+	assert.ok(firstCost > 0, `expected positive cost, got ${firstCost}`);
+	assert.equal(tab.cost!.currency, "USD");
+	assert.equal(tab.contextWindow, WINDOW);
+	assert.ok((tab.contextTokens ?? 0) >= 50_000);
+
+	await p.store.submit(tab, mockMsg([{ text: "second priced reply" }]));
+	await p.until(() => p.answers().length === 2 && !tab.busy, "second reply");
+	await p.until(() => (tab.cost?.total ?? 0) > firstCost, "session cost accumulates across turns");
+	const totalAfterTwo = tab.cost!.total;
+	assert.ok((tab.cost!.turn ?? 0) > 0 && (tab.cost!.turn ?? 0) < totalAfterTwo);
+
+	// Reloading the page restores the session's cost and context details from the last turn's stats.
+	p = await p.reload();
+	const reloaded = p.tab();
+	await p.until(() => reloaded.loaded, "reloaded conversation");
+	assert.ok(Math.abs((reloaded.cost?.total ?? 0) - totalAfterTwo) < 1e-6);
+	assert.equal(reloaded.contextWindow, WINDOW);
+
+	// Resetting the conversation clears cost and context figures.
+	const resetting = p.store.reset(reloaded);
+	await p.until(() => p.store.picker && !p.store.picker.loading, "reset confirmation picker");
+	p.store.picker!.done("yes");
+	await resetting;
+	assert.equal(reloaded.cost, undefined);
+	assert.equal(reloaded.context, undefined);
+	assert.equal(reloaded.contextTokens, undefined);
+	assert.equal(reloaded.contextWindow, undefined);
+});
+
 test("a conversation that is opened is not loaded and holds nothing until its record is there, and then holds what was said", async (t) => {
 	const p = await openPage({ agents: { main: {}, scout: {} } });
 	t.after(() => p.close());

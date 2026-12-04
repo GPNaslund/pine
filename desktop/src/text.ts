@@ -132,6 +132,15 @@ const rate = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 100
 /** "↑ 1.4k t/s ↓ 42 t/s": up is what the model read, down what it wrote. Empty when neither is known. */
 export const speedText = (s: Speed | undefined) => (s ? [s.read ? `↑ ${rate(s.read)} t/s` : "", s.write ? `↓ ${rate(s.write)} t/s` : ""].filter(Boolean).join(" ") : "");
 
+/** Short money text for a reported model or ACP session cost: "$0.042", "$1.25", "€0.12", "JPY 12". */
+export function formatCost(amount: number, currency = "USD"): string {
+	const cur = (currency || "USD").toUpperCase();
+	const prefix = cur === "USD" ? "$" : cur === "EUR" ? "€" : cur === "GBP" ? "£" : `${cur} `;
+	const n = Math.max(0, amount);
+	const decimals = n < 0.01 ? 4 : n < 0.1 ? 3 : 2;
+	return `${prefix}${n.toFixed(decimals)}`;
+}
+
 export const childKind = (kind: string) => (kind === "subagent" ? "sub-agent" : kind === "delegate" ? "delegated task" : kind);
 export const isGoalRound = (kind: unknown, label: unknown) => kind === "notify" && typeof label === "string" && (label.startsWith("goal: ") || label.startsWith("swarm: "));
 

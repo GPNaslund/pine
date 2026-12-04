@@ -9,7 +9,7 @@ built this way is [ADR 0008](../adr/0008-acp-programs-as-models.md); the rule is
 | Part | Where |
 |---|---|
 | The installed programs | `<home>/acp/acp.json` (`AcpFile`): name, version, install folder, command and arguments, models, sign-in methods, `toolPatienceSec`; `idleMinutes` for all |
-| A provider of pi's per program | `AcpHost.register`: `registerProvider("acp-<id>", { api: "pine-acp", streamSimple, models })`, called by `AgentManager.init` and `reloadModels`. `default` is always a model; the rest come from the program's option of category `model`, asked by `probe` |
+| A provider of pi's per program | `AcpHost.register`: `registerProvider("acp-<id>", { api: "pine-acp", streamSimple, models })`, called by `AgentManager.init` and `reloadModels`. `default` is always a model; the rest come from the program's option of category `model`, asked by `probe`. Registered with `reasoning: true` so the agent's thinking level reaches the program's `thought_level` option (`pickEffort`) |
 | JSON-RPC, a line each | `Rpc`, both ways over the child's stdin and stdout |
 | One process per program | `AcpHost.proc`/`start`: `sandboxArgv(..., network = true)` with `harnessRoots`, HOME its home, stopped after `idleMinutes` without a prompt or a held call |
 | A session per conversation | `sessionFor`: found by pi's `options.sessionId` (`AgentManager.acpConversation` looks the Live up); `session/new` with the conversation's folder as `cwd` (a name only: the sandbox does not open it) and the bridge as its one MCP server |
@@ -30,9 +30,15 @@ What the program says goes into a queue (`Sess.queue`); a step reads from it. A 
   new prompt is sent at once when the program has ended its turn meanwhile.
 - pi's abort signal is watched for the whole run (`watched`): a stop between steps cancels the
   program's turn and answers what is held with "Stopped by the owner".
-- A session remembers how many messages it was given and their roles and times (`seen`, `print`).
+- A session remembers how many messages it was given and their roles and times (`seen`, `print`),
+  along with its last reported context window (`context`) and cumulative cost (`cost`).
   A conversation whose beginning no longer matches (undo, a branch, a move, another program) gets a
   new session, and the first prompt carries the conversation so far as text (`transcript`).
+- Official ACP usage (`usage_update` `used`/`size`/`cost` and `PromptResponse.usage` including
+  `thoughtTokens`) flows into pi's message usage and `AcpHost.context()`/`currency()`: `contextOf()`
+  uses the program's real `size` for display while `contextWindow` stays `100_000_000` so pi never
+  auto-compacts ACP conversations. Cumulative `usage_update.cost` is turned into per-step deltas so
+  `getSessionStats().cost` matches the program's total across turns and resumes.
 
 pi's `onPayload` is not called: `steady()` and `slotted()` never see an ACP request.
 

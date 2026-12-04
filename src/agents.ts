@@ -62,7 +62,7 @@ import { ACP_PREFIX, AcpHost, type Conversation as AcpConversation, cannotRun as
 import { classify, LOOK_TOOLS, pineOwn, pineOwnRefusal, PLAN_REFUSAL, SETUP_TOOLS } from "./actions.ts";
 import { type Quota, Quotas } from "./quota.ts";
 import { Type } from "typebox";
-import type { AskedQuestion, ContextUse, ImageRef, PineEvent, ReplyTarget, Task, TaskKind, TaskResult, TaskStatus, Todo, TranscriptEntry, Trust } from "./types.ts";
+import type { AskedQuestion, ContextUse, CostUse, ImageRef, PineEvent, ReplyTarget, Task, TaskKind, TaskResult, TaskStatus, Todo, TranscriptEntry, Trust } from "./types.ts";
 import { AUTO_SESSION, callTiming, cleanName, errText, expandHome, type Logger, hashedKey, onPath, programName, safeName, since, sleep, speedOf, speedText, truncate } from "./util.ts";
 
 const BUILTIN_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
@@ -87,7 +87,14 @@ export const subtaskReport = (res: TaskResult[], left: string[] = []): string =>
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
-const contextOf = (session: any): ContextUse | undefined => {
+const piSessionId = (session: any): string | undefined => session?.sessionManager?.getSessionId?.() ?? session?.sessionId;
+
+const contextOf = (session: any, acp?: AcpHost): ContextUse | undefined => {
+	if (String(session?.model?.provider ?? "").startsWith(ACP_PREFIX)) {
+		const id = piSessionId(session);
+		const c = id ? acp?.context(id) : undefined;
+		return c && c.window > 0 ? { tokens: c.tokens, window: c.window, percent: Math.round((100 * c.tokens) / c.window) } : undefined;
+	}
 	const u = session?.getContextUsage?.();
 	return u ? { tokens: u.tokens ?? undefined, window: u.contextWindow, percent: u.percent == null ? undefined : Math.round(u.percent) } : undefined;
 };
@@ -97,11 +104,20 @@ const contextOf = (session: any): ContextUse | undefined => {
  * down, and at the end of a message that is not yet that message: so it is what the model server
  * said of this call, where it said it, as pi itself counts it once the message is written down.
  */
-const contextAfter = (session: any, message: any): ContextUse | undefined => {
-	const now = contextOf(session);
+const contextAfter = (session: any, message: any, acp?: AcpHost): ContextUse | undefined => {
+	const now = contextOf(session, acp);
+	if (String(session?.model?.provider ?? "").startsWith(ACP_PREFIX)) return now;
 	const u = message?.usage;
 	const tokens = u && message.stopReason !== "aborted" && message.stopReason !== "error" ? u.totalTokens || (u.input ?? 0) + (u.output ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) : 0;
 	return now && tokens > 0 ? { tokens, window: now.window, percent: Math.round((100 * tokens) / now.window) } : now;
+};
+
+const sessionCostOf = (session: any, acp?: AcpHost): CostUse | undefined => {
+	const total = Number(session?.getSessionStats?.()?.cost ?? 0);
+	if (!(total > 0)) return undefined;
+	const id = piSessionId(session);
+	const currency = (String(session?.model?.provider ?? "").startsWith(ACP_PREFIX) && id ? acp?.currency(id) : undefined) ?? "USD";
+	return { total, currency };
 };
 
 /** Tools that only look. In manual mode everything else waits for approval. */
@@ -1759,7 +1775,7 @@ export class AgentManager {
 			// The models with a queue of their own, each with how many run and wait there.
 			models: Object.fromEntries(Object.keys(this.cfg.limits.models).map((ref) => [ref, this.limiterOf(ref).stats])),
 			running: [...this.running.values()].map((r) => ({ task: r.task.id, agent: r.task.agent, session: r.task.session, kind: r.task.kind })),
-			sessions: [...this.lives.values()].map((l) => ({ agent: l.agent.id, session: l.key, busy: Boolean(l.current), tainted: l.tainted, trust: l.trust, mode: l.mode(), context: contextOf(l.session), quota: this.quotas.get(l.session?.model?.provider) })),
+			sessions: [...this.lives.values()].map((l) => ({ agent: l.agent.id, session: l.key, busy: Boolean(l.current), tainted: l.tainted, trust: l.trust, mode: l.mode(), context: contextOf(l.session, this.acp), cost: sessionCostOf(l.session, this.acp), quota: this.quotas.get(l.session?.model?.provider) })),
 			modes: Object.fromEntries(Object.values(this.cfg.agents).map((a) => [a.id, a.mode])),
 		};
 	}
@@ -4257,14 +4273,24 @@ export class AgentManager {
 						stats.input += e.message.usage.input ?? 0;
 						stats.output += e.message.usage.output ?? 0;
 						stats.cached = (stats.cached ?? 0) + (e.message.usage.cacheRead ?? 0);
+						if (e.message.usage.reasoning) stats.reasoning = (stats.reasoning ?? 0) + e.message.usage.reasoning;
+					}
+					const stepCost = Number(e.message.usage?.cost?.total ?? 0);
+					const turnCost = (stats.cost?.turn ?? 0) + (stepCost > 0 ? stepCost : 0);
+					// At message_end pi has not yet appended e.message to sessionManager, so getSessionStats().cost holds prior messages.
+					const totalCost = Number(live!.session?.getSessionStats?.()?.cost ?? 0) + (stepCost > 0 ? stepCost : 0);
+					if (turnCost > 0 || totalCost > 0) {
+						const pid = piSessionId(live!.session);
+						const currency = (String(live!.session?.model?.provider ?? "").startsWith(ACP_PREFIX) && pid ? this.acp.currency(pid) : undefined) ?? stats.cost?.currency ?? "USD";
+						stats.cost = { turn: turnCost, total: Math.max(totalCost, turnCost), currency };
 					}
 					// How fast this call went, and with it the task as a whole.
 					const took = callTiming(e.message.usage?.input ?? 0, e.message.usage?.output ?? 0, callAt, firstAt, Date.now());
 					callAt = 0;
 					const sum = (stats.timing ??= { readTokens: 0, readMs: 0, writeTokens: 0, writeMs: 0 });
 					for (const k of ["readTokens", "readMs", "writeTokens", "writeMs"] as const) sum[k] += took[k];
-					stats.context = contextAfter(live!.session, e.message);
-					this.bus.publish(`agent/${agent.id}/message`, { ...ids, input: stats.input, output: stats.output, cached: stats.cached, context: stats.context, speed: speedOf(took), quota: this.quotas.get(live!.session?.model?.provider) }, live_);
+					stats.context = contextAfter(live!.session, e.message, this.acp);
+					this.bus.publish(`agent/${agent.id}/message`, { ...ids, input: stats.input, output: stats.output, cached: stats.cached, ...(stats.reasoning ? { reasoning: stats.reasoning } : {}), context: stats.context, ...(stats.cost ? { cost: stats.cost } : {}), speed: speedOf(took), quota: this.quotas.get(live!.session?.model?.provider) }, live_);
 				} else if (e.type === "tool_execution_start" && live!.routers?.has(e.toolName)) {
 					// A tool that only hands the call on: what the owner is shown, and what is counted, is the call it leads to.
 					flush();
@@ -4319,7 +4345,7 @@ export class AgentManager {
 						if (!/nothing to compact|too small|already compacted/i.test(errText(e))) throw e;
 						compacted = "Nothing to shorten yet: this conversation is still small.";
 					}
-					stats.context = contextOf(live.session);
+					stats.context = contextOf(live.session, this.acp);
 					this.bus.publish(`agent/${agent.id}/message`, { ...ids, input: 0, output: 0, cached: 0, context: stats.context, quota: this.quotas.get(live.session?.model?.provider) }, live_);
 				} else {
 					// Nobody but the daemon writes a note; an incoming text that carries the tag loses it.

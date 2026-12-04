@@ -35,10 +35,10 @@ import {
 	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import type { TranscriptEntry } from "../types.ts";
-import type { AskedQuestion, PineEvent, Task } from "../types.ts";
+import type { AskedQuestion, CostUse, PineEvent, Task } from "../types.ts";
 import { TOOL_CALLS, type ToolCalls } from "../config.ts";
 import { silent } from "../silent.ts";
-import { conversationTitle, errText, expandHome, openInSystem, promptTopic, safeName, type Speed, speedOf, speedText, unfolded } from "../util.ts";
+import { conversationTitle, errText, expandHome, formatCost, openInSystem, promptTopic, safeName, type Speed, speedOf, speedText, unfolded } from "../util.ts";
 import { Listening, type VoiceTools, voiceTools } from "./voice.ts";
 import type { AgentInfo, Client, Conversation, GoalInfo, GroupList, SwarmInfo } from "./client.ts";
 import { CodePane, PANE_VIEWS, type PaneView } from "./code-pane.ts";
@@ -106,6 +106,8 @@ interface Tab {
 	log?: Text;
 	/** How full the conversation's context window is, in percent, once known. */
 	context?: number;
+	/** Reported session cost, when the model or ACP program supplies one. */
+	cost?: CostUse;
 	/** Share of the last task's input that came from the model server's prompt cache, in percent. */
 	cacheShare?: number;
 	/** Files waiting to go out with the next message. */
@@ -2220,6 +2222,7 @@ export class PineTui {
 	private takeStats(tab: Tab, stats: Task["meta"]["stats"]): void {
 		if (!stats) return;
 		if (stats.context?.percent !== undefined) tab.context = stats.context.percent;
+		if (stats.cost) tab.cost = stats.cost;
 		const total = stats.input + (stats.cached ?? 0);
 		// Shown once the server has reported cached input at least once; many servers report nothing,
 		// and a permanent "0%" would say something that is not known.
@@ -2632,6 +2635,7 @@ export class PineTui {
 		t.doc.clear();
 		t.roots.clear();
 		t.context = undefined;
+		t.cost = undefined;
 		t.cacheShare = undefined;
 		const key = `${t.agent}:${t.session}`;
 		this.taints.delete(key);
@@ -3857,6 +3861,7 @@ export class PineTui {
 				if (depth === 0) {
 					tab.tokens = { input: p.input ?? 0, output: p.output ?? 0, cached: p.cached ?? 0 };
 					if (p.context?.percent !== undefined) tab.context = p.context.percent;
+					if (p.cost) tab.cost = p.cost;
 					// How fast this call went: beside what the model thought in it, and in the line at the bottom.
 					if (p.speed && (p.speed.read || p.speed.write)) tab.speed = p.speed;
 				}
@@ -4003,6 +4008,7 @@ export class PineTui {
 			for (const x of s.sessions) {
 				const open = this.tabs.find((t) => t.kind === "chat" && t.agent === x.agent && t.session === x.session);
 				if (open && x.context?.percent !== undefined) open.context = x.context.percent;
+				if (open && x.cost) open.cost = { ...open.cost, ...x.cost };
 				if (x.tainted) this.taints.set(`${x.agent}:${x.session}`, x.tainted);
 				this.sessionModes.set(`${x.agent}:${x.session}`, x.mode);
 			}
@@ -4138,6 +4144,7 @@ export class PineTui {
 		const figures: string[] = [];
 		// How full the context window is. pi compacts the conversation by itself when it gets close to full.
 		if (t.context !== undefined) figures.push((t.context >= 85 ? c.red : t.context >= 65 ? c.yellow : c.gray)(`context ${t.context}%`));
+		if (t.cost) figures.push(c.gray(formatCost(t.cost.total, t.cost.currency)));
 		// How much of the last request the model server took from its cache. Low figures on a local model mean slow turns.
 		if (t.cacheShare !== undefined) figures.push((t.cacheShare < 50 ? c.yellow : c.gray)(`cache ${t.cacheShare}%`));
 		// How fast the model read and wrote in the last task: what stays to be seen when the work is done.

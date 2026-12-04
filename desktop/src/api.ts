@@ -44,15 +44,23 @@ export interface PineEvent {
 	trust: Trust;
 }
 
+export interface CostUse {
+	turn?: number;
+	total: number;
+	currency: string;
+}
+
 export interface Stats {
 	input: number;
 	output: number;
 	cached?: number;
+	reasoning?: number;
 	turns: number;
 	tools: string[];
 	ms: number;
 	context?: { percent?: number; window: number; tokens?: number };
 	timing?: { readTokens: number; readMs: number; writeTokens: number; writeMs: number };
+	cost?: CostUse;
 }
 
 /** How much of a subscription's usage windows is used (Claude, ChatGPT sign-ins): the provider's own numbers (src/quota.ts). */
@@ -735,7 +743,7 @@ export interface UnreadSkill {
 export interface Status {
 	limiter: Record<string, unknown>;
 	running: Array<{ task: number; agent: string; session: string; kind: string }>;
-	sessions: Array<{ agent: string; session: string; busy: boolean; tainted?: string; trust: string; mode: string; context?: { percent?: number }; quota?: Quota }>;
+	sessions: Array<{ agent: string; session: string; busy: boolean; tainted?: string; trust: string; mode: string; context?: { percent?: number; window?: number; tokens?: number }; cost?: CostUse; quota?: Quota }>;
 	modes: Record<string, Mode>;
 	agents: string[];
 	approvals: number;

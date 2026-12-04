@@ -101,10 +101,14 @@ reaches the program as the tool's answer.
 - **Its notices go to pine's log.** What the program says about itself (an MCP server that did not
   start, another model it fell back to after a refusal) is not part of the answer: pine writes it into
   its log (`~/.pine/data/pine.log`, a line `ACP <id> in <conversation>: ...`).
-- **No compaction by pine.** The program keeps its own context.
+- **Reasoning.** The agent's reasoning setting (`off` to `max`) is passed to the program's
+  `thought_level` option when it exposes one.
+- **No compaction by pine.** The program keeps its own context; when it reports its context
+  occupancy and window size (`usage_update`), pine displays them in the context indicator.
 - **The judge of a goal, the checker of a swarm.** Asked as one prompt in a session of its own,
   without tools.
-- **Cost.** Your plan pays. pine shows no price.
+- **Cost.** Shown where the program reports a cost (`usage_update.cost`). Subscription programs
+  that report tokens without a price (such as Antigravity) show token and context usage only.
 
 ## Keys of acp.json
 
