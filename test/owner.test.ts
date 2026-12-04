@@ -903,7 +903,10 @@ test("an event published through the control API is on a topic of the owner's, n
 	}
 });
 
-test("diffOf rejects absolute paths, parent traversal, and symlinks outside the repository", async (t) => {
+// diffOf runs git behind helperArgv(), so it answers nothing at all where there is no sandbox:
+// the path rules it is here for cannot be told apart from that (no sandbox on Windows,
+// docs/adr/0004-three-systems.md). Making a symlink on Windows needs a privilege besides.
+test("diffOf rejects absolute paths, parent traversal, and symlinks outside the repository", { skip: !sandboxAvailable() && "git runs in a sandbox this system does not have" }, async (t) => {
 	const dir = tmp(t, "pine-diff-");
 	const outside = tmp(t, "pine-outside-");
 	const secret = path.join(outside, "secret.txt");

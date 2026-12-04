@@ -198,6 +198,9 @@ test("pine service starts, attaches, rejects mismatched home on same port, and r
 });
 
 test("agent create, update, erase, and double-confirm HTTP erase endpoint", async (t) => {
+	// Closed before the home goes: after-hooks run in the order they were added, and Windows does not
+	// remove a folder with an open file in it (test/cleanup.test.ts `scratchDb`).
+	let open: { close(): void } | undefined;
 	const h = await harness({
 		pine: {
 			http: { port: 0 },
@@ -212,7 +215,12 @@ test("agent create, update, erase, and double-confirm HTTP erase endpoint", asyn
 			aide: { agent: { description: "Second pair of hands", delegates: ["old"] } },
 		},
 	});
-	t.after(() => h.close());
+	t.after(async () => {
+		try {
+			open?.close();
+		} catch {}
+		await h.close();
+	});
 	const file = (...parts: string[]) => path.join(h.home, ...parts);
 	const json = (f: string) => JSON.parse(fs.readFileSync(f, "utf8"));
 
@@ -233,7 +241,7 @@ test("agent create, update, erase, and double-confirm HTTP erase endpoint", asyn
 	fs.mkdirSync(file("sandbox", "old", "tmp"), { recursive: true });
 	fs.mkdirSync(file("data", "sources", "papers@old"), { recursive: true });
 	const db = openDb(file("data"));
-	t.after(() => db.close());
+	open = db;
 	const kv = new Kv(db);
 	const tasks = new TaskStore(db);
 	kv.set("taint:old:main", "outside");
