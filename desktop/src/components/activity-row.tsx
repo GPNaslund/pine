@@ -33,7 +33,7 @@ function Avatars({ calling, onOpen, onMore }: { calling: Calling[]; onOpen: (id:
 	const shown = calling.slice(0, fitting(line.current, width, calling.length));
 	const left = calling.length - shown.length;
 	return (
-		<div ref={line} data-slot="activity-row" className="flex min-w-0 items-center gap-1 overflow-hidden px-1.5 [-webkit-app-region:no-drag]">
+		<div ref={line} data-slot="activity-row" className="flex min-w-0 items-center gap-1 overflow-hidden px-1.5">
 			{shown.map(({ agent, standing }) => {
 				const label = `${agent.id} · ${STANDING_WORD[standing]}`;
 				return (

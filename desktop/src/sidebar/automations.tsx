@@ -92,7 +92,7 @@ function routeTarget(r: Route): string | undefined {
 
 function AutomationRow({ kind, name, icon: Icon, to, about, trail, failed, inset = 0, onOpen, onMenu }: { kind: string; name: string; icon: LucideIcon; to?: string; about: string; trail?: string; failed?: boolean; inset?: number; onOpen: () => void; onMenu?: () => void }) {
 	return (
-		<SidebarMenuItem data-automation={kind} data-name={name} className="[-webkit-app-region:no-drag]" onContextMenu={onMenu ? (e) => (e.preventDefault(), onMenu()) : undefined}>
+		<SidebarMenuItem data-automation={kind} data-name={name} onContextMenu={onMenu ? (e) => (e.preventDefault(), onMenu()) : undefined}>
 			<SidebarMenuButton className={cn(INDENT[inset], (trail || failed) && "pr-16")} title={about} onClick={onOpen}>
 				<Icon className="text-faint" />
 				<span className="truncate">{name}</span>

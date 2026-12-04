@@ -320,9 +320,11 @@ export function Sidebar() {
 		};
 	}, [s.opened, s.agents.length, s.conversations.size]);
 	// shadcn's stock Sidebar. In a wide window it is fixed in its place (the panel around it sets its width),
-	// its background left to the window behind it, which is the system's material on a Mac, and where nothing
-	// is to click it moves the window, like the bar along the top. In a narrow one it is stock's own sheet over
-	// the page (`offcanvas` on a phone-wide window), opened by the same button and key.
+	// its background left to the window behind it, which is the system's material on a Mac. Only its top `h-11`
+	// bar moves the window — not the whole sidebar — so the scrollable list never leaks clipped `no-drag` rows
+	// over the title bar (Electron 44+) and section headers, gaps, and scrollbars never steal wheel scrolling.
+	// In a narrow one it is stock's own sheet over the page (`offcanvas` on a phone-wide window), opened by the
+	// same button and key.
 	// What the foot leads to, the same in every lens. Beside the machine they are icons in its row, each
 	// named by its tooltip, so that the foot is one line and the list has the room; in the sheet of a
 	// phone-wide window, where there is room and no hover, they are rows with their names.
@@ -335,9 +337,9 @@ export function Sidebar() {
 		{ id: "manual", label: "Manual", icon: <BookOpenIcon />, on: front?.kind === "manual", open: () => s.openManual() },
 	];
 	return (
-		<SidebarRoot collapsible={isMobile ? "offcanvas" : "none"} className="w-full min-w-0 bg-transparent text-sm [-webkit-app-region:drag]">
-			<SidebarHeader className="h-11 flex-none flex-row items-center justify-end gap-1 py-0 pr-2 pl-window-buttons [-webkit-app-region:drag]">
-				<HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="flex-none [-webkit-app-region:no-drag]" aria-label="Hide the sidebar" />} /><TooltipContent side="bottom">Hide the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>
+		<SidebarRoot collapsible={isMobile ? "offcanvas" : "none"} className="w-full min-w-0 bg-transparent text-sm">
+			<SidebarHeader className={cn("h-11 flex-none flex-row items-center justify-end gap-1 py-0 pr-2 pl-window-buttons", !isMobile && "[-webkit-app-region:drag]")}>
+				<HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className={cn("flex-none", !isMobile && "[-webkit-app-region:no-drag]")} aria-label="Hide the sidebar" />} /><TooltipContent side="bottom">Hide the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>
 			</SidebarHeader>
 			<SidebarHeader className="pt-0">
 				<LensBar lens={s.lens} onChange={(lens) => (lens === "search" ? s.openSearch() : s.setLens(lens))} />
@@ -350,23 +352,23 @@ export function Sidebar() {
 			</SidebarContent>
 			<SidebarFooter className="gap-0">
 				<SidebarMenu>
-					{update ? <SidebarMenuItem className="[-webkit-app-region:no-drag]"><UpdateButton update={update} /></SidebarMenuItem> : null}
+					{update ? <SidebarMenuItem><UpdateButton update={update} /></SidebarMenuItem> : null}
 					{older ? (
-						<SidebarMenuItem className="[-webkit-app-region:no-drag]" data-notice="older-pine">
+						<SidebarMenuItem data-notice="older-pine">
 							<HoverTooltip><TooltipTrigger render={<SidebarMenuButton onClick={() => s.openSettings("general")} />}><TriangleAlertIcon /><span className="min-w-0 flex-1 truncate">An older pine is running</span></TooltipTrigger><TooltipContent>{`This app is attached to pine ${older.version}, which is older than the pine it ships with (${older.olderThan}). Restart pine on the newer version. Settings › General explains how.`}</TooltipContent></HoverTooltip>
 						</SidebarMenuItem>
 					) : null}
 					{isMobile ? (
 						<>
 							{foot.map((f) => (
-								<SidebarMenuItem key={f.id} className="[-webkit-app-region:no-drag]">
+								<SidebarMenuItem key={f.id}>
 									<SidebarMenuButton data-foot={f.id} data-toggle={f.id === "view" ? "view" : undefined} isActive={f.on} onClick={f.open}>{f.icon}<span className="min-w-0 flex-1">{f.label}</span>{f.keys ? <Kbd>{f.keys}</Kbd> : null}</SidebarMenuButton>
 								</SidebarMenuItem>
 							))}
 							<Machines />
 						</>
 					) : (
-						<SidebarMenuItem data-foot="row" className="flex items-center gap-0.5 [-webkit-app-region:no-drag]">
+						<SidebarMenuItem data-foot="row" className="flex items-center gap-0.5">
 							<MachineButton compact />
 							{foot.map((f) => (
 								<HoverTooltip key={f.id}>
@@ -542,7 +544,7 @@ function MachineButton({ compact }: { compact?: boolean }) {
 /** The machine as a row of its own, as large as the rows above it: the foot of a phone-wide window's sheet. */
 export function Machines() {
 	return (
-		<SidebarMenuItem className="[-webkit-app-region:no-drag]">
+		<SidebarMenuItem>
 			<MachineButton />
 		</SidebarMenuItem>
 	);
@@ -676,7 +678,7 @@ function DockTab({ item, row, index, end }: { item: string; row: string[]; index
 					data-pinned={kept || undefined}
 					data-focus={on || undefined}
 					data-drop={drop || undefined}
-					className={cn("group/tab max-w-55 min-w-28 flex-initial justify-start gap-2 px-1 [-webkit-app-region:no-drag]", drop && "before:absolute before:inset-y-1 before:w-1 before:rounded-full before:bg-primary", drop && (drop === "after" ? "before:-right-1" : "before:-left-1"))}
+					className={cn("group/tab max-w-55 min-w-28 flex-initial justify-start gap-2 px-1", drop && "before:absolute before:inset-y-1 before:w-1 before:rounded-full before:bg-primary", drop && (drop === "after" ? "before:-right-1" : "before:-left-1"))}
 					draggable
 					onDragStart={(e) => {
 						e.dataTransfer.setData(ownType(), item);
@@ -727,7 +729,7 @@ function BesideToggle({ which, label, keys, icon }: { which: Beside; label: stri
 	const behind = s.behind(which);
 	return (
 		<HoverTooltip>
-			<TooltipTrigger render={<Toggle size="sm" data-toggle={which} data-behind={behind || undefined} className="shrink-0 [-webkit-app-region:no-drag]" variant={behind ? "outline" : "default"} disabled={which === "code" && !s.codeTab} pressed={s.isOpen(which)} onPressedChange={() => s.toggle(which)} aria-label={label} />}>{icon}</TooltipTrigger>
+			<TooltipTrigger render={<Toggle size="sm" data-toggle={which} data-behind={behind || undefined} className="shrink-0" variant={behind ? "outline" : "default"} disabled={which === "code" && !s.codeTab} pressed={s.isOpen(which)} onPressedChange={() => s.toggle(which)} aria-label={label} />}>{icon}</TooltipTrigger>
 			<TooltipContent side="bottom">{label}<Kbd>{shortcut(keys)}</Kbd></TooltipContent>
 		</HoverTooltip>
 	);
@@ -742,7 +744,7 @@ function WindowControls() {
 			{/* Off a Mac the window shows no menu bar (electron/main.ts): its menus open from here, beside the system's window controls. */}
 			{s.platform !== "darwin" && bridge.appMenu ? (
 				<HoverTooltip>
-					<TooltipTrigger render={<Button variant="ghost" size="icon" className="shrink-0 [-webkit-app-region:no-drag]" data-slot="app-menu" aria-label="Menu" onClick={(e) => {
+					<TooltipTrigger render={<Button variant="ghost" size="icon" className="shrink-0" data-slot="app-menu" aria-label="Menu" onClick={(e) => {
 						const at = e.currentTarget.getBoundingClientRect();
 						void bridge.appMenu?.(at.left, at.bottom);
 					}} />}><MenuIcon /></TooltipTrigger>
@@ -757,7 +759,7 @@ function NewConversationButton({ group }: { group?: string }) {
 	const s = store;
 	const with_ = s.agentInFront();
 	const say = with_ ? `New conversation with ${with_}` : "New conversation: choose an agent";
-	return <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground [-webkit-app-region:no-drag]" onClick={() => (group && s.focusGroup(group), void s.newConversation())} aria-label={say} />}><PlusIcon /></TooltipTrigger><TooltipContent side="bottom">{say}<Kbd>{shortcut("⌘T")}</Kbd></TooltipContent></HoverTooltip>;
+	return <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground" onClick={() => (group && s.focusGroup(group), void s.newConversation())} aria-label={say} />}><PlusIcon /></TooltipTrigger><TooltipContent side="bottom">{say}<Kbd>{shortcut("⌘T")}</Kbd></TooltipContent></HoverTooltip>;
 }
 
 /** A tab's name as text, for the tab list's search: what its face shows. */
@@ -787,7 +789,7 @@ function TabListButton({ items, front }: { items: string[]; front?: string }) {
 	return (
 		<Combobox<string> items={items} autoHighlight value={front ?? null} onValueChange={(item) => void (item && store.front(item))} itemToStringLabel={tabLabel}>
 			<HoverTooltip>
-				<TooltipTrigger render={<ComboboxPrimitive.Trigger render={<Button variant="ghost" size="icon-xs" data-slot="tab-list" className="shrink-0 text-muted-foreground [-webkit-app-region:no-drag]" aria-label={say} />} />}><ChevronDownIcon /></TooltipTrigger>
+				<TooltipTrigger render={<ComboboxPrimitive.Trigger render={<Button variant="ghost" size="icon-xs" data-slot="tab-list" className="shrink-0 text-muted-foreground" aria-label={say} />} />}><ChevronDownIcon /></TooltipTrigger>
 				<TooltipContent side="bottom">{say}</TooltipContent>
 			</HoverTooltip>
 			<ComboboxContent align="end" className="w-72">
@@ -816,7 +818,7 @@ function TabRow({ items, group, front }: { items: string[]; group?: string; fron
 	// The row and its end are one box, so that the end, which takes no room, takes no gap of the bar either.
 	return (
 		<div data-slot="tab-row" className="flex min-w-0 items-center">
-			<ScrollArea className="flex min-h-0 min-w-0 flex-col [-webkit-app-region:no-drag] *:data-[slot=scroll-area-viewport]:scroll-fade-x">
+			<ScrollArea className="flex min-h-0 min-w-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade-x">
 				<ScrollContent className="min-w-fit">
 					<Tabs className="py-0.5" value={front ?? null} onValueChange={(item) => typeof item === "string" && store.front(item)}>
 						<TabsList aria-label="Tabs" className="gap-1">
@@ -828,7 +830,7 @@ function TabRow({ items, group, front }: { items: string[]; group?: string; fron
 			{/* The end of the row takes no room: while a tab is dragged it reaches over the gap and the new conversation's
 			button, and the last tab draws its own line after itself, so that one place shows one line. An empty row draws it here. */}
 			{group ? <span data-slot="row-end" className="relative h-8 w-0 flex-none">{dragging ? <span
-				className={cn("absolute inset-y-0 left-0 z-10 w-10 [-webkit-app-region:no-drag]", end && !items.length && "before:absolute before:inset-y-1 before:left-1 before:w-1 before:rounded-full before:bg-primary")}
+				className={cn("absolute inset-y-0 left-0 z-10 w-10", end && !items.length && "before:absolute before:inset-y-1 before:left-1 before:w-1 before:rounded-full before:bg-primary")}
 				onDragOver={(e) => {
 					if (!tabDragKind(e)) return;
 					e.preventDefault();
@@ -861,9 +863,9 @@ function GroupBar({ g, sides, column }: { g: dock.Group; sides: dock.Sides; colu
 		<header
 			data-slot="group-bar"
 			data-group={g.id}
-			className={cn("flex flex-none items-center gap-1 text-sm", sides.top ? "h-11 [-webkit-app-region:drag]" : "h-9", lead && "pl-window-buttons", tail && s.platform !== "darwin" && "pr-window-controls")}
+			className={cn("flex flex-none items-center gap-1 text-sm", sides.top ? "h-11" : "h-9", lead && "pl-window-buttons", tail && s.platform !== "darwin" && "pr-window-controls")}
 		>
-			{lead ? <HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="shrink-0 [-webkit-app-region:no-drag]" aria-label="Show the sidebar" />} /><TooltipContent side="bottom">Show the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip> : null}
+			{lead ? <HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="shrink-0" aria-label="Show the sidebar" />} /><TooltipContent side="bottom">Show the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip> : null}
 			<TabRow items={items} group={g.id} front={g.front} />
 			{talks || !items.length ? (
 				<div className="flex shrink-0 items-center">
@@ -871,14 +873,15 @@ function GroupBar({ g, sides, column }: { g: dock.Group; sides: dock.Sides; colu
 					<NewConversationButton group={g.id} />
 				</div>
 			) : null}
-			{/* Every top-row bar keeps a drag handle even when tabs overflow, so the window stays easy to grab. */}
+			{/* Only the open drag-space carries `-webkit-app-region: drag` (not the header around TabRow): scrolled-off
+			    `no-drag` tabs inside TabRow otherwise leak unclipped regions leftward over the sidebar's drag bar (Electron 44+). */}
 			{tail ? (
 				<>
-					<span data-slot="drag-space" className={cn("h-full flex-1", s.local ? "min-w-16" : "min-w-0")} />
+					<span data-slot="drag-space" className={cn("h-full flex-1 [-webkit-app-region:drag]", s.local ? "min-w-16" : "min-w-0")} />
 					<WindowControls />
 				</>
-			) : sides.top && s.local ? (
-				<span data-slot="drag-space" className="h-full min-w-12 flex-1" />
+			) : sides.top ? (
+				<span data-slot="drag-space" className={cn("h-full flex-1 [-webkit-app-region:drag]", s.local ? "min-w-12" : "min-w-0")} />
 			) : null}
 		</header>
 	);
@@ -894,14 +897,14 @@ export function TitleBar() {
 	// This row runs to the window's edge, the pane's frame below stops `pr-1.5` short of it: the last control ends on that
 	// frame's edge, and the first tab starts the tab list's own 3px inside its other, as in a group's bar.
 	return (
-		<header className={cn("flex h-11 flex-none items-center gap-1 text-sm [-webkit-app-region:drag]", s.platform === "darwin" ? "pr-1.5" : "pr-window-controls", !column && "pl-window-buttons")}>
-			{column ? null : <HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="shrink-0 [-webkit-app-region:no-drag]" aria-label="Show the sidebar" />} /><TooltipContent side="bottom">Show the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>}
+		<header className={cn("flex h-11 flex-none items-center gap-1 text-sm", s.platform === "darwin" ? "pr-1.5" : "pr-window-controls", !column && "pl-window-buttons")}>
+			{column ? null : <HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="shrink-0" aria-label="Show the sidebar" />} /><TooltipContent side="bottom">Show the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>}
 			<TabRow items={s.ordered.map((t) => t.item)} front={s.active?.item} />
 			<div className="flex shrink-0 items-center">
 				{s.ordered.length > 1 ? <TabListButton items={s.ordered.map((t) => t.item)} front={s.active?.item} /> : null}
 				<NewConversationButton />
 			</div>
-			<span data-slot="drag-space" className={cn("h-full flex-1", s.local ? "min-w-10 sm:min-w-16" : "min-w-0")} />
+			<span data-slot="drag-space" className={cn("h-full flex-1 [-webkit-app-region:drag]", s.local ? "min-w-10 sm:min-w-16" : "min-w-0")} />
 			<WindowControls />
 		</header>
 	);

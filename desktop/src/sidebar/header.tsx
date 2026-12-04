@@ -90,7 +90,7 @@ function AgentToolbar({ picking, setPicking }: { picking: boolean; setPicking: (
 	};
 	return (
 		<SidebarMenu>
-			<SidebarMenuItem ref={item} data-slot="lens-toolbar" className="flex items-center gap-0.5 [-webkit-app-region:no-drag]">
+			<SidebarMenuItem ref={item} data-slot="lens-toolbar" className="flex items-center gap-0.5">
 				{edited && edit?.what === "color" ? <AgentAvatarPicker agent={edited} open onOpenChange={(now) => now || s.doneEditingAgent()} onChange={(c) => void s.colorAgent(edited.id, c)} onInitials={(i) => void s.initialsAgent(edited.id, i)} nativeButton={false} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-1 left-2 size-6" />} /> : null}
 				{edited && renaming ? (
 					<div className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2">
@@ -159,7 +159,7 @@ function SelectionBar() {
 	}, [s]);
 	return (
 		<SidebarMenu>
-			<SidebarMenuItem data-slot="selection-bar" className="flex items-center gap-1 [-webkit-app-region:no-drag]">
+			<SidebarMenuItem data-slot="selection-bar" className="flex items-center gap-1">
 				<span data-slot="selection-count" className="min-w-0 flex-1 truncate px-2 font-medium">{`${entries.length} selected`}</span>
 				<HoverTooltip>
 					<TooltipTrigger render={<SidebarMenuButton data-selection-action="pin" className="w-8 flex-none" aria-label={unpin ? "Unpin the selected conversations" : "Pin the selected conversations"} onClick={() => void s.pinSelected()} />}>{unpin ? <StarOffIcon /> : <StarIcon />}</TooltipTrigger>

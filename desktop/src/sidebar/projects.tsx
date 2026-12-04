@@ -56,7 +56,7 @@ function ProjectLine({ project }: { project: Project }) {
 	return (
 		<Collapsible open={open} onOpenChange={() => s.toggleSection(key)} render={<div data-slot="project" data-section={key} data-folder={project.folder} data-state={open ? "open" : "closed"} data-pinned={pinned || undefined} className="flex flex-col" />}>
 			<SidebarMenu>
-				<SidebarMenuItem className="[-webkit-app-region:no-drag]" onContextMenu={(e) => (e.preventDefault(), void menu())}>
+				<SidebarMenuItem onContextMenu={(e) => (e.preventDefault(), void menu())}>
 					{/* Room for its buttons with the pointer or the keyboard on the line (see the agent's line). */}
 					<CollapsibleTrigger render={<SidebarMenuButton data-slot="project-line" className={isRepo ? "group-hover/menu-item:pr-20! group-focus-within/menu-item:pr-20! max-md:pr-20!" : "group-hover/menu-item:pr-14! group-focus-within/menu-item:pr-14! max-md:pr-14!"} title={`${project.folder}: ${plural(project.count, "conversation")}`} />}>
 						{open ? <ChevronDownIcon className="text-faint" /> : <ChevronRightIcon className="text-faint" />}

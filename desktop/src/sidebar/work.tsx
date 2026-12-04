@@ -124,7 +124,7 @@ function todosPreview(t: TodoEntry): string {
 function WorkRow({ kind, id, title, sub, icon: Icon, about, trail, standing, inset = 0, onOpen, onMenu }: { kind: string; id: string; title: string; sub?: string; icon: LucideIcon; about: string; trail?: string; standing?: Standing; inset?: number; onOpen: () => void; onMenu?: () => void }) {
 	const hasBadge = Boolean(trail || standing);
 	return (
-		<SidebarMenuItem data-work={kind} data-work-id={id} className="[-webkit-app-region:no-drag]" onContextMenu={onMenu ? (e) => (e.preventDefault(), onMenu()) : undefined}>
+		<SidebarMenuItem data-work={kind} data-work-id={id} onContextMenu={onMenu ? (e) => (e.preventDefault(), onMenu()) : undefined}>
 			<SidebarMenuButton className={cn(INDENT[inset], hasBadge && "pr-16")} title={about} onClick={onOpen}>
 				<Icon className="text-faint" />
 				<span className="truncate">{title}</span>

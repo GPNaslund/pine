@@ -65,7 +65,7 @@ export function SearchHeader() {
 
 	return (
 		<SidebarMenu>
-			<SidebarMenuItem data-slot="search-header" className="[-webkit-app-region:no-drag]">
+			<SidebarMenuItem data-slot="search-header">
 				<InputGroup>
 					<InputGroupAddon>
 						<SearchIcon />
@@ -349,7 +349,7 @@ export function SearchBody() {
 								const hasBadge = Boolean(r.trail || r.agentBadge || r.standing);
 								const pad = r.trail && r.agentBadge ? "pr-20" : r.trail ? "pr-14" : hasBadge ? "pr-8" : undefined;
 								return (
-									<SidebarMenuItem key={r.id} className="[-webkit-app-region:no-drag]">
+									<SidebarMenuItem key={r.id}>
 										<SidebarMenuButton
 											data-search-result={r.id}
 											isActive={r.active}

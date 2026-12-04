@@ -234,7 +234,6 @@ function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }
 			data-session={c.session}
 			data-branch-of={c.branch?.from}
 			data-worktree={c.worktree?.branch}
-			className="[-webkit-app-region:no-drag]"
 			onContextMenu={(e) => (e.preventDefault(), void menu())}
 			onPointerDownCapture={(e) => selects(e) && e.stopPropagation()}
 			onMouseDownCapture={(e) => selects(e) && e.stopPropagation()}
@@ -302,7 +301,7 @@ export function LensEmpty({ icon: Icon, title, actions, children }: { icon: Luci
 				<EmptyTitle className="text-foreground">{title}</EmptyTitle>
 				<EmptyDescription>{children}</EmptyDescription>
 			</EmptyHeader>
-			{actions ? <EmptyContent className="flex-row flex-wrap justify-center [-webkit-app-region:no-drag]">{actions}</EmptyContent> : null}
+			{actions ? <EmptyContent className="flex-row flex-wrap justify-center">{actions}</EmptyContent> : null}
 		</Empty>
 	);
 }

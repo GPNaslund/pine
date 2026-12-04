@@ -51,7 +51,7 @@ function ConversationGroup({ agent, name, rows, wide = false }: { agent: string;
 			<Collapsible open={!folded} onOpenChange={() => s.toggleGroupFold(agent, name)}>
 				<SidebarMenu>
 					{/* The group is picked up by its line, and takes its conversations along: onto another group, out of any (the agent's line), onto Pinned. */}
-					<SidebarMenuItem className="[-webkit-app-region:no-drag]" onContextMenu={(e) => (e.preventDefault(), void menu())} draggable onDragStart={(e) => startDrag(e, held, name, name)} onDragEnd={endDrag}>
+					<SidebarMenuItem onContextMenu={(e) => (e.preventDefault(), void menu())} draggable onDragStart={(e) => startDrag(e, held, name, name)} onDragEnd={endDrag}>
 							{/* Room for both buttons with the pointer or the keyboard on the line (see the agent's line). */}
 							<CollapsibleTrigger render={<SidebarMenuButton className={cn(indent(0, wide), "group-hover/menu-item:pr-14! group-focus-within/menu-item:pr-14! max-md:pr-14!")} title={`${name}: ${count === 1 ? "1 conversation" : `${count} conversations`}, kept even when unused`} />}>
 								<span className={slot(wide)}>{folded ? <ChevronRightIcon className="text-faint" /> : <ChevronDownIcon className="text-faint" />}</span>
@@ -156,7 +156,7 @@ export function AgentSection({ a, sessions }: { a: AgentInfo; sessions?: string[
 	const room = "group-hover/menu-item:pr-20! group-focus-within/menu-item:pr-20! max-md:pr-20!";
 	const line = (
 		<SidebarMenu>
-			<SidebarMenuItem {...drop} className={cn(DROP_TARGET, "[-webkit-app-region:no-drag]")} onContextMenu={(e) => (e.preventDefault(), void menu())}>
+			<SidebarMenuItem {...drop} className={DROP_TARGET} onContextMenu={(e) => (e.preventDefault(), void menu())}>
 				<AgentAvatarPicker agent={a} open={editing === "color"} onOpenChange={(now) => now || s.doneEditingAgent()} onChange={(c) => void s.colorAgent(a.id, c)} onInitials={(i) => void s.initialsAgent(a.id, i)} nativeButton={false} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-1 left-8 size-6" />} />
 				{editing === "rename" ? (
 					<div className="flex h-8 items-center gap-2 px-2">

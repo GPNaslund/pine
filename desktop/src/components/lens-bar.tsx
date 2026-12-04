@@ -17,7 +17,7 @@ export function LensBar({ lens, onChange }: { lens: Lens; onChange: (lens: Lens)
 		if (isLens(value)) onChange(value);
 	};
 	return (
-		<Tabs data-slot="lens-bar" data-lens={lens} value={lens} onValueChange={picked} className="w-full [-webkit-app-region:no-drag]">
+		<Tabs data-slot="lens-bar" data-lens={lens} value={lens} onValueChange={picked} className="w-full">
 			<TabsList aria-label="What the side bar lists" className="w-full">
 				{LENSES.map((l) => {
 					const Icon = LENS_ICON[l];

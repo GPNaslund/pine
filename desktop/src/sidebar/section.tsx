@@ -39,7 +39,7 @@ export function LensSection({ name, label, standing, children, className, ...pro
 			onOpenChange={() => s.toggleSection(name)}
 			render={<SidebarGroup data-slot="lens-section" data-section={name} data-state={open ? "open" : "closed"} className={cn("py-0 data-[state=open]:pb-3", className)} {...props} />}
 		>
-			<SidebarGroupLabel render={<CollapsibleTrigger />} className="gap-2 text-left hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [-webkit-app-region:no-drag]">
+			<SidebarGroupLabel render={<CollapsibleTrigger />} className="gap-2 text-left hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
 				{open ? <ChevronDownIcon /> : <ChevronRightIcon />}
 				{label}
 				{mark ? <StatusMark standing={mark} className="ml-auto" /> : null}
