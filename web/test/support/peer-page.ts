@@ -108,16 +108,22 @@ async function loopback(size: number) {
 	});
 	const transport = channelTransport(a, dc);
 	const bytes = new Uint8Array(size).map((_, i) => i % 251);
-	const before = { sends: made.sends, largest: made.largest, buffered: made.buffered };
-	made.largest = made.buffered = 0;
+	// Only this channel's own writes are counted. `made` counts every channel of the document, the
+	// live paired session among them, so a single keepalive of its SSH during this write would land
+	// in the count and the number of pieces could never be asserted exactly.
+	const mine = { pieces: 0, largest: 0, buffered: 0 };
+	const own = send.bind(dc);
+	dc.send = ((data: any) => {
+		mine.pieces++;
+		mine.largest = Math.max(mine.largest, data.byteLength ?? data.length ?? 0);
+		mine.buffered = Math.max(mine.buffered, dc.bufferedAmount);
+		return own(data);
+	}) as typeof dc.send;
 	await transport.write(bytes);
 	await whole;
-	const seen = { pieces: made.sends - before.sends, largest: made.largest, buffered: made.buffered, got, ok };
-	made.largest = Math.max(made.largest, before.largest);
-	made.buffered = Math.max(made.buffered, before.buffered);
 	transport.close();
 	b.close();
-	return seen;
+	return { ...mine, got, ok };
 }
 
 /** Why the way to `id` could not be opened: the name and reason of what the opener threw, and how long it took. */
