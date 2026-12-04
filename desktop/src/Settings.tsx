@@ -4874,6 +4874,7 @@ export function Settings() {
 			const cur = SECTION_TABS.get("storage", "usage");
 			return [
 				{ id: "usage", label: "Disk usage", active: section === "storage" && cur === "usage", onClick: () => (setQuery(""), SECTION_TABS.set("storage", "usage"), s.setSettingsPlace("storage", undefined)) },
+				{ id: "trash", label: "Trash", active: section === "storage" && cur === "trash", onClick: () => (setQuery(""), SECTION_TABS.set("storage", "trash"), s.setSettingsPlace("storage", undefined)) },
 				{ id: "cleanup", label: "Cleanup rules", active: section === "storage" && cur === "cleanup", onClick: () => (setQuery(""), SECTION_TABS.set("storage", "cleanup"), s.setSettingsPlace("storage", undefined)) },
 			];
 		}
