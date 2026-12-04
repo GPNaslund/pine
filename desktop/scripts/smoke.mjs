@@ -78,7 +78,7 @@ try {
 	}
 	if (!page) throw new Error("the app has no window");
 	// (The page is found by the names its parts carry, `data-slot`, as desktop/test/ finds it.)
-	await page.waitForSelector("[data-slot=empty] h1", { timeout: 60_000 }).catch(async () => {
+	await page.waitForSelector("[data-slot=composer] textarea", { timeout: 60_000 }).catch(async () => {
 		throw new Error(`no conversation appeared. On screen: ${await page.evaluate(() => document.body.innerText.slice(0, 600))}`);
 	});
 	// What pine has to tell or ask at a start lies over the page, one notice at a time (src/notices.ts): on a
@@ -92,14 +92,14 @@ try {
 		await page.click(`${asked} [data-action=later]`);
 		await page.waitForSelector(asked, { state: "detached", timeout: 15_000 });
 	}
-	const status = await page.textContent("[data-slot=service-status]");
 	await page.fill("[data-slot=composer] textarea", "hello from the packed app");
 	await page.keyboard.press("Enter");
 	await page.waitForSelector("[data-slot=markdown] >> text=ECHO[hello from the packed app]", { timeout: 30_000 });
-	const from = (await page.evaluate(() => window.pine.state())).state.from;
+	const state = (await page.evaluate(() => window.pine.state())).state;
+	const from = state.from;
 	if (process.argv[3]) await page.screenshot({ path: process.argv[3] });
 	const shown = await page.evaluate(() => document.visibilityState);
-	console.log(`ok: ${status?.trim()}; pine found in: ${from}; a message was answered; the window is ${shown}`);
+	console.log(`ok: ${state.status}; pine found in: ${from}; a message was answered; the window is ${shown}`);
 	if (shown !== "visible") throw new Error("the app's window never showed");
 	// The terminal: node-pty is the one native module of the app's own, and outside the archive.
 	const printed = await page.evaluate(
@@ -186,13 +186,10 @@ try {
 		if ((mac && found.length !== 3) || stray.length) throw new Error(`pine did not find the helpers the app carries: ${found.join(", ")}`);
 		if (mac) for (const f of found) execFileSync("/usr/bin/codesign", ["--verify", "--strict", f]);
 		console.log(`ok: the daemon runs on the app's Node; ${said} through ${windows ? "pine.cmd" : "a link"}${mac ? "; the three helpers are the app's" : ""}`);
-		// Settings > General says what `pine` in a terminal is. (Only looked at: nothing is set up from here.)
-		await page.locator("[data-slot=sidebar-footer]").getByRole("button", { name: "Settings" }).click();
-		await page.click("[role=navigation] [data-sidebar=menu-button] >> text=General");
-		const row = (await page.textContent("[data-slot=field]:has-text('pine command in a terminal')", { timeout: 15_000 })) ?? "";
-		if (!/pine command in a terminal/.test(row) || !/(Not set up|is the pine of this app|another pine|Move Pine|Start Pine from the AppImage)/.test(row)) throw new Error(`Settings > General says about the command: ${row.slice(0, 300)}`);
-		console.log(`ok: Settings > General: ${row.replace(/\s+/g, " ").trim()}`);
-		if (process.argv[3]) await page.screenshot({ path: process.argv[3].replace(/(\.\w+)?$/, "-app$1") });
+		// `pine` in a terminal: the command bridge reports a valid state without touching the system or walking Settings UI.
+		const cmd = await page.evaluate(() => window.pine.command());
+		if (!cmd || !["none", "here", "other", "unavailable"].includes(cmd.state)) throw new Error(`window.pine.command() returned: ${JSON.stringify(cmd)}`);
+		console.log(`ok: pine command state: ${cmd.state}${cmd.at ? ` (${cmd.at})` : ""}`);
 	}
 	await browser.close();
 } catch (e) {

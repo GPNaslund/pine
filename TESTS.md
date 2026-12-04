@@ -43,6 +43,7 @@ Keep this list tiny (~7 files). Add a file only for behavior that cannot exist w
 - App launches, connects over the bridge, and displays a reply (`start.test.ts`).
 - Main process daemon lifecycle: `attach.test.ts`, `restart.test.ts`, `self-update.test.ts`, `prefs.test.ts`.
 - Renderer security boundaries: `outside-content.test.ts`, `view-frame.test.ts`.
+- Packed-app smoke (`desktop/scripts/smoke.mjs`): verifies the packaged binary, bundled Node/daemon/CLI launcher, native modules (`node-pty`, `node-datachannel`), macOS helper signatures, and IPC bridge (`window.pine.state()`, `window.pine.command()`). Never walk Settings/menus or assert UI copy in `smoke.mjs`.
 
 Manual benchmarks and live-hardware checks (`view-perf`, `browser-live`, `voice-live`) are opt-in
 (`live:` / `perf:`) and never block normal runs or CI.
