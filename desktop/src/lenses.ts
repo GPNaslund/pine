@@ -91,8 +91,9 @@ export function agentOrder(agents: Array<{ id: string; main?: boolean }>, scope:
 
 // ---- group by -------------------------------------------------------------------------------------------
 
-/** The group-by a lens has while the owner chose none: each agent with its conversations, each kind of automation. */
-export function defaultGroupBy(lens: Lens): GroupBy {
+/** The group-by a lens has while the owner chose none: each agent with its conversations (or by folder for one agent alone), each kind of automation. */
+export function defaultGroupBy(lens: Lens, scope: string[] = []): GroupBy {
+	if (lens === "all" && scope.length === 1) return "folder";
 	return GROUP_BY[lens][0];
 }
 
@@ -101,16 +102,19 @@ const agentOffered = (lens: Lens, scope: string[]) => lens === "all" || scope.le
 
 /** The group-by a lens draws with. */
 export function groupByOf(lens: Lens, scope: string[], group?: GroupBy): GroupBy {
-	const chosen = group ?? defaultGroupBy(lens);
+	const chosen = group ?? defaultGroupBy(lens, scope);
 	return chosen === "agent" && !agentOffered(lens, scope) ? GROUP_BY[lens][0] : chosen;
 }
 
 /**
- * The modes the view menu offers, the default first. With one agent shown there are no agents to group by: the same
- * mode is then that agent's own list, in the groups it keeps its conversations in, and is called Groups.
+ * The modes the view menu offers, the default first. With one agent shown there are no agents to group by: by folder
+ * is then the default, and the agent mode is that agent's own list in the groups it keeps its conversations in, called Groups.
  */
 export function groupByOptions(lens: Lens, scope: string[]): Array<{ value: GroupBy; label: string }> {
-	return GROUP_BY[lens].filter((g) => g !== "agent" || agentOffered(lens, scope)).map((g) => ({ value: g, label: g === "agent" && lens === "all" && scope.length === 1 ? "Groups" : GROUP_BY_LABEL[g] }));
+	const single = lens === "all" && scope.length === 1;
+	const list = GROUP_BY[lens].filter((g) => g !== "agent" || agentOffered(lens, scope));
+	const ordered = single ? ["folder" as const, ...list.filter((g) => g !== "folder")] : list;
+	return ordered.map((g) => ({ value: g, label: g === "agent" && single ? "Groups" : GROUP_BY_LABEL[g] }));
 }
 
 // ---- activity -------------------------------------------------------------------------------------------

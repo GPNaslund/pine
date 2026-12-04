@@ -246,7 +246,7 @@ export const AgentWithGroups: Story = {
 	...side,
 	render: () => (
 		<Side
-			view={{ scope: ["books"], filters: [] }}
+			view={{ scope: ["books"], group: "agent", filters: [] }}
 			conversations={{
 				main: [said("main", 2), said("release notes", 5), said("the okapi invoice", 30, { pinned: true })],
 				scout: [said("main", 1)],

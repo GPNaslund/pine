@@ -170,13 +170,13 @@ filters, and the order are kept with the window: after a restart the side bar is
 
 | Lens | What it shows | Group by | Show only | Its toolbar starts |
 |---|---|---|---|---|
-| `Agents` | The agents shown, with their conversations | Agent (the default), Folder, Time, None | `Unread` (needs you, failed or a new answer), `Working`, `Pinned` | New conversation, or one in a folder you choose: with the one agent shown, else from a menu of the agents |
+| `Agents` | The agents shown, with their conversations | Agent (the default; Folder with one agent shown), Folder, Time, None | `Unread` (needs you, failed or a new answer), `Working`, `Pinned` | New conversation, or one in a folder you choose: with the one agent shown, else from a menu of the agents |
 | `Automations` | Sources, schedules and routes with whom each wakes, when a source last reported and when a schedule runs next; a click opens it. Recently woke, always last: the conversations they wake, the newest first | `Kind`: Sources, Schedules, Routes (the default). `Agent`: All agents first, then a source under each agent it wakes, a route under its agent or else main (not offered with one agent shown). `None` | `With errors`: sources that fail | New automation: a source or a schedule (both also for All agents), or a route, each a submenu of the agents shown |
 
 | Agents, grouped by | The list |
 |---|---|
 | Agent | A line per agent, and under it its own conversation, its groups, then the rest. An agent with only its own conversation is one line, which opens it. One agent shown alone has none (the picker is its line), and the menu calls this Groups |
-| Folder | A line per folder, like an agent's, with the conversations that work in it, a repository's worktrees under it (a click on one offers to merge, update or discard it), then No folder. The filter Pinned keeps all of a pinned folder or worktree |
+| Folder | A line per folder, like an agent's, with the conversations that work in it, a repository's worktrees under it (a click on one offers to merge, update or discard it), then No folder (without the heading when there are no folders). The filter Pinned keeps all of a pinned folder or worktree |
 | Time | Today, Yesterday, This week, Earlier, then Not used yet: conversations nothing was said in, such as a new agent's own |
 | None | One list, the newest first |
 

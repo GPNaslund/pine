@@ -110,3 +110,32 @@ test("agent refresh, rename, and remove propagate to tabs, scope, and disk; main
 	await assert.rejects(p.call("POST", "/agents/main/erase", { agent: "main", keepFiles: false }));
 	assert.ok(p.store.agent("main"));
 });
+
+test("single-agent scope defaults to folder grouping while keeping explicit choices", async (t) => {
+	const p = await openPage({ agents: { main: {}, dev: {} } });
+	t.after(() => p.close());
+
+	assert.equal(p.store.groupBy("all"), "agent");
+	assert.equal(p.store.viewAtDefault("all"), true);
+
+	// Narrowing to one agent defaults to folder grouping.
+	p.store.setScope(["dev"]);
+	assert.equal(p.store.groupBy("all"), "folder");
+	assert.equal(p.store.viewAtDefault("all"), true);
+
+	// Explicitly choosing Groups in one-agent scope sticks and marks the view non-default until reset.
+	p.store.setGroupBy("agent", "all");
+	assert.equal(p.store.groupBy("all"), "agent");
+	assert.equal(p.store.viewAtDefault("all"), false);
+	p.store.resetView("all");
+	assert.equal(p.store.groupBy("all"), "folder");
+	assert.equal(p.store.viewAtDefault("all"), true);
+
+	// Switching away and back to Agent in All agents returns to default, so clicking one agent still opens in Folder.
+	p.store.setScope([]);
+	p.store.setGroupBy("time", "all");
+	p.store.setGroupBy("agent", "all");
+	assert.equal(p.store.lensViews.all.group, undefined);
+	p.store.setScope(["dev"]);
+	assert.equal(p.store.groupBy("all"), "folder");
+});

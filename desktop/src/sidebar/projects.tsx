@@ -146,8 +146,8 @@ export function FolderSections({ view }: { view: FolderView }) {
 		<div ref={list} className="flex flex-col">
 			{view.projects.length ? <SidebarGroup data-slot="lens-section" data-section="folders" className="gap-2 pt-0">{view.projects.map((p) => <ProjectLine key={p.folder} project={p} />)}</SidebarGroup> : null}
 			{view.loose.length ? (
-				<LensSection name="no-folder" label="No folder" standing={s.entriesStanding(view.loose)}>
-					<EntryRows label="Conversations that work in no folder" entries={view.loose} inset={1} />
+				<LensSection name="no-folder" label={view.projects.length ? "No folder" : undefined} standing={s.entriesStanding(view.loose)}>
+					<EntryRows label={view.projects.length ? "Conversations that work in no folder" : "Conversations"} entries={view.loose} inset={view.projects.length ? 1 : 0} />
 				</LensSection>
 			) : null}
 		</div>
