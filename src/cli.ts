@@ -546,7 +546,7 @@ async function main(): Promise<void> {
 			process.exitCode = 1;
 			return;
 		}
-		out(`\nReady. Start with: pine${target === defaultHome() ? "" : ` --home ${target}`}\nIt has no model yet: pine login <provider> for a subscription or an API key, or pine model add <name> <address> for a server of your own.${noSandbox ? "\nThe sandbox is not set up (see above): until it is, agents get no shell. pine check says where it stands." : ""}`);
+		out(`\nReady. Start with: pine${target === defaultHome() ? "" : ` --home ${target}`}\nIt has no model yet: pine login <provider> for a subscription or an API key, pine acp add <id> for an agent CLI (Antigravity, Gemini CLI, Claude Code, Codex, OpenCode), or pine model add <name> <address> for a server of your own.${noSandbox ? "\nThe sandbox is not set up (see above): until it is, agents get no shell. pine check says where it stands." : ""}`);
 		return;
 	}
 
@@ -1122,9 +1122,12 @@ async function acpCommand(cfg: PineConfig, rest: string[], flags: Record<string,
 			await host.stop();
 		}
 	};
-	const say = (which: string, r: { models?: string[]; signIn?: string }) => {
+	const say = (which: string, r: { models?: string[]; signIn?: string; chosen?: string }) => {
 		if (r.signIn) out(`It answers, but does not work yet (${r.signIn}). Sign in: pine acp login ${which}`);
-		else out(`Its models: ${["default", ...(r.models ?? []).filter((m) => m !== "default")].map((m) => `acp-${which}/${m}`).join(", ")}. Choose one for an agent: pine agent update <agent> --model acp-${which}/default`);
+		else {
+			out(`Its models: ${["default", ...(r.models ?? []).filter((m) => m !== "default")].map((m) => `acp-${which}/${m}`).join(", ")}. Choose one for an agent: pine agent update <agent> --model acp-${which}/default`);
+			if (r.chosen) out(`Your agents run on ${r.chosen} now: the model before could not answer.`);
+		}
 	};
 	if (sub === "available") {
 		for (const a of await available(cfg.home, flags.any === true)) out(`${a.id}  ${a.name} ${a.version}${a.vendor ? ` (${a.vendor})` : ""}${a.installed ? `  [installed: ${a.installed}]` : ""}${a.cannot ? `  [cannot: ${a.cannot}]` : ""}${a.description ? `\n    ${a.description}` : ""}`);

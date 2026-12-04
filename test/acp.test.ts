@@ -527,3 +527,47 @@ test("acp: OpenCode gets per-session folders inside its home, tool lockdown via 
 	await until(async () => (await api("/acp")).json.signIn?.ttyonly?.step === "terminal", 5000, "tty-only sign-in turns into terminal step");
 	await h.close();
 });
+
+test("acp: an ACP program needing sign-in is not settled as default until it signs in, then settles on acp-<id>/default", { skip }, async () => {
+	// Stand-in that fails session/new until signed in, and lists a model alphabetically before "default".
+	const files = {
+		"models.json": JSON.stringify({ providers: {} }),
+		"acp/acp.json": JSON.stringify({
+			harnesses: {
+				standin: {
+					name: "Stand-in",
+					dir: path.dirname(STANDIN),
+					command: process.execPath,
+					args: [STANDIN],
+					env: { ACP_STANDIN_ASK: "1", ACP_STANDIN_SLASH_MODEL: "1" },
+				},
+			},
+		}),
+	};
+	const h = await harness({ pine: { defaults: { model: undefined }, http: { port: 0 } }, files, agents: { main: {} } });
+	const api = async (route: string, body?: unknown) => {
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}${route}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${h.pine.token}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+		return { status: res.status, json: (await res.json()) as any };
+	};
+
+	// Simulate an unauthenticated ACP harness by writing signIn into acp.json and reloading.
+	const acpJson = path.join(h.home, "acp", "acp.json");
+	const data = JSON.parse(fs.readFileSync(acpJson, "utf8"));
+	data.harnesses.standin.signIn = "Authentication required";
+	fs.writeFileSync(acpJson, JSON.stringify(data));
+	await h.pine.agents.reloadModels();
+	const before = await api("/models/refresh", { provider: "acp-standin" });
+	assert.equal(before.json.chosen, undefined, "unauthenticated ACP harness must not be chosen as default");
+	assert.ok((await api("/acp")).json.installed[0].signIn, "GET /acp exposes persisted signIn");
+	assert.ok((await h.pine.agents.modelProblems()).main, "main still has no usable model");
+
+	// Signing in probes cleanly, clears signIn, and settles defaults.model on acp-standin/default (not anthropic/...).
+	assert.equal((await api("/acp/login", { id: "standin" })).status, 200);
+	await until(async () => (await api("/acp")).json.signIn?.standin?.asks === true, 5000, "sign-in asks for code");
+	assert.equal((await api("/acp/login/code", { id: "standin", code: "good" })).status, 200);
+	await until(async () => (await api("/acp")).json.signIn?.standin?.step === "done", 5000, "sign-in completes");
+	await until(() => h.pine.cfg.defaults.model === "acp-standin/default", 5000, "defaults.model settles on acp-standin/default");
+	assert.equal((await api("/acp")).json.installed[0].signIn, undefined, "signIn cleared after successful probe");
+	assert.equal((await h.pine.agents.modelProblems()).main, undefined, "main now has a working default model");
+	await h.close();
+});

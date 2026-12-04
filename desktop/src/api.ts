@@ -577,6 +577,8 @@ export interface AcpProgram {
 	users: string[];
 	/** The command that signs it in, in a terminal. */
 	login: string;
+	/** Set when the last check said it needs a sign-in before answering. */
+	signIn?: string;
 	/** The usage limit of the account it is signed in with, as it last reported it, until it resets. */
 	limit?: AcpLimit;
 }
@@ -647,6 +649,8 @@ export interface AcpAnswer {
 	/** Set when it answered but needs a sign-in first: what it said. */
 	signIn?: string;
 	login: string;
+	/** The model the agents run on from now on: pine chose it, since the one before could not answer. */
+	chosen?: string;
 }
 
 export interface LoginState {

@@ -52,6 +52,8 @@ export interface AcpEntry {
 	toolPatienceSec?: number;
 	/** How it signs in (its `authMethods`), as it said when it was installed. */
 	auth?: Array<{ id: string; name?: string; description?: string; type?: string }>;
+	/** Set when the last probe could not open a session without a sign-in; cleared once one succeeds. */
+	signIn?: string;
 }
 
 export interface AcpFile {
@@ -521,6 +523,8 @@ export class AcpHost {
 		if (entry) {
 			entry.auth = auth;
 			if (models) entry.models = models;
+			if (signIn) entry.signIn = signIn;
+			else delete entry.signIn;
 			writeAcp(this.cfg.home, file);
 			this.file = file;
 		}

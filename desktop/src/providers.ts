@@ -28,9 +28,9 @@ export const KEY_PROVIDERS: Record<string, { title: string; about: string }> = {
 
 /** Providers that are better known by another name, and what to say about them on their row. */
 const KNOWN: Record<string, { title?: string; about?: string; words: string }> = {
-	// pi took out the sign-in with a Gemini subscription (Gemini CLI, Antigravity): searching for one finds this row,
-	// which says what works instead.
-	google: { title: "Google Gemini", about: "Needs an API key from Google AI Studio. Signing in with a Gemini or Antigravity subscription is not possible", words: "gemini antigravity gemini-cli ai studio" },
+	// pi took out direct OAuth for Gemini / Antigravity: searching for one finds this row, which points
+	// to an API key or installing Gemini CLI / Antigravity over ACP right below.
+	google: { title: "Google Gemini", about: "Needs an API key from Google AI Studio. For a Gemini or Antigravity subscription, install Gemini CLI or Antigravity under Agent Client Protocol below", words: "gemini antigravity gemini-cli ai studio" },
 	"google-vertex": { words: "gemini" },
 	anthropic: { words: "claude anthropic" },
 	"openai-codex": { words: "chatgpt codex gpt" },

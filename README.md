@@ -41,11 +41,16 @@ tools. On Linux, it also sets up the sandbox after showing what it plans to inst
 once. Running `pine` opens the terminal UI.
 
 A fresh install doesn't come with a model configured. On first launch, the app asks you to pick
-one: a Claude, ChatGPT, or GitHub Copilot subscription, an API key, or a local model server on your
-computer. From a terminal:
+one: a Claude, ChatGPT, or GitHub Copilot subscription, an agent CLI over ACP (Antigravity, Gemini
+CLI, Claude Code, Codex, or OpenCode), an API key, or a local model server on your computer. From a
+terminal:
 
 ```bash
 pine login anthropic
+```
+
+```bash
+pine acp add antigravity-acp
 ```
 
 ```bash
@@ -53,8 +58,9 @@ pine model add studio http://127.0.0.1:8080
 ```
 
 `pine login openai-codex` signs in with a ChatGPT subscription, and passing an unknown name to
-`pine login` lists every supported provider. `pine model add` works with llama.cpp, vLLM, LM
-Studio, Ollama, or anything else exposing OpenAI's chat API
+`pine login` lists every supported provider. `pine acp available` lists the agent CLIs pine can run
+with your existing plan ([acp.md](docs/references/acp.md)). `pine model add` works with llama.cpp,
+vLLM, LM Studio, Ollama, or anything else exposing OpenAI's chat API
 ([operations.md](docs/references/operations.md)).
 
 ## pine makes AI reactive
@@ -95,7 +101,7 @@ too.
 | Setup by asking | The main agent creates agents and adds sources, schedules, MCP servers, skills, extensions, and model servers via tool calls. Each call validates its input and writes a single entry, asking you first before opening anything new or reaching beyond the conversation. You don't need to edit config files by hand. Setups can apply to one conversation, one agent, or all agents ([setup.md](docs/references/setup.md)) |
 | Teams | Agents can delegate work to one another, run sub-agents in parallel, or share a task board so no two repeat the same work. `/swarm` lets a lead agent coordinate a board until the result passes review, and `/goal` keeps an agent working until a judge confirms the goal is met ([boards.md](docs/references/boards.md)) |
 | Coding | A folder or git worktree per conversation, diffs, an editor, a terminal, background commands, plan mode, and `/undo`, which rolls back your last message along with the files it changed ([coding.md](docs/references/coding.md)) |
-| Models | Any provider pi supports, your own local model servers, or another vendor's agent CLI (Antigravity, Gemini CLI, Claude Code, Codex) signed in with your existing plan over the Agent Client Protocol ([acp.md](docs/references/acp.md)) |
+| Models | Any provider pi supports, your own local model servers, or another vendor's agent CLI (Antigravity, Gemini CLI, Claude Code, Codex, OpenCode) signed in with your existing plan over the Agent Client Protocol ([acp.md](docs/references/acp.md)) |
 | Web and apps | Web search, pine's built-in browser, or your own Chrome, Brave, or Edge via pine's extension. Agents can also operate desktop apps on macOS, Windows, and Linux with X11 ([mcp.md](docs/references/mcp.md), [computer.md](docs/references/computer.md)) |
 | A manual agents search | Agents look up how pine works with a `manual` tool (BM25 over the docs), keeping the docs out of their context. The Pine app shows the same manual in its Manual tab |
 | Your own additions | MCP servers, skills, pi extensions, views (scripts that draw all of pine in the app's panel), VS Code color themes, and an HTTP control API for scripts ([api.md](docs/references/api.md)) |

@@ -10,7 +10,7 @@ export const TRY_EVENTS = "Make an agent that tells me about each new file in Do
  */
 export function welcome(main: string, problem: string | undefined, home: string): string {
 	const lines = [c.bold("Welcome to pine!"), ""];
-	if (problem) lines.push(`${c.yellow(c.bold("Connect a model first:"))} sign in to a subscription with pine login <provider> in another terminal, or add a model server of your own with pine model add.`, "");
+	if (problem) lines.push(`${c.yellow(c.bold("Connect a model first:"))} sign in to a subscription with pine login <provider>, install an agent CLI with pine acp add <id>, or add a model server of your own with pine model add (in another terminal).`, "");
 	lines.push(
 		`Let ${c.bold(main)} set pine up for you. Think of it as pine's administrator, and ask it whenever you're unsure about anything. In pine, agents come first: ask ${c.bold(main)} to create new agents for coding, work, automation, chat, or whatever else you need.`,
 		"Your first session always stays. Other sessions are cleaned up over time unless you pin them.",

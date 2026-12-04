@@ -95,8 +95,9 @@ nor keeps what you type: paste the key into the field.
 
 | Step | What it asks |
 |---|---|
-| How should your agents run? | **A subscription** (recommended: Claude, ChatGPT or GitHub Copilot), **An API key**, or **A model on this computer** |
+| How should your agents run? | **A subscription** (recommended: Claude, ChatGPT or GitHub Copilot), **An agent CLI (ACP)** (Antigravity, Gemini CLI, Claude Code, Codex or OpenCode, where the computer has a sandbox), **An API key**, or **A model on this computer** |
 | Which subscription? | Claude, ChatGPT or GitHub Copilot. **Back** returns |
+| Which program? | An agent CLI from the ACP Registry (read only once you pick this step). Installing asks you to confirm first, then signs in in your browser, with a pasted code, or with a terminal command where the program needs a TTY ([acp.md](acp.md)) |
 | Which server? | Servers found on this computer's usual ports (llama.cpp, Ollama, LM Studio, **Pinecone**), or **Another address**; a key or context size where needed ([setup.md](setup.md), "A model server on this computer") |
 | The sign-in | The provider's page opens in your browser (**Open the sign-in page again**), with a code and **Copy** when there is one. **Cancel** goes back. Nothing typed reaches a model |
 | Which provider? | Anthropic, OpenAI, Google Gemini, OpenRouter, xAI, or **Another…** (a search of every provider) |

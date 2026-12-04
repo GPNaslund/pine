@@ -2476,7 +2476,7 @@ export class Store extends Model {
 
 	/** Where there is no model to choose from yet: the way to Settings › Models, in place of an empty list. */
 	async connectModel(): Promise<void> {
-		const go = await this.pick({ title: "Connect a model first", items: [{ value: "models", label: "Settings › Models", about: "Sign in to a subscription or add your own model server." }] });
+		const go = await this.pick({ title: "Connect a model first", items: [{ value: "models", label: "Settings › Models", about: "Sign in to a subscription, install an agent CLI, or add your own model server." }] });
 		if (go) this.openSettings("models");
 	}
 

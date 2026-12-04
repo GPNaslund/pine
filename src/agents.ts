@@ -58,7 +58,7 @@ import type { Notices } from "./notices.ts";
 import { homePath } from "./workspace-view.ts";
 import { branchFile, onBranch, ownerMessage, redoMessage, sessionFile, standingBefore, Turns, type TurnView, type UndoHost, undoMessage, type UndoResult, undoTo } from "./undo.ts";
 import { maybeSilent, silent } from "./silent.ts";
-import { AcpHost, type Conversation as AcpConversation, cannotRun as acpCannotRun } from "./acp.ts";
+import { ACP_PREFIX, AcpHost, type Conversation as AcpConversation, cannotRun as acpCannotRun } from "./acp.ts";
 import { classify, LOOK_TOOLS, pineOwn, pineOwnRefusal, PLAN_REFUSAL, SETUP_TOOLS } from "./actions.ts";
 import { type Quota, Quotas } from "./quota.ts";
 import { Type } from "typebox";
@@ -1115,9 +1115,11 @@ export class AgentManager {
 				? `${ref} is not a model pine knows.`
 				: !available.has(ref)
 					? `${ref} needs a sign-in to ${provider} or a key for it, and there is none.`
-					: provider.startsWith("acp-") && acpCannotRun()
+					: provider.startsWith(ACP_PREFIX) && acpCannotRun()
 						? `${ref} is an ACP program, and ${acpCannotRun()}.`
-						: provider === "dev" && !claude
+						: provider.startsWith(ACP_PREFIX) && this.acp.installed.harnesses[provider.slice(ACP_PREFIX.length)]?.signIn
+							? `${ref} needs a sign-in (${this.acp.installed.harnesses[provider.slice(ACP_PREFIX.length)]!.signIn}).`
+							: provider === "dev" && !claude
 						? `${ref} is Claude through the "claude" command of Claude Code, and this computer has no such command.`
 						: undefined;
 	}
