@@ -158,10 +158,10 @@ On Linux and Windows the menu button (☰) at the right of the tab bar replaces 
 type `Pine <folder>` in a terminal, for a conversation that works in it. The icon's badge counts
 conversations that wait for you.
 
-**The side bar.** At the top sit the collapse button (`⌘B`), Search (`⌘K`), and the lens bar.
-Below them, every lens shows the agent picker, the activity row, and a toolbar with its primary
+**The side bar.** At the top sits an open drag bar with the collapse button (`⌘B`) at its upper right.
+Below it sit the lens bar (Agents, Work, Automations, Search) and each lens's header: in Agents, Work and Automations, the agent picker, the activity row, and a toolbar with its primary
 action plus a menu to group, sort, and filter the list (Group by, Sort by, Show, Reset to
-defaults). The footer stays the same across lenses, with the active machine followed by icons for
+defaults); in Search, a search box for agents, conversations, open tabs and projects. The footer stays the same across lenses, with the active machine followed by icons for
 Events, Files, the view, Settings, and the Manual (shown as labeled rows in a phone-wide window).
 Drag the right edge to resize.
 

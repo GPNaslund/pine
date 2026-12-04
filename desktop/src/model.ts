@@ -1894,12 +1894,30 @@ export class Store extends Model {
 		return this.agents.flatMap((a) => this.agentRows(a.id).map((c) => ({ agent: a.id, c })));
 	}
 
+	/** The text currently typed in the sidebar's Search lens (in memory only, never persisted). */
+	searchQuery = "";
+	/** Incremented whenever the Search lens is opened or re-clicked, so its input takes keyboard focus. */
+	searchFocus = 0;
+
 	setLens(lens: Lens): void {
 		if (lens === this.lens) return;
 		this.lens = lens;
 		this.selected = new Set();
 		if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.lens", lens);
 		this.reportLayout();
+		this.touch();
+	}
+
+	/** Switch to the sidebar's Search lens (or re-focus its field if already there). */
+	openSearch(): void {
+		this.searchFocus++;
+		if (this.lens !== "search") this.setLens("search");
+		else this.touch();
+	}
+
+	setSearchQuery(query: string): void {
+		if (query === this.searchQuery) return;
+		this.searchQuery = query;
 		this.touch();
 	}
 

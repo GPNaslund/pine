@@ -32,8 +32,8 @@ const meta = {
 	parameters: { layout: "padded" },
 	// What a story sets on the store is put back after it: the next story starts from the store as it was.
 	beforeEach: () => {
-		const { local, service, prefs, connected, agents, conversations, groups, busy, folded, titled, openHosts, sidebar, scope, lens, lensViews, lensPins, editingAgent } = store;
-		return () => void Object.assign(store, { local, service, prefs, connected, agents, conversations, groups, busy, folded, titled, openHosts, sidebar, scope, lens, lensViews, lensPins, editingAgent });
+		const { local, service, prefs, connected, agents, conversations, groups, busy, folded, titled, openHosts, sidebar, scope, lens, lensViews, lensPins, editingAgent, searchQuery, searchFocus } = store;
+		return () => void Object.assign(store, { local, service, prefs, connected, agents, conversations, groups, busy, folded, titled, openHosts, sidebar, scope, lens, lensViews, lensPins, editingAgent, searchQuery, searchFocus });
 	},
 	// Opened, so that the snapshot shows the list of machines.
 	play: async ({ canvas, userEvent }) => await userEvent.click(canvas.getByRole("button", { name: /The pine this app uses/ })),
@@ -183,6 +183,30 @@ export const TitleBarWithTabs: Story = {
 		tabs[0].focus();
 		await userEvent.keyboard("{ArrowRight}{Enter}");
 		await waitFor(() => expect(canvas.getAllByRole("tab")[1]).toHaveAttribute("data-active"));
+	},
+};
+
+/** Even when tabs overflow the bar and scroll, the reserved drag space before the window controls keeps room to grab the window. */
+export const TitleBarWithManyTabs: Story = {
+	args: { local: true },
+	parameters: { layout: "fullscreen" },
+	beforeEach: onSystem("darwin"),
+	render: () => {
+		store.local = true;
+		store.tabs = Array.from({ length: 12 }, (_, i) => new Tab("chat", "main", `tab-${i + 1}`));
+		store.active = store.tabs[0];
+		return (
+			<SidebarProvider className="min-h-0 w-full" open={false}>
+				<div className="flex w-full flex-col bg-muted">
+					<TitleBar />
+				</div>
+			</SidebarProvider>
+		);
+	},
+	play: async ({ canvasElement }) => {
+		const drag = canvasElement.querySelector("[data-slot=drag-space]");
+		await expect(drag).toBeTruthy();
+		await expect(drag!.getBoundingClientRect().width).toBeGreaterThanOrEqual(40);
 	},
 };
 
@@ -527,6 +551,27 @@ export const SidebarScrollbarHidesOnShrink: Story = {
 		await waitFor(() => expect(document.querySelector("[data-slot=lens-empty]")).not.toBeNull());
 		await waitFor(() => expect(viewport.scrollHeight).toBeLessThanOrEqual(viewport.clientHeight));
 		await waitFor(() => expect(scrollbar()).toBeNull());
+	},
+};
+
+/** The Search lens: clicking the loupe focuses the search field and filters agents, conversations and tabs live. */
+export const SearchLens: Story = {
+	...side,
+	render: () => (
+		<Side
+			conversations={{
+				main: [said("main", 2), said("release notes", 5)],
+				scout: [said("main", 1), said("pricing comparison", 6)],
+				books: [said("main", 50), said("vat 2026", 3)],
+			}}
+		/>
+	),
+	play: async ({ userEvent }) => {
+		await userEvent.click(document.querySelector("[data-slot=lens-bar] [data-lens=search]")!);
+		const input = await waitFor(() => document.querySelector<HTMLInputElement>("[data-slot=sidebar-search]")!);
+		await waitFor(() => expect(document.activeElement).toBe(input));
+		await userEvent.type(input, "vat");
+		await waitFor(() => expect(document.querySelector("[data-search-result='conv:books:vat 2026']")).toBeVisible());
 	},
 };
 

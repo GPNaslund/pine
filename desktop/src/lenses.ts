@@ -8,12 +8,14 @@ export const LENS_LABEL: Record<Lens, string> = {
 	all: "Agents",
 	work: "Work",
 	automations: "Automations",
+	search: "Search",
 };
 
 export const LENS_ABOUT: Record<Lens, string> = {
 	all: "Your agents and their conversations",
 	work: "Boards, step lists, goals and swarms",
 	automations: "Sources, schedules and routes, and the conversations they wake",
+	search: "Find agents, conversations, tabs and projects",
 };
 
 /** How each lens can cut its list into sections, the first being the default. */
@@ -21,6 +23,7 @@ export const GROUP_BY = {
 	all: ["agent", "folder", "time", "none"],
 	work: ["kind", "agent", "none"],
 	automations: ["kind", "agent", "none"],
+	search: ["none"],
 } as const satisfies Record<Lens, readonly string[]>;
 
 export type GroupBy = (typeof GROUP_BY)[Lens][number];
@@ -32,6 +35,7 @@ export const FILTERS = {
 	all: ["unread", "working", "pinned"],
 	work: ["active", "needs"],
 	automations: ["errors"],
+	search: [],
 } as const satisfies Record<Lens, readonly string[]>;
 
 export type Filter = (typeof FILTERS)[Lens][number];
@@ -79,6 +83,7 @@ export const freshLensViews = (): Record<string, LensView> => ({
 	all: { filters: [] },
 	work: { filters: [] },
 	automations: { filters: [] },
+	search: { filters: [] },
 });
 
 /**

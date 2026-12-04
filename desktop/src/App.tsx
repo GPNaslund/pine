@@ -1,7 +1,7 @@
 // The window: the list of agents and conversations at the side, the tabs along the top, one
 // conversation in the middle with its panel, and whatever lies over them for a moment (a list
 // to pick from, a question, the palette).
-import { ArrowUpIcon, AudioLinesIcon, BookOpenIcon, DownloadIcon, HourglassIcon, RotateCwIcon, CheckIcon, RadarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronsUpDownIcon, LaptopIcon, ServerIcon, ExternalLinkIcon, FolderIcon, FolderTreeIcon, ListIcon, MenuIcon, MessageSquareIcon, PanelRightIcon, PlusIcon, SearchIcon, SettingsIcon, StarIcon, TerminalSquareIcon, TriangleAlertIcon, UnplugIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, AudioLinesIcon, BookOpenIcon, DownloadIcon, HourglassIcon, RotateCwIcon, CheckIcon, RadarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronsUpDownIcon, LaptopIcon, ServerIcon, ExternalLinkIcon, FolderIcon, FolderTreeIcon, ListIcon, MenuIcon, MessageSquareIcon, PanelRightIcon, PlusIcon, SettingsIcon, StarIcon, TerminalSquareIcon, TriangleAlertIcon, UnplugIcon, XIcon } from "lucide-react";
 import { useMediaQuery } from "usehooks-ts";
 import { Toggle } from "@/components/ui/toggle";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -336,12 +336,11 @@ export function Sidebar() {
 	];
 	return (
 		<SidebarRoot collapsible={isMobile ? "offcanvas" : "none"} className="w-full min-w-0 bg-transparent text-sm [-webkit-app-region:drag]">
-			<SidebarHeader className="h-11 flex-none flex-row items-center gap-1 py-0 pr-2 pl-window-buttons [-webkit-app-region:drag]">
-				<HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="ml-1.5 flex-none [-webkit-app-region:no-drag]" aria-label="Hide the sidebar" />} /><TooltipContent>Hide the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>
-				<HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon" data-slot="sidebar-search" className="flex-none [-webkit-app-region:no-drag]" aria-label="Search" onClick={() => void s.command("palette")} />}><SearchIcon /></TooltipTrigger><TooltipContent>{`Search ${shortcut("⌘K")}`}</TooltipContent></HoverTooltip>
-				<LensBar lens={s.lens} onChange={(lens) => s.setLens(lens)} />
+			<SidebarHeader className="h-11 flex-none flex-row items-center justify-end gap-1 py-0 pr-2 pl-window-buttons [-webkit-app-region:drag]">
+				<HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="flex-none [-webkit-app-region:no-drag]" aria-label="Hide the sidebar" />} /><TooltipContent>Hide the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>
 			</SidebarHeader>
 			<SidebarHeader className="pt-0">
+				<LensBar lens={s.lens} onChange={(lens) => (lens === "search" ? s.openSearch() : s.setLens(lens))} />
 				<LensHeader />
 			</SidebarHeader>
 			<SidebarContent ref={sideScroll}>
@@ -872,8 +871,15 @@ function GroupBar({ g, sides, column }: { g: dock.Group; sides: dock.Sides; colu
 					<NewConversationButton group={g.id} />
 				</div>
 			) : null}
-			{/* Only before the window's controls: at the end of the bar an empty span would still take a gap. */}
-			{tail ? <><span className="min-w-0 flex-1" /><WindowControls /></> : null}
+			{/* Every top-row bar keeps a drag handle even when tabs overflow, so the window stays easy to grab. */}
+			{tail ? (
+				<>
+					<span data-slot="drag-space" className={cn("h-full flex-1", s.local ? "min-w-16" : "min-w-0")} />
+					<WindowControls />
+				</>
+			) : sides.top && s.local ? (
+				<span data-slot="drag-space" className="h-full min-w-12 flex-1" />
+			) : null}
 		</header>
 	);
 }
@@ -895,7 +901,7 @@ export function TitleBar() {
 				{s.ordered.length > 1 ? <TabListButton items={s.ordered.map((t) => t.item)} front={s.active?.item} /> : null}
 				<NewConversationButton />
 			</div>
-			<span className="min-w-0 flex-1" />
+			<span data-slot="drag-space" className={cn("h-full flex-1", s.local ? "min-w-10 sm:min-w-16" : "min-w-0")} />
 			<WindowControls />
 		</header>
 	);
@@ -1387,8 +1393,7 @@ function StartNotice({ notice }: { notice: Notice }) {
 
 const SIDE_KEY = "pine.sidebar.width";
 const SIDE_WIDTH = 280;
-// What the sidebar's top bar needs: the Mac's window buttons (about 90 pixels), the sidebar and search buttons,
-// and the lens bar's three tabs at their least (LensBar). Narrower, the tabs' icons would lie over each other.
+// Room for the Mac's window buttons, a drag handle beside them, the collapse button, and the footer row.
 const SIDE_MIN = 272;
 
 const PANEL_WIDTH_KEYS = { "sidebar-panel": "sidebar" } as const;

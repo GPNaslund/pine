@@ -234,3 +234,20 @@ test("all-agents and each single agent keep their own group-by, filters, and sor
 	assert.equal(await erase, true);
 	assert.equal(p.store.lensViews["all:coder"], undefined);
 });
+
+test("openSearch switches to the search lens, bumps focus on re-click, and tracks searchQuery in memory", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const before = p.store.searchFocus;
+	p.store.openSearch();
+	assert.equal(p.store.lens, "search");
+	assert.equal(p.store.searchFocus, before + 1);
+
+	p.store.setSearchQuery("invoice");
+	assert.equal(p.store.searchQuery, "invoice");
+
+	// Re-clicking the active Search lens bumps searchFocus so the field takes focus again.
+	p.store.openSearch();
+	assert.equal(p.store.lens, "search");
+	assert.equal(p.store.searchFocus, before + 2);
+});

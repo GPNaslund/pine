@@ -16,6 +16,7 @@ import { FILTER_LABEL, FILTERS, groupByOptions, SORT_BY, SORT_LABEL } from "../l
 import { store } from "../model.ts";
 import { type AgentEdit, agentItems, agentMenu, agentPicked } from "./agent-menu.ts";
 import { LENS_VIEW } from "./index.tsx";
+import { SearchHeader } from "./search.tsx";
 
 /** Until when the picker takes the keyboard back after an agent's name was edited (a rename draws it anew). */
 let focusPickerUntil = 0;
@@ -24,6 +25,7 @@ let focusPickerUntil = 0;
 export function LensHeader() {
 	const s = store;
 	const [picking, setPicking] = useState(false);
+	if (s.lens === "search") return <SearchHeader />;
 	return (
 		<>
 			<AgentToolbar picking={picking} setPicking={setPicking} />
