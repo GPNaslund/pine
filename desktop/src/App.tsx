@@ -1433,12 +1433,10 @@ export function App() {
 	const column = s.sidebar && !narrow;
 	// Drawn again when the window crosses the width where the groups give way to one tab at a time and the panes to sheets (`store.sheets`).
 	useMediaQuery(ROOM);
-	// The window itself: what shows between and around the panels. When a backdrop material is active with
-	// panel opacity below 100%, leave the outer shell transparent so panes do not double-stack alpha over it,
-	// and keep the sidebar's own translucent tint on its column.
-	const paneGlass = s.translucent && s.appearance.opacity < 1;
+	// The window itself: one continuous surface behind the sidebar, top tab bar, and panel gutters.
+	// When a backdrop material is active it uses --sidebar (frosted glass); otherwise solid --muted.
 	return (
-		<div className={cn("flex h-full text-sm", paneGlass ? "bg-transparent" : s.translucent ? "bg-sidebar" : "bg-muted")}>
+		<div className={cn("flex h-full text-sm", s.translucent ? "bg-sidebar" : "bg-muted")}>
 			{!ready ? (
 				<Gate />
 			) : (
@@ -1450,7 +1448,7 @@ export function App() {
 					<ResizablePanelGroup orientation="horizontal" onLayoutChanged={(layout, meta) => meta.isUserInteraction && keepWidth(layout, "sidebar-panel", SIDE_KEY)}>
 						{column ? (
 							<>
-								<ResizablePanel id="sidebar-panel" className={cn("flex", paneGlass && "bg-sidebar")} panelRef={side} defaultSize={store.widthOf("sidebar") ?? (Number(localStorage.getItem(SIDE_KEY)) || SIDE_WIDTH)} minSize={SIDE_MIN} maxSize={460} groupResizeBehavior="preserve-pixel-size">
+								<ResizablePanel id="sidebar-panel" className="flex" panelRef={side} defaultSize={store.widthOf("sidebar") ?? (Number(localStorage.getItem(SIDE_KEY)) || SIDE_WIDTH)} minSize={SIDE_MIN} maxSize={460} groupResizeBehavior="preserve-pixel-size">
 									<Sidebar />
 								</ResizablePanel>
 								<ResizableHandle className="bg-transparent" disableDoubleClick onDoubleClick={() => (side.current?.resize(SIDE_WIDTH), store.setPanelWidth("sidebar", SIDE_WIDTH), typeof bridge.windowLayout !== "function" && localStorage.setItem(SIDE_KEY, String(SIDE_WIDTH)))} title="Drag to resize the sidebar" />

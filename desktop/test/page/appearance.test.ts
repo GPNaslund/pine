@@ -21,6 +21,7 @@ test("window appearance persists material and opacity and updates root transluce
 	p.store.previewAppearance({ opacity: 0.85 });
 	assert.equal(p.store.appearance.opacity, 0.85);
 	assert.equal(document.documentElement.style.getPropertyValue("--window-opacity"), "0.85");
+	assert.ok(Number(document.documentElement.style.getPropertyValue("--pane-opacity")) < 0.5);
 	assert.equal(p.prefs().appearance, undefined);
 
 	// Commit persists both material and opacity across reload.
@@ -36,6 +37,7 @@ test("window appearance persists material and opacity and updates root transluce
 	assert.equal(p.store.translucent, false);
 	assert.equal(document.documentElement.dataset.translucent, undefined);
 	assert.equal(document.documentElement.style.getPropertyValue("--window-opacity"), "");
+	assert.equal(document.documentElement.style.getPropertyValue("--pane-opacity"), "");
 });
 
 test("Linux non-live transparency flags reopen needed without turning an opaque window transparent", async (t) => {

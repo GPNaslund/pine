@@ -154,7 +154,7 @@ export function Manual() {
 	return (
 		<div ref={root} data-slot="manual" className="@container/manual flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border bg-background text-sm **:data-found:outline-2 **:data-found:-outline-offset-2 **:data-found:outline-ring">
 			<SidebarProvider open className="min-h-0 w-full min-w-0 flex-1">
-				<SidebarRoot collapsible="none" className="hidden w-64 flex-none border-r @3xl/manual:flex">
+				<SidebarRoot collapsible="none" className="hidden w-64 flex-none border-r bg-muted @3xl/manual:flex">
 					<SidebarHeader className="px-2 pt-4 pb-0">
 						<Search field={wide} query={query} setQuery={setQuery} keys={keys} />
 					</SidebarHeader>

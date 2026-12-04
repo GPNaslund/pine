@@ -1,8 +1,8 @@
 // Window backdrop material and surface opacity for the desktop app (Settings > General).
 // Pure data and rules, with no Electron or DOM imports so both main.ts, the page and tests use it directly.
 
-export type MacMaterial = "none" | "sidebar" | "under-window" | "hud" | "popover" | "fullscreen-ui";
-export type WinMaterial = "none" | "mica" | "tabbed" | "acrylic";
+export type MacMaterial = "none" | "under-window" | "sidebar" | "hud";
+export type WinMaterial = "none" | "mica" | "acrylic";
 export type LinuxMaterial = "none" | "transparent";
 export type WindowMaterial = MacMaterial | WinMaterial | LinuxMaterial;
 
@@ -32,17 +32,14 @@ export const MAX_OPACITY = 1;
 
 export const MAC_MATERIALS: readonly MaterialOption[] = [
 	{ value: "none", label: "Off", about: "Solid window background." },
-	{ value: "sidebar", label: "Sidebar", about: "Subtle frosted blur (macOS default)." },
-	{ value: "under-window", label: "Under window", about: "Balanced blur of what lies behind the window." },
-	{ value: "hud", label: "HUD", about: "Heavy dark frosted glass." },
-	{ value: "popover", label: "Popover", about: "Crisp translucent blur." },
-	{ value: "fullscreen-ui", label: "Fullscreen", about: "Deep frosted blur." },
+	{ value: "under-window", label: "Subtle", about: "Light frosted blur behind the window." },
+	{ value: "sidebar", label: "Medium", about: "Balanced frosted blur (macOS default)." },
+	{ value: "hud", label: "Strong", about: "Heavy frosted glass." },
 ];
 
 export const WIN_MATERIALS: readonly MaterialOption[] = [
 	{ value: "none", label: "Off", about: "Solid window background." },
 	{ value: "mica", label: "Mica", about: "Subtle desktop-tinted backdrop (Windows 11)." },
-	{ value: "tabbed", label: "Tabbed", about: "Richer desktop-tinted backdrop (Windows 11)." },
 	{ value: "acrylic", label: "Acrylic", about: "Frosted blur of what lies behind the window (Windows 11)." },
 ];
 
@@ -50,6 +47,13 @@ export const LINUX_MATERIALS: readonly MaterialOption[] = [
 	{ value: "none", label: "Off", about: "Solid window background." },
 	{ value: "transparent", label: "Transparent", about: "Alpha-capable window; your compositor supplies the blur." },
 ];
+
+/** Maps retired OS material ids to their closest current preset so older prefs.json files upgrade cleanly. */
+const LEGACY_MATERIALS: Record<string, WindowMaterial> = {
+	popover: "sidebar",
+	"fullscreen-ui": "hud",
+	tabbed: "mica",
+};
 
 /** The backdrop options available on a platform (empty on platforms without desktop windows). */
 export function materialsFor(platform: string): readonly MaterialOption[] {
@@ -72,6 +76,18 @@ export function cleanOpacity(raw: unknown, fallback = 1): number {
 }
 
 /**
+ * Layer alpha for inner panes sitting over the window chrome (`--side`, ~88% alpha scaled by `opacity`):
+ * solves `c + p * (1 - c) = opacity` so the composited pane hits the requested opacity continuously
+ * from 100% (solid panes over frosted chrome) down to 40% without double-stacking into near-opaque.
+ */
+export function paneOpacityFor(opacity: number): number {
+	const o = cleanOpacity(opacity, 1);
+	if (o >= 1) return 1;
+	const chrome = 0.88 * o;
+	return Math.round(((o - chrome) / (1 - chrome)) * 1000) / 1000;
+}
+
+/**
  * Validates and normalizes a persisted or IPC-supplied appearance object for `platform`.
  * Unknown or cross-platform materials fall back to `base` (or the platform default).
  */
@@ -80,7 +96,8 @@ export function cleanAppearance(raw: unknown, platform: string, base?: WindowApp
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ...fallback };
 	const r = raw as Record<string, unknown>;
 	const allowed = materialsFor(platform);
-	const material = typeof r.material === "string" && allowed.some((m) => m.value === r.material) ? (r.material as WindowMaterial) : fallback.material;
+	const mapped = typeof r.material === "string" ? (LEGACY_MATERIALS[r.material] ?? r.material) : undefined;
+	const material = mapped && allowed.some((m) => m.value === mapped) ? (mapped as WindowMaterial) : fallback.material;
 	const opacity = "opacity" in r ? cleanOpacity(r.opacity, fallback.opacity) : fallback.opacity;
 	return { material, opacity };
 }

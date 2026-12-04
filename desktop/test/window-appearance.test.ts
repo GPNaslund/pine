@@ -10,6 +10,7 @@ import {
 	MAX_OPACITY,
 	MIN_OPACITY,
 	materialsFor,
+	paneOpacityFor,
 	windowInitAppearance,
 	type LiveAppearanceWindow,
 } from "../electron/window-appearance.ts";
@@ -30,8 +31,11 @@ test("cleanOpacity clamps and rounds to two decimals", () => {
 	assert.equal(cleanOpacity("0.5", 0.9), 0.9);
 });
 
-test("cleanAppearance rejects unknown or cross-platform materials", () => {
+test("cleanAppearance rejects unknown or cross-platform materials and upgrades legacy presets", () => {
 	assert.deepEqual(cleanAppearance({ material: "hud", opacity: 0.85 }, "darwin"), { material: "hud", opacity: 0.85 });
+	assert.deepEqual(cleanAppearance({ material: "popover", opacity: 0.85 }, "darwin"), { material: "sidebar", opacity: 0.85 });
+	assert.deepEqual(cleanAppearance({ material: "fullscreen-ui", opacity: 0.85 }, "darwin"), { material: "hud", opacity: 0.85 });
+	assert.deepEqual(cleanAppearance({ material: "tabbed", opacity: 0.85 }, "win32"), { material: "mica", opacity: 0.85 });
 	// Windows material on macOS falls back to macOS default material while keeping valid opacity.
 	assert.deepEqual(cleanAppearance({ material: "acrylic", opacity: 0.8 }, "darwin"), { material: "sidebar", opacity: 0.8 });
 	// macOS material on Windows falls back to Windows default ("none").
@@ -39,6 +43,16 @@ test("cleanAppearance rejects unknown or cross-platform materials", () => {
 	assert.deepEqual(cleanAppearance({ material: "acrylic", opacity: 0.75 }, "win32"), { material: "acrylic", opacity: 0.75 });
 	assert.deepEqual(cleanAppearance({ material: "transparent", opacity: 0.85 }, "linux"), { material: "transparent", opacity: 0.85 });
 	assert.deepEqual(cleanAppearance(null, "darwin"), { material: "sidebar", opacity: 1 });
+});
+
+test("paneOpacityFor composites over chrome to the requested opacity", () => {
+	assert.equal(paneOpacityFor(1), 1);
+	for (const target of [0.85, 0.7, 0.5, 0.4]) {
+		const chrome = 0.88 * target;
+		const pane = paneOpacityFor(target);
+		const combined = chrome + pane * (1 - chrome);
+		assert.ok(Math.abs(combined - target) < 0.002, `target ${target} got combined ${combined}`);
+	}
 });
 
 test("windowInitAppearance sets OS-correct BrowserWindow options", () => {

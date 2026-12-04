@@ -225,16 +225,22 @@
 	--sidebar-ring: var(--faint);
 }
 
-/* When a native backdrop material is active (Settings > General > Window backdrop), thin the window's
-   surfaces by --window-opacity while keeping overlays (--popover) and text solid so menus and dialogs
-   never bleed into content underneath. */
+/* When a native backdrop material is active (Settings > General), thin the outer chrome (`--sidebar`) by
+   `--window-opacity` and inner panes/cards by `--pane-opacity` (computed to composite over `--sidebar` to
+   the chosen opacity without double-stacking). Overlays (`--popover`) and text stay solid. */
 html[data-translucent="true"] {
 	--window-opacity: 1;
-	--background: color-mix(in srgb, var(--bg) calc(var(--window-opacity) * 100%), transparent);
-	--card: color-mix(in srgb, var(--surface) calc(var(--window-opacity) * 100%), transparent);
-	--secondary: color-mix(in srgb, var(--raised) calc(var(--window-opacity) * 100%), transparent);
-	--muted: color-mix(in srgb, var(--sunk) calc(var(--window-opacity) * 100%), transparent);
+	--pane-opacity: 1;
+	--background: color-mix(in srgb, var(--bg) calc(var(--pane-opacity) * 100%), transparent);
+	--card: color-mix(in srgb, var(--surface) calc(var(--pane-opacity) * 100%), transparent);
+	--secondary: color-mix(in srgb, var(--raised) calc(var(--pane-opacity) * 100%), transparent);
+	--muted: color-mix(in srgb, var(--sunk) calc(var(--pane-opacity) * 100%), transparent);
 	--sidebar: color-mix(in srgb, var(--side) calc(var(--window-opacity) * 100%), transparent);
+}
+
+/* Keep light-mode switch thumbs opaque when --background is thinned. */
+html:not(.dark)[data-translucent="true"] [data-slot="switch-thumb"] {
+	background-color: var(--bg);
 }
 
 @layer base {

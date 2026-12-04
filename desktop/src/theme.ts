@@ -10,7 +10,7 @@
 // An agent can have a color of its own (`color` in its agent.json). Its avatar is drawn in it and
 // nothing else: the window keeps the theme's colors whoever is in front.
 
-import { cleanOpacity, isTranslucentMaterial, type WindowAppearance, type WindowAppearanceSupport } from "../electron/window-appearance.ts";
+import { cleanOpacity, isTranslucentMaterial, paneOpacityFor, type WindowAppearance, type WindowAppearanceSupport } from "../electron/window-appearance.ts";
 
 /** A theme as the window draws it. */
 export interface Look {
@@ -112,11 +112,14 @@ export function applyLook(next: Look | undefined): void {
 export function applyAppearance(appearance: WindowAppearance | undefined, support: WindowAppearanceSupport | undefined, root: HTMLElement = document.documentElement): void {
 	const active = Boolean(support && (support.live ? appearance && isTranslucentMaterial(appearance.material) : support.active));
 	if (active) {
+		const opacity = cleanOpacity(appearance?.opacity, 1);
 		root.dataset.translucent = "true";
-		root.style.setProperty("--window-opacity", String(cleanOpacity(appearance?.opacity, 1)));
+		root.style.setProperty("--window-opacity", String(opacity));
+		root.style.setProperty("--pane-opacity", String(paneOpacityFor(opacity)));
 	} else {
 		delete root.dataset.translucent;
 		root.style.removeProperty("--window-opacity");
+		root.style.removeProperty("--pane-opacity");
 	}
 }
 

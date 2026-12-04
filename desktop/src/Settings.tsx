@@ -4107,17 +4107,18 @@ function WindowBackdropField() {
 	const options = materialsFor(s.platform);
 	if (!s.windowAppearance || !options.length) return null;
 	const { material } = s.appearance;
+	const label = s.platform === "darwin" ? "Window blur" : "Window backdrop";
 	const about =
 		s.platform === "darwin"
-			? "Native macOS blur behind translucent window surfaces."
+			? "Frosted blur behind translucent window surfaces."
 			: s.platform === "win32"
-				? "Windows 11 backdrop material behind translucent window surfaces."
+				? "Windows 11 backdrop behind translucent window surfaces (Mica tints from wallpaper; Acrylic blurs windows behind)."
 				: "Alpha-capable window for compositors that blur behind windows (Hyprland, KWin, picom).";
 	const items = options.map((m) => ({ value: m.value, label: m.label }));
 	return (
 		<Field orientation="responsive" data-find="window-backdrop">
 			<FieldContent className="min-w-0">
-				<FieldLabel htmlFor={id}>Window backdrop</FieldLabel>
+				<FieldLabel htmlFor={id}>{label}</FieldLabel>
 				<FieldDescription>{about}</FieldDescription>
 				{s.appearanceNeedsReopen ? <FieldDescription>Reopen the window to apply transparency.</FieldDescription> : null}
 			</FieldContent>
@@ -5043,7 +5044,7 @@ export function Settings() {
 			{/* A provider of its own, as in Manual.tsx and shadcn's sidebar in a dialog: the page needs one where no app side bar is around it (Storybook).
 			    Its ⌘B listener changes nothing here (open is fixed and the side bar cannot collapse); the app's provider still gets the key. */}
 			<SidebarProvider open className="min-h-0 w-full min-w-0 flex-1">
-				<SidebarRoot collapsible="none" className="hidden w-60 flex-none border-r @3xl/settings:flex">
+				<SidebarRoot collapsible="none" className="hidden w-60 flex-none border-r bg-muted @3xl/settings:flex">
 					<SidebarHeader className="px-2 pt-4 pb-1">
 						<SettingsSearch field={wideField} query={query} setQuery={setQuery} keys={keys} />
 					</SidebarHeader>
