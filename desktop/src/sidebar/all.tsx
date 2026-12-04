@@ -21,9 +21,8 @@ export function AllNew() {
 	const s = store;
 	return (
 		<>
-			<StartWith render={<SidebarMenuButton data-lens-action="conversation" className="min-w-0 flex-1" />} label="New conversation with" tooltip={(agent) => (agent ? `New conversation with ${agent}` : "New conversation: pick the agent")} onPick={(agent) => void s.newConversation(agent)}>
+			<StartWith render={<SidebarMenuButton data-lens-action="conversation" className="w-8 flex-none" aria-label="New conversation" />} label="New conversation with" tooltip={(agent) => (agent ? `New conversation with ${agent}` : "New conversation: pick the agent")} onPick={(agent) => void s.newConversation(agent)}>
 				<PlusIcon />
-				<span className="min-w-0 flex-1 truncate">New conversation</span>
 			</StartWith>
 			<StartWith render={<SidebarMenuButton data-lens-action="folder" className="w-8 flex-none" aria-label="Open a folder" />} label="Open a folder with" tooltip={(agent) => (agent ? `Open a folder with ${agent}` : "Open a folder: pick the agent, then the folder")} onPick={(agent) => void pickFolder(agent)}>
 				<FolderInputIcon />

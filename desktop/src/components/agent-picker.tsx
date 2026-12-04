@@ -7,8 +7,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ScrollContent } from "@/components/scroll-content";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SidebarMenuButton } from "@/components/ui/sidebar";
+import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { BotsIcon } from "@/components/bots-icon";
+import { HoverTooltip } from "@/components/hover-tooltip";
 import { StatusMark } from "@/components/status-mark";
 import type { Standing } from "@/standing";
 import { macKeys, plural } from "@/text";
@@ -29,7 +31,7 @@ const held = (e: { metaKey: boolean; ctrlKey: boolean }) => (macKeys() ? e.metaK
  * of the activity row). `onClosed` comes once it is gone, for an action that opens something of its own in its place;
  * such an action sets `returnFocus` to false, so that the focus given back does not take it from that thing.
  */
-export function AgentPicker({ agents, scope, standing, onPick, onToggle, onMenu, onNewAgent, onClosed, returnFocus = true, open, onOpenChange, children }: { agents: Agent[]; scope: string[]; standing: (id: string) => Standing | undefined; onPick: (scope: string[]) => void; onToggle: (id: string) => void; onMenu?: (id: string) => void; onNewAgent: () => void; onClosed?: () => void; returnFocus?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; children?: (close: () => void) => ReactNode }) {
+export function AgentPicker({ agents, scope, standing, onPick, onToggle, onMenu, onNewAgent, onContextMenu, onClosed, returnFocus = true, open, onOpenChange, children }: { agents: Agent[]; scope: string[]; standing: (id: string) => Standing | undefined; onPick: (scope: string[]) => void; onToggle: (id: string) => void; onMenu?: (id: string) => void; onNewAgent: () => void; onContextMenu?: (e: MouseEvent<HTMLButtonElement>) => void; onClosed?: () => void; returnFocus?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; children?: (close: () => void) => ReactNode }) {
 	const [own, setOwn] = useState(false);
 	const shown = open ?? own;
 	const show = (to: boolean) => (onOpenChange ? onOpenChange(to) : setOwn(to));
@@ -44,12 +46,21 @@ export function AgentPicker({ agents, scope, standing, onPick, onToggle, onMenu,
 		e.preventDefault();
 		onToggle(id);
 	};
+	const tip =
+		picked.length === 1
+			? [picked[0].id, picked[0].description || picked[0].model].filter(Boolean).join(" · ")
+			: picked.length > 1
+				? `${plural(picked.length, "agent")}: ${picked.map((a) => a.id).join(", ")}`
+				: `All agents (${plural(agents.length, "agent")})`;
 	return (
 		<Popover open={shown} onOpenChange={show} onOpenChangeComplete={(opened) => !opened && onClosed?.()}>
-			<PopoverTrigger render={<SidebarMenuButton size="lg" data-slot="agent-picker" data-scope={scope.join(" ")} aria-label={`Agents shown: ${picked.length ? picked.map((a) => a.id).join(", ") : "all agents"}. Pick others`} />}>
-				<Shown agents={agents} picked={picked} />
-				<ChevronsUpDownIcon className="text-muted-foreground" />
-			</PopoverTrigger>
+			<HoverTooltip disabled={shown}>
+				<TooltipTrigger render={<PopoverTrigger render={<SidebarMenuButton data-slot="agent-picker" data-scope={scope.join(" ")} className="min-w-0 flex-1" aria-label={`Agents shown: ${picked.length ? picked.map((a) => a.id).join(", ") : "all agents"}. Pick others`} onContextMenu={onContextMenu} />} />}>
+					<Shown picked={picked} />
+					<ChevronsUpDownIcon className="text-muted-foreground" />
+				</TooltipTrigger>
+				<TooltipContent>{tip}</TooltipContent>
+			</HoverTooltip>
 			<PopoverContent align="start" className="w-(--anchor-width) min-w-56 p-0" initialFocus={find} finalFocus={returnFocus} data-agent-menu="">
 				<Command onKeyDown={toggleSelected}>
 					<CommandInput ref={find} placeholder="Find an agent" aria-label="Find an agent" />
@@ -88,18 +99,14 @@ export function AgentPicker({ agents, scope, standing, onPick, onToggle, onMenu,
 	);
 }
 
-/** What the trigger says: all agents, the one picked, or the several picked. */
-function Shown({ agents, picked }: { agents: Agent[]; picked: Agent[] }) {
+/** What the trigger says: all agents, the one picked, or the several picked, on one line beside the lens's actions. */
+function Shown({ picked }: { picked: Agent[] }) {
 	if (picked.length === 1) {
 		const a = picked[0];
-		const about = a.description || a.model;
 		return (
 			<>
-				<AgentAvatar agent={a} />
-				<span className="grid min-w-0 flex-1 leading-tight">
-					<span data-slot="agent-name" className="truncate font-medium">{a.id}</span>
-					{about ? <span className="truncate text-xs text-muted-foreground">{about}</span> : null}
-				</span>
+				<AgentAvatar agent={a} size="sm" />
+				<span data-slot="agent-name" className="min-w-0 flex-1 truncate font-medium">{a.id}</span>
 			</>
 		);
 	}
@@ -108,16 +115,13 @@ function Shown({ agents, picked }: { agents: Agent[]; picked: Agent[] }) {
 		<>
 			{several ? (
 				<AvatarGroup>
-					{picked.slice(0, 3).map((a) => <AgentAvatar key={a.id} agent={a} />)}
-					{picked.length > 3 ? <AvatarGroupCount>{`+${picked.length - 3}`}</AvatarGroupCount> : null}
+					{(picked.length === 2 ? picked : picked.slice(0, 1)).map((a) => <AgentAvatar key={a.id} agent={a} size="sm" />)}
+					{picked.length > 2 ? <AvatarGroupCount>{`+${picked.length - 1}`}</AvatarGroupCount> : null}
 				</AvatarGroup>
 			) : (
-				<Avatar><AvatarFallback><BotsIcon /></AvatarFallback></Avatar>
+				<Avatar size="sm"><AvatarFallback><BotsIcon /></AvatarFallback></Avatar>
 			)}
-			<span className="grid min-w-0 flex-1 leading-tight">
-				<span data-slot="agent-name" className="truncate font-medium">{several ? plural(picked.length, "agent") : "All agents"}</span>
-				<span className="truncate text-xs text-muted-foreground">{several ? picked.map((a) => a.id).join(", ") : plural(agents.length, "agent")}</span>
-			</span>
+			<span data-slot="agent-name" className="min-w-0 flex-1 truncate font-medium">{several ? plural(picked.length, "agent") : "All agents"}</span>
 		</>
 	);
 }

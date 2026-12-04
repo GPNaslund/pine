@@ -54,13 +54,16 @@ function Held(args: Parameters<typeof Picker>[0]) {
 	);
 }
 
-/** No agent picked: all agents, and how many. */
+/** No agent picked: All agents on one line, count in the tooltip. */
 export const AgentPickerAll: Story = {};
 
-/** One agent picked: that agent and what it is for. */
+/** One agent picked: its avatar and name on one line, description in the tooltip. */
 export const AgentPickerOne: Story = { args: { scope: ["scout"] } };
 
-/** Several picked: their avatars (three, then how many more), how many, and their names. */
+/** Two picked: both avatars beside the count. */
+export const AgentPickerTwo: Story = { args: { scope: ["main", "scout"] } };
+
+/** Several picked: the first avatar, how many more, and the count, with every name in the tooltip. */
 export const AgentPickerSeveral: Story = { args: { scope: ["main", "scout", "books", "coder"] } };
 
 /** Open: All agents, then every agent with what it calls for, the picked one checked, its actions, New agent. */

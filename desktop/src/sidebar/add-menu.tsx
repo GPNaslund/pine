@@ -56,7 +56,7 @@ export function StartWith({ render, label, tooltip, onPick, children }: { render
 				<TooltipTrigger render={<DropdownMenuTrigger render={render} />}>{children}</TooltipTrigger>
 				<TooltipContent>{tooltip()}</TooltipContent>
 			</HoverTooltip>
-			<DropdownMenuContent align="start" className="w-fit min-w-48">
+			<DropdownMenuContent align="end" className="w-fit min-w-48">
 				<DropdownMenuGroup>
 					<DropdownMenuLabel>{label}</DropdownMenuLabel>
 					<AgentItems onPick={(agent) => agent && onPick(agent)} />
@@ -66,15 +66,17 @@ export function StartWith({ render, label, tooltip, onPick, children }: { render
 	);
 }
 
-/** What a lens starts, where there are several kinds of it: a button with its name at the left of the toolbar, and a menu of the kinds. */
+/** What a lens starts, where there are several kinds of it: an icon button beside the picker, and a menu of the kinds. */
 export function AddMenu({ label, children }: { label: string; children: ReactNode }) {
 	return (
 		<DropdownMenu>
-			<DropdownMenuTrigger render={<SidebarMenuButton data-actions="lens" className="min-w-0 flex-1" />}>
-				<PlusIcon />
-				<span className="min-w-0 flex-1 truncate">{label}</span>
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" className="w-fit min-w-56">
+			<HoverTooltip>
+				<TooltipTrigger render={<DropdownMenuTrigger render={<SidebarMenuButton data-actions="lens" className="w-8 flex-none" aria-label={label} />} />}>
+					<PlusIcon />
+				</TooltipTrigger>
+				<TooltipContent>{label}</TooltipContent>
+			</HoverTooltip>
+			<DropdownMenuContent align="end" className="w-fit min-w-56">
 				<DropdownMenuGroup>{children}</DropdownMenuGroup>
 			</DropdownMenuContent>
 		</DropdownMenu>
