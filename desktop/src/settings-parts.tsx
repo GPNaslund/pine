@@ -30,7 +30,7 @@ import { cn } from "cn";
 
 export function Page({ title, lead, children, actions, back }: { title: ReactNode; lead?: ReactNode; children: ReactNode; actions?: ReactNode; back?: { label: string; onClick: () => void } }) {
 	return (
-		<div data-slot="settings-page" className="flex w-full max-w-3xl flex-col gap-6 px-4 pt-6 pb-16 text-sm select-text @lg/settings:px-8 @lg/settings:pt-8">
+		<div data-slot="settings-page" className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-6 pb-16 text-sm select-text @lg/settings:px-8 @lg/settings:pt-8">
 			<header className="flex flex-col gap-1">
 				{back ? (
 					<Button variant="ghost" size="sm" className="-ml-2.5 self-start" onClick={back.onClick}>
@@ -58,6 +58,7 @@ export function Page({ title, lead, children, actions, back }: { title: ReactNod
  */
 export function Section({
 	title,
+	tocTitle,
 	about,
 	actions,
 	footer,
@@ -67,6 +68,7 @@ export function Section({
 	...rest
 }: {
 	title?: ReactNode;
+	tocTitle?: string;
 	about?: ReactNode;
 	actions?: ReactNode;
 	footer?: ReactNode;
@@ -75,8 +77,9 @@ export function Section({
 } & Omit<ComponentProps<typeof Card>, "title" | "about">) {
 	const hasHeader = Boolean(title || about || actions);
 	const hasBody = children !== undefined && children !== null && children !== false;
+	const label = tocTitle ?? (typeof title === "string" ? title : undefined);
 	return (
-		<Card className={cn("min-w-0", className)} {...rest}>
+		<Card data-toc-title={label} className={cn("min-w-0 scroll-mt-6", className)} {...rest}>
 			{hasHeader ? (
 				<CardHeader className={cn(hasBody && "border-b")}>
 					{title ? <CardTitle>{title}</CardTitle> : null}
@@ -124,6 +127,7 @@ export function SettingsRows({ children, className }: { children: ReactNode; cla
  */
 export function Disclosure({
 	title,
+	tocTitle,
 	about,
 	badge,
 	defaultOpen = false,
@@ -133,6 +137,7 @@ export function Disclosure({
 	...rest
 }: {
 	title: ReactNode;
+	tocTitle?: string;
 	about?: ReactNode;
 	badge?: ReactNode;
 	defaultOpen?: boolean;
@@ -143,12 +148,14 @@ export function Disclosure({
 	useEffect(() => {
 		if (openWhen) setOpen(true);
 	}, [openWhen]);
+	const label = tocTitle ?? (typeof title === "string" ? title : undefined);
 	return (
 		<Collapsible open={open} onOpenChange={setOpen}>
-			<Card className={cn("min-w-0 gap-0 py-0", className)} {...rest}>
+			<Card data-toc-title={label} data-toc-open={open ? "true" : "false"} className={cn("min-w-0 scroll-mt-6 gap-0 py-0", className)} {...rest}>
 				<CollapsibleTrigger
 					render={
 						<Button
+							data-toc-trigger=""
 							variant="ghost"
 							className={cn(
 								"h-auto w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left font-normal hover:bg-muted/50",

@@ -7,6 +7,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSeparator, FieldSet, FieldTitle } from "@/components/ui/field";
@@ -14,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemSeparator, ItemTitle } from "@/components/ui/item";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Sidebar as SidebarRoot, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider } from "@/components/ui/sidebar";
+import { Sidebar as SidebarRoot, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem, SidebarProvider } from "@/components/ui/sidebar";
 import { Pulse } from "@/components/pulse";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
@@ -86,15 +87,31 @@ export const offersAccess = (s: { local: boolean; remote?: string }) => s.local 
 /** The sections the navigation lists for this state: every one, but Browser access only where it is offered. */
 const offeredSections = (s: { local: boolean; remote?: string }) => SECTIONS.filter((x) => x.id !== "access" || offersAccess(s));
 
-/** Local sub-tab state that automatically switches whenever Settings search targets a tab on this page. */
-function useSettingsTab(initial: string, valid: readonly string[], force?: string): [string, (next: string) => void] {
+/** Shared sub-tab state per Settings page so the left TOC tree and in-page PageTabs stay in lockstep. */
+class SectionTabs extends Model {
+	tabs: Record<string, string> = {};
+	get(key: string, fallback: string): string {
+		return this.tabs[key] ?? fallback;
+	}
+	set(key: string, tab: string): void {
+		if (this.tabs[key] === tab) return;
+		this.tabs[key] = tab;
+		this.touch();
+	}
+}
+const SECTION_TABS = new SectionTabs();
+
+/** Sub-tab state synced with SECTION_TABS and automatically switched whenever Settings search targets a tab on this page. */
+function useSettingsTab(key: string, initial: string, valid: readonly string[], force?: string): [string, (next: string) => void] {
 	const s = useModel(store);
+	useModel(SECTION_TABS);
 	const wanted = force && valid.includes(force) ? force : s.settingsFind?.tab && valid.includes(s.settingsFind.tab) ? s.settingsFind.tab : undefined;
-	const [tab, setTab] = useState(wanted ?? initial);
 	useEffect(() => {
-		if (wanted) setTab(wanted);
-	}, [wanted, s.settingsFind]);
-	return [tab, setTab];
+		if (wanted) SECTION_TABS.set(key, wanted);
+	}, [key, wanted, s.settingsFind]);
+	const raw = wanted ?? SECTION_TABS.get(key, initial);
+	const tab = valid.includes(raw) ? raw : initial;
+	return [tab, (next: string) => SECTION_TABS.set(key, next)];
 }
 
 /** True when Settings search is looking for an element matching any of the given substrings. */
@@ -932,7 +949,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 			<Choose row id={fieldId} items={items} value={value} onChange={onChange} />
 		</Control>
 	);
-	const [tab, setTab] = useSettingsTab("overview", ["overview", "instructions", "permissions", "capabilities", "cleanup"], s.settingsFind?.tab);
+	const [tab, setTab] = useSettingsTab(`agent:${id}`, "overview", ["overview", "instructions", "permissions", "capabilities", "cleanup"], s.settingsFind?.tab);
 	const overviewDirty = "model" in change || "thinking" in change || "mode" in change || "scroll" in change || "subagentWait" in change;
 	const instructionsDirty = dirtyFiles.length > 0;
 	const permissionsDirty = "network" in change || "tools" in change || "delegates" in change || "listen" in change || "read" in change || "write" in change || "forget" in change;
@@ -1028,7 +1045,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 						</SettingsRows>
 					</Section>
 					{d.main ? null : (
-						<Section data-find="agent-remove">
+						<Section data-find="agent-remove" tocTitle="Remove this agent">
 							<Field orientation="responsive">
 								<FieldContent className="min-w-0">
 									<FieldTitle>Remove this agent</FieldTitle>
@@ -1268,6 +1285,7 @@ function Agents() {
 	// The dialog that makes one is the app's (App.tsx), the same one the side bar's agent picker opens.
 	const setAdding = (on: boolean) => ((s.newAgent = on), s.touch());
 	const [tab, setTab] = useSettingsTab(
+		"agents",
 		s.section === "instructions" ? "shared" : "list",
 		["list", "shared"],
 		s.settingsFind?.tab ?? (s.section === "instructions" ? "shared" : undefined),
@@ -1340,7 +1358,7 @@ function StoragePage() {
 	const s = useModel(store);
 	const storage = useLoad(() => api.storage());
 	const settings = useLoad(() => api.settings());
-	const [tab, setTab] = useSettingsTab("usage", ["usage", "cleanup"], s.settingsFind?.tab);
+	const [tab, setTab] = useSettingsTab("storage", "usage", ["usage", "cleanup"], s.settingsFind?.tab);
 	const [busy, setBusy] = useState(false);
 	const [clearing, setClearing] = useState<{ agent: string; what: (typeof CLEARABLE)[number] }>();
 	const [discarding, setDiscarding] = useState<StorageReport["orphans"][number]>();
@@ -1810,7 +1828,7 @@ function Models() {
 	const providers = useLoad(() => api.providers());
 	const servers = useLoad(() => api.modelServers());
 	const s = useModel(store);
-	const [tab, setTab] = useSettingsTab("providers", ["providers", "acp", "decisions"], s.settingsFind?.tab);
+	const [tab, setTab] = useSettingsTab("models", "providers", ["providers", "acp", "decisions"], s.settingsFind?.tab);
 	// A provider picked in the search of Settings is shown by the search of this page: without words it lists only a few.
 	const [query, setQuery] = useState(() => store.settingsFind?.filter ?? "");
 	useEffect(() => {
@@ -3949,7 +3967,7 @@ export function ThingDialog() {
 function EventsPage() {
 	useModel(LISTS);
 	const s = useModel(store);
-	const [tab, setTab] = useSettingsTab("sources", ["sources", "schedules", "routes"], s.settingsFind?.tab);
+	const [tab, setTab] = useSettingsTab("events", "sources", ["sources", "schedules", "routes"], s.settingsFind?.tab);
 	const sources = useLoad(() => api.sources(), [LISTS.v]);
 	const schedules = useLoad(() => api.schedules(), [LISTS.v]);
 	const routes = useLoad(() => api.routes(), [LISTS.v]);
@@ -4609,8 +4627,31 @@ function page(section: string) {
 											: <General />;
 }
 
+function SettingsSearch({ field, query, setQuery, keys, className }: { field: React.RefObject<HTMLInputElement | null>; query: string; setQuery: (q: string) => void; keys: (e: React.KeyboardEvent<HTMLInputElement>) => void; className?: string }) {
+	return (
+		<InputGroup className={className}>
+			<InputGroupAddon>
+				<SearchIcon />
+			</InputGroupAddon>
+			<InputGroupInput ref={field} type="search" aria-label="Search Settings" placeholder="Search" data-slot="settings-search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={keys} />
+			{query ? (
+				<InputGroupAddon align="inline-end">
+					<InputGroupButton size="icon-xs" aria-label="Clear search" onClick={() => (setQuery(""), field.current?.focus())}><XIcon /></InputGroupButton>
+				</InputGroupAddon>
+			) : null}
+		</InputGroup>
+	);
+}
+
+interface TocEntry {
+	key: string;
+	title: string;
+	el: HTMLElement;
+}
+
 export function Settings() {
 	const s = useModel(store);
+	useModel(SECTION_TABS);
 	const sections = offeredSections(s);
 	const offered = new Set(sections.map((x) => x.id));
 	// A section chosen while it was offered (Browser access, before the app went to another machine's pine) opens General, which the navigation marks.
@@ -4629,14 +4670,24 @@ export function Settings() {
 	const [query, setQuery] = useState("");
 	const [visited, setVisited] = useState<string[]>([]);
 	if (!visited.includes(section)) setVisited([...visited, section]);
+	const [open, setOpen] = useState<Set<string>>(() => new Set([section]));
+	useEffect(() => {
+		setOpen((o) => (o.has(section) ? o : new Set(o).add(section)));
+	}, [section]);
 	const searching = query.trim() !== "";
 	const index = useSettingsIndex(searching);
 	const found = searching ? search(index, query) : [];
 	const hits = new Set(found.map((e) => e.place.section));
-	const field = useRef<HTMLInputElement>(null);
+	// Two search fields like Manual.tsx: left sidebar on wide screens, top bar on narrow/mobile screens.
+	const wideField = useRef<HTMLInputElement>(null);
+	const narrowField = useRef<HTMLInputElement>(null);
+	const activeField = () => (wideField.current?.offsetParent ? wideField.current : narrowField.current);
 	const root = useRef<HTMLDivElement>(null);
+	const [toc, setToc] = useState<TocEntry[]>([]);
+	const [activeToc, setActiveToc] = useState<string>();
+
 	// ⌘F (the menu's Find) looks in Settings while they are in front.
-	useSignal("find", () => (field.current?.focus(), field.current?.select()));
+	useSignal("find", () => (activeField()?.focus(), activeField()?.select()));
 	const pick = (e: Entry) => (setQuery(""), goTo(e.place));
 	// What was picked is shown once its page has drawn it: scrolled to the middle and marked for a moment. A page
 	// draws what it asked the daemon for a moment later, so it is looked for a few times; then the page stays at its top.
@@ -4645,7 +4696,7 @@ export function Settings() {
 		if (searching || !want) return;
 		let tries = 0;
 		const look = setInterval(() => {
-			const el = want.find ? root.current?.querySelector<HTMLElement>(`[data-slot=settings-page] ${want.find}`) : undefined;
+			const el = want.find ? root.current?.querySelector<HTMLElement>(`[data-active-page="true"] [data-slot=settings-page] ${want.find}`) : undefined;
 			if (!el && ++tries < 30) return;
 			clearInterval(look);
 			if (store.settingsFind === want) store.settingsFind = undefined;
@@ -4663,77 +4714,299 @@ export function Settings() {
 			if (store.settingsFind === want) store.settingsFind = undefined;
 		};
 	}, [want, searching, section, s.settingsAgent]);
+
+	// Keep the right-hand "On this page" TOC synced with visible cards/disclosures and scroll position.
+	const activeTabKey = section === "agents" && s.settingsAgent ? SECTION_TABS.get(`agent:${s.settingsAgent}`, "overview") : SECTION_TABS.get(section, "");
+	useEffect(() => {
+		if (searching) {
+			setToc([]);
+			setActiveToc(undefined);
+			return;
+		}
+		const host = root.current?.querySelector<HTMLElement>('[data-active-page="true"]');
+		const viewport = host?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
+		if (!host || !viewport) return;
+
+		let scanFrame = 0;
+		let scrollFrame = 0;
+		let latest: TocEntry[] = [];
+
+		const updateActive = () => {
+			scrollFrame = 0;
+			if (!latest.length) return setActiveToc(undefined);
+			if (viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 16) {
+				return setActiveToc(latest[latest.length - 1].key);
+			}
+			const top = viewport.getBoundingClientRect().top + 48;
+			let cur = latest[0].key;
+			for (const item of latest) {
+				if (item.el.getBoundingClientRect().top > top) break;
+				cur = item.key;
+			}
+			setActiveToc(cur);
+		};
+
+		const scan = () => {
+			scanFrame = 0;
+			const nodes = [...host.querySelectorAll<HTMLElement>("[data-toc-title]")].filter(
+				(el) => el.dataset.tocTitle && !el.closest("[hidden]"),
+			);
+			const seen = new Map<string, number>();
+			latest = nodes.map((el) => {
+				const title = el.dataset.tocTitle!;
+				const n = (seen.get(title) ?? 0) + 1;
+				seen.set(title, n);
+				return { key: n === 1 ? title : `${title}#${n}`, title, el };
+			});
+			setToc(latest);
+			updateActive();
+		};
+
+		const scheduleScan = () => (scanFrame ||= requestAnimationFrame(scan));
+		const scheduleScroll = () => (scrollFrame ||= requestAnimationFrame(updateActive));
+
+		scan();
+		const observer = new MutationObserver(scheduleScan);
+		observer.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "data-toc-title", "data-state"] });
+		viewport.addEventListener("scroll", scheduleScroll, { passive: true });
+		return () => {
+			observer.disconnect();
+			viewport.removeEventListener("scroll", scheduleScroll);
+			cancelAnimationFrame(scanFrame);
+			cancelAnimationFrame(scrollFrame);
+		};
+	}, [searching, section, s.settingsAgent, activeTabKey]);
+
+	const jumpToToc = (item: TocEntry) => {
+		if (item.el.dataset.tocOpen === "false") {
+			item.el.querySelector<HTMLElement>("[data-toc-trigger]")?.click();
+		}
+		item.el.scrollIntoView({ behavior: "smooth", block: "start" });
+		setActiveToc(item.key);
+	};
+
 	const keys = (e: React.KeyboardEvent<HTMLInputElement>) => {
 		if (e.key === "Enter" && found[0]) (e.preventDefault(), pick(found[0]));
 		else if (e.key === "ArrowDown") (e.preventDefault(), root.current?.querySelector<HTMLElement>("[data-result]")?.focus());
 		else if (e.key === "Escape" && query) (e.preventDefault(), e.stopPropagation(), setQuery(""));
 	};
+
+	type SubEntry = { id: string; label: string; active: boolean; onClick: () => void };
+	const subEntries = (id: string): SubEntry[] => {
+		if (id === "models") {
+			const cur = SECTION_TABS.get("models", "providers");
+			return [
+				{ id: "providers", label: "Models & providers", active: section === "models" && cur === "providers", onClick: () => (setQuery(""), SECTION_TABS.set("models", "providers"), s.setSettingsPlace("models", undefined)) },
+				{ id: "acp", label: "Coding agents", active: section === "models" && cur === "acp", onClick: () => (setQuery(""), SECTION_TABS.set("models", "acp"), s.setSettingsPlace("models", undefined)) },
+				{ id: "decisions", label: "Decision models", active: section === "models" && cur === "decisions", onClick: () => (setQuery(""), SECTION_TABS.set("models", "decisions"), s.setSettingsPlace("models", undefined)) },
+			];
+		}
+		if (id === "agents") {
+			const cur = SECTION_TABS.get("agents", "list");
+			return [
+				...s.agents.map((a) => ({
+					id: `agent:${a.id}`,
+					label: a.id,
+					active: section === "agents" && s.settingsAgent === a.id,
+					onClick: () => (setQuery(""), s.setSettingsPlace("agents", a.id)),
+				})),
+				{
+					id: "shared",
+					label: "Shared instructions",
+					active: section === "agents" && !s.settingsAgent && cur === "shared",
+					onClick: () => (setQuery(""), SECTION_TABS.set("agents", "shared"), s.setSettingsPlace("agents", undefined)),
+				},
+			];
+		}
+		if (id === "events") {
+			const cur = SECTION_TABS.get("events", "sources");
+			return [
+				{ id: "sources", label: "Sources", active: section === "events" && cur === "sources", onClick: () => (setQuery(""), SECTION_TABS.set("events", "sources"), s.setSettingsPlace("events", undefined)) },
+				{ id: "schedules", label: "Schedules", active: section === "events" && cur === "schedules", onClick: () => (setQuery(""), SECTION_TABS.set("events", "schedules"), s.setSettingsPlace("events", undefined)) },
+				{ id: "routes", label: "Routes", active: section === "events" && cur === "routes", onClick: () => (setQuery(""), SECTION_TABS.set("events", "routes"), s.setSettingsPlace("events", undefined)) },
+			];
+		}
+		if (id === "storage") {
+			const cur = SECTION_TABS.get("storage", "usage");
+			return [
+				{ id: "usage", label: "Disk usage", active: section === "storage" && cur === "usage", onClick: () => (setQuery(""), SECTION_TABS.set("storage", "usage"), s.setSettingsPlace("storage", undefined)) },
+				{ id: "cleanup", label: "Cleanup rules", active: section === "storage" && cur === "cleanup", onClick: () => (setQuery(""), SECTION_TABS.set("storage", "cleanup"), s.setSettingsPlace("storage", undefined)) },
+			];
+		}
+		return [];
+	};
+
 	const groups = NAV_GROUPS.map((g) => ({
 		...g,
-		items: g.sections.filter((id) => offered.has(id)).map((id) => ({ id, label: LABELS[id], icon: SECTION_ICONS[id] })),
+		items: g.sections.filter((id) => offered.has(id)).map((id) => ({ id, label: LABELS[id], icon: SECTION_ICONS[id], subs: subEntries(id) })),
 	})).filter((g) => g.items.length > 0);
-	// The sections are a column beside the page where there is room, and a row above it where there is not
-	// (a narrow window, or a wide panel beside): measured on the settings themselves, not on the window.
-	// What the search picked is outlined for a moment (`data-found`).
+
+	// Three columns where there is room (matching Manual.tsx): grouped navigation tree on the left (@3xl),
+	// centered settings page in the middle, and "On this page" outline on the right (@5xl).
+	// On narrow/mobile widths (< @3xl), collapses to a top bar with search + grouped section Select.
 	return (
 		<div ref={root} className="@container/settings flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border bg-background text-sm **:data-found:rounded-md **:data-found:outline-2 **:data-found:outline-offset-4 **:data-found:outline-ring">
-			<div className="flex min-h-0 min-w-0 flex-1 flex-col @3xl/settings:flex-row">
-				{/* A provider of its own, as in shadcn's sidebar in a dialog: the page needs one where no app side bar is around it (Storybook).
-				    Its ⌘B listener changes nothing here (open is fixed and the side bar cannot collapse); the app's provider still gets the key. */}
-				<SidebarProvider open className="min-h-0 w-full flex-none @3xl/settings:w-auto">
-					<SidebarRoot collapsible="none" className="w-full border-b @3xl/settings:w-52 @3xl/settings:border-r @3xl/settings:border-b-0">
-						<SidebarHeader className="px-2 pt-2 pb-1 @3xl/settings:pt-4">
-							<InputGroup>
-								<InputGroupAddon>
-									<SearchIcon />
-								</InputGroupAddon>
-								<InputGroupInput ref={field} type="search" aria-label="Search Settings" placeholder="Search" data-slot="settings-search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={keys} />
-								{query ? (
-									<InputGroupAddon align="inline-end">
-										<InputGroupButton size="icon-xs" aria-label="Clear search" onClick={() => (setQuery(""), field.current?.focus())}><XIcon /></InputGroupButton>
-									</InputGroupAddon>
-								) : null}
-							</InputGroup>
-						</SidebarHeader>
-						<SidebarContent>
-							<ScrollArea className="flex min-h-0 min-w-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade-x @3xl/settings:*:data-[slot=scroll-area-viewport]:scroll-fade">
-								<ScrollContent className="flex min-w-fit flex-row @3xl/settings:min-w-0 @3xl/settings:flex-col">
-									{groups.map((g) => (
-										<SidebarGroup key={g.id} role="navigation" aria-label={g.label} className="w-auto shrink-0 py-1.5 @3xl/settings:w-full">
-											<SidebarGroupLabel className="hidden @3xl/settings:flex">{g.label}</SidebarGroupLabel>
-											<SidebarGroupContent>
-												<SidebarMenu className="flex-row gap-1 @3xl/settings:flex-col @3xl/settings:gap-0.5">
-													{g.items.map((x) => (
-														<SidebarMenuItem key={x.id} className="flex-none @3xl/settings:flex-initial">
-															{/* While searching, a section with nothing that fits fades, as in the system's settings; a click on one ends the search. */}
-															<SidebarMenuButton data-section={x.id} data-dimmed={(searching && !hits.has(x.id)) || undefined} isActive={!searching && section === x.id} aria-current={!searching && section === x.id ? "page" : undefined} className={cn(searching && !hits.has(x.id) && "opacity-50")} onClick={() => (setQuery(""), s.setSettingsPlace(x.id, undefined))}><x.icon />{x.label}</SidebarMenuButton>
-														</SidebarMenuItem>
-													))}
-												</SidebarMenu>
-											</SidebarGroupContent>
-										</SidebarGroup>
-									))}
+			{/* A provider of its own, as in Manual.tsx and shadcn's sidebar in a dialog: the page needs one where no app side bar is around it (Storybook).
+			    Its ⌘B listener changes nothing here (open is fixed and the side bar cannot collapse); the app's provider still gets the key. */}
+			<SidebarProvider open className="min-h-0 w-full min-w-0 flex-1">
+				<SidebarRoot collapsible="none" className="hidden w-60 flex-none border-r @3xl/settings:flex">
+					<SidebarHeader className="px-2 pt-4 pb-1">
+						<SettingsSearch field={wideField} query={query} setQuery={setQuery} keys={keys} />
+					</SidebarHeader>
+					<SidebarContent>
+						<ScrollArea className="flex min-h-0 min-w-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
+							<ScrollContent role="navigation" aria-label="Settings sections">
+								{groups.map((g) => (
+									<SidebarGroup key={g.id} className="py-1.5">
+										<SidebarGroupLabel>{g.label}</SidebarGroupLabel>
+										<SidebarGroupContent>
+											<SidebarMenu className="gap-0.5">
+												{g.items.map((x) => {
+													const hasActiveSub = !searching && x.subs.some((sub) => sub.active);
+													const dimmed = searching && !hits.has(x.id);
+													const openMain = () => {
+														setQuery("");
+														if (x.id === "agents") SECTION_TABS.set("agents", "list");
+														s.setSettingsPlace(x.id, undefined);
+													};
+													if (!x.subs.length) {
+														return (
+															<SidebarMenuItem key={x.id}>
+																{/* While searching, a section with nothing that fits fades; a click on one ends the search. */}
+																<SidebarMenuButton data-section={x.id} data-dimmed={dimmed || undefined} isActive={!searching && section === x.id} aria-current={!searching && section === x.id ? "page" : undefined} className={cn(dimmed && "opacity-50")} onClick={openMain}>
+																	<x.icon />
+																	<span className="truncate">{x.label}</span>
+																</SidebarMenuButton>
+															</SidebarMenuItem>
+														);
+													}
+													return (
+														<Collapsible
+															key={x.id}
+															open={open.has(x.id)}
+															onOpenChange={(now) => setOpen((o) => {
+																const n = new Set(o);
+																if (now) n.add(x.id);
+																else n.delete(x.id);
+																return n;
+															})}
+															render={<SidebarMenuItem />}
+														>
+															<SidebarMenuButton data-section={x.id} data-dimmed={dimmed || undefined} isActive={!searching && section === x.id && !hasActiveSub} aria-current={!searching && section === x.id ? "page" : undefined} className={cn(dimmed && "opacity-50")} onClick={openMain}>
+																<x.icon />
+																<span className="truncate">{x.label}</span>
+															</SidebarMenuButton>
+															<CollapsibleTrigger render={<SidebarMenuAction className="data-panel-open:rotate-90" aria-label={`${open.has(x.id) ? "Hide" : "Show"} sections of ${x.label}`} />}>
+																<ChevronRightIcon />
+															</CollapsibleTrigger>
+															<CollapsibleContent>
+																<SidebarMenuSub>
+																	{x.subs.map((sub) => (
+																		<SidebarMenuSubItem key={sub.id}>
+																			<SidebarMenuSubButton render={<button type="button" />} isActive={!searching && sub.active} title={sub.label} onClick={sub.onClick}>
+																				<span className="truncate">{sub.label}</span>
+																			</SidebarMenuSubButton>
+																		</SidebarMenuSubItem>
+																	))}
+																</SidebarMenuSub>
+															</CollapsibleContent>
+														</Collapsible>
+													);
+												})}
+											</SidebarMenu>
+										</SidebarGroupContent>
+									</SidebarGroup>
+								))}
+							</ScrollContent>
+						</ScrollArea>
+					</SidebarContent>
+				</SidebarRoot>
+
+				<div className="flex min-h-0 min-w-0 flex-1 flex-col">
+					{/* Narrower than desktop sidebar (mobile / narrow panel): search and grouped section picker above the page, matching Manual.tsx. */}
+					<div className="flex flex-none flex-wrap items-center gap-2 border-b px-3 py-2.5 @3xl/settings:hidden">
+						<SettingsSearch field={narrowField} query={query} setQuery={setQuery} keys={keys} className="max-w-72 min-w-40 flex-1" />
+						<Select
+							value={section}
+							onValueChange={(v) => v && (setQuery(""), s.setSettingsPlace(v, undefined))}
+							items={sections.map((x) => ({ value: x.id, label: x.label }))}
+						>
+							<SelectTrigger aria-label="Settings section" className="max-w-72 min-w-40 flex-1">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								{groups.map((g) => (
+									<SelectGroup key={g.id}>
+										<SelectLabel>{g.label}</SelectLabel>
+										{g.items.map((x) => (
+											<SelectItem key={x.id} value={x.id}>{x.label}</SelectItem>
+										))}
+									</SelectGroup>
+								))}
+							</SelectContent>
+						</Select>
+					</div>
+
+					<div className="flex min-h-0 min-w-0 flex-1">
+						{/* A page that was open stays mounted while hidden (React's Activity), with what it loaded and where it was
+						    scrolled, so going back to it shows it at once instead of its skeletons. The page in front comes first,
+						    so that what looks for a part of the page finds it there and not in a hidden one. */}
+						{searching ? (
+							<ScrollArea className={PAGE_SCROLL} key="search">
+								<ScrollContent>
+									<Found query={query} list={found} pick={pick} back={() => activeField()?.focus()} />
 								</ScrollContent>
 							</ScrollArea>
-						</SidebarContent>
-					</SidebarRoot>
-				</SidebarProvider>
-				{/* A page that was open stays mounted while hidden (React's Activity), with what it loaded and where it was
-				    scrolled, so going back to it shows it at once instead of its skeletons. The page in front comes first,
-				    so that what looks for a part of the page finds it there and not in a hidden one. */}
-				{searching ? (
-					<ScrollArea className={PAGE_SCROLL} key="search">
-						<ScrollContent>
-							<Found query={query} list={found} pick={pick} back={() => field.current?.focus()} />
-						</ScrollContent>
-					</ScrollArea>
-				) : null}
-				{[section, ...visited.filter((x) => x !== section)].map((id) => (
-					<Activity key={id} mode={!searching && id === section ? "visible" : "hidden"}>
-						<ScrollArea className={PAGE_SCROLL}><ScrollContent>{page(id)}</ScrollContent></ScrollArea>
-					</Activity>
-				))}
-			</div>
+						) : null}
+						{[section, ...visited.filter((x) => x !== section)].map((id) => {
+							const active = !searching && id === section;
+							return (
+								<Activity key={id} mode={active ? "visible" : "hidden"}>
+									<div data-active-page={active ? "true" : undefined} className="flex min-h-0 min-w-0 flex-1">
+										<ScrollArea className={PAGE_SCROLL}>
+											<ScrollContent>{page(id)}</ScrollContent>
+										</ScrollArea>
+									</div>
+								</Activity>
+							);
+						})}
+
+						{/* Right column: "On this page" outline where there is room beside the content (@5xl/settings), matching Manual.tsx. */}
+						{!searching && toc.length > 1 ? (
+							<nav aria-label="On this page" data-slot="settings-toc" className="hidden w-52 flex-none flex-col border-l @5xl/settings:flex">
+								<ScrollArea className="flex min-h-0 min-w-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
+									<ScrollContent>
+										<SidebarGroup className="pt-6">
+											<SidebarGroupLabel>On this page</SidebarGroupLabel>
+											<SidebarGroupContent>
+												<ul className="flex flex-col gap-0.5">
+													{toc.map((item) => (
+														<li key={item.key}>
+															<button
+																type="button"
+																data-toc-item={item.key}
+																aria-current={activeToc === item.key ? "location" : undefined}
+																title={item.title}
+																onClick={() => jumpToToc(item)}
+																className={cn(
+																	"flex w-full items-center rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+																	activeToc === item.key ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "text-muted-foreground",
+																)}
+															>
+																<span className="truncate">{item.title}</span>
+															</button>
+														</li>
+													))}
+												</ul>
+											</SidebarGroupContent>
+										</SidebarGroup>
+									</ScrollContent>
+								</ScrollArea>
+							</nav>
+						) : null}
+					</div>
+				</div>
+			</SidebarProvider>
 		</div>
 	);
 }

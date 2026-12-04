@@ -148,14 +148,14 @@ const answers: Record<string, unknown> = {
 
 window.pine.call = async (_method, url) => (url in answers ? { ok: true, status: 200, data: answers[url] } : { ok: false, status: 404, data: { error: `no stand-in for ${url}` } });
 
-function Tab({ section, agent, local = true }: { section: string; agent?: string; local?: boolean }) {
+function Tab({ section, agent, local = true, width = "max-w-250" }: { section: string; agent?: string; local?: boolean; width?: string }) {
 	// What the bridge's `state()` says: false under a bridge with no "this computer" (a phone, a browser).
 	store.local = local;
 	store.section = section;
 	store.settingsAgent = agent;
 	store.agents = agents;
 	return (
-		<div className="flex h-180 w-full max-w-250">
+		<div className={`flex h-180 w-full ${width}`}>
 			<Settings />
 		</div>
 	);
@@ -181,6 +181,25 @@ type Story = StoryObj<typeof meta>;
 
 /** pine's own settings: the version and home, a note on the setup, and a control of each kind. */
 export const General: Story = { args: { section: "general" } };
+
+/** Wide 3-column layout matching Manual.tsx: left section tree, centered page, and right "On this page" TOC. */
+export const GeneralWide: Story = {
+	args: { section: "general", width: "max-w-320" },
+	play: async ({ canvasElement }) => {
+		const toc = await waitFor(() => canvasElement.querySelector('[data-slot="settings-toc"]') ?? Promise.reject(new Error("no toc")));
+		await expect(within(toc as HTMLElement).getByText("On this page")).toBeVisible();
+		await expect(within(toc as HTMLElement).getByRole("button", { name: "Appearance & conversations" })).toBeVisible();
+		await expect(within(toc as HTMLElement).getByRole("button", { name: "Agent defaults" })).toBeVisible();
+	},
+};
+
+/** Narrow / mobile layout matching Manual.tsx: top search + grouped section Select dropdown. */
+export const GeneralMobile: Story = {
+	args: { section: "general", width: "max-w-96" },
+	play: async ({ canvas }) => {
+		await expect(await canvas.findByRole("combobox", { name: "Settings section" })).toBeVisible();
+	},
+};
 
 /** General while pine has not answered yet: a skeleton card for the overview and skeleton groups for the settings, no Pulse. */
 export const GeneralLoading: Story = {
