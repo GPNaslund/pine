@@ -138,6 +138,8 @@ export interface Conversation {
 	open: boolean;
 	expires?: number;
 	folder?: string;
+	/** Whether `folder` lies inside a git repository. */
+	repo?: boolean;
 	/** The model chosen for this conversation alone, if any. */
 	model?: string;
 	/** A branch: the conversation it was made from, and after which message of the owner's. */
@@ -813,11 +815,11 @@ export const api = {
 	/** Hands a conversation to another agent: a copy for that agent, and the original removed. Not an agent's own one. */
 	moveSession: (agent: string, session: string, to: string) => post<{ agent: string; session: string; tasks: number; outside?: string; unsubscribed: string[]; sources: string[]; servers: string[] }>(`${a(agent)}/move`, { session, to }),
 	closeSession: (agent: string, session: string) => post<{ unsubscribed: string[] }>(`${a(agent)}/close`, { session }),
-	folder: (agent: string, session: string) => get<{ folder?: string; workspace: string }>(`${a(agent)}/folder${s(session)}`),
+	folder: (agent: string, session: string) => get<{ folder?: string; repo?: boolean; workspace: string }>(`${a(agent)}/folder${s(session)}`),
 	sessionModel: (agent: string, session: string) => get<{ model?: string; override?: string; modelProblem?: string }>(`${a(agent)}/model${s(session)}`),
 	/** The conversations of an agent that have a folder; with `dir`, those that work in that folder (pine says which, whatever way the path is written). */
 	folders: (agent: string, dir?: string) => get<Array<{ session: string; folder: string }>>(`${a(agent)}/folders${dir ? `?in=${encodeURIComponent(dir)}` : ""}`),
-	setFolder: (agent: string, session: string, folder: string | null) => post<{ folder?: string }>(`${a(agent)}/folder`, { session, folder }),
+	setFolder: (agent: string, session: string, folder: string | null) => post<{ folder?: string; repo?: boolean }>(`${a(agent)}/folder`, { session, folder }),
 	programs: (agent: string, session: string) => get<Program[]>(`${a(agent)}/programs${s(session)}`),
 	/** The browser of a conversation, for the panel beside it: where it is, what the owner does in it, an address the owner opens. */
 	browser: (agent: string, session: string) => get<BrowserState>(`${a(agent)}/browser${s(session)}`),

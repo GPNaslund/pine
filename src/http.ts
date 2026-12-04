@@ -19,6 +19,7 @@ import { pineVersion } from "./service.ts";
 import { readQuotes } from "./quotes.ts";
 import type { Scheduler } from "./timers.ts";
 import { errText, type Logger, matchesAny, topicMatches } from "./util.ts";
+import { inRepo } from "./worktrees.ts";
 
 const MAX_BODY = 1024 * 1024;
 
@@ -231,7 +232,8 @@ export class HttpServer {
 				// The folder a conversation works in, and what a UI shows of it: files, and what git says changed.
 				if (parts[0] === "agents" && parts[2] === "folder" && parts.length === 3) {
 					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, { folder: this.manager.folderOf(parts[1], q.get("session") ?? "main"), workspace: this.cfg.agents[parts[1]].workspace });
+					const folder = this.manager.folderOf(parts[1], q.get("session") ?? "main");
+					return send(200, { folder, ...(folder && inRepo(folder) ? { repo: true } : {}), workspace: this.cfg.agents[parts[1]].workspace });
 				}
 				// The model a conversation runs on, whether it was overridden for that conversation alone, and why it cannot answer if so.
 				if (parts[0] === "agents" && parts[2] === "model" && parts.length === 3) {
@@ -556,7 +558,8 @@ export class HttpServer {
 			if (parts[0] === "agents" && parts[2] === "folder" && parts.length === 3) {
 				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
 				try {
-					return send(200, await this.manager.setFolder(parts[1], String(body.session ?? "main"), typeof body.folder === "string" && body.folder ? body.folder : null));
+					const r = await this.manager.setFolder(parts[1], String(body.session ?? "main"), typeof body.folder === "string" && body.folder ? body.folder : null);
+					return send(200, { ...r, ...(r.folder && inRepo(r.folder) ? { repo: true } : {}) });
 				} catch (e) {
 					throw new HttpError(409, errText(e));
 				}

@@ -713,7 +713,7 @@ function UndoNote({ item }: { item: Extract<Item, { t: "note" }> }) {
 
 /** The menu of a message of the owner's: what can be done from it. */
 async function branchMenu(tab: Tab, task: number): Promise<void> {
-	const picked = await contextMenu([{ id: "branch", label: "Branch from here" }, ...(tab.folder ? [{ id: "worktree", label: "Branch from here into a worktree" }] : [])]);
+	const picked = await contextMenu([{ id: "branch", label: "Branch from here" }, ...(tab.repo || tab.worktree ? [{ id: "worktree", label: "Branch from here into a worktree" }] : [])]);
 	if (picked === "branch" || picked === "worktree") await store.branch(tab.agent, tab.session, task, picked === "worktree");
 }
 

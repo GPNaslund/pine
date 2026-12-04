@@ -113,6 +113,21 @@ export interface Place {
 	sub: string;
 }
 
+/** Whether `folder` lies inside a git repository (a `.git` folder or file here or in an ancestor). Read-only, runs no git. */
+export function inRepo(folder: string): boolean {
+	try {
+		let cur = realish(folder);
+		while (true) {
+			if (fs.existsSync(path.join(cur, ".git"))) return true;
+			const up = path.dirname(cur);
+			if (up === cur) return false;
+			cur = up;
+		}
+	} catch {
+		return false;
+	}
+}
+
 /** The repository a folder lies in, as a worktree is made from it; or an error that says why there is none to make. */
 export async function inspect(folder: string): Promise<Place> {
 	const f = realish(folder);

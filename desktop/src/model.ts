@@ -276,6 +276,8 @@ export class Tab extends Model {
 	/** The swarm started in this conversation with /swarm, as the daemon last reported it. */
 	swarm?: SwarmInfo;
 	folder?: string;
+	/** Whether `folder` lies inside a git repository. */
+	repo?: boolean;
 	workspace?: string;
 	/** The model chosen for this conversation alone, if any (otherwise the agent's default). */
 	model?: string;
@@ -2040,8 +2042,8 @@ export class Store extends Model {
 			if (t.kind !== "chat" || t.agent !== id) continue;
 			const at = rows.findIndex((c) => c.session === t.session);
 			// A conversation a tab shows and nothing was said in yet: not in the daemon's list, or there without a time. It is as new as its tab.
-			if (at < 0) rows.push({ session: t.session, tasks: 0, last: t.createdAt, pinned: this.pins.has(t.key), open: true, group: this.placed.get(`${id}:${t.session}`), ...(t.folder ? { folder: t.folder } : {}), ...(t.worktree ? { worktree: t.worktree } : {}) });
-			else if (!rows[at].tasks) rows[at] = { ...rows[at], last: rows[at].last || (t.session === "main" ? 0 : t.createdAt), pinned: rows[at].pinned || this.pins.has(t.key), open: true, ...(!rows[at].folder && t.folder ? { folder: t.folder } : {}), ...(!rows[at].worktree && t.worktree ? { worktree: t.worktree } : {}) };
+			if (at < 0) rows.push({ session: t.session, tasks: 0, last: t.createdAt, pinned: this.pins.has(t.key), open: true, group: this.placed.get(`${id}:${t.session}`), ...(t.folder ? { folder: t.folder } : {}), ...(t.repo ? { repo: true } : {}), ...(t.worktree ? { worktree: t.worktree } : {}) });
+			else if (!rows[at].tasks) rows[at] = { ...rows[at], last: rows[at].last || (t.session === "main" ? 0 : t.createdAt), pinned: rows[at].pinned || this.pins.has(t.key), open: true, ...(!rows[at].folder && t.folder ? { folder: t.folder } : {}), ...(!rows[at].repo && t.repo ? { repo: true } : {}), ...(!rows[at].worktree && t.worktree ? { worktree: t.worktree } : {}) };
 		}
 		return rows;
 	}
@@ -3229,6 +3231,7 @@ export class Store extends Model {
 		const { agent, session } = tab;
 		const [folder, goal, tree, model] = await Promise.all([api.folder(agent, session).catch(() => undefined), api.goal(agent, session).catch(() => undefined), api.worktree(agent, session).catch(() => undefined), api.sessionModel(agent, session).catch(() => undefined)]);
 		tab.folder = folder?.folder;
+		tab.repo = folder?.repo;
 		tab.model = model?.override;
 		tab.modelProblem = model?.modelProblem;
 		tab.worktree = tree?.worktree ? { branch: tree.worktree.branch, base: tree.worktree.base, path: tree.worktree.path, repo: tree.worktree.repo } : undefined;
@@ -3841,7 +3844,7 @@ export class Store extends Model {
 	private async followWorktree(agent: string, session: string): Promise<void> {
 		const [folder, tree] = await Promise.all([api.folder(agent, session).catch(() => undefined), api.worktree(agent, session).catch(() => undefined)]);
 		const worktree = tree?.worktree ? { branch: tree.worktree.branch, base: tree.worktree.base, path: tree.worktree.path, repo: tree.worktree.repo } : undefined;
-		for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent && t.session === session) ((t.folder = folder?.folder), (t.worktree = worktree), t.codeTick++, t.touch());
+		for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent && t.session === session) ((t.folder = folder?.folder), (t.repo = folder?.repo), (t.worktree = worktree), t.codeTick++, t.touch());
 		await this.refreshConversations(agent);
 	}
 
@@ -4152,7 +4155,7 @@ export class Store extends Model {
 		if (tab.kind !== "chat") return;
 		const r = await this.attempt(() => api.setFolder(tab.agent, tab.session, folder));
 		if (!r) return;
-		for (const t of this.tabs) if (t.kind === "chat" && t.agent === tab.agent && t.session === tab.session) ((t.folder = r.folder), t.codeTick++);
+		for (const t of this.tabs) if (t.kind === "chat" && t.agent === tab.agent && t.session === tab.session) ((t.folder = r.folder), (t.repo = r.repo), t.codeTick++);
 		tab.note(r.folder ? `This conversation now works in ${tilde(r.folder)}. From your next message on, ${tab.agent}'s tools start there and can read and change the files in it.` : `This conversation works in ${tab.agent}'s own workspace again. The folder is closed to it from your next message on.`);
 		tab.touch();
 		this.touch();
@@ -4161,11 +4164,16 @@ export class Store extends Model {
 	async pickFolder(tab: Tab): Promise<void> {
 		if (tab.kind !== "chat") return;
 		const used = await api.folders(tab.agent).catch(() => [] as Array<{ session: string; folder: string }>);
-		const items = [{ value: "none", label: "No folder", about: `${tab.agent}'s own workspace` }, ...(tab.folder ? [{ value: tab.folder, label: tilde(tab.folder), about: "this conversation's folder" }] : [])];
+		const items = [
+			{ value: "none", label: "No folder", about: `${tab.agent}'s own workspace` },
+			...(tab.folder ? [{ value: tab.folder, label: tilde(tab.folder), about: "this conversation's folder" }] : []),
+			...(tab.folder && tab.repo && !tab.worktree && !tab.session.endsWith("~u") ? [{ value: "worktree", label: "Move into a worktree", about: "A separate checkout of this repository on a branch pine/<name>" }] : []),
+		];
 		for (const u of used) if (!items.some((i) => i.value === u.folder) && items.length < 9) items.push({ value: u.folder, label: tilde(u.folder), about: `also open in ${u.session}` });
 		items.push({ value: "pick", label: "Choose a folder…", about: this.remote ? `any folder on ${this.remote}` : "any of your folders" });
 		const chosen = await this.pick({ title: `Folder for ${tab.agent} · ${tab.session}`, items, current: tab.folder ?? "none" });
 		if (!chosen || chosen === (tab.folder ?? "none")) return;
+		if (chosen === "worktree") return this.makeWorktree(tab);
 		if (chosen !== "pick") return this.setFolder(tab, chosen === "none" ? null : chosen);
 		const picked = await this.chooseFolder(`Folder for ${tab.agent} · ${tab.session}`);
 		if (picked) await this.setFolder(tab, picked);

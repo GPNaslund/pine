@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { sandboxAvailable } from "../src/security.ts";
-import { Conflict, finish, inspect, listed, make, merge, remove, status, update, worktreeName } from "../src/worktrees.ts";
+import { Conflict, finish, inRepo, inspect, listed, make, merge, remove, status, update, worktreeName } from "../src/worktrees.ts";
 import { harness, mockMsg, refused } from "./support/harness.ts";
 
 // Everything pine does to a repository it does through git in its helper sandbox, so it needs one.
@@ -33,6 +33,15 @@ test("worktrees: names are what git takes for a branch and a folder", () => {
 	assert.equal(worktreeName("../../etc"), "etc");
 	assert.equal(worktreeName("a..b.lock"), "a.b");
 	assert.equal(worktreeName("   "), "work");
+});
+
+test("worktrees: inRepo tells a git repository and its subfolders apart from a plain folder", (t) => {
+	const { dir } = repository(t);
+	const plain = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-plain-")));
+	t.after(() => fs.rmSync(plain, { recursive: true, force: true }));
+	assert.equal(inRepo(dir), true);
+	assert.equal(inRepo(path.join(dir, "src")), true);
+	assert.equal(inRepo(plain), false);
 });
 
 test("worktrees: one is made beside the repository's .git, on its own branch, hidden from git, with the ignored files it lists", boxed, async (t) => {

@@ -30,6 +30,7 @@ function ProjectLine({ project }: { project: Project }) {
 	const within = name === own ? tilde(project.folder).slice(0, -own.length).replace(/\/+$/, "") : tilde(project.folder);
 	const mark = sectionStanding(s.entriesStanding(projectEntries(project)), open);
 	const Icon = pinned ? StarIcon : FolderIcon;
+	const isRepo = project.entries.some((e) => e.c.repo || e.c.worktree);
 	const fresh = (agent: string) => s.openFolder(project.folder, agent, false, true);
 	const inWorktree = (agent: string) => s.openFolder(project.folder, agent, true);
 	const menu = async (where?: { x: number; y: number }) => {
@@ -38,7 +39,7 @@ function ProjectLine({ project }: { project: Project }) {
 		const picked = await contextMenu(
 			[
 				{ id: one ? `new:${one.id}` : "new", label: `New Conversation in ${name}`, ...(one ? {} : { items: agentEntries("new:") }) },
-				{ id: one ? `worktree:${one.id}` : "worktree", label: "New Worktree", ...(one ? {} : { items: agentEntries("worktree:") }) },
+				...(isRepo ? [{ id: one ? `worktree:${one.id}` : "worktree", label: "New Worktree", ...(one ? {} : { items: agentEntries("worktree:") }) }] : []),
 				{ id: "sep", label: "", separator: true },
 				{ id: "rename", label: "Rename…" },
 				...(name === own ? [] : [{ id: "own-name", label: `Call It ${own} Again` }]),
@@ -56,8 +57,8 @@ function ProjectLine({ project }: { project: Project }) {
 		<Collapsible open={open} onOpenChange={() => s.toggleSection(key)} render={<div data-slot="project" data-section={key} data-folder={project.folder} data-state={open ? "open" : "closed"} data-pinned={pinned || undefined} className="flex flex-col" />}>
 			<SidebarMenu>
 				<SidebarMenuItem className="[-webkit-app-region:no-drag]" onContextMenu={(e) => (e.preventDefault(), void menu())}>
-					{/* Room for its three buttons with the pointer or the keyboard on the line (see the agent's line). */}
-					<CollapsibleTrigger render={<SidebarMenuButton data-slot="project-line" className="group-hover/menu-item:pr-20! group-focus-within/menu-item:pr-20! max-md:pr-20!" title={`${project.folder}: ${plural(project.count, "conversation")}`} />}>
+					{/* Room for its buttons with the pointer or the keyboard on the line (see the agent's line). */}
+					<CollapsibleTrigger render={<SidebarMenuButton data-slot="project-line" className={isRepo ? "group-hover/menu-item:pr-20! group-focus-within/menu-item:pr-20! max-md:pr-20!" : "group-hover/menu-item:pr-14! group-focus-within/menu-item:pr-14! max-md:pr-14!"} title={`${project.folder}: ${plural(project.count, "conversation")}`} />}>
 						{open ? <ChevronDownIcon className="text-faint" /> : <ChevronRightIcon className="text-faint" />}
 						{/* The icon stands where an agent's avatar stands, so that names start at the same place in both lists. */}
 						<span className="grid size-6 flex-none place-items-center"><Icon className="text-faint" /></span>
@@ -67,8 +68,8 @@ function ProjectLine({ project }: { project: Project }) {
 						</span>
 						{mark ? <StatusMark standing={mark} /> : null}
 					</CollapsibleTrigger>
-					<HoverTooltip><TooltipTrigger render={<SidebarMenuAction showOnHover className="right-13" data-project-action="more" aria-haspopup="menu" aria-label={`More for ${name}`} onClick={(e) => { const at = e.currentTarget.getBoundingClientRect(); void menu({ x: at.left, y: at.bottom }); }} />}><EllipsisIcon /></TooltipTrigger><TooltipContent>{`Rename ${name}, pin it and more`}</TooltipContent></HoverTooltip>
-					<StartWith render={<SidebarMenuAction showOnHover className="right-7" data-project-action="worktree" aria-label={`New worktree in ${name}`} />} label={`New worktree in ${name} with`} tooltip={(agent) => (agent ? `New worktree in ${name}, with ${agent}` : `New worktree in ${name}: pick the agent`)} onPick={(agent) => void inWorktree(agent)}><GitBranchPlusIcon /></StartWith>
+					<HoverTooltip><TooltipTrigger render={<SidebarMenuAction showOnHover className={isRepo ? "right-13" : "right-7"} data-project-action="more" aria-haspopup="menu" aria-label={`More for ${name}`} onClick={(e) => { const at = e.currentTarget.getBoundingClientRect(); void menu({ x: at.left, y: at.bottom }); }} />}><EllipsisIcon /></TooltipTrigger><TooltipContent>{`Rename ${name}, pin it and more`}</TooltipContent></HoverTooltip>
+					{isRepo ? <StartWith render={<SidebarMenuAction showOnHover className="right-7" data-project-action="worktree" aria-label={`New worktree in ${name}`} />} label={`New worktree in ${name} with`} tooltip={(agent) => (agent ? `New worktree in ${name}, with ${agent}` : `New worktree in ${name}: pick the agent`)} onPick={(agent) => void inWorktree(agent)}><GitBranchPlusIcon /></StartWith> : null}
 					<StartWith render={<SidebarMenuAction data-project-action="new" aria-label={`New conversation in ${name}`} />} label={`New conversation in ${name} with`} tooltip={(agent) => (agent ? `New conversation in ${name}, with ${agent}` : `New conversation in ${name}: pick the agent`)} onPick={(agent) => void fresh(agent)}><PlusIcon /></StartWith>
 				</SidebarMenuItem>
 			</SidebarMenu>

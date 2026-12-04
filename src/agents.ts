@@ -2207,12 +2207,19 @@ export class AgentManager {
 	 * An agent's conversations: pinned ones first, then the most recently used. `expires` is when
 	 * one is removed by itself if nothing more is said in it; one without it stays.
 	 */
-	conversations(agentId: string): Array<{ session: string; name?: string; topic?: string; tasks: number; last: number; pinned: boolean; open: boolean; working: boolean; outside?: string; expires?: number; folder?: string; model?: string; group?: string; branch?: { from: string; at?: number }; worktree?: { branch: string; base: string; path: string; repo: string } }> {
+	conversations(agentId: string): Array<{ session: string; name?: string; topic?: string; tasks: number; last: number; pinned: boolean; open: boolean; working: boolean; outside?: string; expires?: number; folder?: string; repo?: boolean; model?: string; group?: string; branch?: { from: string; at?: number }; worktree?: { branch: string; base: string; path: string; repo: string } }> {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
 		const pinned = this.pinned();
 		const open = this.uiTabs().tabs.filter((t) => t.agent === agentId).map((t) => t.session);
 		const days = cleanupOf(this.cfg, agent).conversationDays;
+		const repos = new Map<string, boolean>();
+		const isRepo = (dir?: string) => {
+			if (!dir) return false;
+			let v = repos.get(dir);
+			if (v === undefined) repos.set(dir, (v = worktrees.inRepo(dir)));
+			return v;
+		};
 		const list = this.tasks.sessions(agentId).map((s) => {
 			const base = s.session.replace(/~u$/, "");
 			const group = this.groupOf(agentId, s.session);
@@ -2224,7 +2231,10 @@ export class AgentManager {
 			const name = s.session.endsWith("~u") ? undefined : this.nameOf(agentId, s.session);
 			const topic = s.session.endsWith("~u") ? undefined : s.topic;
 			const model = this.sessionModel(agentId, s.session);
-			return { session: s.session, tasks: s.tasks, last: s.last, ...(name ? { name } : {}), ...(topic ? { topic } : {}), pinned: pinned.includes(`${agentId}:${s.session}`), open: open.includes(s.session), working, outside: this.outsideMark(agentId, s.session), expires: stays ? undefined : s.last + days * 86_400_000, folder: this.folderOf(agentId, s.session), ...(model ? { model } : {}), ...(group ? { group } : {}), branch: s.session.endsWith("~u") ? undefined : this.branchOf(agentId, s.session), worktree: s.session.endsWith("~u") ? undefined : worktreeBrief(this.worktreeOf(agentId, s.session)) };
+			const folder = this.folderOf(agentId, s.session);
+			const worktree = s.session.endsWith("~u") ? undefined : worktreeBrief(this.worktreeOf(agentId, s.session));
+			const repo = !s.session.endsWith("~u") && (Boolean(worktree) || isRepo(folder));
+			return { session: s.session, tasks: s.tasks, last: s.last, ...(name ? { name } : {}), ...(topic ? { topic } : {}), pinned: pinned.includes(`${agentId}:${s.session}`), open: open.includes(s.session), working, outside: this.outsideMark(agentId, s.session), expires: stays ? undefined : s.last + days * 86_400_000, folder, ...(repo ? { repo: true } : {}), ...(model ? { model } : {}), ...(group ? { group } : {}), branch: s.session.endsWith("~u") ? undefined : this.branchOf(agentId, s.session), worktree };
 		});
 		// An untouched "main" conversation with a user-set name, pin or model still appears so UIs keep that state across reloads.
 		if (!list.some((s) => s.session === "main")) {
@@ -2233,7 +2243,10 @@ export class AgentManager {
 			const model = this.sessionModel(agentId, "main");
 			if (name || isPinned || model) {
 				const group = this.groupOf(agentId, "main");
-				list.push({ session: "main", tasks: 0, last: 0, ...(name ? { name } : {}), pinned: isPinned, open: open.includes("main"), working: [...this.running.values()].some((r) => r.task.agent === agentId && r.task.session === "main"), outside: this.outsideMark(agentId, "main"), expires: undefined, folder: this.folderOf(agentId, "main"), ...(model ? { model } : {}), ...(group ? { group } : {}), branch: undefined, worktree: worktreeBrief(this.worktreeOf(agentId, "main")) });
+				const folder = this.folderOf(agentId, "main");
+				const worktree = worktreeBrief(this.worktreeOf(agentId, "main"));
+				const repo = Boolean(worktree) || isRepo(folder);
+				list.push({ session: "main", tasks: 0, last: 0, ...(name ? { name } : {}), pinned: isPinned, open: open.includes("main"), working: [...this.running.values()].some((r) => r.task.agent === agentId && r.task.session === "main"), outside: this.outsideMark(agentId, "main"), expires: undefined, folder, ...(repo ? { repo: true } : {}), ...(model ? { model } : {}), ...(group ? { group } : {}), branch: undefined, worktree });
 			}
 		}
 		// A branch whose conversation is gone is a conversation like any other.

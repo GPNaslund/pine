@@ -238,3 +238,35 @@ test("opening a new worktree in a folder starts an auto-titled conversation imme
 	assert.ok(sessions.includes(wt.session));
 	assert.ok(view.projects[0].entries.find((e) => e.c.session === wt.session)?.c.worktree?.branch.startsWith("pine/"));
 });
+
+test("a git folder carries repo=true before any message and pickFolder offers moving it into a worktree in place; a non-git folder does not", sandboxed, async (t) => {
+	const repoDir = repository(t);
+	const plainDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-page-plain-")));
+	t.after(() => fs.rmSync(plainDir, { recursive: true, force: true }));
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+
+	// Plain non-git folder: repo is not set, and pickFolder offers no worktree option.
+	const plainTab = await inFolder(p, plainDir);
+	assert.ok(!plainTab.repo, "plain folder is not marked as a git repo");
+	const plainRow = p.store.folderView().projects.find((x) => samePlace(x.folder, plainDir))?.entries.find((e) => e.c.session === plainTab.session)?.c;
+	assert.ok(!plainRow?.repo, "sidebar row for plain folder is not marked as a git repo");
+	const plainPick = p.store.pickFolder(plainTab);
+	await p.until(() => p.store.picker !== undefined, "folder picker for plain folder");
+	assert.ok(!p.store.picker!.items.some((i) => i.value === "worktree"), "plain folder offers no move-to-worktree action");
+	p.store.picker!.done(undefined);
+	await plainPick;
+
+	// Git folder (0 messages): repo is true on tab and sidebar row, and picking "worktree" converts it in place.
+	const repoTab = await inFolder(p, repoDir);
+	assert.equal(repoTab.repo, true, "git folder tab is marked as a repo");
+	const repoRow = p.store.folderView().projects.find((x) => samePlace(x.folder, repoDir))?.entries.find((e) => e.c.session === repoTab.session)?.c;
+	assert.equal(repoRow?.repo, true, "sidebar row for git folder carries repo before the first message");
+	const tabsBefore = p.store.tabs.length;
+	const repoPick = p.store.pickFolder(repoTab);
+	const pick = await picker(p, "worktree");
+	pick.done("worktree");
+	await repoPick;
+	assert.equal(p.store.tabs.length, tabsBefore, "converts in place without opening a second tab");
+	assert.ok(repoTab.worktree?.branch.startsWith("pine/"), "the same tab now works in a worktree");
+});

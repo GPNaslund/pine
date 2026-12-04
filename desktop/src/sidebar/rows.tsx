@@ -123,8 +123,8 @@ export function conversationItems(c: Conv, movable: boolean, agent?: string): Me
 		{ id: "open", label: "Open" },
 		...(typeof bridge.newWindow === "function" ? [{ id: "open-in-new-window", label: "Open in New Window" }] : []),
 		...(c.tasks ? [{ id: "branch", label: "Branch" }] : []),
-		...(c.tasks && c.folder ? [{ id: "branch-worktree", label: "Branch into a Worktree" }] : []),
-		...(c.worktree ? [{ id: "worktree", label: "Worktree…" }] : []),
+		...(c.tasks && (c.repo || c.worktree) ? [{ id: "branch-worktree", label: "Branch into a Worktree" }] : []),
+		...(c.worktree ? [{ id: "worktree", label: "Worktree…" }] : !c.session.endsWith("~u") && c.folder && c.repo ? [{ id: "make-worktree", label: "Move into a Worktree" }] : []),
 		{ id: "pin", label: c.pinned ? "Unpin" : "Pin" },
 		{ id: "rename", label: "Rename…" },
 		...(movable && agent ? [{ id: "move", label: "Move to Group", items: groupEntries(agent, c.group) }] : []),
@@ -146,6 +146,10 @@ export async function conversationPicked(agent: string, c: Conv, picked: string 
 	if (picked === "worktree") {
 		await s.openTab(agent, c.session);
 		if (s.active?.kind === "chat") await s.worktreeMenu(s.active);
+	}
+	if (picked === "make-worktree") {
+		await s.openTab(agent, c.session);
+		if (s.active?.kind === "chat") await s.makeWorktree(s.active);
 	}
 	if (picked === "pin") await s.pin({ agent, session: c.session }, !c.pinned);
 	if (picked === "select") s.toggleSelected(agent, c.session);
