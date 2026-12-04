@@ -265,7 +265,7 @@ jobs:
           node desktop/scripts/pack.mjs --prepackaged desktop/release/win-unpacked --arch x64
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $files = @("desktop\release\Pine-9.8.7-x64-setup.exe", "desktop\release\win-unpacked\Pine.exe") + (Get-ChildItem -Recurse -Path desktop\release\win-unpacked\resources\pine -Filter "pine-*.exe" | Where-Object { $_.FullName -match "\\prebuilt\\" } | ForEach-Object { $_.FullName })
-          if ($files.Count -ne 5) { "expected the installer, Pine.exe and three helpers, found: $files"; exit 1 }
+          if ($files.Count -ne 6) { "expected the installer, Pine.exe and four helpers, found: $files"; exit 1 }
           foreach ($f in $files) {
             $v = (Get-Item -LiteralPath $f).VersionInfo
             "$f : $($v.ProductName) $($v.ProductVersion)"
