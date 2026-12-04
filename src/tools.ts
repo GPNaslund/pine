@@ -819,7 +819,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 				parameters: Type.Object({}),
 				execute: async () => {
 					await manager.ensureModelsFresh();
-					const mine = agent.model ?? cfg.defaults.model;
+					const mine = live.model ?? agent.model ?? cfg.defaults.model;
 					const all = [...(await manager.models.getAvailable())].sort((x: any, y: any) => modelRef(x).localeCompare(modelRef(y)));
 					if (!all.length) return ok("No model is set up.");
 					const own = new Set(listModelServers(cfg.home).map((s) => s.name));

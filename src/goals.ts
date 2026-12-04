@@ -97,7 +97,7 @@ export function parseJudgement(text: string): { verdict: GoalVerdict; reason?: s
 	return undefined;
 }
 
-type Manager = Pick<AgentManager, "cfg" | "kv" | "tasks" | "bus" | "limiterOf" | "models" | "submit" | "cancel" | "resolveModel" | "modelFor" | "callSlot">;
+type Manager = Pick<AgentManager, "cfg" | "kv" | "tasks" | "bus" | "limiterOf" | "models" | "submit" | "cancel" | "resolveModel" | "modelFor" | "sessionModel" | "callSlot">;
 
 export class Goals {
 	private m: Manager;
@@ -335,11 +335,12 @@ export class Goals {
 		this.judging.set(id, stop);
 		const { system, user } = judgePrompt(goal.objective, answer, tools);
 		// The model server has as many places as pine has slots; the judge takes one like any other call.
-		const slot = await this.m.limiterOf(cfg.defaults.judge ?? agent.model ?? cfg.defaults.model).acquire(10);
+		const own = this.m.sessionModel(agent.id, goal.session);
+		const slot = await this.m.limiterOf(cfg.defaults.judge ?? own ?? agent.model ?? cfg.defaults.model).acquire(10);
 		try {
 			if (stop.signal.aborted) return undefined;
 			// A model of its own where one is set: a second, small model keeps the judge from pushing the agent's conversation out of a model server's cache.
-			const model = cfg.defaults.judge ? this.m.resolveModel(cfg.defaults.judge) : this.m.modelFor(agent);
+			const model = cfg.defaults.judge ? this.m.resolveModel(cfg.defaults.judge) : own ? this.m.resolveModel(own) : this.m.modelFor(agent);
 			// On a llama.cpp server the judge is given a slot of its own, like a new conversation: left to the server, its
 			// call could land in the slot of the conversation it judges, which would then be read again from its first word.
 			const place = await this.m.callSlot(model, `${agent.id}:~judge`);

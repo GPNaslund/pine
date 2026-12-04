@@ -273,6 +273,10 @@ export class Tab extends Model {
 	swarm?: SwarmInfo;
 	folder?: string;
 	workspace?: string;
+	/** The model chosen for this conversation alone, if any (otherwise the agent's default). */
+	model?: string;
+	/** Why this conversation's own model cannot answer, when overridden. */
+	modelProblem?: string;
 	/** The worktree it works in, if it has one: its branch, base, checkout path, and parent repository. */
 	worktree?: { branch: string; base: string; path: string; repo: string };
 	programs: Program[] = [];
@@ -2599,6 +2603,16 @@ export class Store extends Model {
 		return this.agent(t.agent)?.mode ?? "auto";
 	}
 
+	/** The model a conversation runs on: its own override, or its agent's default. */
+	modelOf(t: Tab): string | undefined {
+		return t.model ?? this.agent(t.agent)?.model;
+	}
+
+	/** Why a conversation's model cannot answer, if so. */
+	modelProblemOf(t: Tab): string | undefined {
+		return t.model ? t.modelProblem : this.agent(t.agent)?.modelProblem;
+	}
+
 	bypassPaused(t: Tab): boolean {
 		return this.modeOf(t) === "bypass" && this.isTainted(t) && !this.bypassWhenTainted && this.sessionModes.get(`${t.agent}:${t.session}`) !== "bypass";
 	}
@@ -3200,8 +3214,10 @@ export class Store extends Model {
 	/** Ask for what a conversation holds and show it: the folder, the goal, the last messages, the open steps. */
 	private async fill(tab: Tab): Promise<void> {
 		const { agent, session } = tab;
-		const [folder, goal, tree] = await Promise.all([api.folder(agent, session).catch(() => undefined), api.goal(agent, session).catch(() => undefined), api.worktree(agent, session).catch(() => undefined)]);
+		const [folder, goal, tree, model] = await Promise.all([api.folder(agent, session).catch(() => undefined), api.goal(agent, session).catch(() => undefined), api.worktree(agent, session).catch(() => undefined), api.sessionModel(agent, session).catch(() => undefined)]);
 		tab.folder = folder?.folder;
+		tab.model = model?.override;
+		tab.modelProblem = model?.modelProblem;
 		tab.worktree = tree?.worktree ? { branch: tree.worktree.branch, base: tree.worktree.base, path: tree.worktree.path, repo: tree.worktree.repo } : undefined;
 		tab.workspace = folder?.workspace;
 		learnHome(folder?.workspace);
@@ -3315,8 +3331,7 @@ export class Store extends Model {
 	 * to one.
 	 */
 	private failed(tab: Tab, error?: string): void {
-		const info = this.agent(tab.agent);
-		if (!info?.modelProblem) return void tab.note(`Failed${error ? `: ${error}` : ""}`, "bad");
+		if (!this.modelProblemOf(tab)) return void tab.note(`Failed${error ? `: ${error}` : ""}`, "bad");
 		tab.add({ t: "model", agent: tab.agent });
 	}
 
@@ -3769,6 +3784,14 @@ export class Store extends Model {
 		if (dir) await this.openFolder(dir, front?.folder && !front.worktree ? front.agent : undefined, true);
 	}
 
+	/** What a conversation's tabs show of its model, as the daemon says now. */
+	private async followModel(agent: string, session: string): Promise<void> {
+		const res = await api.sessionModel(agent, session).catch(() => undefined);
+		if (!res) return;
+		for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent && t.session === session) ((t.model = res.override), (t.modelProblem = res.modelProblem), t.touch());
+		await this.refreshConversations(agent);
+	}
+
 	/** What a conversation's tabs and the side bar show of its folder and worktree, as the daemon says now. */
 	private async followWorktree(agent: string, session: string): Promise<void> {
 		const [folder, tree] = await Promise.all([api.folder(agent, session).catch(() => undefined), api.worktree(agent, session).catch(() => undefined)]);
@@ -4099,19 +4122,36 @@ export class Store extends Model {
 		if (picked) await this.setFolder(tab, picked);
 	}
 
+	/** Switch one conversation to another model, or with `null` back to its agent's default. */
+	async setSessionModel(tab: Tab, model: string | null): Promise<boolean> {
+		const info = this.agent(tab.agent);
+		if (!info) return false;
+		const res = await this.attempt(() => api.setModel(tab.agent, model, tab.session));
+		if (!res) return false;
+		tab.model = res.override;
+		tab.modelProblem = undefined;
+		tab.note(res.override ? `This conversation now uses ${res.override}. Other conversations of ${tab.agent} keep their own models.` : `This conversation uses ${tab.agent}'s default model (${res.model ?? info.model}) again.`);
+		tab.touch();
+		this.touch();
+		return true;
+	}
+
 	async pickModel(tab: Tab): Promise<void> {
 		const info = this.agent(tab.agent);
 		if (!info) return;
-		const models = await this.loadPick(`Model for ${tab.agent}`, () => api.models());
+		const models = await this.loadPick(`Model for ${tab.agent} · ${tab.session}`, () => api.models());
 		if (!models) return;
 		if (!models.length) return void (await this.connectModel());
-		const model = await this.pick({ title: `Model for ${tab.agent}`, items: models.map((m) => ({ value: m, label: m })), current: info.model, placeholder: "Search models" });
-		if (!model || model === info.model) return;
-		if (!(await this.attempt(() => api.setModel(tab.agent, model)))) return;
-		info.model = model;
-		tab.note(`${tab.agent} now uses ${model}. The choice is saved and survives a restart.`);
-		tab.touch();
-		this.touch();
+		const current = this.modelOf(tab);
+		const items = [
+			...(tab.model && info.model ? [{ value: "default", label: `${tab.agent}'s default`, about: info.model }] : []),
+			...models.map((m) => ({ value: m, label: m, about: m === info.model ? `${tab.agent}'s default` : undefined })),
+		];
+		const model = await this.pick({ title: `Model for ${tab.agent} · ${tab.session}`, items, current, placeholder: "Search models" });
+		if (!model) return;
+		const wanted = model === "default" ? null : model;
+		if (wanted !== null && wanted === current) return;
+		await this.setSessionModel(tab, wanted);
 	}
 
 	async pickReasoning(tab: Tab): Promise<void> {
@@ -4915,7 +4955,12 @@ export class Store extends Model {
 		// The model agents run on: whether it can answer is in what is said about each agent (modelProblem).
 		// A source, schedule or route added or taken away, by an agent, another UI or the CLI: the lists that show them ask again.
 		if (e.topic === "pine/automations") return void LISTS.touch();
-		if (e.topic === "pine/models") return (LISTS.touch(), void this.refreshAgents());
+		if (e.topic === "pine/models") {
+			LISTS.touch();
+			void this.refreshAgents();
+			for (const t of this.tabs) if (t.kind === "chat" && t.model) void this.followModel(t.agent, t.session);
+			return;
+		}
 		if (e.topic === "pine/skills") return void this.checkSkills();
 		if (e.topic === "pine/settings") return void (p.key === "ui.theme" ? this.refreshThemes() : p.key === "ui.view" ? this.refreshViews() : p.key === "ui.toolCalls" ? this.refreshToolCalls() : p.key === "defaults.model" && this.refreshAgents());
 		if (ns !== "agent") return;
@@ -5080,6 +5125,7 @@ export class Store extends Model {
 		} else if (p.change === "remove") this.dropTabs(agent, session);
 		// Its folder was changed, or a worktree made or discarded, elsewhere (a terminal UI): the chip and the side bar say where it works now.
 		else if (p.change === "folder") return void (await this.followWorktree(agent, session), this.touch());
+		else if (p.change === "model") return void (await this.followModel(agent, session), this.touch());
 		void this.refreshConversations(agent);
 		this.touch();
 	}

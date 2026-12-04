@@ -55,6 +55,8 @@ interface Tab {
 	session: string;
 	/** The folder of the owner's that this conversation works in, if one was opened for it. */
 	folder?: string;
+	/** The model chosen for this conversation alone, if any (otherwise the agent's default). */
+	model?: string;
 	/** The worktree it works in, if it has one: its branch and what it was made from. */
 	worktree?: { branch: string; base: string };
 	/** The goal set for this conversation with /goal, as the daemon last reported it. */
@@ -1700,10 +1702,11 @@ export class PineTui {
 		void this.refreshPins();
 		const info = this.agents.find((a) => a.id === agent);
 		tab.folder = (await this.client.folder(agent, session).catch(() => undefined))?.folder;
+		tab.model = (await this.client.sessionModel(agent, session).catch(() => undefined))?.override;
 		tab.worktree = brief((await this.client.worktree(agent, session).catch(() => undefined))?.worktree);
 		tab.goal = (await this.client.goal(agent, session).catch(() => undefined))?.goal;
 		tab.swarm = (await this.client.swarm(agent, session).catch(() => undefined))?.swarm;
-		this.say(tab, c.gray(`${c.bold(agent)}${info?.description ? ` · ${info.description}` : ""}\nsession ${session} · model ${info?.model ?? "?"}${tab.folder ? ` · works in ${tilde(tab.folder)}` : ""}${tab.worktree ? ` (worktree ${tab.worktree.branch} of ${tab.worktree.base})` : ""} · type a message, / for commands, or click the bar below`));
+		this.say(tab, c.gray(`${c.bold(agent)}${info?.description ? ` · ${info.description}` : ""}\nsession ${session} · model ${this.modelOf(tab) ?? "?"}${tab.folder ? ` · works in ${tilde(tab.folder)}` : ""}${tab.worktree ? ` (worktree ${tab.worktree.branch} of ${tab.worktree.base})` : ""} · type a message, / for commands, or click the bar below`));
 		try {
 			const history = (await this.client.history(agent, session)).filter((t) => t.depth === 0).reverse();
 			// The main agent's main conversation begins with pine's welcome while nothing was said in it: in a terminal it
@@ -2750,12 +2753,20 @@ export class PineTui {
 		this.tui.requestRender();
 	}
 
+	private modelOf(t: Tab): string | undefined {
+		return t.model ?? this.agents.find((a) => a.id === t.agent)?.model;
+	}
+
 	private async pickModel(): Promise<void> {
 		const t = this.active;
 		if (t.kind !== "chat") return;
 		const info = this.agents.find((a) => a.id === t.agent)!;
 		const models = await this.client.models();
-		const model = await this.pick(`Model for ${t.agent}`, models.map((m) => ({ value: m, label: m })), info.model);
+		const items = [
+			...(t.model && info.model ? [{ value: "default", label: "default", description: `${t.agent}'s default (${info.model})` }] : []),
+			...models.map((m) => ({ value: m, label: m, description: m === info.model ? `${t.agent}'s default` : undefined })),
+		];
+		const model = await this.pick(`Model for ${t.agent} · ${t.session}`, items, this.modelOf(t));
 		if (model) await this.run(`model ${model}`);
 	}
 
@@ -3133,16 +3144,22 @@ export class PineTui {
 			},
 			{ name: "stop", description: "Stop what the agent is doing (also: esc)", run: () => (this.active.running.size ? this.stopRunning(this.active) : this.flash("nothing is running")) },
 			{
-				name: "model", description: "Show or switch this agent's model", argumentHint: "[provider/id]",
-				getArgumentCompletions: async (prefix) => (await this.client.models().catch(() => [])).filter((m) => m.includes(prefix)).slice(0, 50).map((m) => ({ value: m, label: m })),
+				name: "model", description: "Show or switch this conversation's model", argumentHint: "[provider/id|default]",
+				getArgumentCompletions: async (prefix) => {
+					const items = (await this.client.models().catch(() => [])).filter((m) => m.includes(prefix)).slice(0, 50).map((m) => ({ value: m, label: m }));
+					const t = this.active;
+					if (t.kind === "chat" && t.model && "default".startsWith(prefix.trim().toLowerCase())) items.unshift({ value: "default", label: "default" });
+					return items;
+				},
 				run: async (args) => {
 					const t = chat();
 					if (!t) return;
 					const info = this.agents.find((a) => a.id === t.agent)!;
-					if (!args.trim()) return this.pickModel();
-					await this.client.setModel(t.agent, args.trim());
-					info.model = args.trim();
-					this.say(t, c.gray(`${t.agent} now uses ${c.bold(info.model)} (saved)`));
+					const wanted = args.trim();
+					if (!wanted) return this.pickModel();
+					const res = await this.client.setModel(t.agent, wanted === "default" ? null : wanted, t.session);
+					t.model = res.override;
+					this.say(t, res.override ? c.gray(`this conversation now uses ${c.bold(res.override)} (saved; other conversations of ${t.agent} keep their own models)`) : c.gray(`this conversation uses ${t.agent}'s default model (${c.bold(res.model ?? info.model ?? "?")}) again`));
 				},
 			},
 			{
@@ -3689,6 +3706,10 @@ export class PineTui {
 		} else if (p.change === "pin") void this.refreshPins();
 		// Its folder was changed, or a worktree made or discarded, in another UI: the bar says where it works now.
 		else if (p.change === "folder" && showing.length) await this.followWorktree(showing[0]);
+		else if (p.change === "model" && showing.length) {
+			const res = await this.client.sessionModel(agent, showing[0].session).catch(() => undefined);
+			if (res) for (const t of showing) t.model = res.override;
+		}
 		this.tui.requestRender();
 	}
 
@@ -4110,7 +4131,7 @@ export class PineTui {
 			.add(sep)
 			.add(t.worktree ? c.cyan(`⎇ ${short(t.worktree.branch, 30)}`) : t.folder ? c.cyan(short(tilde(t.folder), 34)) : c.gray("no folder"), () => void (t.worktree ? this.worktreeMenu(t) : this.pickFolder()))
 			.add(sep)
-			.add(c.gray(info?.model ?? ""), () => void this.pickModel())
+			.add(c.gray(this.modelOf(t) ?? ""), () => void this.pickModel())
 			.add(sep)
 			.add(c.gray(`reasoning ${info?.thinking ?? "medium"}`), () => void this.pickReasoning());
 		const modeShown = mode === "bypass" ? c.red(modeText) : mode === "manual" ? c.cyan(modeText) : mode === "plan" ? c.magenta(modeText) : mode === "safe" ? c.green(modeText) : c.gray(modeText);

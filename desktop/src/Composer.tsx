@@ -361,7 +361,8 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 	const goal = tab.goal && tab.goal.status !== "met" ? tab.goal : undefined;
 	const swarm = tab.swarm && (tab.swarm.status === "paused" || tab.swarm.status === "limit") ? tab.swarm : undefined;
 
-	const model = info?.model ?? "none";
+	const currentModel = store.modelOf(tab);
+	const model = currentModel ?? "none";
 	const thinking = info?.thinking ?? "medium";
 	// A menu's popup lies elsewhere on the page but inside the Input Group's addon for React, so a
 	// click in it would reach the addon's own handler (a click there puts focus into the input) and
@@ -544,9 +545,9 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 						<HoverTooltip>
 							<TooltipTrigger render={<InputGroupButton size="sm" className="@max-md/bar:size-8 @max-md/bar:px-0! min-w-0 shrink" onClick={() => void store.pickModel(tab)} data-control="model" data-value={model} aria-label={`Model: ${model}`} />}>
 								<CpuIcon data-icon="inline-start" />
-								<span className="truncate @max-md/bar:hidden">{info?.model?.split("/").pop() ?? "model"}</span>
+								<span className="truncate @max-md/bar:hidden">{currentModel?.split("/").pop() ?? "model"}</span>
 							</TooltipTrigger>
-							<TooltipContent>Model: {model}</TooltipContent>
+							<TooltipContent>Model: {model}{tab.model ? ` (for this conversation; ${tab.agent}'s default is ${info?.model ?? "none"})` : ""}</TooltipContent>
 						</HoverTooltip>
 						<DropdownMenu>
 							<HoverTooltip>

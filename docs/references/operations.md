@@ -82,8 +82,7 @@ Client Protocol (`pine acp add <id>`, then `pine acp login <id>`: [acp.md](acp.m
 
 After you sign in to a subscription, set up an ACP program, or add a server, agents use the first
 model you connect as the default. If the model in force cannot
-answer, pine takes the provider's usual one (or `acp-<id>/default` for an ACP program), at once when the daemon runs (`pine login` and `pine acp` say which). To choose, set `defaults.model` in `pine.json` (`"opencode-go/deepseek-v4.1-flash"`) or use
-`/model`.
+answer, pine takes the provider's usual one (or `acp-<id>/default` for an ACP program), at once when the daemon runs (`pine login` and `pine acp` say which). To change the default for all agents, set `defaults.model` in `pine.json` (`"opencode-go/deepseek-v4.1-flash"`), or change one agent's default in Settings > Agents (`pine agent update`). `/model` switches the model for the current conversation alone.
 
 ### With a model server of your own
 

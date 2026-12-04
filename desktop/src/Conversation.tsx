@@ -755,8 +755,8 @@ export const Row = memo(function Row({ item, tab, last }: { item: Item; v: numbe
 		}
 		case "model": {
 			// Drawn from what is known now: once a model answers, the notice is gone.
-			const info = store.agent(item.agent);
-			return info?.modelProblem ? <ModelNotice agent={item.agent} model={info.model} problem={info.modelProblem} retry onSetup={() => void store.openSetup()} /> : null;
+			const problem = store.modelProblemOf(tab);
+			return problem ? <ModelNotice agent={item.agent} model={store.modelOf(tab)} problem={problem} retry onSetup={() => void store.openSetup()} /> : null;
 		}
 		case "event":
 			return (
@@ -924,7 +924,8 @@ function WelcomeCard({ tab }: { tab: Tab }) {
 		};
 	}, [tab.agent]);
 	// The main agent without a model that answers: said once in a toast that stays, with the way to "Onboarding".
-	const problem = info?.main ? info.modelProblem : undefined;
+	const problem = info?.main && !tab.model ? info.modelProblem : undefined;
+	const tabProblem = store.modelProblemOf(tab);
 	useEffect(() => {
 		if (!problem) return;
 		// Short, for the stock toast's row: its action says the rest.
@@ -946,11 +947,11 @@ function WelcomeCard({ tab }: { tab: Tab }) {
 			</EmptyHeader>
 			<EmptyContent>
 				<div className="flex flex-wrap justify-center gap-1.5">
-					{info ? <AgentFacts agent={info} mainId={store.agents.find((a) => a.main)?.id} pick={{ model: () => void store.pickModel(tab), reasoning: () => void store.pickReasoning(tab), mode: () => void store.pickMode(tab) }} /> : null}
+					{info ? <AgentFacts agent={{ ...info, model: store.modelOf(tab) }} mainId={store.agents.find((a) => a.main)?.id} pick={{ model: () => void store.pickModel(tab), reasoning: () => void store.pickReasoning(tab), mode: () => void store.pickMode(tab) }} /> : null}
 					{asked === tab.agent ? counts.filter(([, n]) => n > 0).map(([what, n]) => <Badge variant="outline" key={what}><b>{n}</b>{n === 1 ? what : `${what}s`}</Badge>) : <WelcomeBadgesSkeleton count={2} />}
 				</div>
-				{/* The main agent's says it in a toast (above); another agent's on its card. */}
-				{info?.modelProblem && !info.main ? <ModelNotice agent={tab.agent} model={info.model} problem={info.modelProblem} onSetup={() => void store.openSetup()} /> : null}
+				{/* The main agent's says it in a toast (above); another agent's (or a conversation's own model) on its card. */}
+				{tabProblem && !problem ? <ModelNotice agent={tab.agent} model={store.modelOf(tab)} problem={tabProblem} onSetup={() => void store.openSetup()} /> : null}
 				{/* The way on to what the card only names: the agent's own page, where its model, mode, tools and instructions are changed. */}
 				<Button variant="outline" size="sm" data-slot="agent-settings" onClick={() => store.openSettings("agents", tab.agent)}><SettingsIcon data-icon="inline-start" />Agent settings</Button>
 			</EmptyContent>

@@ -14,6 +14,8 @@ export interface Conversation {
 	expires?: number;
 	/** The folder opened for it, if any. */
 	folder?: string;
+	/** The model chosen for this conversation alone, if any. */
+	model?: string;
 	/** The worktree it works in, if it has one: a checkout of its own on a branch pine/<name>. */
 	worktree?: { branch: string; base: string; path: string; repo: string };
 	/** The group of the agent's conversations it is in, if any. */
@@ -176,6 +178,7 @@ export class Client {
 	/** Put a conversation into a group (made if new), or with null take it out. */
 	setGroup = (agent: string, session: string, group: string | null) => this.post<{ session: string; group?: string; moved: string[] }>(`/agents/${agent}/group`, { session, group });
 	folder = (agent: string, session: string) => this.get<{ folder?: string; workspace: string }>(`/agents/${agent}/folder?session=${encodeURIComponent(session)}`);
+	sessionModel = (agent: string, session: string) => this.get<{ model?: string; override?: string; modelProblem?: string }>(`/agents/${agent}/model?session=${encodeURIComponent(session)}`);
 	programs = (agent: string, session: string) => this.get<Array<{ id: number; command: string; processes: number; ports: number[]; seconds: number; background?: boolean; output?: string }>>(`/agents/${agent}/programs?session=${encodeURIComponent(session)}`);
 	goal = (agent: string, session: string) => this.get<{ goal?: GoalInfo }>(`/agents/${agent}/goal?session=${encodeURIComponent(session)}`);
 	/** The boards a conversation can use (its own first), and one board with everything on it. */
@@ -225,7 +228,7 @@ export class Client {
 	compact = (agent: string, session: string) => this.post<{ task: number }>(`/agents/${agent}/compact`, { session });
 	setThinking = (agent: string, level: string) => this.post<{ level: string }>(`/agents/${agent}/thinking`, { level });
 	setMode = (agent: string, mode: string, anyway?: string) => this.post<{ mode: string }>(`/agents/${agent}/mode`, { mode, session: anyway, anyway: anyway !== undefined });
-	setModel = (agent: string, model: string) => this.post<{ model: string }>(`/agents/${agent}/model`, { model });
+	setModel = (agent: string, model: string | null, session?: string) => this.post<{ model?: string; override?: string }>(`/agents/${agent}/model`, session ? { session, model } : { model });
 	approvals = () => this.get<any[]>("/approvals");
 	decide = (id: string, allow: boolean, always = false, values?: Record<string, string>) => this.post<{ decided: boolean }>(`/approvals/${id}`, { allow, always, values });
 	emit = (topic: string, payload: unknown) => this.post<{ id: number }>("/events", { topic, payload });

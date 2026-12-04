@@ -233,6 +233,11 @@ export class HttpServer {
 					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
 					return send(200, { folder: this.manager.folderOf(parts[1], q.get("session") ?? "main"), workspace: this.cfg.agents[parts[1]].workspace });
 				}
+				// The model a conversation runs on, whether it was overridden for that conversation alone, and why it cannot answer if so.
+				if (parts[0] === "agents" && parts[2] === "model" && parts.length === 3) {
+					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+					return send(200, await this.manager.sessionModelInfo(parts[1], q.get("session") ?? "main"));
+				}
 				// The browser of a conversation, for a UI that shows it itself: where it is, and the page as a picture.
 				if (parts[0] === "agents" && parts[2] === "browser" && (parts.length === 3 || (parts[3] === "frame" && parts.length === 4))) {
 					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
@@ -496,6 +501,11 @@ export class HttpServer {
 				return send(200, { level: body.level });
 			}
 			if (parts[0] === "agents" && parts[2] === "model" && parts.length === 3) {
+				if (typeof body.session === "string" && body.session) {
+					const model = body.model === null || body.model === "" ? null : typeof body.model === "string" ? body.model : undefined;
+					if (model === undefined) throw new HttpError(400, "model required");
+					return send(200, await this.manager.setSessionModel(parts[1], body.session, model));
+				}
 				if (typeof body.model !== "string") throw new HttpError(400, "model required");
 				await this.manager.setModel(parts[1], body.model);
 				return send(200, { model: body.model });

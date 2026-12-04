@@ -475,3 +475,43 @@ test("tui: main auto-titles, pins, renames, and removing a non-main agent's main
 	ui.term.type([KEY.enter]); // choose erase agent
 	await until(() => !ui.h.pine.cfg.agents.scout, 6000, "scout agent removed");
 });
+
+test("tui: /model switches only the active conversation tab and /model default clears it", async (tc) => {
+	const t = await open({ pine: { defaults: { model: "mock/m" } }, agents: { main: {} } });
+	tc.after(() => t.close());
+	await t.ready();
+
+	const modelsFile = path.join(t.h.home, "models.json");
+	const json = JSON.parse(fs.readFileSync(modelsFile, "utf8"));
+	json.providers.mock.models.push({ ...json.providers.mock.models[0], id: "other", name: "Other" });
+	fs.writeFileSync(modelsFile, JSON.stringify(json));
+	await t.h.pine.agents.reloadModels();
+
+	const modelForPrompt = (needle: string) =>
+		t.h.mock.state.requests.findLast((r: any) => r.body.messages.some((m: any) => m.role === "user" && JSON.stringify(m.content).includes(needle)))?.body.model;
+
+	t.send("/new notes");
+	await t.tabsAre("main·main", "main·notes");
+	t.send("/model mock/other");
+	await t.barSays("other");
+
+	t.send("prompt-in-notes");
+	await t.sees("ECHO[prompt-in-notes]");
+	assert.equal(modelForPrompt("prompt-in-notes"), "other");
+
+	t.term.type([KEY.tab]);
+	await t.inFront("main·main");
+	await t.barSays("m");
+	t.send("prompt-in-main");
+	await t.sees("ECHO[prompt-in-main]");
+	assert.equal(modelForPrompt("prompt-in-main"), "m");
+	assert.equal(t.h.pine.cfg.agents.main.model, undefined, "agent default stayed unset");
+
+	t.term.type([KEY.tab]);
+	await t.inFront("main·notes");
+	t.send("/model default");
+	await t.barSays("m");
+	t.send("after-reset-notes");
+	await t.sees("ECHO[after-reset-notes]");
+	assert.equal(modelForPrompt("after-reset-notes"), "m");
+});

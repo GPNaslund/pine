@@ -91,22 +91,17 @@ export const COMMANDS: Command[] = [
 	{ name: "swarm", title: "Swarm", about: "Have the agent lead a job. Sub-agents work through it on the board, and the answer is checked", hint: "[what is to be done|pause|resume|clear]", chat: true, run: (args, tab) => (chat(tab) ? store.setSwarm(tab!, args) : undefined) },
 	{ name: "stop", title: "Stop", about: "Stop what the agent is doing", keys: "⌘.", run: (_a, tab) => (tab?.busy ? store.stop(tab) : store.flash("Nothing is running.")) },
 	{
-		name: "model", title: "Model", about: "Show or switch this agent's model", hint: "[provider/id]", keys: "⇧⌘M", chat: true,
+		name: "model", title: "Model", about: "Show or switch this conversation's model", hint: "[provider/id|default]", keys: "⇧⌘M", chat: true,
 		run: async (args, tab) => {
 			const t = chat(tab);
 			if (!t) return;
 			const wanted = args.trim();
 			if (!wanted) return store.pickModel(t);
+			if (wanted.toLowerCase() === "default") return void (await store.setSessionModel(t, null));
 			const models = await api.models().catch(() => [] as string[]);
 			const hit = models.find((m) => m === wanted) ?? (models.filter((m) => m.includes(wanted)).length === 1 ? models.find((m) => m.includes(wanted)) : undefined);
 			if (!hit) return store.flash(`No single model matches "${wanted}".`, "bad");
-			if (await store.attempt(() => api.setModel(t.agent, hit))) {
-				const info = store.agent(t.agent);
-				if (info) info.model = hit;
-				t.note(`${t.agent} now uses ${hit}.`);
-				t.touch();
-				store.touch();
-			}
+			await store.setSessionModel(t, hit);
 		},
 	},
 	{

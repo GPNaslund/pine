@@ -480,6 +480,120 @@ test("a model chosen for an agent is saved and still set after a restart", async
 	await h.close();
 });
 
+test("each conversation keeps its own model across restarts, sub-agents, branches, renames and moves without switching other sessions", async () => {
+	const h = await harness({
+		pine: { defaults: { model: "mock/m" }, http: { port: 0 } },
+		agents: {
+			main: { agent: { description: "front desk", subagents: { enabled: true } } },
+			helper: { agent: { description: "helper" } },
+		},
+	});
+	const modelsFile = path.join(h.home, "models.json");
+	const json = JSON.parse(fs.readFileSync(modelsFile, "utf8"));
+	json.providers.mock.models.push({ ...json.providers.mock.models[0], id: "other", name: "Other" }, { ...json.providers.mock.models[0], id: "third", name: "Third" });
+	fs.writeFileSync(modelsFile, JSON.stringify(json));
+	await h.pine.agents.reloadModels();
+
+	const modelForPrompt = (needle: string) => {
+		const req = h.mock.state.requests.findLast((r: any) => r.body.messages.some((m: any) => m.role === "user" && JSON.stringify(m.content).includes(needle)));
+		return req?.body.model;
+	};
+	const call = async (method: string, url: string, body?: unknown) => {
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}${url}`, {
+			method,
+			headers: { authorization: `Bearer ${h.pine.token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+			body: body !== undefined ? JSON.stringify(body) : undefined,
+		});
+		return { status: res.status, body: (await res.json()) as any };
+	};
+
+	// Three conversations of the same agent start on its default model.
+	await h.pine.agents.run({ agent: "main", session: "main", prompt: "first-main", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "first-s1", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s2", prompt: "first-s2", trust: "owner" });
+	assert.equal(modelForPrompt("first-main"), "m");
+	assert.equal(modelForPrompt("first-s1"), "m");
+	assert.equal(modelForPrompt("first-s2"), "m");
+
+	// Switch ONLY s1 via the HTTP API; main, s2 and agent.json stay untouched.
+	const bad = await call("POST", "/agents/main/model", { session: "s1", model: "mock/nope" });
+	assert.equal(bad.status, 400);
+	const switched = await call("POST", "/agents/main/model", { session: "s1", model: "mock/other" });
+	assert.equal(switched.status, 200);
+	assert.deepEqual(switched.body, { model: "mock/other", override: "mock/other" });
+	assert.equal(JSON.parse(fs.readFileSync(path.join(h.home, "agents", "main", "agent.json"), "utf8")).model, undefined, "agent.json is not changed by a conversation switch");
+	assert.deepEqual((await call("GET", "/agents/main/model?session=s1")).body, { model: "mock/other", override: "mock/other" });
+	assert.deepEqual((await call("GET", "/agents/main/model?session=s2")).body, { model: "mock/m" });
+
+	await h.pine.agents.run({ agent: "main", session: "main", prompt: "second-main", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "second-s1", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s2", prompt: "second-s2", trust: "owner" });
+	assert.equal(modelForPrompt("second-main"), "m", "main stays on the default");
+	assert.equal(modelForPrompt("second-s1"), "other", "s1 uses its chosen model");
+	assert.equal(modelForPrompt("second-s2"), "m", "s2 stays on the default");
+	assert.equal(h.mock.state.requests.findLast((r: any) => JSON.stringify(r.body.messages).includes("second-s1")).body.messages.filter((m: any) => m.role === "user").length, 2, "s1 keeps its history across the switch");
+	assert.ok(notesOf(h.mock.state.requests.findLast((r: any) => JSON.stringify(r.body.messages).includes("second-s1"))).at(-1)!.includes("The model you run on: mock/other"));
+
+	// Conversations list reports the override only on s1.
+	const convs = h.pine.agents.conversations("main");
+	assert.equal(convs.find((c) => c.session === "s1")?.model, "mock/other");
+	assert.equal(convs.find((c) => c.session === "s2")?.model, undefined);
+
+	// Survives a restart.
+	await h.restart();
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "after-restart-s1", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s2", prompt: "after-restart-s2", trust: "owner" });
+	assert.equal(modelForPrompt("after-restart-s1"), "other");
+	assert.equal(modelForPrompt("after-restart-s2"), "m");
+
+	// Untrusted runs stay on the agent's model rather than inheriting an owner conversation's override.
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "untrusted-s1", trust: "untrusted" });
+	assert.equal(modelForPrompt("untrusted-s1"), "m");
+
+	// Sub-agents inherit their conversation's model unless given an explicit model of their own.
+	const childOf = (marker: string) => h.mock.state.requests.filter((q: any) => users(q)[0]?.includes(marker) && !users(q)[0].includes("<<MOCK"));
+	h.mock.state.scripts.subInherit = [{ text: "child-inherited" }];
+	h.mock.state.scripts.subExplicit = [{ text: "child-explicit" }];
+	await h.pine.agents.run({
+		agent: "main",
+		session: "s1",
+		trust: "owner",
+		prompt: mockMsg([
+			{
+				tools: [
+					{ name: "subagent", args: { tasks: ["work-inherit @@REF:subInherit@@"] } },
+					{ name: "subagent", args: { model: "mock/m", tasks: ["work-explicit @@REF:subExplicit@@"] } },
+				],
+			},
+			{ text: "all-done" },
+		]),
+	});
+	assert.deepEqual([...new Set(childOf("work-inherit").map((q: any) => q.body.model))], ["other"], "a sub-agent without an explicit model inherits its conversation's model");
+	assert.deepEqual([...new Set(childOf("work-explicit").map((q: any) => q.body.model))], ["m"], "a sub-agent given a model runs on that model");
+
+	// Changing the agent's default updates sessions without an override, while s1 keeps its own.
+	await h.pine.agents.setModel("main", "mock/third");
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "after-default-s1", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s2", prompt: "after-default-s2", trust: "owner" });
+	assert.equal(modelForPrompt("after-default-s1"), "other", "s1 keeps its per-conversation override");
+	assert.equal(modelForPrompt("after-default-s2"), "third", "s2 follows the agent's new default");
+
+	// Branching, renaming and moving preserve the conversation's model; null resets back to agent default.
+	const branched = await h.pine.agents.branchSession("main", "s1", undefined, "s1-branch");
+	assert.equal(h.pine.agents.sessionModel("main", branched.session), "mock/other");
+	const renamed = await h.pine.agents.renameSession("main", "s1", "s1-renamed");
+	assert.equal(h.pine.agents.sessionModel("main", "s1"), undefined);
+	assert.equal(h.pine.agents.sessionModel("main", renamed.session), "mock/other");
+	const moved = await h.pine.agents.moveSession("main", renamed.session, "helper");
+	assert.equal(h.pine.agents.sessionModel("helper", moved.session), "mock/other");
+	const cleared = await h.pine.agents.setSessionModel("main", branched.session, null);
+	assert.deepEqual(cleared, { model: "mock/third" });
+	assert.equal(h.pine.agents.sessionModel("main", branched.session), undefined);
+	await h.pine.agents.run({ agent: "main", session: branched.session, prompt: "branch-back-to-default", trust: "owner" });
+	assert.equal(modelForPrompt("branch-back-to-default"), "third");
+	await h.close();
+});
+
 test("what a model server has already read never changes: later requests only add to the end", { skip: process.platform === "win32" && "describes an agent in safe mode, which needs a sandbox Windows does not have (docs/adr/0004-three-systems.md)" }, async () => {
 	const stub = path.resolve(import.meta.dirname, "../baseline/tests/mcp-stdio-server.mjs");
 	const h = await harness({ agents: { main: { agent: { state: { inject: ["house/#"] }, mcp: { notes: { command: process.execPath, args: [stub] } } } } } });

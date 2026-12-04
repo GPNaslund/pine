@@ -160,7 +160,7 @@ export function AgentView({ tab }: { tab: Tab }) {
 						</ItemActions>
 					</Item>
 					<div className={cn("flex flex-wrap gap-1.5", INSET)}>
-						<AgentFacts agent={info} mainId={store.agents.find((a) => a.main)?.id} pick={{ model: () => void s.pickModel(tab), reasoning: () => void s.pickReasoning(tab), mode: () => void s.pickMode(tab) }} />
+						<AgentFacts agent={{ ...info, model: store.modelOf(tab) }} mainId={store.agents.find((a) => a.main)?.id} pick={{ model: () => void s.pickModel(tab), reasoning: () => void s.pickReasoning(tab), mode: () => void s.pickMode(tab) }} />
 					</div>
 				</header>
 

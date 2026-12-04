@@ -35,7 +35,8 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 | Request | Purpose |
 |---|---|
 | `POST /agents` `{ id, instructions, description?, color?, model?, tools? }`, `POST /agents/<id>/update` `{ color?, scroll?, instructions?, soul?, tooling?, model?, thinking?, mode?, tools?, delegates?, network?, read?, write?, forget?, listen?, subagentWait? }`, `POST /agents/<id>/id` `{ agent, to }`, `POST /agents/<id>/erase` `{ agent, keepFiles? }` | Create, change, rename (409 while it works) or remove an agent with everything it has, as `pine agent add`, `update`, `rename`, `remove`. `id` and `erase` repeat the id in `agent` |
-| `POST /agents/<id>/model` `{ model }` | Sets and saves the agent's model |
+| `GET /agents/<id>/model?session=` | The conversation's effective model (`model`), its per-conversation override (`override`, if set), and `modelProblem` if it cannot answer |
+| `POST /agents/<id>/model` `{ model, session? }` | With `session`: sets that conversation's model (`null` goes back to the agent's default), leaving other conversations unchanged. Without `session`: sets and saves the agent's default model |
 | `POST /agents/<id>/thinking` `{ level }` | Sets and saves its reasoning level |
 | `POST /agents/<id>/mode` `{ mode, session?, anyway? }` | Sets its mode; `anyway: true` with a `session` keeps bypass there after outside content |
 | `GET /agents/<id>/todos?session=` | The agent's list of steps in that conversation |
@@ -45,7 +46,7 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 
 | Request | Purpose |
 |---|---|
-| `GET /agents/<id>/sessions` | Each conversation's key (`session`) and, when it differs, its `name` as given; messages, last use, pin, tab, folder, removal date, `branch` (`from`, `at`), `worktree`, `group` |
+| `GET /agents/<id>/sessions` | Each conversation's key (`session`) and, when it differs, its `name` as given; messages, last use, pin, tab, folder, `model` (if overridden for that conversation), removal date, `branch` (`from`, `at`), `worktree`, `group` |
 | `POST /agents/<id>/pin` `{ session, pinned? }` | Pins (keeps) a conversation; `pinned: false` unpins |
 | `POST /agents/<id>/rename` `{ session, to }` | Renames a conversation to any text, also while it works. Answers its key (`session`) and `name` |
 | `POST /agents/<id>/remove` `{ session }` | Removes one for good; not `main`, not while it works. A pin, a rename and a removal are told to every UI that is running, so that their tabs follow |

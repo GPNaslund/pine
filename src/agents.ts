@@ -1192,10 +1192,29 @@ export class AgentManager {
 		return this.resolveModel(ref);
 	}
 
-	/** Whether the agent's model looks at images. No model yet: it does not. */
-	private canSee(agent: AgentConfig): boolean {
+	/** The model chosen for one conversation alone, if any (`model:<agent>:<session>`). Untrusted runs use the agent's model. */
+	sessionModel(agentId: string, session: string): string | undefined {
+		if (session.endsWith("~u")) return undefined;
+		const ref = this.kv.get<string>(`model:${agentId}:${sessionKey(session.replace(/~[^~]+$/, ""))}`);
+		return typeof ref === "string" && ref ? ref : undefined;
+	}
+
+	/** What model a conversation runs on, whether it was set for this conversation alone, and why it cannot answer if so. */
+	async sessionModelInfo(agentId: string, session: string): Promise<{ model?: string; override?: string; modelProblem?: string }> {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		const override = this.sessionModel(agentId, session);
+		const model = override ?? agent.model ?? this.cfg.defaults.model;
+		const available = new Set(await this.availableModels());
+		const problem = this.modelProblem(model, available);
+		return { ...(model ? { model } : {}), ...(override ? { override } : {}), ...(problem ? { modelProblem: problem } : {}) };
+	}
+
+	/** Whether a model (this conversation's, an explicit override, or the agent's) looks at images. No model yet: it does not. */
+	private canSee(agent: AgentConfig, session?: string, own?: string): boolean {
 		try {
-			return this.modelFor(agent).input?.includes("image") === true;
+			const ref = own ?? (session ? this.sessionModel(agent.id, session) : undefined);
+			return (ref ? this.resolveModel(ref) : this.modelFor(agent)).input?.includes("image") === true;
 		} catch {
 			return false;
 		}
@@ -1218,12 +1237,13 @@ export class AgentManager {
 		return queue;
 	}
 
-	/** The model a run of this task is on, as "provider/id": the one a sub-agent was given, its agent's, or the default. */
+	/** The model a run of this task is on, as "provider/id": the one a sub-agent was given, its conversation's, its agent's, or the default. */
 	private modelRefOf(task: Task, agent: AgentConfig): string | undefined {
-		return task.meta.model ?? agent.model ?? this.cfg.defaults.model;
+		const own = task.meta.trust === "owner" ? this.sessionModel(agent.id, this.permSession(task)) : undefined;
+		return task.meta.model ?? own ?? agent.model ?? this.cfg.defaults.model;
 	}
 
-	/** The model a session runs on: its agent's, or the one a sub-agent was given. */
+	/** The model a session runs on: its conversation's or sub-agent's own model, or its agent's. */
 	private modelOf(agent: AgentConfig, live: Pick<Live, "model">): any {
 		return live.model ? this.resolveModel(live.model) : this.modelFor(agent);
 	}
@@ -1286,8 +1306,9 @@ export class AgentManager {
 	}
 
 	/**
-	 * Switch an agent to another model and save the choice in its agent.json, so it is still the
-	 * agent's model after a restart. Sessions pick it up with their next task and keep their history.
+	 * Switch an agent's default model and save the choice in its agent.json, so it is still the
+	 * agent's model after a restart. Sessions without a model of their own pick it up with their
+	 * next task and keep their history.
 	 */
 	async setModel(agentId: string, ref: string): Promise<void> {
 		const agent = this.cfg.agents[agentId];
@@ -1298,8 +1319,41 @@ export class AgentManager {
 		editJson(path.join(agent.dir, "agent.json"), (json) => {
 			json.model = ref;
 		});
-		await this.refreshSessions([agentId]);
+		for (const live of [...this.lives.values()]) {
+			if (live.agent.id !== agentId || live.leaf || this.sessionModel(agentId, live.key)) continue;
+			if (live.current) live.stale = true;
+			else await this.dispose(live);
+		}
 		this.log.info(`agent ${agentId} now uses ${ref}`);
+	}
+
+	/**
+	 * Switch one conversation to another model, or with `null` back to its agent's default model.
+	 * Other conversations of the same agent keep their own models. Stored per conversation so it
+	 * survives a restart; the conversation picks it up with its next task and keeps its history.
+	 */
+	async setSessionModel(agentId: string, session: string, ref: string | null): Promise<{ model?: string; override?: string }> {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		const key = sessionKey(session);
+		if (ref !== null) {
+			await this.ensureModelsFresh();
+			this.resolveModel(ref);
+		}
+		const fallback = agent.model ?? this.cfg.defaults.model;
+		const override = ref !== null && ref !== fallback ? ref : undefined;
+		this.kv.set(`model:${agentId}:${key}`, override ?? null);
+		// Only this conversation's own live session is refreshed; other conversations of this agent stay as they are.
+		for (const live of [...this.lives.values()]) {
+			if (live.agent.id !== agentId || live.leaf) continue;
+			if (live.key !== key && live.perm !== `${agentId}:${key}`) continue;
+			if (live.current) live.stale = true;
+			else await this.dispose(live);
+		}
+		this.conversationChanged("model", agentId, key);
+		this.log.info(override ? `conversation ${key} of ${agentId} now uses ${override}` : `conversation ${key} of ${agentId} uses ${agentId}'s default model${fallback ? ` (${fallback})` : ""} again`);
+		const model = override ?? fallback;
+		return { ...(model ? { model } : {}), ...(override ? { override } : {}) };
 	}
 
 	// ---- tasks ---------------------------------------------------------------------------------
@@ -1339,7 +1393,7 @@ export class AgentManager {
 		if (o.attachments?.length) {
 			if (trust !== "owner") throw new Error("only the owner can attach files");
 			const saved = this.saveAttachments(agent, o.attachments);
-			const seen = saved.images.length && this.canSee(agent);
+			const seen = saved.images.length && this.canSee(agent, trust === "owner" ? (o.parent ? this.permSession(o.parent) : session) : undefined, o.model);
 			if (seen) images = [...(images ?? []), ...saved.images];
 			prompt += `${prompt ? "\n\n" : ""}[files attached by your owner, saved in your workspace: ${saved.files.join(", ")}${saved.images.length ? (seen ? "; the images are also shown to you" : "; your model cannot look at images, so work with the files") : ""}]`;
 		}
@@ -2137,7 +2191,7 @@ export class AgentManager {
 	 * An agent's conversations: pinned ones first, then the most recently used. `expires` is when
 	 * one is removed by itself if nothing more is said in it; one without it stays.
 	 */
-	conversations(agentId: string): Array<{ session: string; name?: string; topic?: string; tasks: number; last: number; pinned: boolean; open: boolean; working: boolean; outside?: string; expires?: number; folder?: string; group?: string; branch?: { from: string; at?: number }; worktree?: { branch: string; base: string; path: string; repo: string } }> {
+	conversations(agentId: string): Array<{ session: string; name?: string; topic?: string; tasks: number; last: number; pinned: boolean; open: boolean; working: boolean; outside?: string; expires?: number; folder?: string; model?: string; group?: string; branch?: { from: string; at?: number }; worktree?: { branch: string; base: string; path: string; repo: string } }> {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
 		const pinned = this.pinned();
@@ -2153,15 +2207,17 @@ export class AgentManager {
 			const working = [...this.running.values()].some((r) => r.task.agent === agentId && r.task.session === s.session);
 			const name = s.session.endsWith("~u") ? undefined : this.nameOf(agentId, s.session);
 			const topic = s.session.endsWith("~u") ? undefined : s.topic;
-			return { session: s.session, tasks: s.tasks, last: s.last, ...(name ? { name } : {}), ...(topic ? { topic } : {}), pinned: pinned.includes(`${agentId}:${s.session}`), open: open.includes(s.session), working, outside: this.outsideMark(agentId, s.session), expires: stays ? undefined : s.last + days * 86_400_000, folder: this.folderOf(agentId, s.session), ...(group ? { group } : {}), branch: s.session.endsWith("~u") ? undefined : this.branchOf(agentId, s.session), worktree: s.session.endsWith("~u") ? undefined : worktreeBrief(this.worktreeOf(agentId, s.session)) };
+			const model = this.sessionModel(agentId, s.session);
+			return { session: s.session, tasks: s.tasks, last: s.last, ...(name ? { name } : {}), ...(topic ? { topic } : {}), pinned: pinned.includes(`${agentId}:${s.session}`), open: open.includes(s.session), working, outside: this.outsideMark(agentId, s.session), expires: stays ? undefined : s.last + days * 86_400_000, folder: this.folderOf(agentId, s.session), ...(model ? { model } : {}), ...(group ? { group } : {}), branch: s.session.endsWith("~u") ? undefined : this.branchOf(agentId, s.session), worktree: s.session.endsWith("~u") ? undefined : worktreeBrief(this.worktreeOf(agentId, s.session)) };
 		});
-		// An untouched "main" conversation with a user-set name or pin still appears so UIs keep that state across reloads.
+		// An untouched "main" conversation with a user-set name, pin or model still appears so UIs keep that state across reloads.
 		if (!list.some((s) => s.session === "main")) {
 			const name = this.nameOf(agentId, "main");
 			const isPinned = pinned.includes(`${agentId}:main`);
-			if (name || isPinned) {
+			const model = this.sessionModel(agentId, "main");
+			if (name || isPinned || model) {
 				const group = this.groupOf(agentId, "main");
-				list.push({ session: "main", tasks: 0, last: 0, ...(name ? { name } : {}), pinned: isPinned, open: open.includes("main"), working: [...this.running.values()].some((r) => r.task.agent === agentId && r.task.session === "main"), outside: this.outsideMark(agentId, "main"), expires: undefined, folder: this.folderOf(agentId, "main"), ...(group ? { group } : {}), branch: undefined, worktree: worktreeBrief(this.worktreeOf(agentId, "main")) });
+				list.push({ session: "main", tasks: 0, last: 0, ...(name ? { name } : {}), pinned: isPinned, open: open.includes("main"), working: [...this.running.values()].some((r) => r.task.agent === agentId && r.task.session === "main"), outside: this.outsideMark(agentId, "main"), expires: undefined, folder: this.folderOf(agentId, "main"), ...(model ? { model } : {}), ...(group ? { group } : {}), branch: undefined, worktree: worktreeBrief(this.worktreeOf(agentId, "main")) });
 			}
 		}
 		// A branch whose conversation is gone is a conversation like any other.
@@ -2482,7 +2538,7 @@ export class AgentManager {
 	 * works now, a UI asks. Nothing is kept of it: what is kept is the list of tabs, which a UI
 	 * that starts later opens.
 	 */
-	conversationChanged(change: "open" | "close" | "rename" | "remove" | "pin" | "folder" | "group", agentId: string, session: string, to?: string): void {
+	conversationChanged(change: "open" | "close" | "rename" | "remove" | "pin" | "folder" | "group" | "model", agentId: string, session: string, to?: string): void {
 		this.bus.publish("pine/conversation", { change, agent: agentId, session, ...(to ? { to } : {}) }, { persist: false, source: "pine" });
 	}
 
@@ -2559,6 +2615,7 @@ export class AgentManager {
 			this.kv.set(`bookmarks:${agentId}:${key}`, null);
 			this.slots.forget(`${agentId}:${key}`);
 			this.kv.set(`folder:${agentId}:${key}`, null);
+			this.kv.set(`model:${agentId}:${key}`, null);
 			this.kv.set(`group:${agentId}:${key}`, null);
 			this.kv.set(`name:${agentId}:${key}`, null);
 			this.goals.drop(agentId, key);
@@ -2853,6 +2910,9 @@ export class AgentManager {
 		const folder = this.kv.get<string>(`folder:${agentId}:${a}`);
 		this.kv.set(`folder:${agentId}:${a}`, null);
 		if (folder) this.kv.set(`folder:${agentId}:${b}`, folder);
+		const model = this.kv.get<string>(`model:${agentId}:${a}`);
+		this.kv.set(`model:${agentId}:${a}`, null);
+		if (model) this.kv.set(`model:${agentId}:${b}`, model);
 		const group = this.kv.get<string>(`group:${agentId}:${a}`);
 		this.kv.set(`group:${agentId}:${a}`, null);
 		if (group) this.kv.set(`group:${agentId}:${b}`, group);
@@ -2959,6 +3019,8 @@ export class AgentManager {
 		if (prefix) this.kv.set(`prefix:${agentId}:${to}`, prefix);
 		const folder = this.kv.get<string>(`folder:${agentId}:${from}`);
 		if (folder) this.kv.set(`folder:${agentId}:${to}`, folder);
+		const model = this.kv.get<string>(`model:${agentId}:${from}`);
+		if (model) this.kv.set(`model:${agentId}:${to}`, model);
 		// It is shown under the original, so it is in the original's group.
 		const group = this.kv.get<string>(`group:${agentId}:${from}`);
 		if (group) this.kv.set(`group:${agentId}:${to}`, group);
@@ -3033,6 +3095,8 @@ export class AgentManager {
 		const outside = this.outsideMark(agentId, from);
 		if (outside) this.kv.set(`taint:${toAgent}:${to}`, outside);
 		if (folder) this.kv.set(`folder:${toAgent}:${to}`, folder);
+		const model = this.kv.get<string>(`model:${agentId}:${from}`);
+		if (model && model !== (target.model ?? this.cfg.defaults.model)) this.kv.set(`model:${toAgent}:${to}`, model);
 		const bookmarks = remapBookmarks(this.bookmarksOf(agentId, from), ids);
 		if (bookmarks.length) this.kv.set(`bookmarks:${toAgent}:${to}`, bookmarks);
 		const name = this.nameOf(agentId, from);
@@ -4966,10 +5030,14 @@ export class AgentManager {
 			lastUsed: Date.now(),
 		};
 
-		// A sub-agent runs on the model, and at the reasoning level, its conversation chose for it. Nothing else of it differs.
+		// A conversation runs on its own model if one was chosen for it; a sub-agent runs on the model
+		// it was given, or its conversation's model, and at the reasoning level it was given.
+		const ownModel = trust === "owner" ? this.sessionModel(agent.id, this.permSession(task)) : undefined;
 		if (profile.leaf) {
-			live.model = task.meta.model;
+			live.model = task.meta.model ?? ownModel;
 			live.thinking = task.meta.thinking;
+		} else {
+			live.model = ownModel;
 		}
 		const runtimeUsed = this.modelRuntime;
 		const model = this.modelOf(agent, live);
@@ -5219,7 +5287,8 @@ export class AgentManager {
 		let provider: string | undefined = this.lives.get(`${agentId}:${sessionKey(session)}`)?.session?.model?.provider;
 		if (!provider) {
 			try {
-				provider = this.modelFor(agent)?.provider;
+				const own = this.sessionModel(agentId, session);
+				provider = (own ? this.resolveModel(own) : this.modelFor(agent))?.provider;
 			} catch {}
 		}
 		return this.quotas.ask(provider, this.modelRuntime as any);

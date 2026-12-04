@@ -53,11 +53,15 @@ test("what was typed is sent: it is the owner's message, the agent reads it, and
 	assert.deepEqual(tab.inputs, [typed.trim()]);
 });
 
-test("a model chosen in the picker is the agent's from then on: pine keeps it, and the next message goes to it", async (t) => {
+test("a model chosen in the picker applies only to that conversation: other sessions and agent.json stay untouched, and default switches back", async (t) => {
 	const p = await openPage({ agents: { main: {} }, models: [{ id: "other" }] });
 	t.after(() => p.close());
 	const tab = p.tab();
 	await p.until(() => tab.loaded, "the conversation to be read");
+	await p.store.openTab("main", "s2");
+	const s2 = p.store.tabs.find((x) => x.kind === "chat" && x.agent === "main" && x.session === "s2")!;
+	await p.until(() => s2.loaded, "the second conversation to be read");
+
 	const picking = p.store.pickModel(tab);
 	await p.until(() => p.store.picker && !p.store.picker.loading, "the picker with pine's models");
 	const picker = p.store.picker!;
@@ -68,22 +72,50 @@ test("a model chosen in the picker is the agent's from then on: pine keeps it, a
 	picker.done("mock/other");
 	await picking;
 	assert.equal(p.store.picker, undefined);
-	assert.equal(p.store.agent("main")!.model, "mock/other");
-	assert.equal(kept(p, "main").model, "mock/other");
+	// Only the picked tab switched; s2 and agent.json stay on the default.
+	assert.equal(tab.model, "mock/other");
+	assert.equal(p.store.modelOf(tab), "mock/other");
+	assert.equal(s2.model, undefined);
+	assert.equal(p.store.modelOf(s2), "mock/m");
+	assert.equal(p.store.agent("main")!.model, "mock/m");
+	assert.equal(kept(p, "main").model, undefined);
+
 	await p.store.submit(tab, "hello-other-model");
-	await p.until(() => p.answers().length === 1 && !tab.busy, "the answer");
-	const asked = p.h.mock.state.requests.filter((r: any) => JSON.stringify(r.body.messages).includes("hello-other-model"));
-	assert.deepEqual([...new Set(asked.map((r: any) => r.body.model))], ["other"]);
+	await p.until(() => p.answers(tab).length === 1 && !tab.busy, "the answer on the overridden tab");
+	await p.store.submit(s2, "hello-default-model");
+	await p.until(() => p.answers(s2).length === 1 && !s2.busy, "the answer on the second tab");
+	const askedOther = p.h.mock.state.requests.filter((r: any) => JSON.stringify(r.body.messages).includes("hello-other-model"));
+	const askedDefault = p.h.mock.state.requests.filter((r: any) => JSON.stringify(r.body.messages).includes("hello-default-model"));
+	assert.deepEqual([...new Set(askedOther.map((r: any) => r.body.model))], ["other"]);
+	assert.deepEqual([...new Set(askedDefault.map((r: any) => r.body.model))], ["m"]);
+
+	// Picking the agent's default switches the conversation back.
+	const pickingBack = p.store.pickModel(tab);
+	await p.until(() => p.store.picker && !p.store.picker.loading, "the picker with default option");
+	assert.equal(p.store.picker!.current, "mock/other");
+	assert.equal(p.store.picker!.items[0].value, "default");
+	p.store.picker!.done("default");
+	await pickingBack;
+	assert.equal(tab.model, undefined);
+	assert.equal(p.store.modelOf(tab), "mock/m");
+
+	// A model change made from another UI or API updates the matching tab via pine/conversation.
+	await p.call("POST", "/agents/main/model", { session: "s2", model: "mock/other" });
+	await p.until(() => s2.model === "mock/other", "s2 to follow the model change event");
+	assert.equal(tab.model, undefined, "main tab stays on the default");
 });
 
-test("a picker closed without a choice leaves the agent's model as it was", async (t) => {
+test("a picker closed without a choice leaves the conversation's model as it was", async (t) => {
 	const p = await openPage({ agents: { main: {} }, models: [{ id: "other" }] });
 	t.after(() => p.close());
-	const picking = p.store.pickModel(p.tab());
+	const tab = p.tab();
+	const picking = p.store.pickModel(tab);
 	await p.until(() => p.store.picker && !p.store.picker.loading, "the picker with pine's models");
 	p.store.picker!.done(undefined);
 	await picking;
 	assert.equal(p.store.picker, undefined);
+	assert.equal(tab.model, undefined);
+	assert.equal(p.store.modelOf(tab), "mock/m");
 	assert.equal(p.store.agent("main")!.model, "mock/m");
 	assert.equal(kept(p, "main").model, undefined);
 });

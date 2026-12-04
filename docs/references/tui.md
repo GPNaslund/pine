@@ -141,7 +141,7 @@ Type `/` for the list; keep typing to narrow it.
 | `/stop` | Stops what the agent is doing |
 | `/goal [objective\|pause\|resume\|clear]` | Goal mode: the agent works round after round until a judge says the objective is met ("Goals") |
 | `/swarm [what is to be done\|pause\|resume\|clear]` | The agent leads sub-agents through a job on the board, and its answer is checked ("Swarms") |
-| `/model [provider/id]` | Switches the agent's model, saved in its `agent.json`; alone, a list to search |
+| `/model [provider/id\|default]` | Switches this conversation's model (saved across restarts; other conversations of the agent keep theirs). `default` goes back to the agent's default model; alone, a list to search |
 | `/reasoning [level]` | How much the model thinks: off, minimal, low, medium, high, xhigh, max. Saved like the model |
 | `/mode [auto\|safe\|manual\|bypass\|plan]` | How much the agent does without asking ("Modes") |
 | `/voice [language]` | Dictate (`ctrl+r`). A language (`/voice de-DE`) holds from then on |
