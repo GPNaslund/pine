@@ -270,3 +270,26 @@ test("how a running turn's tool calls show is pine's setting: read at the start,
 	assert.equal(p.store.toolCalls, "extended");
 	assert.equal(read(p, "pine.json").ui.toolCalls, "extended");
 });
+
+test("edits to models.json push pine/models to the page and bump LISTS so model lists reload without restart", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const { LISTS } = await p.load<typeof import("../../src/things.ts")>("things.ts");
+	assert.deepEqual(await p.api.models(), ["mock/m"]);
+	const before = LISTS.v;
+
+	const file = path.join(p.h.home, "models.json");
+	const data = JSON.parse(fs.readFileSync(file, "utf8"));
+	data.providers.mock.models.push({
+		id: "later",
+		name: "Later",
+		contextWindow: 128000,
+		maxTokens: 4096,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	});
+	fs.writeFileSync(file, JSON.stringify(data, null, 2));
+
+	await p.until(() => LISTS.v > before, "pine/models event to bump LISTS");
+	assert.deepEqual(await p.api.models(), ["mock/later", "mock/m"]);
+});

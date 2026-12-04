@@ -598,3 +598,192 @@ test("a sign-in to ChatGPT (openai-codex) offers GPT-6.2 Sol, which came with pi
 	assert.ok(models.includes("openai-codex/gpt-6.2-sol"), models.filter((m) => m.startsWith("openai-codex/")).join(", "));
 	await h.close();
 });
+
+test("edits to models.json take effect without restarting pine and only refresh sessions whose model changed", async () => {
+	const h = await harness({
+		agents: {
+			main: { agent: { model: "mock/m", thinking: "medium" } },
+			other: { agent: { model: "mock/keep" } },
+		},
+		models: [{ id: "keep" }],
+	});
+	// Open live sessions on both models before touching models.json.
+	assert.equal((await h.pine.agents.run({ agent: "main", prompt: "before", trust: "owner" })).status, "done");
+	assert.equal((await h.pine.agents.run({ agent: "other", prompt: "stay", trust: "owner" })).status, "done");
+	assert.deepEqual(
+		h.pine.agents.status().sessions.map((s) => s.agent).sort(),
+		["main", "other"],
+	);
+	assert.equal(h.mock.state.requests[0].wire.max_completion_tokens, 4096);
+	assert.equal(h.mock.state.requests[0].wire.reasoning_effort, undefined);
+
+	// Edit models.json directly on disk: add mock/fresh and change mock/m's fields while leaving mock/keep alone.
+	const file = path.join(h.home, "models.json");
+	const data = JSON.parse(fs.readFileSync(file, "utf8"));
+	Object.assign(data.providers.mock.models[0], {
+		name: "Mock v2",
+		maxTokens: 2048,
+		reasoning: true,
+		thinkingLevelMap: { medium: "high" },
+	});
+	data.providers.mock.models.push({
+		id: "fresh",
+		name: "Fresh",
+		contextWindow: 128000,
+		maxTokens: 4096,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	});
+	fs.writeFileSync(file, JSON.stringify(data, null, 2));
+
+	// Immediately visible without restart or /models/refresh.
+	const available = await h.pine.agents.availableModels();
+	assert.ok(available.includes("mock/fresh"), available.join(", "));
+	assert.equal(h.pine.agents.models.getModel("mock", "m")?.name, "Mock v2");
+	// The idle session on mock/m was refreshed; the one on unchanged mock/keep stayed open.
+	assert.deepEqual(
+		h.pine.agents.status().sessions.map((s) => s.agent),
+		["other"],
+	);
+
+	// Next turn on main's existing conversation picks up the updated model definition.
+	assert.equal((await h.pine.agents.run({ agent: "main", prompt: "after", trust: "owner" })).status, "done");
+	const afterReq = h.mock.state.requests.at(-1).wire;
+	assert.equal(afterReq.max_completion_tokens, 2048);
+	assert.equal(afterReq.reasoning_effort, "high");
+
+	// Switching to the newly added model works right away.
+	await h.pine.agents.setModel("main", "mock/fresh");
+	assert.equal((await h.pine.agents.run({ agent: "main", prompt: "on fresh", trust: "owner" })).status, "done");
+	assert.equal(h.mock.state.requests.at(-1).wire.model, "fresh");
+	await h.close();
+});
+
+test("edits to a model key in .env and provider headers in models.json take effect on open sessions without restart", async () => {
+	const seenHeaders: Array<Record<string, string | string[] | undefined>> = [];
+	const h = await harness({ agents: { main: {} }, start: false });
+	// Tiny pass-through proxy to the mock server so we can observe custom provider headers too.
+	const proxy = http.createServer(async (req, res) => {
+		seenHeaders.push({ ...req.headers });
+		const chunks: Buffer[] = [];
+		for await (const c of req) chunks.push(Buffer.from(c));
+		const upstream = await fetch(`${h.mock.baseUrl}${req.url}`, {
+			method: req.method,
+			headers: { "content-type": req.headers["content-type"] ?? "application/json", ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}) },
+			body: chunks.length ? Buffer.concat(chunks) : undefined,
+		});
+		res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" });
+		res.end(Buffer.from(await upstream.arrayBuffer()));
+	});
+	await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+	const proxyPort = (proxy.address() as { port: number }).port;
+	try {
+		keyed(h.home, "$MOCK_SERVER_KEY", "MOCK_SERVER_KEY=key-v1\n", {
+			baseUrl: `http://127.0.0.1:${proxyPort}/v1`,
+			headers: { "x-custom-tag": "hdr-v1" },
+		});
+		await h.restart();
+
+		assert.equal((await h.pine.agents.run({ agent: "main", prompt: "first", trust: "owner" })).status, "done");
+		assert.equal(seenHeaders.at(-1)?.authorization, "Bearer key-v1");
+		assert.equal(seenHeaders.at(-1)?.["x-custom-tag"], "hdr-v1");
+
+		// Update the key in .env without restarting pine.
+		fs.writeFileSync(path.join(h.home, ".env"), "MOCK_SERVER_KEY=key-v2\n", { mode: 0o600 });
+		assert.equal((await h.pine.agents.run({ agent: "main", prompt: "second", trust: "owner" })).status, "done");
+		assert.equal(seenHeaders.at(-1)?.authorization, "Bearer key-v2");
+		assert.equal(seenHeaders.at(-1)?.["x-custom-tag"], "hdr-v1");
+
+		// Update provider-level headers in models.json without restarting pine.
+		const file = path.join(h.home, "models.json");
+		const data = JSON.parse(fs.readFileSync(file, "utf8"));
+		data.providers.mock.headers = { "x-custom-tag": "hdr-v2" };
+		fs.writeFileSync(file, JSON.stringify(data, null, 2));
+		assert.equal((await h.pine.agents.run({ agent: "main", prompt: "third", trust: "owner" })).status, "done");
+		assert.equal(seenHeaders.at(-1)?.authorization, "Bearer key-v2");
+		assert.equal(seenHeaders.at(-1)?.["x-custom-tag"], "hdr-v2");
+	} finally {
+		await new Promise<void>((resolve) => proxy.close(() => resolve()));
+		await h.close();
+	}
+});
+
+test("broken models.json keeps the previous working models and recovers once fixed, and watcher emits pine/models", async () => {
+	const h = await harness({ agents: { main: {} } });
+	const file = path.join(h.home, "models.json");
+	const original = JSON.parse(fs.readFileSync(file, "utf8"));
+
+	// Writing invalid JSON must not break existing models or runs.
+	fs.writeFileSync(file, "{ not valid json");
+	assert.ok((await h.pine.agents.availableModels()).includes("mock/m"));
+	assert.equal((await h.pine.agents.run({ agent: "main", prompt: "still works", trust: "owner" })).status, "done");
+	assert.ok(h.logs.some((l) => /WARN/.test(l) && /keeping the models loaded before/.test(l)), h.logs.join("\n"));
+
+	// Subscribe to pine/models and fix models.json with an extra model; watcher picks it up automatically.
+	let notified = 0;
+	const unsub = h.pine.bus.subscribe("pine/models", () => {
+		notified++;
+	});
+	original.providers.mock.models.push({
+		id: "recovered",
+		name: "Recovered",
+		contextWindow: 128000,
+		maxTokens: 4096,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	});
+	fs.writeFileSync(file, JSON.stringify(original, null, 2));
+
+	const deadline = Date.now() + 2500;
+	while (notified === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+	unsub();
+	assert.ok(notified >= 1, "fs.watch should reload models.json and publish pine/models");
+	assert.ok((await h.pine.agents.availableModels()).includes("mock/recovered"));
+	await h.close();
+});
+
+test("watcher does not double-reload after pine's own reloadModels, nor reload on OAuth token rotation or unrelated .env edits", async () => {
+	const h = await harness({ agents: { main: {} }, start: false });
+	const authFile = path.join(h.home, "auth.json");
+	fs.writeFileSync(
+		authFile,
+		JSON.stringify({ "openai-codex": { type: "oauth", access: "tok-1", refresh: "ref-1", expires: Date.now() + 3_600_000 } }),
+		{ mode: 0o600 },
+	);
+	await h.restart();
+
+	let events = 0;
+	const unsub = h.pine.bus.subscribe("pine/models", () => {
+		events++;
+	});
+
+	// 1. Pine's own write + reloadModels(): exactly one reload, even after the 80ms watcher debounce window.
+	const modelsFile = path.join(h.home, "models.json");
+	const data = JSON.parse(fs.readFileSync(modelsFile, "utf8"));
+	data.providers.mock.models.push({
+		id: "once",
+		name: "Once",
+		contextWindow: 128000,
+		maxTokens: 4096,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	});
+	fs.writeFileSync(modelsFile, JSON.stringify(data, null, 2));
+	await h.pine.agents.reloadModels();
+	await new Promise((r) => setTimeout(r, 250));
+	assert.equal(events, 1, "watcher must not trigger a second reload after reloadModels()");
+
+	// 2. Routine OAuth access-token rotation in auth.json: zero reloads.
+	fs.writeFileSync(
+		authFile,
+		JSON.stringify({ "openai-codex": { type: "oauth", access: "tok-2", refresh: "ref-2", expires: Date.now() + 7_200_000 } }),
+		{ mode: 0o600 },
+	);
+	// 3. Unrelated secret added to .env: zero reloads.
+	fs.writeFileSync(path.join(h.home, ".env"), "UNRELATED_SECRET=abc123\n", { mode: 0o600 });
+	await h.pine.agents.ensureModelsFresh();
+	await new Promise((r) => setTimeout(r, 250));
+	unsub();
+	assert.equal(events, 1, "OAuth rotation and unrelated .env edits must not reload models");
+	await h.close();
+});

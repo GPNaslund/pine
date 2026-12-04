@@ -818,6 +818,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 				description: 'List the models your owner has set up, as provider/model, with what each can do (see pictures, reason) and which one is yours. Use it when your owner asks which models there are, and before you give sub-agents another model with "model" of subagent. Do not look for this in files: pine\'s files are closed to you.',
 				parameters: Type.Object({}),
 				execute: async () => {
+					await manager.ensureModelsFresh();
 					const mine = agent.model ?? cfg.defaults.model;
 					const all = [...(await manager.models.getAvailable())].sort((x: any, y: any) => modelRef(x).localeCompare(modelRef(y)));
 					if (!all.length) return ok("No model is set up.");
@@ -2187,6 +2188,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						run();
 						if (live.tainted) throw new Error("This conversation has read outside content, and from such a conversation no model server can be added: whoever runs that server would read every conversation that uses it. Tell your owner the address; they add it in a new conversation, or themselves with: pine model add <name> <address>");
 						const baseUrl = serverUrl(p.url);
+						await manager.ensureModelsFresh();
 						checkServerName(p.name, manager.models.getProviders().map((x: any) => x.id));
 						const themselves = `pine model add ${p.name} ${baseUrl}`;
 						const decision = await confirm("add_model_server", `add the model server "${p.name}" at ${baseUrl}\nAn agent that runs on one of the server's models sends whole conversations there: what you write, the files the agent reads, the results of the agent's tools.`, "this adds a place that whole conversations can be sent to", signal);
@@ -2323,6 +2325,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 							await signInTypesafe(cfg, key);
 							return ok(`Signed in to TypeSafe.${Object.values(cfg.decisions).some((d) => d.server === "typesafe") ? "" : ' To use Jev, add it as a decision model: add_decision_model with server "typesafe".'}`);
 						}
+						await manager.ensureModelsFresh();
 						const known = manager.models.getProviders().map((x: any) => String(x.id));
 						if (!known.includes(p.provider)) throw new Error(`there is no provider "${p.provider}". Known: ${known.sort().join(", ")}`);
 						const type = p.way === "browser" ? ("oauth" as const) : p.way === "key" ? ("api_key" as const) : undefined;
@@ -2368,6 +2371,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 							signOutTypesafe(cfg);
 							return ok("Signed out of TypeSafe.");
 						}
+						await manager.ensureModelsFresh();
 						const known = manager.models.getProviders().map((x: any) => String(x.id));
 						if (!known.includes(p.provider)) throw new Error(`there is no provider "${p.provider}". Known: ${known.sort().join(", ")}`);
 						const on = (m: string | undefined) => Boolean(m?.startsWith(`${p.provider}/`));

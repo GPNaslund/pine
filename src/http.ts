@@ -425,7 +425,8 @@ export class HttpServer {
 			}
 			if (url.pathname === "/models/refresh") {
 				// The owner signed in, or added or removed a model server, with the pine command.
-				await this.manager.reloadModels();
+				// ensureModelsFresh avoids a second reload when the file watcher already picked it up.
+				await this.manager.ensureModelsFresh();
 				const chosen = await settleModel(this.cfg, this.manager, this.log, typeof body.provider === "string" ? body.provider : undefined);
 				return send(200, { ok: true, ...(chosen ? { chosen } : {}) });
 			}

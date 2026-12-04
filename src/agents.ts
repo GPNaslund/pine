@@ -21,7 +21,7 @@ import { dropConversationSkills, renameConversationSkills, allUnreadSkills, skil
 import { loadedFor } from "./extensions.ts";
 import { holdsProtected, isProtected, type AgentConfig, loadConfig, agentSkillsDir, conversationsDir, delegateTargets, effectiveMcp, type Level, mainAgentId, type McpServerConfig, mcpTaints, type Mode, MODES, ownText, PINE_ROOT, type PineConfig, purposeOf, sharedFiles, stricter, toPiMcp, unsandboxed, WORKSPACE_FILES, type Cleanup, cleanupOf, TRASH_DIR, trashDir, trashMetaFile } from "./config.ts";
 import { Limiter, type Slot } from "./limiter.ts";
-import { modelRuntime } from "./models.ts";
+import { authEntries, modelKeys, modelRuntime, providerConfigs } from "./models.ts";
 import { families, NOT_A_SUBAGENTS, SUBAGENT_CANNOT_ASK, serverTool } from "./catalogue.ts";
 import { type Occupant, type Page, SlotBook } from "./slots.ts";
 import { type Approvals, BETWEEN_AGENTS, checkPath, denialTools, gitForWindows, globMatch, grantable, grantPath, isInside, isOpen, isOwn, levelOf, matchesToolPattern, outsidePath, ownFileOf, ownKind, realish, received, type Roots, bin, rootsFor, SANDBOX_BIN, sandboxArgv, sandboxAvailable, sandboxGuard, type SandboxVariant, shellEnv, shellRefuses, shq, skillFolders, tilde, toolSubject } from "./security.ts";
@@ -655,6 +655,13 @@ export class AgentManager {
 	/** Set by the daemon once the scheduler exists. */
 	schedules?: Scheduler;
 	private modelRuntime!: ModelRuntime;
+	private modelsStamp = "";
+	private modelsReload?: Promise<void>;
+	private modelsWatcher?: fs.FSWatcher;
+	private modelsWatchTimer?: NodeJS.Timeout;
+	private modelKeysSnapshot: Record<string, string> = {};
+	private authSnapshot: Record<string, unknown> = {};
+	private providerMetaSnapshot: Record<string, unknown> = {};
 	private lives = new Map<string, Live>();
 	/** The ACP programs the owner installed, as providers of pi's (src/acp.ts). */
 	readonly acp: AcpHost;
@@ -1011,7 +1018,13 @@ export class AgentManager {
 	async init(): Promise<void> {
 		// models.json is only needed for your own model servers; pi's built-in providers work without it.
 		this.modelRuntime = await modelRuntime(this.cfg.home, (problem) => this.log.warn(problem));
+		// Capture after modelRuntime() because pi creates an empty auth.json on first load if missing.
+		this.modelsStamp = this.currentModelsStamp();
+		this.modelKeysSnapshot = modelKeys(this.cfg.home).keys;
+		this.authSnapshot = authEntries(this.cfg.home);
+		this.providerMetaSnapshot = providerConfigs(this.cfg.home);
 		this.acp.register(this.modelRuntime);
+		this.watchModels();
 		// Fail early on unknown models. No model at all is how a new home starts: a sign-in chooses one (settleModel in src/owner.ts).
 		for (const a of Object.values(this.cfg.agents)) if (a.model ?? this.cfg.defaults.model) this.modelFor(a);
 		// What the owner allowed a conversation holds until the daemon restarts: nothing is left over from the last run.
@@ -1031,10 +1044,133 @@ export class AgentManager {
 		this.introducedBefore();
 	}
 
-	/** Read models.json again: a model server was added or removed. Conversations use it from their next start, which a change of model is. */
-	async reloadModels(): Promise<void> {
-		this.modelRuntime = await modelRuntime(this.cfg.home, (problem) => this.log.warn(problem));
-		this.acp.register(this.modelRuntime);
+	private static readonly MODEL_FILES = ["models.json", "auth.json", ".env"] as const;
+
+	/**
+	 * Fingerprint of the model inputs on disk: raw models.json, normalized auth.json (ignoring
+	 * routine OAuth access-token rotations), and the .env keys actually referenced by models.json
+	 * (ignoring unrelated secrets like Telegram or search keys).
+	 */
+	private currentModelsStamp(): string {
+		const modelsFile = path.join(this.cfg.home, "models.json");
+		let modelsHash = "0";
+		try {
+			const st = fs.statSync(modelsFile, { bigint: true });
+			modelsHash = st.size <= 1_048_576n ? createHash("sha256").update(fs.readFileSync(modelsFile)).digest("hex") : `${st.mtimeNs}:${st.size}:${st.ino}`;
+		} catch {
+			modelsHash = "0";
+		}
+		const authHash = createHash("sha256").update(JSON.stringify(authEntries(this.cfg.home))).digest("hex");
+		const keysHash = createHash("sha256").update(JSON.stringify(modelKeys(this.cfg.home))).digest("hex");
+		return `${modelsHash}|${authHash}|${keysHash}`;
+	}
+
+	/** Watch pine's home for edits to models.json, auth.json or .env so UIs and idle sessions update right away. */
+	private watchModels(): void {
+		if (this.modelsWatcher) return;
+		try {
+			const w = fs.watch(this.cfg.home, (_event, name) => {
+				if (this.stopping) return;
+				if (name && !AgentManager.MODEL_FILES.includes(String(name) as (typeof AgentManager.MODEL_FILES)[number])) return;
+				clearTimeout(this.modelsWatchTimer);
+				this.modelsWatchTimer = setTimeout(() => {
+					this.modelsWatchTimer = undefined;
+					if (this.stopping) return;
+					void this.ensureModelsFresh().catch((e) => this.log.warn("could not reload models after file change", errText(e)));
+				}, 80);
+				this.modelsWatchTimer.unref?.();
+			});
+			w.on("error", () => {});
+			w.unref?.();
+			this.modelsWatcher = w;
+		} catch {
+			// Best-effort: ensureModelsFresh() also checks the files before use.
+		}
+	}
+
+	/** Re-read models.json, auth.json and .env if any of them changed on disk since the last load. */
+	async ensureModelsFresh(): Promise<void> {
+		if (this.modelsReload) await this.modelsReload.catch(() => {});
+		if (this.currentModelsStamp() === this.modelsStamp) return;
+		await this.reloadModels({ keepOnError: true, reason: "disk" });
+	}
+
+	/**
+	 * Read models.json, auth.json and .env again, refresh live sessions whose model or provider
+	 * settings changed, and tell connected UIs (`pine/models`).
+	 */
+	async reloadModels(opts: { keepOnError?: boolean; reason?: "disk" } = {}): Promise<void> {
+		const prev = this.modelsReload;
+		const run = (async () => {
+			if (prev) await prev.catch(() => {});
+			const stamp = this.currentModelsStamp();
+			if (opts.reason === "disk" && stamp === this.modelsStamp) return;
+			const next = await modelRuntime(this.cfg.home, (problem) => this.log.warn(problem));
+			if (this.stopping) return;
+			const parseError = next.getError?.();
+			if (parseError) {
+				if (opts.keepOnError && this.modelRuntime) {
+					this.modelsStamp = stamp;
+					this.log.warn(`could not reload models.json (keeping the models loaded before): ${parseError}`);
+					return;
+				}
+				this.log.warn(`models.json could not be read: ${parseError}`);
+			}
+			this.acp.register(next);
+			const oldRuntime = this.modelRuntime;
+			const oldKeys = this.modelKeysSnapshot;
+			const oldAuth = this.authSnapshot;
+			const oldMeta = this.providerMetaSnapshot;
+			const nextKeys = modelKeys(this.cfg.home).keys;
+			const nextAuth = authEntries(this.cfg.home);
+			const nextMeta = providerConfigs(this.cfg.home);
+			const prevValues = new Set(Object.values(oldKeys));
+			const addedKeys = Object.values(nextKeys).filter((v) => v && !prevValues.has(v));
+			if (addedKeys.length) this.sources?.keepOut(addedKeys);
+			this.modelRuntime = next;
+			this.modelsStamp = stamp;
+			this.modelKeysSnapshot = nextKeys;
+			this.authSnapshot = nextAuth;
+			this.providerMetaSnapshot = nextMeta;
+			if (oldRuntime) await this.refreshChangedModels(oldRuntime, next, oldKeys, nextKeys, oldAuth, nextAuth, oldMeta, nextMeta);
+			if (opts.reason === "disk") this.log.info("reloaded models after files changed on disk");
+			this.bus.publish("pine/models", {}, { persist: false, source: "pine" });
+		})();
+		this.modelsReload = run;
+		try {
+			await run;
+		} finally {
+			if (this.modelsReload === run) this.modelsReload = undefined;
+		}
+	}
+
+	/** Close idle sessions (and mark busy ones stale) whose model definition or provider credentials changed. */
+	private async refreshChangedModels(
+		oldRt: ModelRuntime,
+		newRt: ModelRuntime,
+		oldKeys: Record<string, string>,
+		newKeys: Record<string, string>,
+		oldAuth: Record<string, unknown>,
+		newAuth: Record<string, unknown>,
+		oldMeta: Record<string, unknown>,
+		newMeta: Record<string, unknown>,
+	): Promise<void> {
+		for (const live of [...this.lives.values()]) {
+			const ref = live.model ?? live.agent.model ?? this.cfg.defaults.model;
+			if (!ref) continue;
+			const at = ref.indexOf("/");
+			if (at < 1) continue;
+			const provider = ref.slice(0, at);
+			const id = ref.slice(at + 1);
+			const changed =
+				oldKeys[provider] !== newKeys[provider] ||
+				JSON.stringify(oldAuth[provider]) !== JSON.stringify(newAuth[provider]) ||
+				JSON.stringify(oldMeta[provider]) !== JSON.stringify(newMeta[provider]) ||
+				JSON.stringify(oldRt.getModel(provider, id)) !== JSON.stringify(newRt.getModel(provider, id));
+			if (!changed) continue;
+			if (live.current) live.stale = true;
+			else await this.dispose(live);
+		}
 	}
 
 	/** The conversation a request to an ACP program is for, by pi's id of its session. */
@@ -1101,6 +1237,7 @@ export class AgentManager {
 
 	/** Models that have credentials (or need none), as "provider/id". */
 	async availableModels(): Promise<string[]> {
+		await this.ensureModelsFresh();
 		return [...(await this.modelRuntime.getAvailable())].map((m: any) => `${m.provider}/${m.id}`).sort();
 	}
 
@@ -1155,6 +1292,7 @@ export class AgentManager {
 	async setModel(agentId: string, ref: string): Promise<void> {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		await this.ensureModelsFresh();
 		this.resolveModel(ref);
 		agent.model = ref;
 		editJson(path.join(agent.dir, "agent.json"), (json) => {
@@ -2466,7 +2604,10 @@ export class AgentManager {
 
 	/** Make an agent while the daemon runs (the create_agent tool and `pine agent add` both end here). */
 	async addAgent(spec: NewAgent): Promise<AgentConfig> {
-		if (spec.model) this.resolveModel(spec.model);
+		if (spec.model) {
+			await this.ensureModelsFresh();
+			this.resolveModel(spec.model);
+		}
 		const made = createAgent(this.cfg, spec);
 		this.sources?.agentsChanged();
 		this.schedules?.agentsChanged();
@@ -3902,6 +4043,10 @@ export class AgentManager {
 
 	async stop(): Promise<void> {
 		this.stopping = true;
+		clearTimeout(this.modelsWatchTimer);
+		this.modelsWatchTimer = undefined;
+		this.modelsWatcher?.close();
+		this.modelsWatcher = undefined;
 		for (const t of this.warmTimers.values()) clearTimeout(t);
 		this.warmTimers.clear();
 		this.programs.close();
@@ -3970,6 +4115,7 @@ export class AgentManager {
 		let introducing = false;
 		let stepsBefore: string | undefined;
 		try {
+			await this.ensureModelsFresh();
 			live = await this.live(agent, task);
 			ctx.live = live;
 			live.current = ctx;
@@ -4825,6 +4971,7 @@ export class AgentManager {
 			live.model = task.meta.model;
 			live.thinking = task.meta.thinking;
 		}
+		const runtimeUsed = this.modelRuntime;
 		const model = this.modelOf(agent, live);
 		const core = this.coreExtension(agent, live, profile, roots);
 		const hasMcp = Object.keys(profile.mcp).length > 0;
@@ -4924,6 +5071,7 @@ export class AgentManager {
 		live.runtime = runtime;
 		live.session = runtime.session;
 		live.contextStamp = this.stamp(agent, folder);
+		if (this.modelRuntime !== runtimeUsed) live.stale = true;
 		this.lives.set(`${agent.id}:${task.session}`, live);
 		return live;
 	}
@@ -5067,6 +5215,7 @@ export class AgentManager {
 	async quotaOf(agentId: string, session: string): Promise<Quota | undefined> {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		await this.ensureModelsFresh();
 		let provider: string | undefined = this.lives.get(`${agentId}:${sessionKey(session)}`)?.session?.model?.provider;
 		if (!provider) {
 			try {

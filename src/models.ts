@@ -60,6 +60,40 @@ export function modelKeys(home: string): { keys: Record<string, string>; problem
 	return { keys, problems };
 }
 
+/** Each provider's own settings in models.json, without its `models` list, so a provider-level change (baseUrl, headers, apiKey) is told apart from adding another model. */
+export function providerConfigs(home: string): Record<string, unknown> {
+	const providers = read(() => JSON.parse(fs.readFileSync(path.join(home, "models.json"), "utf8")).providers, undefined);
+	if (!providers || typeof providers !== "object") return {};
+	const out: Record<string, unknown> = {};
+	for (const [id, p] of Object.entries<any>(providers)) {
+		if (!p || typeof p !== "object") continue;
+		const { models: _models, ...rest } = p;
+		out[id] = rest;
+	}
+	return out;
+}
+
+/**
+ * Auth state of auth.json by provider, without volatile OAuth token fields (`access`, `refresh`,
+ * `expires`). Pi rotates OAuth access tokens in auth.json during normal use and reads them fresh
+ * from disk on every request, so a routine token refresh must not look like a credential change
+ * or tear down active sessions.
+ */
+export function authEntries(home: string): Record<string, unknown> {
+	const raw = read(() => JSON.parse(fs.readFileSync(path.join(home, "auth.json"), "utf8")), undefined);
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+	const out: Record<string, unknown> = {};
+	for (const [id, entry] of Object.entries<any>(raw)) {
+		if (entry && typeof entry === "object" && entry.type === "oauth") {
+			const { access: _a, refresh: _r, expires: _e, ...stable } = entry;
+			out[id] = stable;
+		} else {
+			out[id] = entry;
+		}
+	}
+	return out;
+}
+
 /**
  * Where the model servers of models.json are. The daemon gives requests to these their own
  * timeouts (pi has none for a stream that goes quiet), so one that is added later is put here
@@ -80,10 +114,25 @@ export async function modelRuntime(home: string, warn: (problem: string) => void
 	noteOrigins(home);
 	// Loaded here so that commands which only look at the keys (pine check) do not load pi.
 	const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
-	const runtime = await ModelRuntime.create({ authPath: path.join(home, "auth.json"), modelsPath: path.join(home, "models.json") });
+	const modelsPath = path.join(home, "models.json");
+	const runtime = await ModelRuntime.create({ authPath: path.join(home, "auth.json"), modelsPath });
 	const { keys, problems } = modelKeys(home);
 	for (const [provider, key] of Object.entries(keys)) await runtime.setRuntimeApiKey(provider, key);
 	for (const problem of problems) warn(problem);
+	// pi's createAgentSessionServices calls runtime.refresh() on every new session, which re-reads
+	// models.json from disk. Keep a healthy runtime intact if models.json is momentarily unparseable
+	// (e.g. mid-edit), so existing and new sessions on known models keep working until the file is fixed.
+	const origRefresh = runtime.refresh.bind(runtime);
+	runtime.refresh = (async (options?: Parameters<ModelRuntime["refresh"]>[0]) => {
+		if (!runtime.getError?.() && fs.existsSync(modelsPath)) {
+			try {
+				JSON.parse(fs.readFileSync(modelsPath, "utf8"));
+			} catch {
+				return { aborted: false, errors: new Map() };
+			}
+		}
+		return origRefresh(options);
+	}) as ModelRuntime["refresh"];
 	return runtime;
 }
 

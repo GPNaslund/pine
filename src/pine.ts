@@ -136,6 +136,7 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 	const complete = async (o: CompleteOptions): Promise<string> => {
 		const ref = o.model ?? cfg.defaults.model ?? Object.values(cfg.agents)[0].model;
 		if (!ref) throw new Error(NO_MODEL);
+		await agents.ensureModelsFresh();
 		const model = agents.resolveModel(ref);
 		const content: any[] = [{ type: "text", text: o.prompt }, ...(o.images ?? []).map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType }))];
 		const slot = await agents.limiterOf(ref).acquire(5);

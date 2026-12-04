@@ -237,6 +237,9 @@ provider; hosted providers are built into pi and signed in with `pine login`. `p
 ```
 
 - A model is named `provider/id`: `studio/deepseek-v4.1-flash`.
+- Edits to `models.json`, `auth.json` and model keys in `.env` are picked up automatically without
+  restarting pine; conversations running on a changed model use the new definition from their next
+  turn.
 - `contextWindow` must match the server's (`-c` divided by its slots), or compaction comes at the
   wrong time.
 - `"image"` in `input` only for a model that reads pictures; it then gets pictures from Telegram
@@ -312,8 +315,9 @@ STUDIO_API_KEY=...
 ```
 
 - `$NAME` and `${NAME}` work, `$$` is a dollar sign; there is no `${NAME:-fallback}` (pi's syntax).
-- pine hands the key to pi in memory at start, never in a file or the daemon's environment, so
-  shells and MCP servers never see it. A change to `.env` holds from the next start.
+- pine hands the key to pi in memory, never in a file or the daemon's environment, so shells and
+  MCP servers never see it. Changes to model keys in `.env` are picked up automatically without a
+  restart (other `.env` values referenced by `pine.json` still hold from the next start).
 - A missing name does not stop pine: that provider's models are missing from `/model`, and
   `pine check` lists it under "Model notes".
 - Only `apiKey` is filled from `.env`. pi reads a `$NAME` in `headers` from the daemon's

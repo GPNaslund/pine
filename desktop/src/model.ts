@@ -4915,6 +4915,7 @@ export class Store extends Model {
 		// The model agents run on: whether it can answer is in what is said about each agent (modelProblem).
 		// A source, schedule or route added or taken away, by an agent, another UI or the CLI: the lists that show them ask again.
 		if (e.topic === "pine/automations") return void LISTS.touch();
+		if (e.topic === "pine/models") return (LISTS.touch(), void this.refreshAgents());
 		if (e.topic === "pine/skills") return void this.checkSkills();
 		if (e.topic === "pine/settings") return void (p.key === "ui.theme" ? this.refreshThemes() : p.key === "ui.view" ? this.refreshViews() : p.key === "ui.toolCalls" ? this.refreshToolCalls() : p.key === "defaults.model" && this.refreshAgents());
 		if (ns !== "agent") return;

@@ -525,9 +525,10 @@ function SettingRow({ s, models, reload }: { s: Setting; models?: string[]; relo
 
 function General() {
 	const s = useModel(store);
-	const overview = useLoad(() => api.overview());
+	useModel(LISTS);
+	const overview = useLoad(() => api.overview(), [LISTS.v]);
 	const settings = useLoad(() => api.settings());
-	const models = useLoad(() => api.models());
+	const models = useLoad(() => api.models(), [LISTS.v]);
 	const setPref = async (change: Record<string, unknown>) => {
 		s.prefs = await bridge.prefs(change);
 		s.touch();
@@ -714,8 +715,9 @@ function General() {
 
 /** Safety & Limits: approval gates, taint rules, timeouts, concurrency limits, and specialist defaults. */
 function SafetyPage() {
+	useModel(LISTS);
 	const settings = useLoad(() => api.settings());
-	const models = useLoad(() => api.models());
+	const models = useLoad(() => api.models(), [LISTS.v]);
 	const modelList = models.data ?? (models.error ? [] : undefined);
 	const all = settings.data ?? [];
 	const security = all.filter((x) => x.key.startsWith("security."));
@@ -849,8 +851,9 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 	useEffect(() => {
 		if (untouched) setRead(s.diskTick);
 	}, [s.diskTick, untouched]);
+	useModel(LISTS);
 	const detail = useLoad(() => api.agentDetail(id), [id, read]);
-	const models = useLoad(() => api.models());
+	const models = useLoad(() => api.models(), [LISTS.v]);
 	// What is typed into the list of topics, as it is typed: a comma that was just typed is not a topic yet.
 	const [listening, setListening] = useState<string>();
 	// What is typed into the cleanup fields, as it is typed: a number half written is no change yet.
@@ -1236,7 +1239,8 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
  * its owner meets it, and the card at its top leads on to its settings.
  */
 export function NewAgent({ close, made }: { close: () => void; made: (id: string) => void }) {
-	const models = useLoad(() => api.models());
+	useModel(LISTS);
+	const models = useLoad(() => api.models(), [LISTS.v]);
 	const [f, setF] = useState({ id: "", instructions: "", model: "" });
 	const name = useRef<HTMLInputElement>(null);
 	const field = useId();
@@ -1842,8 +1846,9 @@ function ModelServerCard({ server: x, inUse, fallback, reload }: { server: Model
 }
 
 function Models() {
-	const providers = useLoad(() => api.providers());
-	const servers = useLoad(() => api.modelServers());
+	useModel(LISTS);
+	const providers = useLoad(() => api.providers(), [LISTS.v]);
+	const servers = useLoad(() => api.modelServers(), [LISTS.v]);
 	const s = useModel(store);
 	const [tab, setTab] = useSettingsTab("models", "providers", ["providers", "acp", "decisions"], s.settingsFind?.tab);
 	// A provider picked in the search of Settings is shown by the search of this page: without words it lists only a few.
@@ -1852,7 +1857,7 @@ function Models() {
 		if (s.settingsFind?.filter !== undefined) setQuery(s.settingsFind.filter);
 	}, [s.settingsFind?.filter]);
 	const connecting = useRef<DialogRootActions>(null);
-	const fallback = useLoad(() => api.settings().then((all) => all.find((x) => x.key === "defaults.model")?.now));
+	const fallback = useLoad(() => api.settings().then((all) => all.find((x) => x.key === "defaults.model")?.now), [LISTS.v]);
 	// Only the first load shows a skeleton: a reload with no default set keeps what is there.
 	const [fallbackSeen, setFallbackSeen] = useState(false);
 	if (!fallbackSeen && !fallback.loading) setFallbackSeen(true);
@@ -3664,7 +3669,8 @@ function routeFields(r: Route): RouteFields | undefined {
  */
 export function RouteForm({ route: was, agent, made, does: first = "wake" }: { route?: Route; agent?: string; made: () => void; does?: keyof typeof ROUTE_DOES }) {
 	const s = useModel(store);
-	const models = useLoad(() => api.models());
+	useModel(LISTS);
+	const models = useLoad(() => api.models(), [LISTS.v]);
 	const [f, setF] = useState<RouteFields>(() => (was && routeFields(was)) || { ...ROUTE_BLANK, does: first, agent: agent ?? "" });
 	const decisions = useLoad(() => api.decisions());
 	const [busy, setBusy] = useState(false);

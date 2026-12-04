@@ -1314,9 +1314,6 @@ async function rewriteModels(cfg: PineConfig, manager: AgentManager, write: () =
 	}
 }
 
-/** The agents whose conversations run on this model: they start their next turn with the model as it is now. */
-const runningOn = (cfg: PineConfig, ref: string) => Object.values(cfg.agents).filter((a) => (a.model ?? cfg.defaults.model) === ref).map((a) => a.id);
-
 export interface ModelPlan {
 	/** The model, as "server/id". */
 	ref: string;
@@ -1330,6 +1327,7 @@ export interface ModelPlan {
  * For a provider pine signs in to, a model it serves that came after pine's model list: `planProviderModelAdd`.
  */
 export async function planModelAdd(cfg: PineConfig, manager: AgentManager, ref: unknown, context?: number, like?: unknown): Promise<ModelPlan> {
+	await manager.ensureModelsFresh();
 	const { name, id } = splitModelRef(ref);
 	checkContext(context);
 	if (!isModelServer(cfg.home, name) && manager.models.getProvider(name)) return planProviderModelAdd(cfg, manager, name, id, context, like);
@@ -1418,6 +1416,7 @@ export interface ModelSetup extends ModelChange {
 
 /** A change to how one model is set up, checked. Nothing is written. */
 export async function planModelChange(cfg: PineConfig, manager: AgentManager, ref: unknown, setup: ModelSetup): Promise<ModelPlan> {
+	await manager.ensureModelsFresh();
 	const { name, id } = splitModelRef(ref);
 	const full = `${name}/${id}`;
 	const { runs, ...change } = setup;
@@ -1444,7 +1443,6 @@ export async function planModelChange(cfg: PineConfig, manager: AgentManager, re
 		apply: async () => {
 			if (entry && lines.some((l) => !l.startsWith("runs at a time"))) await rewriteModels(cfg, manager, () => changeServerModel(cfg.home, name, id, change), full);
 			if (limit) applyModelLimit(cfg, limit);
-			await manager.refreshSessions(runningOn(cfg, full));
 		},
 	};
 }

@@ -389,6 +389,7 @@ export class OwnerApi {
 		// The model servers on the usual ports of this computer (llama.cpp, Ollama, LM Studio, Pinecone), for the owner to pick one.
 		if (at === "models/local") return { found: await lookAround(cfg.http?.port) };
 		if (at === "models/providers") {
+			await this.manager.ensureModelsFresh();
 			// What pi says of each provider. `signedIn` is "pi has a credential or a key for it", which
 			// for a model server of the owner's own without a key is true as well; `oauth` is "its
 			// definition has a browser sign-in", whether or not that is how it is signed in now. `via` is
@@ -755,6 +756,7 @@ export class OwnerApi {
 			return { signedIn: false };
 		}
 		if (at === "models/servers") {
+			await manager.ensureModelsFresh();
 			const baseUrl = serverUrl(String(body.url ?? ""));
 			const name = String(body.name ?? "");
 			checkServerName(name, manager.models.getProviders().map((p: any) => p.id));
@@ -824,6 +826,7 @@ export class OwnerApi {
 		}
 
 		if (at === "models/login") {
+			await manager.ensureModelsFresh();
 			const provider = String(body.provider ?? "");
 			if (!manager.models.getProvider(provider)) throw new Refusal(400, `unknown provider "${provider}". GET /models/providers lists them`);
 			if (body.type !== undefined && body.type !== "api_key" && body.type !== "oauth") throw new Refusal(400, '"type" is api_key or oauth; left out, the provider\'s usual way is taken');

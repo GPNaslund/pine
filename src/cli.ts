@@ -731,7 +731,13 @@ async function main(): Promise<void> {
 			})();
 			if (told?.chosen) out(`Your agents run on ${told.chosen} now: the model before could not answer.`);
 			else if (!told) out("If your agents' model cannot answer, pine chooses one of these the next time it starts.");
-		} else await logout(cfg, rest[0]);
+		} else {
+			await logout(cfg, rest[0]);
+			try {
+				const api = client(cfg);
+				if ((await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(800) })).ok) await api.post("/models/refresh");
+			} catch {}
+		}
 		return;
 	}
 
