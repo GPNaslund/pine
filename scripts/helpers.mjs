@@ -28,6 +28,7 @@ if (!tree || !fs.existsSync(path.join(tree, "package.json"))) {
 // Windows: the C# helpers, built with the compiler Windows carries, as each is built on first use.
 if (process.platform === "win32") {
 	const { buildCsharp } = await import("../src/csharp.ts");
+	const { buildProgramsWindows } = await import("../src/programs.ts");
 	const { buildSystemWindows } = await import("../src/sources/system.ts");
 	const { buildVoiceWindows } = await import("../src/tui/voice.ts");
 	const { windowsHelper } = await import("../mcp/computer.ts");
@@ -37,10 +38,12 @@ if (process.platform === "win32") {
 		return { from: path.join(tree, source), dir };
 	};
 	try {
+		const programs = into("src/programs.cs");
 		const system = into("src/sources/system.cs");
 		const voice = into("src/tui/voice.cs");
 		const computer = into("mcp/computer.cs");
 		const built = [
+			buildProgramsWindows(programs.dir, { source: programs.from }),
 			buildSystemWindows(system.dir, system.from),
 			buildVoiceWindows(voice.dir, { source: voice.from }),
 			await windowsHelper((_source, prefix, what, refs) => buildCsharp(computer.from, prefix, what, refs, { dir: computer.dir })),

@@ -8,14 +8,16 @@
 // Then the daemon starts it itself, in the sandbox of its conversation, keeps a record of it in
 // pine's home and sees it end, so that its conversation can be told how. See `start`.
 //
-// Windows has no process groups, but Git's bash, which runs an agent's commands there, keeps
-// POSIX ones among its own processes, and its ps says them with each one's Windows process id. So
-// a command's shell notes its group as on the other systems; its members are found with Git's ps,
-// what they started outside Git's programs by following Windows' parent ids, and CIM says each
-// one's command line and age. A stop ends each member's tree (taskkill /T).
+// Windows has no POSIX process groups, and Git's bash forks/execs through short-lived MSYS2
+// wrappers (such as nohup) whose Windows parents exit before the child does. So on Windows a
+// command's shell notes its own Windows process id and exports PINE_GROUP=<id>, and a small C#
+// helper (src/programs.cs, built as /target:winexe so it never allocates a console or flashes a
+// window from a detached daemon) reads processes, their PEB command lines and PINE_GROUP markers,
+// listening TCP ports (GetExtendedTcpTable) and terminates trees directly through Win32 APIs.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { buildCsharp } from "./csharp.ts";
 import { bin, shq } from "./security.ts";
 import type { ReplyTarget } from "./types.ts";
 
@@ -76,8 +78,18 @@ const LOOK_EVERY_MS = 2000;
  * command ended; for what it starts the signal has its usual meaning again.
  */
 const WATCH = 'trap : TERM; note=$1; shift; "$@"; code=$?; echo "$code" > "$note"; exit "$code"';
+/** Windows: export PINE_GROUP=<winpid> before running the command so everything it spawns stays in the group. */
+const WATCH_WIN = `_pine_g=; read -r _pine_g < /proc/$$/winpid 2>/dev/null || :; export PINE_GROUP=\${_pine_g:-$$}; unset PINE_GROUP_LEADER _pine_g; ${WATCH}`;
 /** Inside the sandbox, fixed as well: the output file is made there, so the system decides where it may lie. */
 const RUN = 'mkdir -p "$1" && exec "$0" -c "$3" > "$1/$2" 2>&1';
+
+/** The Windows helper source beside this file (src/programs.cs). */
+export const WINDOWS_SOURCE = path.join(import.meta.dirname, "programs.cs");
+
+/** The helper on Windows, built once from programs.cs as /target:winexe (or the one the Pine app carries). */
+export function buildProgramsWindows(dir?: string, opts: { source?: string; compiler?: string } = {}): string {
+	return buildCsharp(opts.source ?? WINDOWS_SOURCE, "pine-programs", "running programs", [], { dir, compiler: opts.compiler });
+}
 
 function isThere(pid: number): boolean {
 	try {
@@ -106,113 +118,123 @@ export function elapsed(text: string): number {
 	return m ? Number(m[1] ?? 0) * 86400 + Number(m[2] ?? 0) * 3600 + Number(m[3]) * 60 + Number(m[4]) : 0;
 }
 
+interface Snapshot {
+	rows: Row[];
+	/** Windows: listening TCP ports gathered in the same helper call. */
+	ports?: Map<number, number[]>;
+}
+
 /**
- * Every process of this machine with its group. Empty when ps cannot be asked. On Windows a
- * process's group is the nearest of `ids` among those it descends from (0 for none).
+ * Unix: every process of this machine with its group. Undefined when ps cannot be asked.
  */
-function processes(ids: Set<number> = new Set()): Row[] {
-	if (WINDOWS) return windowsProcesses(ids);
+function unixProcesses(): Snapshot | undefined {
 	let out = "";
 	try {
 		out = execFileSync(bin("ps"), ["-Ao", "pid=,pgid=,etime=,command="], { encoding: "utf8", timeout: 5000, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
 	} catch {
-		return [];
+		return undefined;
 	}
 	const rows: Row[] = [];
 	for (const line of out.split("\n")) {
 		const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
 		if (m) rows.push({ pid: Number(m[1]), group: Number(m[2]), seconds: elapsed(m[3]), command: m[4] });
 	}
-	return rows;
+	return rows.length ? { rows } : undefined;
 }
 
 /** A path as Git's bash on Windows takes it: forward slashes. Elsewhere unchanged. */
 const forShell = (p: string) => (WINDOWS ? p.replace(/\\/g, "/") : p);
 
-const powershell = () => path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-
-/** Windows: every process with its parent, its age and its command line, through CIM, which the system answers without a program of pine's. */
-function cimProcesses(): Row[] {
-	let out = "";
-	try {
-		// Double quotes in PowerShell, where `t is a tab.
-		const script = '$now = Get-Date; Get-CimInstance Win32_Process | ForEach-Object { "{0}`t{1}`t{2}`t{3}" -f $_.ProcessId, $_.ParentProcessId, [int]($now - $_.CreationDate).TotalSeconds, ($_.CommandLine -replace "[`r`n`t]", " ") }';
-		out = execFileSync(powershell(), ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 15_000, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
-	} catch {
-		return [];
-	}
-	const rows: Row[] = [];
-	for (const line of out.split(/\r?\n/)) {
-		const [pid, parent, seconds, ...command] = line.split("\t");
-		if (/^\d+$/.test(pid ?? "")) rows.push({ pid: Number(pid), parent: Number(parent), seconds: Number(seconds) || 0, command: command.join("\t").trim(), group: 0 });
-	}
-	return rows;
-}
-
-/** One process as Git's ps on Windows says it: its own number, its group, and Windows' process id. */
-export interface MsysRow {
+/** One process reported by the Windows helper (src/programs.cs `list`). */
+export interface WinRow {
 	pid: number;
-	pgid: number;
-	win: number;
+	parent: number;
+	seconds: number;
+	/** PINE_GROUP=<id> read from the process's PEB environment, or 0. */
+	pineGroup: number;
+	/** Whether the process's PEB environment carried PINE_GROUP_LEADER=1. */
+	leader: boolean;
+	command: string;
 }
 
-/** Git's ps ("PID PPID PGID WINPID TTY UID STIME COMMAND", a letter for its state in front). */
-export function msysRows(text: string): MsysRow[] {
-	const rows: MsysRow[] = [];
+/** Parse the tab-separated output of `src/programs.cs list` into process rows and listening TCP ports. */
+export function parseWindowsSnapshot(text: string): { rows: WinRow[]; ports: Map<number, number[]> } {
+	const rows: WinRow[] = [];
+	const ports = new Map<number, number[]>();
 	for (const line of text.split(/\r?\n/)) {
-		const m = /^\s*(?:[A-Za-z]\s+)?(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s/.exec(line);
-		if (m) rows.push({ pid: Number(m[1]), pgid: Number(m[3]), win: Number(m[4]) });
+		if (!line) continue;
+		if (line.startsWith("P\t")) {
+			const [, pid, parent, seconds, pineGroup, leader, ...command] = line.split("\t");
+			if (/^\d+$/.test(pid ?? "")) {
+				rows.push({
+					pid: Number(pid),
+					parent: Number(parent) || 0,
+					seconds: Number(seconds) || 0,
+					pineGroup: Number(pineGroup) || 0,
+					leader: leader === "1",
+					command: command.join("\t").trim(),
+				});
+			}
+		} else if (line.startsWith("L\t")) {
+			const [, pidStr, portStr] = line.split("\t");
+			const pid = Number(pidStr);
+			const port = Number(portStr);
+			if (pid > 0 && port > 0) {
+				const list = ports.get(pid) ?? [];
+				if (!list.includes(port)) list.push(port);
+				ports.set(pid, list);
+			}
+		}
 	}
-	return rows;
+	return { rows, ports };
 }
 
 /**
- * Windows: the processes of the noted groups. `ids` are what was noted: the group of a command's
- * shell (Git's number for it), or the Windows process id of a background command's shell, which
- * the daemon started itself. A row's group is the id it was noted by; the shell that leads a group
- * has that id as its number, so that "is the leader still there" reads as on the other systems.
+ * Windows: the processes belonging to the noted groups `ids`. Matched by PINE_GROUP=<id> in their
+ * PEB environment, by being a live noted leader shell (carrying PINE_GROUP_LEADER=1 or pine's shell
+ * markers, so a later unrelated process reusing the PID is ignored), and by walking Windows parent
+ * PIDs for descendants that cleared their environment.
  */
-export function windowsGroups(msys: MsysRow[], cim: Row[], ids: Set<number>): Row[] {
-	const byWin = new Map(cim.map((r) => [r.pid, r]));
-	// Which of Git's groups each noted id stands for.
-	const noted = new Map<number, number>();
-	for (const id of ids) {
-		// A group by Git's number goes on after its shell has gone; one noted by a Windows id is found by its shell.
-		if (msys.some((m) => m.pgid === id)) noted.set(id, id);
-		else {
-			const shell = msys.find((m) => m.win === id && m.pid === m.pgid);
-			if (shell) noted.set(shell.pgid, id);
-		}
-	}
+export function windowsGroups(procs: WinRow[], ids: Set<number>): Row[] {
 	const rows: Row[] = [];
 	const member = new Map<number, number>();
-	for (const m of msys) {
-		const id = noted.get(m.pgid);
-		if (id === undefined) continue;
-		const c = byWin.get(m.win);
-		member.set(m.win, id);
-		rows.push({ pid: m.pid === m.pgid ? id : m.win, group: id, seconds: c?.seconds ?? 0, command: c?.command ?? "", parent: c?.parent });
+	for (const p of procs) {
+		if (p.pineGroup > 0 && ids.has(p.pineGroup)) {
+			member.set(p.pid, p.pineGroup);
+			rows.push({ pid: p.pid, group: p.pineGroup, seconds: p.seconds, command: p.command, parent: p.parent });
+		}
 	}
-	// What a member started that is not one of Git's programs (node, python) is found by its parents.
-	const extra = grouped(
-		cim.filter((c) => !member.has(c.pid)).map((c) => ({ ...c, group: 0 })),
-		new Set(member.keys()),
-	);
-	for (const c of extra) if (c.group && member.has(c.group)) rows.push({ ...c, group: member.get(c.group)! });
+	for (const p of procs) {
+		if (member.has(p.pid) || !ids.has(p.pid)) continue;
+		if (p.leader || p.command.includes("PINE_GROUP") || p.command.includes("pine-background")) {
+			member.set(p.pid, p.pid);
+			rows.push({ pid: p.pid, group: p.pid, seconds: p.seconds, command: p.command, parent: p.parent });
+		}
+	}
+	// Descendants that cleared their environment (e.g. env -i): walk Windows parent PIDs up to a
+	// matched member or a dead noted leader, guarding against PID reuse by process age.
+	const byPid = new Map(procs.map((p) => [p.pid, p]));
+	for (const p of procs) {
+		if (member.has(p.pid)) continue;
+		let at: WinRow = p;
+		for (let i = 0; i < 64; i++) {
+			const parentId = at.parent;
+			if (!parentId || parentId === at.pid) break;
+			const up = byPid.get(parentId);
+			if (up && up.seconds < at.seconds) break;
+			if (member.has(parentId)) {
+				rows.push({ pid: p.pid, group: member.get(parentId)!, seconds: p.seconds, command: p.command, parent: p.parent });
+				break;
+			}
+			if (!up && ids.has(parentId)) {
+				rows.push({ pid: p.pid, group: parentId, seconds: p.seconds, command: p.command, parent: p.parent });
+				break;
+			}
+			if (!up) break;
+			at = up;
+		}
+	}
 	return rows;
-}
-
-/** Windows: the processes of the noted groups, from Git's ps and CIM. Empty when either cannot be asked. */
-function windowsProcesses(ids: Set<number>): Row[] {
-	let text = "";
-	try {
-		text = execFileSync(bin("ps"), ["-a"], { encoding: "utf8", timeout: 10_000, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
-	} catch {
-		return [];
-	}
-	const cim = cimProcesses();
-	if (!cim.length) return [];
-	return windowsGroups(msysRows(text), cim, ids);
 }
 
 /** Give each row the nearest of `ids` it descends from. A parent younger than its child is not its parent. */
@@ -236,20 +258,16 @@ export function grouped(rows: Row[], ids: Set<number>): Row[] {
 	return rows;
 }
 
-/**
- * Windows: end a process and everything it started. A program of the console (most of what a
- * command starts) cannot be asked to close, only ended: taskkill without /F refuses it.
- */
-function endTree(pid: number): boolean {
-	try {
-		execFileSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", timeout: 10_000, windowsHide: true });
-		return true;
-	} catch {
-		return false;
+function filterPorts(all: Map<number, number[]>, pids: number[]): Map<number, number[]> {
+	const found = new Map<number, number[]>();
+	for (const pid of pids) {
+		const list = all.get(pid);
+		if (list?.length) found.set(pid, list);
 	}
+	return found;
 }
 
-/** The TCP ports each of these processes listens on. lsof where there is one (macOS, most Linux systems), ss otherwise, netstat on Windows. */
+/** The TCP ports each of these processes listens on. lsof where there is one (macOS, most Linux systems), ss otherwise. (Windows gets ports from the helper in the same snapshot.) */
 function listening(pids: number[]): Map<number, number[]> {
 	const found = new Map<number, number[]>();
 	const add = (pid: number, port: number) => {
@@ -258,24 +276,15 @@ function listening(pids: number[]): Map<number, number[]> {
 		if (!list.includes(port)) list.push(port);
 		found.set(pid, list);
 	};
-	if (!pids.length) return found;
+	if (!pids.length || WINDOWS) return found;
 	const run = (program: string, args: string[]) => {
 		try {
-			return execFileSync(program, args, { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+			return execFileSync(program, args, { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
 		} catch (e) {
 			// lsof ends with an error when one of the processes has nothing open; what it printed still counts.
 			return String((e as { stdout?: unknown }).stdout ?? "");
 		}
 	};
-	if (WINDOWS) {
-		// "  TCP    0.0.0.0:5173    0.0.0.0:0    LISTENING    1234"
-		const netstat = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "NETSTAT.EXE");
-		for (const line of run(netstat, ["-ano", "-p", "TCP"]).concat("\n", run(netstat, ["-ano", "-p", "TCPv6"])).split(/\r?\n/)) {
-			const cols = line.trim().split(/\s+/);
-			if (cols[0] === "TCP" && cols[3] === "LISTENING") add(Number(cols[4]), Number(cols[1].slice(cols[1].lastIndexOf(":") + 1)));
-		}
-		return found;
-	}
 	// Neither lies where commands usually do.
 	const tool = (name: string) => ["/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/bin"].map((d) => path.join(d, name)).find((f) => fs.existsSync(f));
 	const lsof = tool("lsof");
@@ -307,14 +316,48 @@ export class Programs {
 	private looking?: NodeJS.Timeout;
 	private closed = false;
 	private count = 0;
+	private helper?: string;
+	private snapshotOverride?: (ids: Set<number>) => Snapshot | undefined;
 	/** Called a moment after background commands of a conversation have ended: `ended` has them. */
 	onEnded?: (conversation: string) => void;
 
 	/** `dir` lies in pine's home, where no agent can write: an agent cannot put a group on a list. */
-	constructor(dir: string) {
+	constructor(dir: string, opts?: { snapshot?: (ids: Set<number>) => Snapshot | undefined }) {
 		this.dir = dir;
-		// (A conversation's key has a colon in it, so no list is called "background".)
+		this.snapshotOverride = opts?.snapshot;
+		// (A conversation's key has a colon in it, so no list is called "background" or "helper".)
 		fs.mkdirSync(path.join(dir, "background"), { recursive: true });
+	}
+
+	private winHelper(): string | undefined {
+		if (this.helper) return this.helper;
+		try {
+			this.helper = buildProgramsWindows(path.join(this.dir, "helper"));
+			return this.helper;
+		} catch {
+			return undefined;
+		}
+	}
+
+	private snapshot(ids: Set<number>): Snapshot | undefined {
+		if (this.snapshotOverride) return this.snapshotOverride(ids);
+		if (!WINDOWS) return unixProcesses();
+		const helper = this.winHelper();
+		if (!helper) return undefined;
+		let out = "";
+		try {
+			out = execFileSync(helper, ["list"], { encoding: "utf8", timeout: 10_000, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+		} catch {
+			return undefined;
+		}
+		const parsed = parseWindowsSnapshot(out);
+		if (!parsed.rows.length) return undefined;
+		return { rows: windowsGroups(parsed.rows, ids), ports: parsed.ports };
+	}
+
+	/** Environment additions for a command's shell: on Windows marks the leader shell in its PEB. */
+	env(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+		return WINDOWS ? { ...base, PINE_GROUP_LEADER: "1" } : base;
 	}
 
 	private file(conversation: string): string {
@@ -346,7 +389,7 @@ export class Programs {
 		if (this.running(o.conversation).length >= MAX_BACKGROUND) throw new Error(`${MAX_BACKGROUND} commands of this conversation are running in the background already. Stop one with stop_program, or go on when one has ended.`);
 		const token = `${Date.now().toString(36)}${(this.count++).toString(36)}`;
 		const shell = bin("bash");
-		const child = spawn(shell, ["-c", WATCH, "pine-background", forShell(this.record(token, "exit")), ...o.prefix, shell, "-c", RUN, shell, forShell(o.dir), `${token}.log`, o.command], { cwd: o.cwd, env: o.env, detached: true, stdio: "ignore", windowsHide: true });
+		const child = spawn(shell, ["-c", WINDOWS ? WATCH_WIN : WATCH, "pine-background", forShell(this.record(token, "exit")), ...o.prefix, shell, "-c", RUN, shell, forShell(o.dir), `${token}.log`, o.command], { cwd: o.cwd, env: this.env(o.env), detached: true, stdio: "ignore", windowsHide: true });
 		child.on("error", () => {});
 		if (!child.pid) throw new Error(`the command could not be started in ${o.cwd}`);
 		// The daemon does not wait for it, and it goes on when the daemon stops.
@@ -427,7 +470,7 @@ export class Programs {
 				ids.add(Number(JSON.parse(fs.readFileSync(path.join(this.dir, "background", name), "utf8"))?.id));
 			} catch {}
 		}
-		const all = names.length ? processes(ids) : [];
+		const snap = names.length ? this.snapshot(ids) : { rows: [] };
 		for (const name of names) {
 			let job: Background;
 			try {
@@ -436,8 +479,9 @@ export class Programs {
 				continue;
 			}
 			if (!job?.token || this.jobs.has(job.token)) continue;
-			// ps could not be asked: whether it is still there cannot be said now. Its record stays for the next start.
-			if (!job.ended && !all.length) continue;
+			// The process list could not be read: whether it is still there cannot be said now. Its record stays for the next start.
+			if (!job.ended && !snap) continue;
+			const all = snap?.rows ?? [];
 			this.jobs.set(job.token, job);
 			if (job.ended) {
 				this.remind(job.conversation);
@@ -508,7 +552,11 @@ export class Programs {
 	 * shell notes its own process group. It runs with the daemon's rights, so it is fixed text.
 	 */
 	note(conversation: string): string {
-		// (On Windows Git's bash's own number, which leads its group of Git's processes.)
+		if (WINDOWS) {
+			// On Windows, read the shell's own Windows PID without spawning a subprocess, export
+			// PINE_GROUP for its descendants, and drop PINE_GROUP_LEADER so only this shell keeps it in its PEB.
+			return `_pine_g=; read -r _pine_g < /proc/$$/winpid 2>/dev/null || :; export PINE_GROUP=\${_pine_g:-$$}; unset PINE_GROUP_LEADER _pine_g; echo "$PINE_GROUP" >> ${shq(forShell(this.file(conversation)))}; `;
+		}
 		return `echo "$$" >> ${shq(forShell(this.file(conversation)))}; `;
 	}
 
@@ -524,9 +572,10 @@ export class Programs {
 	list(conversation: string): Program[] {
 		const groups = this.groups(conversation);
 		if (!groups.length) return [];
-		const all = processes(new Set(groups));
-		// ps could not be asked: nothing can be said, and nothing is forgotten.
-		if (!all.length) return [];
+		const snap = this.snapshot(new Set(groups));
+		// The process list could not be read: nothing can be said, and nothing is forgotten.
+		if (!snap) return [];
+		const all = snap.rows;
 		const alive: number[] = [];
 		const left: Array<{ id: number; rows: Row[]; job?: Background }> = [];
 		const background = new Map(this.running(conversation).map((j) => [j.id, j]));
@@ -546,7 +595,8 @@ export class Programs {
 			if (alive.length) fs.writeFileSync(this.file(conversation), `${alive.join("\n")}\n`);
 			else fs.rmSync(this.file(conversation), { force: true });
 		}
-		const ports = listening(left.flatMap((p) => p.rows.map((r) => r.pid)));
+		const pids = left.flatMap((p) => p.rows.map((r) => r.pid));
+		const ports = snap.ports ? filterPorts(snap.ports, pids) : listening(pids);
 		return left.map(({ id, rows, job }) => {
 			// The program is what listens; failing that, what has been there longest.
 			const main = rows.find((r) => ports.has(r.pid)) ?? [...rows].sort((a, b) => b.seconds - a.seconds || a.pid - b.pid)[0];
@@ -584,17 +634,23 @@ export class Programs {
 	}
 
 	/**
-	 * Windows: end the trees of a group. Its leader stays where it is still there: that is the
-	 * shell that waits for a background command, which notes how the command ended, as `trap :`
-	 * lets it on the other systems.
+	 * Windows: end the trees of a group through the Win32 helper (no taskkill.exe console). Its
+	 * leader stays where it is still there: that is the shell that waits for a background command,
+	 * which notes how the command ended, as `trap :` lets it on the other systems.
 	 */
 	private endGroup(id: number): boolean {
-		const rows = processes(new Set([id])).filter((r) => r.group === id);
-		const inGroup = new Set(rows.map((r) => r.pid));
-		const tops = rows.filter((r) => r.pid !== id && (r.parent === id || !inGroup.has(r.parent ?? -1)));
-		let any = false;
-		for (const r of tops) any = endTree(r.pid) || any;
-		return any;
+		const snap = this.snapshot(new Set([id]));
+		const rows = (snap?.rows ?? []).filter((r) => r.group === id);
+		const pids = rows.filter((r) => r.pid !== id).map((r) => r.pid);
+		if (!pids.length) return false;
+		const helper = this.winHelper();
+		if (!helper) return false;
+		try {
+			const out = execFileSync(helper, ["kill", ...pids.map(String)], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+			return out.trim() === "1";
+		} catch {
+			return false;
+		}
 	}
 
 	/** Stop everything a conversation left running: it is being reset or removed. */

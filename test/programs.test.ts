@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { elapsed, grouped, msysRows, windowsGroups } from "../src/programs.ts";
+import { buildCsharp } from "../src/csharp.ts";
+import { buildProgramsWindows, elapsed, grouped, parseWindowsSnapshot, Programs, WINDOWS_SOURCE, windowsGroups, type WinRow } from "../src/programs.ts";
 import { sandboxAvailable } from "../src/security.ts";
 import { PineTui } from "../src/tui/app.ts";
 import { Client } from "../src/tui/client.ts";
@@ -44,25 +47,222 @@ test("programs: on Windows a program belongs to the shell it descends from, also
 	assert.deepEqual(groups, { 20: 10, 21: 10, 30: 30, 31: 30, 60: 60, 50: 0, 70: 0 });
 });
 
-test("programs: on Windows a command's programs are its group among Git's processes, and what they started outside them", () => {
-	// Git's ps: the shell 2803 (Windows 9060) led group 2803 and has gone; its sleep is still in it; 4000 is another group.
-	const ps = ["      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND", "     2810       1    2803      7100  ?         197121 02:43:01 /usr/bin/sleep", "I    4000       1    4000      7200  pty0      197121   Nov 19 /usr/bin/bash", "     2811       1    2803      7300  ?         197121 02:43:02 /c/Program Files/nodejs/node"].join("\n");
-	const msys = msysRows(ps);
-	assert.deepEqual(msys, [{ pid: 2810, pgid: 2803, win: 7100 }, { pid: 4000, pgid: 4000, win: 7200 }, { pid: 2811, pgid: 2803, win: 7300 }]);
-	// CIM: the same processes by their Windows ids, and one that node started (7400), and one of nobody's (7500).
-	const row = (pid: number, parent: number, seconds: number, command: string) => ({ pid, parent, seconds, command, group: 0 });
-	const cim = [row(7100, 9060, 30, "sleep 301"), row(7200, 1, 9000, "bash"), row(7300, 9060, 30, "node -e server"), row(7400, 7300, 20, "node worker"), row(7500, 1, 5, "other")];
-	// The group was noted by the shell's own number: the shell has gone, and what it left is found, with what that started.
-	const left = windowsGroups(msys, cim, new Set([2803]));
-	assert.deepEqual(left.map((r) => [r.pid, r.group]).sort(), [[7100, 2803], [7300, 2803], [7400, 2803]]);
-	assert.equal(left.find((r) => r.pid === 7300)!.command, "node -e server", "named by CIM's command line");
-	assert.deepEqual(windowsGroups(msys, cim, new Set([4100])), [], "a group nobody is in");
-	// While the shell is there, the group is found, the shell by its noted number, the rest by Windows' ids.
-	const live = windowsGroups([...msys, { pid: 2803, pgid: 2803, win: 9060 }], [...cim, row(9060, 1, 31, "bash -c server")], new Set([2803]));
-	assert.deepEqual(live.map((r) => [r.pid, r.group]).sort(), [[2803, 2803], [7100, 2803], [7300, 2803], [7400, 2803]]);
-	// A background command's shell is noted by its Windows id, which the daemon got when it started it.
-	const job = windowsGroups([...msys, { pid: 2803, pgid: 2803, win: 9060 }], [...cim, row(9060, 1, 31, "bash -c WATCH")], new Set([9060]));
-	assert.deepEqual(job.map((r) => [r.pid, r.group]).sort(), [[7100, 9060], [7300, 9060], [7400, 9060], [9060, 9060]]);
+test("programs: on Windows a command's programs are matched by PINE_GROUP, live leaders, and parent chains without PID-reuse confusion", () => {
+	// Output as src/programs.cs `list` produces it: P rows for processes, L rows for listening TCP ports.
+	const raw = [
+		"P\t7100\t9070\t30\t9060\t0\t\"C:\\Program Files\\Git\\usr\\bin\\sleep.exe\" 301",
+		"P\t7200\t1\t9000\t0\t0\tbash",
+		"P\t7300\t9070\t30\t9060\t0\tnode -e server",
+		// 7400 cleared its environment (pineGroup = 0), but its parent is 7300 (in group 9060).
+		"P\t7400\t7300\t20\t0\t0\tnode worker",
+		// 7450 cleared its environment too, and its direct parent is the dead noted shell 9060.
+		"P\t7450\t9060\t25\t0\t0\tpython -m http.server",
+		"P\t7500\t1\t5\t0\t0\tother",
+		"L\t7300\t5173",
+		"L\t7300\t5173",
+		"L\t7450\t8000",
+	].join("\r\n");
+	const parsed = parseWindowsSnapshot(raw);
+	assert.equal(parsed.rows.length, 6);
+	assert.deepEqual(parsed.ports.get(7300), [5173]);
+	assert.deepEqual(parsed.ports.get(7450), [8000]);
+
+	// The shell 9060 (and intermediate nohup 9070) have gone: what it started stays in group 9060.
+	const left = windowsGroups(parsed.rows, new Set([9060]));
+	assert.deepEqual(left.map((r) => [r.pid, r.group]).sort((a, b) => a[0] - b[0]), [[7100, 9060], [7300, 9060], [7400, 9060], [7450, 9060]]);
+	assert.equal(left.find((r) => r.pid === 7300)!.command, "node -e server");
+	assert.deepEqual(windowsGroups(parsed.rows, new Set([4100])), [], "a group nobody is in");
+
+	// While the leader shell is still alive (marked by PINE_GROUP_LEADER=1, even if stdin-fed with no PINE_GROUP in argv).
+	const liveLeader: WinRow = { pid: 9060, parent: 1, seconds: 31, pineGroup: 0, leader: true, command: "bash.exe -s" };
+	const live = windowsGroups([...parsed.rows, liveLeader], new Set([9060]));
+	assert.deepEqual(live.map((r) => [r.pid, r.group]).sort((a, b) => a[0] - b[0]), [[7100, 9060], [7300, 9060], [7400, 9060], [7450, 9060], [9060, 9060]]);
+
+	// PID reuse: an unrelated notepad.exe later gets dead PID 9060 and spawns calc.exe. Neither is claimed.
+	const reused: WinRow[] = [
+		{ pid: 9060, parent: 1, seconds: 4, pineGroup: 0, leader: false, command: "notepad.exe" },
+		{ pid: 9999, parent: 9060, seconds: 2, pineGroup: 0, leader: false, command: "calc.exe" },
+	];
+	const afterReuse = windowsGroups([...parsed.rows, ...reused], new Set([9060]));
+	assert.equal(afterReuse.some((r) => r.pid === 9060), false, "reused PID is not mistaken for the leader");
+	assert.equal(afterReuse.some((r) => r.pid === 9999), false, "child of unrelated reused PID is not claimed");
+	assert.equal(afterReuse.some((r) => r.pid === 7300), true, "real PINE_GROUP member is still tracked");
+
+	// A background command's shell is noted by its Windows id and carries pine-background / PINE_GROUP_LEADER=1.
+	const bgLeader: WinRow = { pid: 8100, parent: 1, seconds: 10, pineGroup: 0, leader: true, command: "bash.exe -c WATCH pine-background tok.exit" };
+	const bgChild: WinRow = { pid: 8110, parent: 8100, seconds: 9, pineGroup: 8100, leader: false, command: "sleep 30" };
+	const job = windowsGroups([bgLeader, bgChild], new Set([8100]));
+	assert.deepEqual(job.map((r) => [r.pid, r.group]).sort((a, b) => a[0] - b[0]), [[8100, 8100], [8110, 8100]]);
+});
+
+test("programs: dead noted groups are pruned when the snapshot succeeds with no matches, and kept when it fails", (t) => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pine-prog-prune-"));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	let calls = 0;
+	let answer: { rows: Array<{ pid: number; group: number; seconds: number; command: string }> } | undefined = undefined;
+	const programs = new Programs(dir, { snapshot: () => (++calls, answer) });
+	const file = path.join(dir, encodeURIComponent("main:main"));
+	fs.writeFileSync(file, "9060\n");
+
+	// Snapshot failed (undefined): keep the noted group so nothing is lost on a transient error.
+	assert.deepEqual(programs.list("main:main"), []);
+	assert.equal(calls, 1);
+	assert.equal(fs.existsSync(file), true, "file stays after a failed snapshot");
+
+	// Snapshot succeeded with zero matching rows (as on Windows once a command has exited): prune the file.
+	answer = { rows: [] };
+	assert.deepEqual(programs.list("main:main"), []);
+	assert.equal(calls, 2);
+	assert.equal(fs.existsSync(file), false, "dead group file is removed");
+
+	// Subsequent polls return immediately without querying the OS again.
+	assert.deepEqual(programs.list("main:main"), []);
+	assert.equal(calls, 2, "no OS query once dead groups are pruned");
+});
+
+test("programs: on Windows the helper is built once as /target:winexe (GUI subsystem, no console)", { skip: process.platform === "win32" && "the real compiler is used on Windows, in the test below" }, (t) => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pine-prog-build-"));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const log = path.join(dir, "csc.log");
+	const compiler = path.join(dir, "csc.exe");
+	fs.writeFileSync(compiler, `#!${process.execPath}\nconst fs = require("fs");\nfs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");\nconst out = process.argv.find((a) => a.startsWith("/out:"));\nfs.writeFileSync(out.slice(5), "exe");\n`);
+	fs.chmodSync(compiler, 0o755);
+	const built = path.join(dir, "built");
+	const exe = buildProgramsWindows(built, { compiler });
+	assert.match(path.basename(exe), /^pine-programs-[0-9a-f]{12}\.exe$/);
+	const [args] = fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]);
+	assert.ok(args.includes("/target:winexe"), `must compile as GUI subsystem to avoid console flashes: ${args.join(" ")}`);
+	assert.equal(args.at(-1), WINDOWS_SOURCE);
+	assert.equal(buildProgramsWindows(built, { compiler }), exe, "cached, not rebuilt");
+	assert.equal(fs.readFileSync(log, "utf8").trim().split("\n").length, 1);
+});
+
+test("programs: Windows regression — detached daemon polling creates no console window, does not steal focus, and prunes dead groups", { skip: process.platform !== "win32" && "Windows only" }, async (t) => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pine-prog-win-"));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+	// 1. Real helper compiles as IMAGE_SUBSYSTEM_WINDOWS_GUI (2), never CUI (3), and reads this process.
+	const exe = buildProgramsWindows(path.join(dir, "helper"));
+	const pe = fs.readFileSync(exe);
+	const peOffset = pe.readUInt32LE(0x3c);
+	const subsystem = pe.readUInt16LE(peOffset + 24 + 68);
+	assert.equal(subsystem, 2, `expected IMAGE_SUBSYSTEM_WINDOWS_GUI (2), got ${subsystem}`);
+	const selfSnap = parseWindowsSnapshot(execFileSync(exe, ["list"], { encoding: "utf8", windowsHide: true }));
+	assert.ok(selfSnap.rows.some((r) => r.pid === process.pid), "helper lists current process");
+
+	// Tiny GUI-subsystem probe to sample GetForegroundWindow() without itself creating a console or touching focus.
+	const fgSource = path.join(dir, "fg.cs");
+	fs.writeFileSync(
+		fgSource,
+		[
+			"using System;",
+			"using System.IO;",
+			"using System.Runtime.InteropServices;",
+			"using System.Text;",
+			"static class Program {",
+			'\t[DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();',
+			"\tstatic void Main() {",
+			"\t\tusing (StreamWriter w = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false))) {",
+			"\t\t\tw.WriteLine(GetForegroundWindow().ToInt64());",
+			"\t\t}",
+			"\t}",
+			"}",
+		].join("\n"),
+	);
+	const fgExe = buildCsharp(fgSource, "pine-fg-probe", "foreground probe", [], { dir: path.join(dir, "probe") });
+	const foreground = () => execFileSync(fgExe, [], { encoding: "utf8", windowsHide: true }).trim();
+
+	// 2. Spawn `pine service --keep` detached, exactly as desktop/electron/service.ts does.
+	const h = await harness({ pine: { defaults: { mode: undefined }, http: { port: 0 } }, agents: { main: {} } });
+	const home = h.home;
+	// Close the in-process daemon so the detached `pine service --keep` owns this home.
+	await h.pine.stop();
+	const binPine = path.join(import.meta.dirname, "..", "bin", "pine.js");
+	const daemon = spawn(process.execPath, [binPine, "service", "--home", home, "--keep"], {
+		stdio: ["ignore", "pipe", "ignore"],
+		detached: true,
+		windowsHide: true,
+	});
+	t.after(() => {
+		try {
+			if (daemon.pid) execFileSync(exe, ["kill", String(daemon.pid)], { stdio: "ignore", windowsHide: true });
+		} catch {}
+		void h.close();
+	});
+	const line = await new Promise<string>((resolve, reject) => {
+		let buf = "";
+		const timer = setTimeout(() => reject(new Error(`detached service did not answer: ${buf}`)), 30_000);
+		daemon.stdout!.on("data", (d: Buffer) => {
+			buf += d.toString("utf8");
+			const nl = buf.indexOf("\n");
+			if (nl >= 0) {
+				clearTimeout(timer);
+				resolve(buf.slice(0, nl));
+			}
+		});
+		daemon.once("error", (e) => (clearTimeout(timer), reject(e)));
+		daemon.once("close", (code) => (clearTimeout(timer), reject(new Error(`service exited ${code}: ${buf}`))));
+	});
+	daemon.stdout?.destroy();
+	const svc = JSON.parse(line) as { base: string; token: string };
+	const headers = { authorization: `Bearer ${svc.token}`, "content-type": "application/json" };
+	const daemonPid = daemon.pid!;
+
+	// Run one short bash command so `data/programs/main%3Amain` is written, then poll repeatedly.
+	const promptRes = await fetch(`${svc.base}/agents/main/prompt`, {
+		method: "POST",
+		headers,
+		body: JSON.stringify({ session: "main", text: mockMsg([{ tools: [call("bash", { command: "echo ok" })] }, { text: "done" }]) }),
+	});
+	assert.equal(promptRes.status, 200);
+	const { task } = (await promptRes.json()) as { task: number };
+	await until(async () => {
+		const res = await fetch(`${svc.base}/tasks/${task}`, { headers });
+		const tinfo = (await res.json()) as { status: string };
+		return tinfo.status === "done";
+	}, 15_000, "the short command task to finish");
+
+	const fgBefore = foreground();
+	const badChildren: string[] = [];
+	const poll = async () => {
+		const res = await fetch(`${svc.base}/agents/main/programs?session=main`, { headers });
+		assert.equal(res.status, 200);
+		return (await res.json()) as Array<{ id: number; ports: number[] }>;
+	};
+	for (let i = 0; i < 4; i++) {
+		assert.deepEqual(await poll(), []);
+		const snap = parseWindowsSnapshot(execFileSync(exe, ["list"], { encoding: "utf8", windowsHide: true }));
+		for (const r of snap.rows) {
+			if (r.parent === daemonPid && /(powershell|ps|netstat|taskkill|conhost)(\.exe)?\b/i.test(r.command)) badChildren.push(r.command);
+		}
+		await sleep(100);
+	}
+	assert.deepEqual(badChildren, [], `detached daemon spawned console children during polling: ${badChildren.join(", ")}`);
+	assert.equal(fs.existsSync(path.join(home, "data", "programs", encodeURIComponent("main:main"))), false, "dead group file was pruned on first poll");
+	if (fgBefore !== "0") assert.equal(foreground(), fgBefore, "polling must not steal foreground window focus");
+
+	// Also verify a left-running server is found with its port and stopped cleanly without focus steal.
+	const serverCmd = `nohup "${process.execPath.replace(/\\/g, "/")}" -e "require('http').createServer().listen(0, '127.0.0.1')" >/dev/null 2>&1 &`;
+	const startRes = await fetch(`${svc.base}/agents/main/prompt`, {
+		method: "POST",
+		headers,
+		body: JSON.stringify({ session: "main", text: mockMsg([{ tools: [call("bash", { command: serverCmd })] }, { text: "started" }]) }),
+	});
+	assert.equal(startRes.status, 200);
+	let found: Array<{ id: number; ports: number[] }> = [];
+	await until(async () => {
+		found = await poll();
+		return found.length === 1 && found[0].ports.length === 1;
+	}, 15_000, "the server to appear with its listening port");
+	if (fgBefore !== "0") assert.equal(foreground(), fgBefore, "polling a tracked program must not steal foreground focus");
+	const stopRes = await fetch(`${svc.base}/agents/main/programs/stop`, {
+		method: "POST",
+		headers,
+		body: JSON.stringify({ session: "main", id: found[0].id }),
+	});
+	assert.deepEqual(await stopRes.json(), { stopped: true });
+	await until(async () => (await poll()).length === 0, 10_000, "the stopped server to disappear");
+	if (fgBefore !== "0") assert.equal(foreground(), fgBefore, "stopping a program must not steal foreground focus");
 });
 
 test("programs: what a command leaves running is listed for its conversation, the agent is told, and the owner or the agent stops it", everywhere, async (t) => {

@@ -120,6 +120,8 @@ interface Tab {
 	todo?: { block: Text; task: number; items: Array<{ text: string; status: string }> };
 	/** What the conversation's commands left running, as the daemon last said, and when it said so. */
 	left?: { at: number; list: Array<{ command: string; seconds: number; background?: boolean }> };
+	/** Keep polling for a few seconds after a turn ends, in case a leftover process finishes starting or its shell finishes exiting. */
+	programsWatchUntil?: number;
 	/** Files of the conversation's folder that the "@" list offered here: what a mention in a message is checked against. */
 	files: Set<string>;
 	/** When esc last stopped something here, how many typed messages were waiting then, and the tasks they became. */
@@ -1578,9 +1580,9 @@ export class PineTui {
 			this.tui.requestRender();
 		}, 120);
 		this.spinner.unref?.();
-		// What a conversation's commands left running is not an event: it is asked for now and then,
-		// so that the status line can say that something is still going on after the agent's turn.
-		this.watching = setInterval(() => void this.pollPrograms(), 3000);
+		// What a conversation's commands left running is not an event: it is asked for on the timer
+		// only while something is running, right after a turn, or while the Running pane is open.
+		this.watching = setInterval(() => this.tickPrograms(), 3000);
 		this.watching.unref?.();
 		// The same tabs as last time, in the same order.
 		const saved = await this.client.tabs().catch(() => ({ tabs: [] as Array<{ agent: string; session: string }>, active: 0, code: false, notify: true }));
@@ -1844,6 +1846,7 @@ export class PineTui {
 	private showCode(open: boolean, view?: PaneView): void {
 		this.codeOpen = open;
 		if (open) this.code.show(view);
+		if (open && this.code.view === "running") void this.pollPrograms();
 		// Pictures change between real ones and text with the pane; what was drawn is drawn anew.
 		for (const t of this.tabs) t.doc.invalidate();
 		this.tui.requestRender(true);
@@ -2091,6 +2094,12 @@ export class PineTui {
 		block.finish(ms);
 		tab.thought = { task, block };
 		tab.thoughts.delete(task);
+	}
+
+	private tickPrograms(): void {
+		const t = this.active;
+		if (this.stopped || !t || t.kind !== "chat") return;
+		if (!t.left || t.left.list.length || t.running.size || Date.now() < (t.programsWatchUntil ?? 0) || (this.codeOpen && this.code.view === "running")) void this.pollPrograms();
 	}
 
 	/** Ask what the commands of the conversation in front left running. Quietly: a daemon that does not answer changes nothing. */
@@ -3917,6 +3926,7 @@ export class PineTui {
 				if (!tab.running.size) this.endWork(tab);
 				this.takeStats(tab, p.stats);
 				// What the turn left running is said at once, not at the next look.
+				tab.programsWatchUntil = Date.now() + 6000;
 				if (tab === this.active) void this.pollPrograms();
 				if (p.status !== "cancelled" && !tab.running.size) this.attention(`pine: ${tab.agent} ${p.status === "done" ? "is done" : "stopped with an error"}`);
 				if (p.status === "done") {

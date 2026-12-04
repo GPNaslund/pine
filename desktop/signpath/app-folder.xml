@@ -6,7 +6,7 @@
   (the job app-windows-sign in release.yml).
 
   Only what is built from pine's own source is signed: Pine.exe (the app; its version information is
-  written by the packer) and the three C# helpers (src/csharp.ts). Electron's own DLLs, Node and the
+  written by the packer) and the four C# helpers (src/csharp.ts). Electron's own DLLs, Node and the
   terminal's native module come from their projects and stay as they are, as SignPath Foundation's
   terms ask ("sign your own binaries only").
 
@@ -26,6 +26,7 @@
           <authenticode-sign />
         </pe-file>
         <pe-file-set product-name="Pine" product-version="${version}">
+          <include path="resources/pine/src/prebuilt/pine-programs-*.exe" />
           <include path="resources/pine/src/sources/prebuilt/pine-system-*.exe" />
           <include path="resources/pine/src/tui/prebuilt/pine-voice-*.exe" />
           <include path="resources/pine/mcp/prebuilt/pine-computer-*.exe" />

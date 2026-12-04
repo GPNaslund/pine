@@ -10,14 +10,14 @@ two hours for each one.
 
 ## What is signed
 
-Only what is built from this repository's source: `Pine.exe`, pine's three C# helpers
-(`pine-system-*.exe`, `pine-voice-*.exe`, `pine-computer-*.exe`) and the installers. Electron's
+Only what is built from this repository's source: `Pine.exe`, pine's four C# helpers
+(`pine-programs-*.exe`, `pine-system-*.exe`, `pine-voice-*.exe`, `pine-computer-*.exe`) and the installers. Electron's
 DLLs, Node (`node.exe`, signed by nodejs.org) and the terminal's native module come from their own
 projects and are left as they are: SignPath Foundation signs a project's own binaries only.
 
 SignPath checks that every file it signs says it is "Pine" in the release's version. The packer
 writes that into `Pine.exe` and the installers (`desktop/scripts/pack.mjs`), `src/csharp.ts` into
-the helpers, and the `pack` job of `test.yml` checks all five files on Windows (on a push to `next`). Each says the
+the helpers, and the `pack` job of `test.yml` checks all six files on Windows (on a push to `next`). Each says the
 version as text ("0.41.0", which is what the configurations compare with `${version}`) and as the
 four numbers Windows keeps beside it (0.41.0.0). Should SignPath compare the four numbers, change
 `product-version="${version}"` to `product-version="${version}.0"` in both configurations.

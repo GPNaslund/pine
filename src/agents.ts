@@ -5780,7 +5780,7 @@ export class AgentManager {
 						// Before the sandbox, the shell notes its process group: what the command leaves running is found by it.
 						command: `${this.programs.note(live.perm)}${boxed() ? `exec ${jail!(undefined, tagged.getStore()).map(shq).join(" ")} ${shq(bin("bash"))} -c ${shq(command)}` : command}`,
 						cwd,
-						env: boxed() ? this.openerEnv(live, "your command", shellEnv(agent, roots, env, live.wide())) : shellEnv(agent, roots, env, live.wide()),
+						env: this.programs.env(boxed() ? this.openerEnv(live, "your command", shellEnv(agent, roots, env, live.wide())) : shellEnv(agent, roots, env, live.wide())),
 					}),
 				});
 				pi.registerTool({

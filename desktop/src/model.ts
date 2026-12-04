@@ -292,6 +292,8 @@ export class Tab extends Model {
 	programs: Program[] = [];
 	/** Whether `programs` has been read once, so an empty list is told apart from one not read yet. */
 	programsRead = false;
+	/** Keep polling for a few seconds after a turn ends, in case a leftover process finishes starting or its shell finishes exiting. */
+	programsWatchUntil = 0;
 	/** The boards this conversation can use, its own first, and a count that rises when one of them changed. */
 	boards: BoardBrief[] = [];
 	boardTick = 0;
@@ -1460,7 +1462,7 @@ export class Store extends Model {
 		// The app shows an agent's browser itself, in its aside: the daemon is told so while the app runs, and the browser opens no window.
 		const embedded = () => void api.browserEmbedded().catch(() => {});
 		embedded();
-		this.timers = [window.setInterval(() => void this.pollPrograms(), 3000), window.setInterval(() => void this.refreshTaints(), 20_000), window.setInterval(() => void this.refreshAgents(), 8000), window.setInterval(embedded, 30_000)];
+		this.timers = [window.setInterval(() => this.tickPrograms(), 3000), window.setInterval(() => void this.refreshTaints(), 20_000), window.setInterval(() => void this.refreshAgents(), 8000), window.setInterval(embedded, 30_000)];
 		const first = this.agents.find((a) => a.main) ?? this.agents[0];
 		if (!first) {
 			// The timers run on: refreshAgents loads the page once an agent is made there.
@@ -2993,6 +2995,7 @@ export class Store extends Model {
 	setCodeView(view: CodeView): void {
 		if (this.codeView === view) return;
 		this.codeView = view;
+		if (view === "running" && this.shown("code")) void this.pollPrograms();
 		this.saveTabs();
 		this.touch();
 	}
@@ -4062,6 +4065,13 @@ export class Store extends Model {
 		tab.touch();
 	}
 
+	/** Poll running programs on the timer only when something may have started or ended, or the Running view is open. */
+	private tickPrograms(): void {
+		const t = this.active;
+		if (!t || t.kind !== "chat" || this.service.status !== "ready") return;
+		if (!t.programsRead || t.programs.length || t.busy || Date.now() < t.programsWatchUntil || (this.shown("code") && this.codeView === "running")) void this.pollPrograms();
+	}
+
 	private async pollPrograms(): Promise<void> {
 		const t = this.active;
 		if (!t || t.kind !== "chat" || this.service.status !== "ready") return;
@@ -4793,12 +4803,15 @@ export class Store extends Model {
 
 	/** Opens a pane, in front of its group; one that was not open gets a group of its own at the right of the window. */
 	open(which: Beside): void {
+		const wasShown = this.shown(which);
 		if (this.sheets) {
 			this.sheet = which;
+			if (which === "code" && !wasShown && this.codeView === "running") void this.pollPrograms();
 			return this.touch();
 		}
 		const item = PANE[which];
 		this.dock = this.hasPane(which) ? dock.setFront(this.dock, item) : dock.splitWindow(this.dock, "right", item, which === "code" ? CODE_SHARE : VIEW_SHARE);
+		if (which === "code" && !wasShown && this.codeView === "running") void this.pollPrograms();
 		this.saveTabs();
 		this.touch();
 	}
@@ -5556,6 +5569,7 @@ export class Store extends Model {
 				tab.thinking = false;
 				if (!tab.busy) this.endWork(tab);
 				this.takeStats(tab, p.stats);
+				tab.programsWatchUntil = Date.now() + 6000;
 				if (tab === this.active) void this.pollPrograms();
 				if (p.status !== "cancelled" && !tab.busy) this.attention("Pine", `${tab.agent} ${p.status === "done" ? "is done" : "stopped with an error"}`, tab);
 				if (p.status === "done") {

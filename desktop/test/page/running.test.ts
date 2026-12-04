@@ -84,6 +84,44 @@ test("a server the agent left running is listed for its conversation with the po
 	assert.deepEqual(await programs(), []);
 });
 
+test("an idle chat tab does not poll running programs on the timer unless something is running or the Running view is open", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const tab = p.tab();
+	await p.until(() => tab.programsRead, "the initial read");
+
+	let polls = 0;
+	const orig = p.h.pine.agents.programsOf.bind(p.h.pine.agents);
+	p.h.pine.agents.programsOf = (agent: string, session: string) => {
+		polls++;
+		return orig(agent, session);
+	};
+	const tick = () => (p.store as unknown as { tickPrograms(): void }).tickPrograms();
+
+	// Idle tab, nothing running, side panel closed: timer ticks do not hit the daemon.
+	tick();
+	tick();
+	await new Promise((r) => setTimeout(r, 50));
+	assert.equal(polls, 0, "idle chat tab must not poll /programs");
+
+	// Opening the Running view polls immediately, and ticks keep polling while it is shown.
+	await p.store.command("code-running");
+	await p.until(() => polls === 1, "opening Running polls immediately");
+	tick();
+	await p.until(() => polls === 2, "ticks poll while Running is open");
+
+	// Closing the panel stops timer polling again when nothing is running.
+	p.store.close("code");
+	tick();
+	await new Promise((r) => setTimeout(r, 50));
+	assert.equal(polls, 2, "no poll after closing Running on an idle tab");
+
+	// When a program is tracked, ticks poll even with the panel closed so exit/ports stay live.
+	tab.programs = [{ id: 123, command: "node serve.mjs", processes: 1, ports: [], seconds: 1 }];
+	tick();
+	await p.until(() => polls === 3 && tab.programs.length === 0, "tick polls while a program is tracked and clears it once gone");
+});
+
 test("an address of something the conversation left running opens in the conversation's browser, which the side panel then shows", async (t) => {
 	const p = await openPage({ agents: { main: {} } });
 	t.after(() => p.close());
