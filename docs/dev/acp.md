@@ -105,6 +105,10 @@ Found on Google Antigravity 1.5.2 (`agy_acp_server.par`):
 - It asks `session/request_permission` before it calls a tool of an MCP server, titled `<server>_<tool>`
   (`pine_manual`). pine says yes to a title that names one of pine's tools (`pineTool`): the call then comes to
   the bridge, where pine's gate decides it. Every other permission is refused.
+- It ends a turn with stop reason `refusal` when its quota is used up (its `QUOTA_EXHAUSTED`), and for nothing
+  else: `REFUSAL_MEANS` in `src/acp.ts` says so in the error, with "quota exceeded", which pi does not retry.
+- It announces a call of one of pine's tools (`pine_bash`) that may never reach the bridge (a call beside the one
+  that ended the step). `toolDone` takes a title that names one of pine's tools for pine's, not one of its own.
 
 ## Not done yet
 

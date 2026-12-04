@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { cannotRun } from "../src/acp.ts";
+import { cannotRun, stopText } from "../src/acp.ts";
 import { harness, type Harness, until } from "./support/harness.ts";
 
 const STANDIN = path.resolve(import.meta.dirname, "support", "acp-agent.mjs");
@@ -197,7 +197,18 @@ test("acp: a program that asks before it calls one of pine's tools (Antigravity)
 	// A name that is not one of pine's tools stays its own, and is refused.
 	const n = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: `other ${acp([{ ask: { title: "pine_rm_everything", kind: "other" } }, { say: "ok" }])}` });
 	assert.match(n.text, /asked to use a tool of its own, "pine_rm_everything", and was refused/);
+	// One of pine's tools that it announced and ended without calling the bridge (a call beside the one that ended
+	// the step) ran nothing, under Antigravity's name for it or Claude Agent's.
+	const q = await h.pine.agents.run({ agent: "main", session: "q", trust: "owner", prompt: `dropped ${acp([{ native: { title: "pine_manual", kind: "other" } }, { native: { title: "pine: manual", kind: "other" } }, { say: "ok" }])}` });
+	assert.doesNotMatch(q.text, /tool of its own/);
+	assert.equal(h.pine.agents.outsideMark("main", "q"), undefined);
 	await h.close();
+});
+
+test("acp: a refusal is a used-up quota where the program means that (Antigravity), else a refusal", () => {
+	assert.match(stopText("antigravity-acp", "Google Antigravity", "refusal"), /quota exceeded/);
+	assert.equal(stopText("standin", "Stand-in", "refusal"), "Stand-in refused to go on.");
+	assert.equal(stopText("standin", "Stand-in", "error", "broke"), "Stand-in stopped: broke");
 });
 
 test("acp: the program runs in a sandbox of its own: no workspace, no pine.json, its home is its own", { skip }, async () => {

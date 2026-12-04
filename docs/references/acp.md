@@ -93,7 +93,8 @@ reaches the program as the tool's answer.
 - **Usage limits.** Where a program says how much of its plan's limits is used (Claude Agent: the
   five-hour and the weekly limit), its row in Settings > Models and `pine acp list` show it, with when
   it resets. A turn that hits a limit fails with a message that names the limit and when it resets:
-  choose another model for the agent until then, or wait.
+  choose another model for the agent until then, or wait. Google Antigravity says nothing about its
+  limits until one is reached: a turn it ends at its quota fails with "quota exceeded".
 - **Its notices go to pine's log.** What the program says about itself (an MCP server that did not
   start, another model it fell back to after a refusal) is not part of the answer: pine writes it into
   its log (`~/.pine/data/pine.log`, a line `ACP <id> in <conversation>: ...`).

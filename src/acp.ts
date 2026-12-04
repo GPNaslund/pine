@@ -882,7 +882,7 @@ export class AcpHost {
 					this.note(sess);
 				}
 				msg.stopReason = "error";
-				msg.errorMessage = ev.reason === "refusal" ? `${this.nameOf(sess.harness)} refused to go on.` : `${this.nameOf(sess.harness)} stopped: ${ev.error ?? ev.reason}`;
+				msg.errorMessage = stopText(sess.harness, this.nameOf(sess.harness), ev.reason, ev.error);
 				out.push({ type: "error", reason: "error", error: { ...msg } });
 				out.end({ ...msg });
 				return;
@@ -1129,7 +1129,9 @@ export class AcpHost {
 		const t = typeof toolCallId === "string" ? sess.own.get(toolCallId) : undefined;
 		if (!t) return;
 		sess.own.delete(toolCallId as string);
-		if (sess.bridged === t.bridged) this.noteOwn(sess, t.title, t.kind, false);
+		// One of pine's tools that never reached the bridge (the step ended at another call, the program failed it on
+		// its side) ran nothing: it is no tool of its own.
+		if (sess.bridged === t.bridged && !pineTool(sess, t.title)) this.noteOwn(sess, t.title, t.kind, false);
 	}
 
 	/**
@@ -1324,8 +1326,23 @@ export function harnessEnv(own: string, entry: AcpEntry): NodeJS.ProcessEnv {
 /** Whether a tool call a program announced is one of pine's, by the names programs give an MCP server's tools. */
 function pineTool(sess: Sess, title: unknown): boolean {
 	if (typeof title !== "string") return false;
-	const m = title.match(/^(?:mcp__pine__|pine__|pine_|pine\.|pine\/|pine:)([A-Za-z0-9_-]+)$/) ?? title.match(/^([A-Za-z0-9_-]+) \(pine MCP Server\)$/);
+	const m = title.match(/^(?:mcp__pine__|pine__|pine_|pine\.|pine\/|pine: ?)([A-Za-z0-9_-]+)$/) ?? title.match(/^([A-Za-z0-9_-]+) \(pine MCP Server\)$/);
 	return Boolean(m && sess.tools.some((t) => t.name === m[1]));
+}
+
+/**
+ * What a program meant when it said "refusal", where that is not a refusal: Antigravity says it when the quota of
+ * the account it is signed in with is used up (its QUOTA_EXHAUSTED), and for nothing else. Said with "quota
+ * exceeded", which pi does not retry.
+ */
+const REFUSAL_MEANS: Record<string, string> = {
+	"antigravity-acp": "quota exceeded. The usage limit of the Google account it is signed in with is used up: try again when it resets.",
+};
+
+/** The error of a turn the program ended without an answer. */
+export function stopText(harness: string, name: string, reason: string, error?: string): string {
+	if (reason === "refusal") return REFUSAL_MEANS[harness] ? `${name} stopped: ${REFUSAL_MEANS[harness]}` : `${name} refused to go on.`;
+	return `${name} stopped: ${error ?? reason}`;
 }
 
 const nonSystem = (messages: Message[]) => messages.filter((m) => m.role !== "system");
