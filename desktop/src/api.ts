@@ -418,6 +418,26 @@ export interface Storage {
 	orphans: Array<{ path: string; branch: string; repo: string; bytes: number; left?: number }>;
 }
 
+/** One file or folder waiting in pine's trash (~/.pine/trash/<agent>/..., GET /storage/trash). */
+export interface TrashEntry {
+	agent: string;
+	path: string;
+	homePath: string;
+	original: string;
+	folder: boolean;
+	bytes: number;
+	files: number;
+	at: number;
+	expires?: number;
+	link?: true;
+}
+
+export interface TrashList {
+	items: TrashEntry[];
+	total: number;
+	root: string;
+}
+
 /** An extension installed in pine: a pi extension or a pi package that carries some. */
 export interface Extension {
 	source: string;
@@ -900,7 +920,11 @@ export const api = {
 	connectOwnBrowser: (connect: boolean) => post<OwnBrowser>("/chrome", { connect }),
 	settings: () => get<Setting[]>("/settings"),
 	storage: () => get<Storage>("/storage"),
-	tidy: () => post<Record<string, number>>("/storage/tidy"),
+	trash: () => get<TrashList>("/storage/trash"),
+	restoreTrash: (agent: string, path: string) => post<{ restored: string }>("/storage/trash/restore", { agent, path }),
+	deleteTrash: (agent: string, path: string) => post<{ freed: number }>("/storage/trash/delete", { agent, path }),
+	emptyTrash: (agent?: string) => post<{ freed: number; removed: number }>("/storage/trash/empty", agent ? { agent } : {}),
+	tidy: () => post<Record<string, number | boolean>>("/storage/tidy"),
 	reviewWorkspaces: () => post<{ started: boolean; task?: number }>("/storage/review"),
 	clearStorage: (agent: string, what: "caches" | "scratch" | "trash") => post<{ freed: number }>("/storage/clear", { agent, what }),
 	removeOrphan: (path: string, how: "fold" | "discard") => post<{ branch?: string }>("/worktrees/remove", { path, how }),

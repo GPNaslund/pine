@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { pruneFiles } from "../mime.ts";
 import { timingSafeEqual } from "../security.ts";
 import { Type } from "typebox";
 import type { SourceType } from "../source-types.ts";
@@ -74,16 +75,7 @@ export default async function ftp(source: SourceApi): Promise<void> {
 	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 	source.media(dir);
 
-	const prune = () => {
-		for (const name of fs.readdirSync(dir)) {
-			const file = path.join(dir, name);
-			try {
-				if (Date.now() - fs.statSync(file).mtimeMs > keepMs()) fs.rmSync(file, { force: true });
-			} catch {
-				// gone already
-			}
-		}
-	};
+	const prune = () => pruneFiles(dir, keepMs());
 	prune();
 	const pruner = setInterval(prune, 6 * 3_600_000);
 	pruner.unref?.();

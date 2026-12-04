@@ -14,6 +14,7 @@ const repoRoot = path.resolve(desktopRoot, "..");
 const uiSource = [
 	fs.readFileSync(path.join(desktopRoot, "src/Settings.tsx"), "utf8"),
 	fs.readFileSync(path.join(desktopRoot, "src/BrowserAccess.tsx"), "utf8"),
+	fs.readFileSync(path.join(desktopRoot, "src/TrashSection.tsx"), "utf8"),
 ].join("\n");
 
 test("NAV_GROUPS covers every section in LABELS once, in priority order", () => {

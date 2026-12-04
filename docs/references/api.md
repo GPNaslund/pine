@@ -108,6 +108,10 @@ password) needs `values: { <name>: "..." }`. An agent's `question` is no approva
 | `GET /worktrees` | All of pine's worktrees; `orphan` marks one no conversation holds, with `left` (when its conversation was removed) |
 | `POST /worktrees/remove` | A worktree no conversation holds: `{ "path", "how": "fold" \| "discard" }`. Fold commits what is open on its branch and removes the folder; discard removes folder and branch |
 | `GET /storage` | What pine's home holds: `total`, `pine` (database, log, media, snapshots, sources), `agents` (conversations, runs, workspace, trash, scratch, caches, home, and the `cleanup` that holds for each), `orphans` ([cleanup.md](cleanup.md)) |
+| `GET /storage/trash` | Every file and folder waiting in pine's trash (`~/.pine/trash/<agent>/...`), newest first: `{ items, total, root }` ([cleanup.md](cleanup.md)) |
+| `POST /storage/trash/restore` | `{ "agent", "path" }`: puts one trashed item back at its original workspace path and marks it `keep`; 409 if the destination exists or the agent is working |
+| `POST /storage/trash/delete` | `{ "agent", "path" }`: permanently deletes one item from pine's trash; returns `{ freed }` bytes |
+| `POST /storage/trash/empty` | `{ "agent"? }`: permanently empties pine's trash (all agents, or one agent if given); returns `{ freed, removed }` |
 | `POST /storage/tidy` | Removes now what the cleanup settings say goes; returns how much of each |
 | `POST /storage/review` | Has the main agent go through the agents' workspaces with them now; `{ started, task }`, or `started: false` when no workspace holds a file old enough |
 | `POST /storage/clear` | `{ "agent", "what": "caches" \| "scratch" \| "trash" }`: empties that place of the agent's; returns `freed` bytes |

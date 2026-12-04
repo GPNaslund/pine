@@ -339,7 +339,7 @@ export interface Cleanup {
 	scratchDays: number;
 	/** The most megabytes the caches in the agent's private home may hold (npm, pip, a browser's): the ones written longest ago go first. */
 	cacheMb: number;
-	/** How many days a file that was tidied out of the agent's workspace waits in the workspace's trash before it is deleted. 0: it is deleted at once. */
+	/** How many days a file that was tidied out of the agent's workspace waits in pine's trash before it is deleted. 0: it is deleted at once. */
 	trashDays: number;
 	/**
 	 * How a file of the agent's workspace is tidied away when the main agent proposes it (`clean_workspace`).
@@ -359,17 +359,19 @@ export const CLEANUP_KEYS = ["conversationDays", "runDays", "scratchDays", "cach
 export const CLEANUP_DEFAULTS: Cleanup = { conversationDays: 7, runDays: 7, scratchDays: 7, cacheMb: 1024, trashDays: 7, tidy: "auto", idleDays: 14, receivedDays: 7 };
 /** What is pine's own to say, for all agents at once. */
 const CLEANUP_OWN = ["eventDays", "logMb", "worktreeDays", "reviewDays"] as const;
-/** The folder in a workspace where tidied files wait (`Cleanup.trashDays`). */
-export const TRASH = ".trash";
+/** The folder in pine's home where tidied workspace files wait (`Cleanup.trashDays`), under `<agent>/...`. */
+export const TRASH_DIR = "trash";
+export const trashDir = (home: string, agentId?: string) => (agentId ? path.join(home, TRASH_DIR, agentId) : path.join(home, TRASH_DIR));
+export const trashMetaFile = (cfg: Pick<PineConfig, "dataDir">) => path.join(cfg.dataDir, "trash.json");
 
 /**
  * A folder of a workspace as `cleanup.folders` names it: a path from the top of the workspace, with
- * forward slashes, that cannot lead out of it. Undefined for anything else, the top itself and the trash.
+ * forward slashes, that cannot lead out of it. Undefined for anything else and the top itself.
  */
 export function sweepFolder(name: unknown): string | undefined {
 	if (typeof name !== "string" || name.length > 200 || name.includes("\0") || name.includes("\\") || path.isAbsolute(name)) return undefined;
 	const parts = name.split("/").filter((p) => p !== "");
-	if (!parts.length || parts.some((p) => p === "." || p === "..") || parts[0] === TRASH) return undefined;
+	if (!parts.length || parts.some((p) => p === "." || p === "..")) return undefined;
 	return parts.join("/");
 }
 
@@ -813,8 +815,8 @@ function agentCleanup(raw: any, where: string, problems: string[]): AgentConfig[
 		if (k === "tidy") {
 			if (TIDY.includes(v as Tidy)) out.tidy = v as Tidy;
 			else problems.push(`${where}: cleanup.tidy is one of ${TIDY.join(", ")} (got ${JSON.stringify(v)})`);
-		} else if (!(CLEANUP_KEYS as readonly string[]).includes(k)) problems.push(`${where}: cleanup.${k} is not a setting of an agent. There are: ${CLEANUP_KEYS.join(", ")}, tidy, folders`);
-		else if (amount(v) === undefined) problems.push(`${where}: cleanup.${k} is a number, 0 or more (got ${JSON.stringify(v)})`);
+		} else if (!(CLEANUP_KEYS as readonly string[]).includes(k)) problems.push(`${where}: cleanup.${k} is not a setting of an agent. There are: ${CLEANUP_KEYS.join(", ")}, tidy, folders, protect`);
+		else if (amount(v) === undefined) problems.push(`${where}: cleanup.${k} is a whole number, 0 or more (got ${JSON.stringify(v)})`);
 		else out[k as (typeof CLEANUP_KEYS)[number]] = v as number;
 	}
 	const folders = raw.folders;
@@ -823,7 +825,7 @@ function agentCleanup(raw: any, where: string, problems: string[]): AgentConfig[
 		for (const [name, days] of Object.entries(folders ?? {})) {
 			const folder = sweepFolder(name);
 			if (!folder) problems.push(`${where}: cleanup.folders: "${name}" is not a folder of the workspace. Name it from the top of the workspace, for example "audio" or "out/sound"`);
-			else if (!(typeof days === "number" && Number.isFinite(days) && days > 0)) problems.push(`${where}: cleanup.folders: "${name}" needs a number of days above 0 (got ${JSON.stringify(days)})`);
+			else if (!(typeof days === "number" && Number.isInteger(days) && days > 0 && days <= 3650)) problems.push(`${where}: cleanup.folders: "${name}" needs a whole number of days from 1 to 3650 (got ${JSON.stringify(days)})`);
 			else out.folders[folder] = days;
 		}
 	const protect = raw.protect;
@@ -842,8 +844,12 @@ function agentCleanup(raw: any, where: string, problems: string[]): AgentConfig[
 	return out;
 }
 
-/** A number of days or megabytes in a `cleanup` entry: 0 or more. Undefined for anything else, and for none. */
-const amount = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+/** A whole number of days or megabytes in a `cleanup` entry: 0 or more. Undefined for anything else, and for none. */
+const amount = (v: unknown): number | undefined => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : undefined);
+const positiveAmount = (v: unknown): number | undefined => {
+	const n = amount(v);
+	return n !== undefined && n > 0 ? n : undefined;
+};
 
 export function loadConfig(home = defaultHome()): PineConfig {
 	const problems: string[] = [];
@@ -875,10 +881,11 @@ export function loadConfig(home = defaultHome()): PineConfig {
 		if (k === "tidy") {
 			if (!TIDY.includes(v as Tidy)) problems.push(`pine.json: cleanup.tidy is one of ${TIDY.join(", ")} (got ${JSON.stringify(v)})`);
 		} else if (![...CLEANUP_KEYS, ...CLEANUP_OWN].includes(k as any)) problems.push(`pine.json: cleanup.${k} is not a setting. There are: ${[...CLEANUP_KEYS, "tidy", ...CLEANUP_OWN].join(", ")}`);
-		else if (amount(v) === undefined) problems.push(`pine.json: cleanup.${k} is a number, 0 or more (got ${JSON.stringify(v)})`);
+		else if (amount(v) === undefined) problems.push(`pine.json: cleanup.${k} is a whole number, 0 or more (got ${JSON.stringify(v)})`);
 	}
-	if (c.eventDays !== undefined && !(Number(c.eventDays) > 0)) problems.push("pine.json: cleanup.eventDays is above 0: the event log reaches back some time");
-	if (c.logMb !== undefined && !(Number(c.logMb) > 0)) problems.push("pine.json: cleanup.logMb is above 0: the log keeps its latest lines");
+	if (c.eventDays !== undefined && positiveAmount(c.eventDays) === undefined) problems.push("pine.json: cleanup.eventDays is a whole number above 0: the event log reaches back some time");
+	if (c.eventDays === undefined && l.eventRetentionDays !== undefined && positiveAmount(l.eventRetentionDays) === undefined) problems.push("pine.json: limits.eventRetentionDays is a whole number above 0: the event log reaches back some time");
+	if (c.logMb !== undefined && positiveAmount(c.logMb) === undefined) problems.push("pine.json: cleanup.logMb is a whole number above 0: the log keeps its latest lines");
 	const cfg: PineConfig = {
 		home,
 		dataDir: resolvePath(raw.dataDir ?? "data", home),
@@ -923,8 +930,8 @@ export function loadConfig(home = defaultHome()): PineConfig {
 			...(Object.fromEntries(CLEANUP_KEYS.map((k) => [k, amount(c[k]) ?? (k === "conversationDays" ? amount(l.conversationDays) : undefined) ?? CLEANUP_DEFAULTS[k]])) as unknown as Cleanup),
 			tidy: TIDY.includes(c.tidy) ? c.tidy : CLEANUP_DEFAULTS.tidy,
 			// (limits.eventRetentionDays and limits.conversationDays are these two under their old names, still read.)
-			eventDays: amount(c.eventDays) ?? amount(l.eventRetentionDays) ?? 30,
-			logMb: amount(c.logMb) ?? 10,
+			eventDays: positiveAmount(c.eventDays) ?? positiveAmount(l.eventRetentionDays) ?? 30,
+			logMb: positiveAmount(c.logMb) ?? 10,
 			worktreeDays: amount(c.worktreeDays) ?? 7,
 			reviewDays: amount(c.reviewDays) ?? 7,
 		},

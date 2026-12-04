@@ -4,9 +4,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { classify } from "../src/actions.ts";
 import { applySetting, checkSetting } from "../src/admin.ts";
-import { capCaches, emptyTrash, nameIn, removeOld, rollLog, toTrash } from "../src/cleanup.ts";
-import { cleanupOf, ConfigError, loadConfig, sweepFolder } from "../src/config.ts";
+import { capCaches, deleteFromTrash, emptyAllTrash, emptyTrash, listTrash, nameIn, removeAll, removeOld, restoreFromTrash, rollLog, scanMinutes, toTrash } from "../src/cleanup.ts";
+import { cleanupOf, ConfigError, loadConfig, sweepFolder, trashDir, trashMetaFile } from "../src/config.ts";
 import { Notices } from "../src/notices.ts";
 import { sandboxAvailable } from "../src/security.ts";
 import { compact, openDb } from "../src/store.ts";
@@ -141,8 +142,10 @@ test("cleanup: caches above their cap lose the ones written longest ago, and not
 	assert.ok(fs.existsSync(path.join(home, "notes.txt")) && fs.existsSync(path.join(home, "tmp", "big")), "only caches are capped");
 });
 
-test("cleanup: tidied files wait in the workspace's trash, where they lay, and go when their time is up", async (t) => {
+test("cleanup: tidied files wait in pine's trash (~/.pine/trash/<agent>/...), with collision numbering, restore, and expiry", async (t) => {
 	const ws = scratch(t);
+	const trashRoot = scratch(t);
+	const meta = path.join(scratch(t), "trash.json");
 	const outside = scratch(t);
 	aged(path.join(ws, "audio", "a.mp3"), 5);
 	aged(path.join(ws, "audio", "b.mp3"), 5);
@@ -152,21 +155,33 @@ test("cleanup: tidied files wait in the workspace's trash, where they lay, and g
 
 	for (const bad of ["nothing.txt", "../x", ""]) assert.throws(() => nameIn(ws, bad), Error, `"${bad}" is no name in the workspace`);
 	const at = Date.now() - 3 * DAY;
-	const where = await toTrash(ws, [nameIn(ws, "audio/a.mp3"), nameIn(ws, "report.pdf"), nameIn(ws, "pointer")], at);
-	assert.equal(where, `.trash/${at}`);
-	assert.deepEqual(fs.readdirSync(ws).sort(), [".trash", "audio"]);
-	assert.ok(fs.existsSync(path.join(ws, where, "audio", "a.mp3")) && fs.existsSync(path.join(ws, where, "report.pdf")), "each lies in the trash where it lay in the workspace");
-	assert.ok(fs.lstatSync(path.join(ws, where, "pointer")).isSymbolicLink() && fs.existsSync(path.join(outside, "victim.txt")), "a link is moved itself, not what it points at");
+	const moved = await toTrash(trashRoot, "voice", ws, [nameIn(ws, "audio/a.mp3"), nameIn(ws, "report.pdf"), nameIn(ws, "pointer")], { now: at, metaFile: meta });
+	assert.deepEqual(moved.sort(), ["audio/a.mp3", "pointer", "report.pdf"]);
+	assert.deepEqual(fs.readdirSync(ws).sort(), ["audio"], "workspace stays clean with no hidden .trash folder");
+	assert.ok(fs.existsSync(path.join(trashRoot, "voice", "audio", "a.mp3")) && fs.existsSync(path.join(trashRoot, "voice", "report.pdf")), "each lies under trash/<agent>/<rel>");
+	assert.ok(!fs.existsSync(path.join(trashRoot, ".meta.json")), "metadata lives outside trashRoot when metaFile is passed");
+	assert.ok(fs.lstatSync(path.join(trashRoot, "voice", "pointer")).isSymbolicLink() && fs.existsSync(path.join(outside, "victim.txt")), "a link is moved itself, not what it points at");
 
-	assert.equal(await emptyTrash(ws, 7), 0, "three days are not seven");
-	assert.equal(await emptyTrash(ws, 2), 1);
-	assert.deepEqual(fs.readdirSync(path.join(ws, ".trash")), []);
+	// Collision numbering: trashing another report.pdf becomes "report 2.pdf" with original "report.pdf".
+	aged(path.join(ws, "report.pdf"), 5, "second");
+	const dup = await toTrash(trashRoot, "voice", ws, [nameIn(ws, "report.pdf")], { now: Date.now(), metaFile: meta });
+	assert.deepEqual(dup, ["report 2.pdf"]);
+	assert.equal(fs.readFileSync(path.join(trashRoot, "voice", "report 2.pdf"), "utf8"), "second");
+
+	// Put back restores to original path, and refuses to overwrite an existing file.
+	const restored = await restoreFromTrash(trashRoot, "voice", "report 2.pdf", ws, meta);
+	assert.deepEqual(restored, { restored: "report.pdf" });
+	assert.equal(fs.readFileSync(path.join(ws, "report.pdf"), "utf8"), "second");
+	await assert.rejects(restoreFromTrash(trashRoot, "voice", "report.pdf", ws, meta), /already exists/);
+
+	assert.equal(await emptyTrash(trashRoot, "voice", 7, meta), 0, "three days are not seven");
+	assert.equal(await emptyTrash(trashRoot, "voice", 2, meta), 3);
+	assert.ok(!fs.existsSync(path.join(trashRoot, "voice")), "empty agent trash folder is cleaned up");
 	assert.ok(fs.existsSync(path.join(outside, "victim.txt")));
 
-	// A trash that is a link somewhere else takes nothing.
-	fs.rmSync(path.join(ws, ".trash"), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-	fs.symlinkSync(outside, path.join(ws, ".trash"));
-	await assert.rejects(toTrash(ws, [nameIn(ws, "audio/b.mp3")]));
+	// A trash folder that is a symlink somewhere else takes nothing.
+	fs.symlinkSync(outside, path.join(trashRoot, "voice"));
+	await assert.rejects(toTrash(trashRoot, "voice", ws, [nameIn(ws, "audio/b.mp3")], { metaFile: meta }));
 	assert.ok(fs.existsSync(path.join(ws, "audio", "b.mp3")));
 	assert.deepEqual(fs.readdirSync(outside), ["victim.txt"]);
 });
@@ -179,7 +194,7 @@ test("cleanup: pine.json and an agent's own file say what goes; the old names ar
 	assert.deepEqual([cfg.cleanup.reviewDays, cfg.cleanup.tidy, cfg.cleanup.idleDays, cfg.cleanup.receivedDays], [7, "auto", 14, 7]);
 	assert.deepEqual(cleanupOf(cfg, cfg.agents.main), { conversationDays: 3, runDays: 7, scratchDays: 7, cacheMb: 50, trashDays: 7, idleDays: 14, receivedDays: 7, tidy: "auto", folders: {}, protect: [] });
 	assert.deepEqual(cleanupOf(cfg, cfg.agents.voice), { conversationDays: 1, runDays: 7, scratchDays: 7, cacheMb: 50, trashDays: 7, idleDays: 30, receivedDays: 7, tidy: "ask", folders: { audio: 2 }, protect: [] });
-	assert.deepEqual([sweepFolder("out/sound"), sweepFolder("../x"), sweepFolder("/etc"), sweepFolder("."), sweepFolder(".trash/x"), sweepFolder("")], ["out/sound", undefined, undefined, undefined, undefined, undefined]);
+	assert.deepEqual([sweepFolder("out/sound"), sweepFolder("../x"), sweepFolder("/etc"), sweepFolder("."), sweepFolder("")], ["out/sound", undefined, undefined, undefined, undefined]);
 
 	const file = path.join(h.home, "pine.json");
 	const raw = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -269,14 +284,18 @@ test("cleanup: an agent's temp files, the workspace folders named for it and its
 	aged(path.join(tmp, "fresh.wav"), 0);
 	aged(path.join(ws, "audio", "said-last-week.mp3"), 8);
 	aged(path.join(ws, "old-report.pdf"), 400);
-	aged(path.join(ws, ".trash", String(Date.now() - 2 * DAY), "gone.txt"), 2);
-	aged(path.join(ws, ".trash", String(Date.now()), "just-now.txt"), 0);
+	const tBase = trashDir(h.home);
+	const tMeta = trashMetaFile(h.pine.cfg);
+	aged(path.join(ws, "gone.txt"), 2);
+	await toTrash(tBase, "voice", ws, [nameIn(ws, "gone.txt")], { now: Date.now() - 2 * DAY, metaFile: tMeta });
+	aged(path.join(ws, "just-now.txt"), 0);
+	await toTrash(tBase, "voice", ws, [nameIn(ws, "just-now.txt")], { now: Date.now(), metaFile: tMeta });
 
 	assert.deepEqual(await h.pine.agents.tidyAgent(h.pine.cfg.agents.voice), { scratch: 1, caches: 0, folders: 1, trash: 1 });
 	assert.deepEqual(fs.readdirSync(tmp), ["fresh.wav"]);
 	assert.deepEqual(fs.readdirSync(path.join(ws, "audio")), ["intro.mp3"]);
 	assert.ok(fs.existsSync(path.join(ws, "old-report.pdf")), "what lies in the workspace outside the named folders is the agent's to keep, however old");
-	assert.equal(fs.readdirSync(path.join(ws, ".trash")).length, 1);
+	assert.deepEqual(fs.readdirSync(trashDir(h.home, "voice")), ["just-now.txt"]);
 	// The other agent has none of these settings: its files stay.
 	aged(path.join(h.workspace("main"), "audio", "old.mp3"), 50);
 	assert.deepEqual(await h.pine.agents.tidyAgent(h.pine.cfg.agents.main), { scratch: 0, caches: 0, folders: 0, trash: 0 });
@@ -340,24 +359,21 @@ test("cleanup: where the owner is asked, the main agent looks at a workspace by 
 	assert.equal(asked[0].tainted, true);
 	assert.ok(fs.existsSync(path.join(ws, "said", "one.mp3")));
 
-	// Yes: into the trash, where they lay.
+	// Yes: into pine's trash (~/.pine/trash/voice/...), where they lay.
 	yes = true;
 	await main(call("clean_workspace", { agent: "voice", remove: ["said/", "said/one.mp3", "report.pdf"] }));
 	assert.equal(asked.length, 2);
-	const batch = fs.readdirSync(path.join(ws, ".trash"))[0];
-	assert.deepEqual(fs.readdirSync(path.join(ws, ".trash", batch)).sort(), ["report.pdf", "said"]);
-	assert.deepEqual(fs.readdirSync(ws).sort(), [".trash", "MEMORY.md", "jingle.mp3", "skills"].sort());
+	const voiceTrash = trashDir(h.home, "voice");
+	assert.deepEqual(fs.readdirSync(voiceTrash).sort(), ["report.pdf", "said"]);
+	assert.deepEqual(fs.readdirSync(ws).sort(), ["MEMORY.md", "jingle.mp3", "skills"].sort());
 	const listed = await h.pine.agents.workspaceFiles("voice");
-	assert.deepEqual([listed.entries.some((e) => e.path.startsWith(".trash")), listed.trash.files], [false, 3], "the trash is counted, not listed");
-	await main(call("clean_workspace", { agent: "voice", remove: [`.trash/${batch}/report.pdf`] }));
-	assert.equal(asked.length, 2, "what is in the trash already goes by itself");
-	assert.ok(fs.existsSync(path.join(ws, ".trash", batch, "report.pdf")));
+	assert.equal(listed.trash.files, 3, "pine's trash is counted for the agent");
 
 	// An agent whose trash keeps nothing: deleted at once, still after the owner's yes.
 	await h.pine.agents.updateAgent("voice", { cleanup: { trashDays: 0 } });
 	await main(call("clean_workspace", { agent: "voice", remove: ["jingle.mp3"] }));
 	assert.equal(asked.length, 3);
-	assert.ok(!fs.existsSync(path.join(ws, "jingle.mp3")) && fs.readdirSync(path.join(ws, ".trash")).length === 1);
+	assert.ok(!fs.existsSync(path.join(ws, "jingle.mp3")) && !fs.existsSync(path.join(voiceTrash, "jingle.mp3")));
 
 	// What takes how much, and what goes by itself for whom.
 	const voice = (await h.pine.agents.storage()).agents.find((x) => x.id === "voice")!;
@@ -408,8 +424,7 @@ test("cleanup: with automatic tidying nobody is asked, and only what the agent i
 	assert.equal(asked.length, 0, "nobody is asked");
 	// A released folder is its old files: the one written today stays in it, and so does the one its memory names,
 	// although its instructions name the folder as the place for every sound it makes.
-	const batch = fs.readdirSync(path.join(ws, ".trash"))[0];
-	assert.deepEqual(fs.readdirSync(path.join(ws, ".trash", batch, "old")).sort(), ["a.mp3", "b.mp3"]);
+	assert.deepEqual(fs.readdirSync(path.join(trashDir(h.home, "voice"), "old")).sort(), ["a.mp3", "b.mp3"]);
 	assert.deepEqual(fs.readdirSync(path.join(ws, "old")).sort(), ["intro.mp3", "today.mp3"]);
 	// What stays: used shortly before the run that released it (a use, not the review), new, named by its memory,
 	// changed or used after its release, never released, and what it keeps.
@@ -639,8 +654,7 @@ test("cleanup: an agent sets its own cleanup; keeping longer holds at once, dele
 	fs.writeFileSync(path.join(ws, "draft.txt"), "d");
 	await voice(call("cleanup", { remove: ["MEMORY.md"] }), call("cleanup", { remove: ["projects/plan.md"] }), call("cleanup", { remove: ["draft.txt"] }));
 	assert.deepEqual(["MEMORY.md", "projects/plan.md", "draft.txt"].map((n) => fs.existsSync(path.join(ws, n))), [true, true, false]);
-	const trash = path.join(ws, ".trash");
-	assert.ok(fs.readdirSync(trash).some((b) => fs.existsSync(path.join(trash, b, "draft.txt"))), "it waits in the trash");
+	assert.ok(fs.existsSync(path.join(trashDir(h.home, "voice"), "draft.txt")), "it waits in pine's trash");
 	assert.equal(asked.length, 2, "cleaning up and removing its own files ask nobody");
 });
 
@@ -723,7 +737,7 @@ test("cleanup: the control API says what pine's home holds, tidies now, empties 
 	const home = path.join(h.home, "sandbox", "voice");
 	aged(path.join(home, "tmp", "old.wav"), 30);
 	aged(path.join(home, ".npm", "_cacache", "blob"), 1, Buffer.alloc(4096));
-	aged(path.join(h.workspace("voice"), ".trash", String(Date.now()), "gone.txt"), 0, "12345");
+	aged(path.join(trashDir(h.home, "voice"), "gone.txt"), 0, "12345");
 
 	let st = (await call("GET", "/storage")).body;
 	const voice = () => st.agents.find((a: any) => a.id === "voice");
@@ -948,3 +962,370 @@ test("cleanup: a program that read most of a workspace at once (a backup, a copy
 	await main(call("clean_workspace", { agent: "voice", remove: ["take-0.wav", "read.wav"] }));
 	assert.deepEqual([fs.existsSync(path.join(ws, "take-0.wav")), fs.existsSync(read)], [false, true]);
 });
+
+test("cleanup: symlinked bases preserve kept files in removeOld, removeAll unlinks symlinks safely, emptyTrash(0) clears future timestamps, scanMinutes marks full 3-minute window, and streaming rollLog handles multi-MB files", async (t) => {
+	// 1. Symlinked ancestor in removeOld & removeAll (like macOS /var -> /private/var)
+	if (process.platform !== "win32") {
+		const root = scratch(t);
+		const realRoot = path.join(root, "real");
+		const linkRoot = path.join(root, "link");
+		const realSub = path.join(realRoot, "sub");
+		const linkSub = path.join(linkRoot, "sub");
+		const outside = path.join(root, "outside.txt");
+		fs.mkdirSync(realSub, { recursive: true });
+		fs.symlinkSync(realRoot, linkRoot);
+		fs.writeFileSync(outside, "untouched");
+		const oldKeep = path.join(realSub, "keep.txt");
+		const oldDrop = path.join(realSub, "drop.txt");
+		aged(oldKeep, 10);
+		aged(oldDrop, 10);
+		// Pass the non-realpath symlinked ancestor path for base, dir, and keep
+		const removed = await removeOld(linkRoot, linkSub, 1, [path.join(linkSub, "keep.txt")]);
+		assert.equal(removed, 1);
+		assert.ok(fs.existsSync(oldKeep), "kept file survives when base/dir/keep traverse a symlinked ancestor");
+		assert.ok(!fs.existsSync(oldDrop), "old non-kept file removed");
+
+		// removeAll on a symlink inside a symlinked ancestor deletes the link, never its outside target
+		const sym = path.join(realSub, "escape");
+		fs.symlinkSync(outside, sym);
+		await removeAll(linkRoot, [path.join(linkSub, "escape")]);
+		assert.ok(!fs.existsSync(sym) && !fs.lstatSync(outside).isSymbolicLink());
+		assert.equal(fs.readFileSync(outside, "utf8"), "untouched");
+	}
+
+	// 2. emptyTrash with days=0 clears future-skewed timestamps
+	const tRoot = scratch(t);
+	const tMeta = path.join(scratch(t), "trash.json");
+	const ws = scratch(t);
+	fs.writeFileSync(path.join(ws, "future.txt"), "x");
+	await toTrash(tRoot, "agent1", ws, [nameIn(ws, "future.txt")], { now: Date.now() + 7 * DAY, metaFile: tMeta });
+	assert.equal(await emptyTrash(tRoot, "agent1", 0, tMeta), 1);
+	assert.ok(!fs.existsSync(path.join(tRoot, "agent1")));
+
+	// 3. scanMinutes marks boundary minutes m-1 and m+1 in a 3-minute scan burst
+	const scanDir = scratch(t);
+	const baseMin = Math.floor((Date.now() - 3_600_000) / 60_000);
+	const mtime = new Date(Date.now() - 30 * DAY);
+	let n = 0;
+	for (const offset of [-1, 0, 1]) {
+		for (let i = 0; i < 3; i++) {
+			const f = path.join(scanDir, `f-${n++}.txt`);
+			fs.writeFileSync(f, "x");
+			fs.utimesSync(f, new Date((baseMin + offset) * 60_000 + 5_000), mtime);
+		}
+	}
+	const solo = path.join(scanDir, "solo.txt");
+	fs.writeFileSync(solo, "x");
+	fs.utimesSync(solo, new Date((baseMin + 20) * 60_000 + 5_000), mtime);
+	const marked = await scanMinutes(scanDir);
+	assert.deepEqual([marked.has(baseMin - 1), marked.has(baseMin), marked.has(baseMin + 1), marked.has(baseMin + 20)], [true, true, true, false]);
+
+	// 4. Streaming rollLog over multi-chunk (>1 MB) log keeps newer half on a line boundary
+	const logDir = scratch(t);
+	const logFile = path.join(logDir, "pine.log");
+	const line = "2026-01-01T00:00:00Z INFO " + "a".repeat(1000) + "\n";
+	const totalLines = 2500; // ~2.56 MB > 2 MB cap
+	fs.writeFileSync(logFile, Array.from({ length: totalLines }, (_, i) => `${String(i).padStart(5, "0")} ${line}`).join(""));
+	assert.equal(rollLog(logFile, 2), true);
+	const kept = fs.readFileSync(logFile, "utf8");
+	assert.ok(Buffer.byteLength(kept) <= 2 * 1024 * 1024);
+	assert.ok(/^\d{5} 2026-/.test(kept), "starts cleanly on a line boundary");
+	assert.ok(kept.includes(`${String(totalLines - 1).padStart(5, "0")} `), "keeps the newest lines");
+});
+
+test("cleanup: config validation rejects fractional cleanup values and legacy limits.eventRetentionDays: 0", (t) => {
+	const home = scratch(t);
+	const write = (cfg: any) => fs.writeFileSync(path.join(home, "pine.json"), JSON.stringify(cfg));
+	write({ cleanup: { conversationDays: 1.5 } });
+	assert.throws(() => loadConfig(home), ConfigError);
+	write({ cleanup: { eventDays: 2.5 } });
+	assert.throws(() => loadConfig(home), ConfigError);
+	write({ limits: { eventRetentionDays: 0 } });
+	assert.throws(() => loadConfig(home), ConfigError);
+	write({ cleanup: { conversationDays: 7 } });
+	const agentDir = path.join(home, "agents", "a");
+	fs.mkdirSync(agentDir, { recursive: true });
+	fs.writeFileSync(path.join(agentDir, "agent.json"), JSON.stringify({ cleanup: { folders: { audio: 1.5 } } }));
+	assert.throws(() => loadConfig(home), ConfigError);
+	fs.writeFileSync(path.join(agentDir, "agent.json"), JSON.stringify({ cleanup: { folders: { audio: 3651 } } }));
+	assert.throws(() => loadConfig(home), ConfigError);
+	fs.writeFileSync(path.join(agentDir, "agent.json"), JSON.stringify({ cleanup: { folders: { audio: 3 }, protect: ["keep.txt"] } }));
+	const loaded = loadConfig(home);
+	assert.deepEqual(loaded.agents.a.cleanup.folders, { audio: 3 });
+	assert.deepEqual(loaded.agents.a.cleanup.protect, ["keep.txt"]);
+});
+
+test("cleanup: security & mode gating — null reset asks approval, remove/now ask in manual/tainted/trashDays=0, plan mode allows read-only cleanup and blocks workspace_files(ask)", async (t) => {
+	// Plan-mode classification checks
+	const ctx: any = { workspace: "/tmp", home: "/tmp", reachable: () => true };
+	assert.deepEqual(classify("cleanup", {}, ctx), { cls: "look" });
+	assert.deepEqual(classify("cleanup", { now: true }, ctx), { cls: "setup" });
+	assert.deepEqual(classify("cleanup", { remove: ["a.txt"] }, ctx), { cls: "setup" });
+	assert.deepEqual(classify("workspace_files", { agent: "voice" }, ctx), { cls: "look" });
+	assert.deepEqual(classify("workspace_files", { agent: "voice", ask: true }, ctx), { cls: "setup" });
+
+	const h = await harness({
+		pine: { main: "main", cleanup: { conversationDays: 7, trashDays: 0 } },
+		agents: { main: {}, worker: { agent: { mode: "auto", cleanup: { conversationDays: 30, trashDays: 0 } } } },
+	} as any);
+	t.after(() => h.close());
+	await h.pine.agents.tidy();
+	const ws = h.workspace("worker");
+	fs.writeFileSync(path.join(ws, "a.txt"), "hello");
+	fs.writeFileSync(path.join(ws, "b.txt"), "world");
+
+	let allow = false;
+	const asked: any[] = [];
+	h.pine.bus.subscribe("approval/requested", (e) => {
+		asked.push(e.payload);
+		h.pine.approvals.decide((e.payload as any).id, allow, "test");
+	});
+	const worker = async (session: string, ...tools: any[]) => {
+		await h.pine.agents.run({ agent: "worker", session, prompt: mockMsg([{ tools }]), ...owner });
+		return h.toolResults().slice(-tools.length);
+	};
+
+	// 1. Passing null cannot bypass approval; passing "default" (7 < 30 -> deletes sooner) MUST ask approval
+	await worker("s1", call("cleanup", { conversationDays: null }));
+	assert.equal(cleanupOf(h.pine.cfg, h.pine.cfg.agents.worker).conversationDays, 30, "null cannot lower retention");
+	await worker("s1", call("cleanup", { conversationDays: "default" }));
+	assert.equal(asked.length, 1, "default reset that lowers retention requires approval");
+	assert.equal(cleanupOf(h.pine.cfg, h.pine.cfg.agents.worker).conversationDays, 30, "denied reset leaves retention unchanged");
+
+	// 2. remove when trashDays === 0 asks approval even in auto mode
+	await worker("s1", call("cleanup", { remove: ["a.txt"] }));
+	assert.equal(asked.length, 2, "permanent remove (trashDays=0) asks approval");
+	assert.ok(fs.existsSync(path.join(ws, "a.txt")), "denied remove leaves file intact");
+	allow = true;
+	await worker("s1", call("cleanup", { remove: ["a.txt"] }));
+	assert.equal(asked.length, 3);
+	assert.ok(!fs.existsSync(path.join(ws, "a.txt")), "approved permanent remove deletes file");
+
+	// 3. In manual mode, now: true and remove ask approval even when trashDays > 0
+	h.pine.cfg.agents.worker.cleanup.trashDays = 7;
+	h.pine.agents.setMode("worker", "manual");
+	allow = false;
+	await worker("s2", call("cleanup", { now: true }));
+	assert.equal(asked.length, 4, "manual mode asks before cleanup now");
+	await worker("s2", call("cleanup", { remove: ["b.txt"] }));
+	assert.equal(asked.length, 5, "manual mode asks before cleanup remove");
+	assert.ok(fs.existsSync(path.join(ws, "b.txt")));
+
+	// 4. Non-array protect rejected cleanly; leading/trailing slashes normalized
+	h.pine.agents.setMode("worker", "auto");
+	allow = true;
+	await worker("s3", call("cleanup", { protect: { bad: 1 } }));
+	assert.deepEqual(cleanupOf(h.pine.cfg, h.pine.cfg.agents.worker).protect, [], "non-array protect rejected");
+	await worker("s3", call("cleanup", { protect: ["/keep-dir/"] }));
+	assert.deepEqual(cleanupOf(h.pine.cfg, h.pine.cfg.agents.worker).protect, ["keep-dir"]);
+});
+
+test("cleanup: workspace tidying keeps child keep-marked files inside released folders, dry-run does not mutate verdicts, rename preserves verdicts, reviewDue skips protected/swept files, and subfolder waits surface", async (t) => {
+	const h = await harness({
+		pine: { main: "main" },
+		agents: {
+			main: {},
+			voice: { agent: { cleanup: { tidy: "auto", idleDays: 7, folders: { swept: 3 }, protect: ["safe"] } } },
+		},
+	} as any);
+	t.after(() => h.close());
+	await h.pine.agents.tidy();
+	const ws = h.workspace("voice");
+
+	// Only protected and swept old files exist -> reviewDue should skip voice
+	aged(path.join(ws, "safe", "old.txt"), 30);
+	aged(path.join(ws, "swept", "old.txt"), 30);
+	const skippedOnly = await h.pine.agents.reviewDue(true);
+	assert.deepEqual(skippedOnly.due, [], "protected subtrees and swept folders do not trigger review");
+
+	// Add released folder with one kept child and one old sibling
+	aged(path.join(ws, "media", "intro.mp3"), 30);
+	aged(path.join(ws, "media", "old.mp3"), 30);
+	await h.pine.agents.run({
+		agent: "voice",
+		session: "chat1",
+		prompt: mockMsg([{ tools: [call("release_files", { remove: ["media"], keep: ["media/intro.mp3"] })] }]),
+		...owner,
+	});
+
+	// Dry-run with now: true must NOT wipe kept verdicts from KV
+	const dryPlan = await h.pine.agents.planClean("voice", ["media/intro.mp3"], { self: true, now: true });
+	assert.equal(dryPlan.targets.length, 1);
+	const kv = (h.pine as any).agents.kv;
+	assert.ok(kv.get("verdict:voice")?.kept?.["media/intro.mp3"], "planClean({ now: true }) does not mutate verdict before cleanWorkspace");
+
+	// Auto tidying of released folder cleans old.mp3 while preserving kept intro.mp3
+	const plan = await h.pine.agents.planClean("voice", ["media"]);
+	assert.deepEqual(plan.targets.map((x) => x.path), ["media/old.mp3"]);
+	assert.ok(plan.left.some((l) => l.folder === "media" && !l.young && /relies on/i.test(l.why)));
+	await h.pine.agents.cleanWorkspace(plan);
+	assert.equal(fs.existsSync(path.join(ws, "media", "old.mp3")), false);
+	assert.equal(fs.existsSync(path.join(ws, "media", "intro.mp3")), true);
+
+	// Renaming a conversation rekeys verdict released.by so the renamed session stays cleared
+	aged(path.join(ws, "notes", "draft.txt"), 30);
+	await h.pine.agents.run({
+		agent: "voice",
+		session: "proj",
+		prompt: mockMsg([{ text: "finished notes/draft.txt", tools: [call("release_files", { remove: ["notes/draft.txt"] })] }]),
+		...owner,
+	});
+	await h.pine.agents.renameSession("voice", "proj", "proj-v2");
+	const afterRename = kv.get("verdict:voice")?.released?.["notes/draft.txt"]?.by ?? {};
+	assert.ok("proj-v2" in afterRename && !("proj" in afterRename), "verdict by map rekeyed on session rename");
+
+	// Subfolder usage surfaces on the parent folder's waits in workspaceFiles()
+	aged(path.join(ws, "bundle", "part.bin"), 30);
+	await h.pine.agents.run({
+		agent: "voice",
+		session: "sub-user",
+		prompt: mockMsg([{ text: "working with bundle/part.bin right now" }]),
+		...owner,
+	});
+	const top = await h.pine.agents.workspaceFiles("voice");
+	const bundleEntry = top.entries.find((e) => e.path === "bundle/");
+	assert.ok(bundleEntry?.waits?.includes("sub-user"), "folder waits includes conversation that used a nested file");
+
+	// Generic nested filename does not falsely match bare name in another folder
+	aged(path.join(ws, "siteA", "index.html"), 30);
+	aged(path.join(ws, "siteB", "index.html"), 30);
+	await h.pine.agents.run({
+		agent: "voice",
+		session: "web",
+		prompt: mockMsg([{ text: "edited siteA/index.html" }]),
+		...owner,
+	});
+	const siteB = await h.pine.agents.workspaceFiles("voice", "siteB");
+	const idxB = siteB.entries.find((e) => e.path === "siteB/index.html");
+	assert.equal(idxB?.used ?? 0, 0, "generic nested index.html does not match mention of siteA/index.html");
+});
+
+test("cleanup: conversations kept for routes/goals/swarms, old one-off tasks pruned by eventDays, and source removal/stopped-source pruning cleans received files", async (t) => {
+	const h = await harness({
+		pine: {
+			main: "main",
+			cleanup: { conversationDays: 5, eventDays: 10, receivedDays: 3 },
+			routes: [{ name: "r1", on: ["ping"], agent: "main", session: "routed-sess", prompt: "hi" }],
+		},
+		agents: { main: {} },
+	} as any);
+	t.after(() => h.close());
+	const m = h.pine.agents;
+
+	// 1. Routed, goal, and swarm conversations never expire
+	for (const s of ["routed-sess", "goal-sess", "swarm-sess", "plain-sess"]) {
+		await m.run({ agent: "main", session: s, prompt: "hi", ...owner });
+	}
+	(m as any).goals.set("main", "goal-sess", { objective: "finish", status: "active", round: 1, rounds: 10, idle: 0, maxIdle: 3, started: Date.now() });
+	(m as any).swarms.set("main", "swarm-sess", { objective: "swarm", status: "waiting", board: "b", round: 1, rounds: 5, workers: [], started: Date.now() });
+	const convs = m.conversations("main");
+	const exp = (s: string) => convs.find((c) => c.session === s)?.expires;
+	assert.equal(exp("routed-sess"), undefined, "routed session never expires");
+	assert.equal(exp("goal-sess"), undefined, "active goal session never expires");
+	assert.equal(exp("swarm-sess"), undefined, "waiting swarm session never expires");
+	assert.ok(exp("plain-sess") !== undefined, "plain session expires normally");
+
+	// 2. pruneOneOff removes old standalone one-off task rows while preserving conversation-parented sub-agents
+	const solo = await m.run({ agent: "main", session: "new", prompt: "solo", ...owner });
+	const talk = await m.run({ agent: "main", session: "plain-sess", prompt: "parent", ...owner });
+	const child = await m.run({ agent: "main", session: "new", prompt: "child", parent: h.pine.tasks.get(talk.id), ...owner } as any);
+	(h.pine.tasks as any).db.prepare("UPDATE tasks SET finished = ? WHERE id IN (?, ?)").run(Date.now() - 20 * DAY, solo.id, child.id);
+	assert.equal(m.pruneOneOff(10 * DAY), 1, "only standalone one-off row pruned");
+	assert.equal(h.pine.tasks.get(solo.id), undefined, "old standalone one-off task row removed");
+	assert.ok(h.pine.tasks.get(child.id), "conversation-parented sub-agent row preserved");
+
+	// 3. Stopped source received files are pruned during pruneReceived, and source removal deletes its data dir immediately
+	const srcDir = path.join(h.home, "data", "sources", "mail_stopped");
+	const filesDir = path.join(srcDir, "files");
+	fs.mkdirSync(filesDir, { recursive: true });
+	aged(path.join(filesDir, "old.pdf"), 10);
+	aged(path.join(filesDir, "new.pdf"), 1);
+	h.pine.cfg.sources["mail_stopped"] = { type: "mail", enabled: false, options: {} } as any;
+	assert.equal(h.pine.sources.pruneReceived(), 1, "stopped source still pruned by receivedDays");
+	assert.equal(fs.existsSync(path.join(filesDir, "old.pdf")), false);
+	assert.equal(fs.existsSync(path.join(filesDir, "new.pdf")), true);
+	await h.pine.sources.remove(undefined, "mail_stopped");
+	assert.equal(fs.existsSync(srcDir), false, "removing a source deletes its received files dir immediately");
+});
+
+test("cleanup: centralized trash API lists across agents, previews via /home/file, restores with kept verdict, deletes one, empties all, and follows agent rename/remove", async (t) => {
+	const h = await harness({ pine: { http: { port: 0 }, main: "main" }, agents: { main: {}, coder: {}, scout: {} } } as any);
+	t.after(() => h.close());
+	const req = async (method: string, url: string, body?: unknown) => {
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}${url}`, {
+			method,
+			headers: { authorization: `Bearer ${h.pine.token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+			body: body !== undefined ? JSON.stringify(body) : undefined,
+		});
+		return { status: res.status, body: (await res.json().catch(() => ({}))) as any };
+	};
+	await h.pine.agents.tidy();
+	const coderWs = h.workspace("coder");
+	const scoutWs = h.workspace("scout");
+	aged(path.join(coderWs, "nonsense.txt"), 30, "hello coder");
+	aged(path.join(coderWs, "bundle", "a.txt"), 30, "nested-a");
+	aged(path.join(scoutWs, "document.md"), 30, "# scout doc");
+
+	// Trash files into ~/.pine/trash/<agent>/...
+	const tRoot = trashDir(h.home);
+	const tMeta = trashMetaFile(h.pine.cfg);
+	await toTrash(tRoot, "coder", coderWs, [nameIn(coderWs, "nonsense.txt"), nameIn(coderWs, "bundle")], { now: Date.now() - 1000, metaFile: tMeta });
+	await toTrash(tRoot, "scout", scoutWs, [nameIn(scoutWs, "document.md")], { now: Date.now(), metaFile: tMeta });
+
+	// GET /storage/trash lists all items across agents, newest first
+	const listed = (await req("GET", "/storage/trash")).body;
+	assert.equal(listed.root, tRoot);
+	assert.equal(listed.items.length, 3);
+	assert.deepEqual(
+		listed.items.map((i: any) => `${i.agent}/${i.path}`),
+		["scout/document.md", "coder/bundle", "coder/nonsense.txt"],
+	);
+	assert.equal(listed.items[1].folder, true);
+	assert.equal(listed.items[1].files, 1);
+
+	// The existing home viewer reads trashed files read-only (locked: "pine") and lists trashed folders
+	const preview = (await req("GET", `/home/file?path=${encodeURIComponent("trash/scout/document.md")}`)).body;
+	assert.equal(preview.text, "# scout doc");
+	assert.equal(preview.locked, "pine");
+	const folderTree = (await req("GET", `/home/tree?path=${encodeURIComponent("trash/coder/bundle")}`)).body;
+	assert.deepEqual(folderTree.entries.map((e: any) => e.name), ["a.txt"]);
+
+	// Put back restores to original workspace path AND marks the path kept so auto-tidy won't re-trash it
+	h.pine.agents.releaseFiles("coder", { remove: [] });
+	const putBack = await req("POST", "/storage/trash/restore", { agent: "coder", path: "nonsense.txt" });
+	assert.equal(putBack.status, 200);
+	assert.deepEqual(putBack.body, { restored: "nonsense.txt" });
+	assert.equal(fs.readFileSync(path.join(coderWs, "nonsense.txt"), "utf8"), "hello coder");
+	const wf = await h.pine.agents.workspaceFiles("coder");
+	assert.equal(wf.entries.find((e) => e.path === "nonsense.txt")?.keeps, true, "restored file is marked kept");
+
+	// Restoring when destination already exists returns 409
+	fs.writeFileSync(path.join(scoutWs, "document.md"), "fresh replacement");
+	assert.equal((await req("POST", "/storage/trash/restore", { agent: "scout", path: "document.md" })).status, 409);
+
+	// Delete one item permanently
+	const del = await req("POST", "/storage/trash/delete", { agent: "coder", path: "bundle" });
+	assert.equal(del.status, 200);
+	assert.ok(del.body.freed > 0);
+	assert.ok(!fs.existsSync(path.join(tRoot, "coder", "bundle")));
+
+	// Rename agent moves its trash folder along with it
+	await h.pine.agents.renameAgent("scout", "finder");
+	assert.ok(!fs.existsSync(path.join(tRoot, "scout")));
+	assert.ok(fs.existsSync(path.join(tRoot, "finder", "document.md")));
+	assert.deepEqual((await req("GET", "/storage/trash")).body.items.map((i: any) => `${i.agent}/${i.path}`), ["finder/document.md"]);
+
+	// Empty all clears remaining trash across every agent
+	const emptied = await req("POST", "/storage/trash/empty", {});
+	assert.equal(emptied.status, 200);
+	assert.equal(emptied.body.removed, 1);
+	assert.equal((await req("GET", "/storage/trash")).body.items.length, 0);
+
+	// Removing an agent removes its trash folder as well
+	aged(path.join(h.workspace("finder"), "leftover.txt"), 30, "bye");
+	await toTrash(tRoot, "finder", h.workspace("finder"), [nameIn(h.workspace("finder"), "leftover.txt")], { metaFile: tMeta });
+	assert.ok(fs.existsSync(path.join(tRoot, "finder", "leftover.txt")));
+	await h.pine.agents.removeAgent("finder");
+	assert.ok(!fs.existsSync(path.join(tRoot, "finder")));
+});
+

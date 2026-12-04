@@ -11,15 +11,15 @@ pine tidies in the background on its own. `pine storage tidy` does it now.
 
 | What | When it goes | Set by |
 |---|---|---|
-| A conversation nobody wrote in | After some days. Never: an agent's `main`, one that is pinned, in a group, open in a tab, subscribed to a source or scheduled ([agents.md](agents.md#sessions)) | `cleanup.conversationDays` |
+| A conversation nobody wrote in | After some days. Never: an agent's `main`, one that is pinned, in a group, open in a tab, subscribed to a source, scheduled, named as a route's session, or running a goal or swarm ([agents.md](agents.md#sessions)) | `cleanup.conversationDays` |
 | What a sub-agent, or an agent handed a task, did step by step | Some days after it ended, or with the conversation that started it. Its answer stays in the conversation | `cleanup.runDays` |
 | Files in an agent's temp folder (`$TMPDIR`) | Some days after they were last written. The output of a command that still runs in the background stays | `cleanup.scratchDays` |
-| Caches in an agent's private home (npm, pip, a browser an agent installed) | When they hold more than a number of megabytes: the ones written longest ago go first | `cleanup.cacheMb` |
+| Caches in an agent's private home (npm, pnpm, pip, Go, a browser an agent installed, OS cache folders) | When they hold more than a number of megabytes: the ones written longest ago go first | `cleanup.cacheMb` |
 | Files in workspace folders you named for an agent | Some days after they were last written | `cleanup.folders` |
 | Other files in a workspace | When the agent released them, the main agent agreed and nothing used them for a while ("Tidying a workspace") | `cleanup.tidy`, `cleanup.idleDays`, `cleanup.reviewDays` |
-| What was tidied out of a workspace (its `.trash`) | Some days after it was put there | `cleanup.trashDays` |
-| Files an event source received (mail attachments, Telegram pictures, FTP uploads) | After some days | `cleanup.receivedDays` |
-| Events, pictures tools returned, copies of reset conversations | When they are older than the event log reaches back | `cleanup.eventDays` |
+| What was tidied out of a workspace (`~/.pine/trash/<agent>`) | Some days after it was put there | `cleanup.trashDays` |
+| Files an event source received (mail attachments, Telegram pictures, FTP uploads) | After some days, even when the source is stopped. Removing a source deletes its received files at once | `cleanup.receivedDays` |
+| Events, pictures tools returned, copies of reset conversations, standalone one-off task records | When they are older than the event log reaches back | `cleanup.eventDays` |
 | pine's log (`data/pine.log`) | Its older half, when the file holds more than a number of megabytes | `cleanup.logMb` |
 | A worktree no conversation works in | When its work is merged. One with work that is not merged is folded after some days | `cleanup.worktreeDays` |
 | Folder states kept for `/undo` | When no message refers to them any more | Nothing to set |
@@ -29,8 +29,8 @@ An agent that is working is left alone: its temp files and caches are looked at 
 
 ## Settings
 
-Each number is days or megabytes. `0` means never (for the trash: deleted at once; for
-`idleDays`: no waiting).
+Each number is a whole number of days or megabytes. `0` means never (for the trash: deleted at
+once; for `idleDays`: no waiting). `cleanup.folders` takes whole days from `1` to `3650`.
 
 | Setting | Default | What it says |
 |---|---|---|
@@ -40,7 +40,7 @@ Each number is days or megabytes. `0` means never (for the trash: deleted at onc
 | `cleanup.cacheMb` | `1024` | Most megabytes an agent's caches may hold. |
 | `cleanup.tidy` | `auto` | How an agent's workspace is tidied: `auto` (without a question, what the agent released and nothing used for a while), `ask` (you confirm each list), `off` (never). |
 | `cleanup.idleDays` | `14` | With `auto`: a file goes only when nothing wrote or used it for this many days. |
-| `cleanup.trashDays` | `7` | Days a tidied file waits in the workspace's trash. `0`: deleted at once. |
+| `cleanup.trashDays` | `7` | Days a tidied file waits in pine's trash (`~/.pine/trash/<agent>`). `0`: deleted at once. |
 | `cleanup.receivedDays` | `7` | Days a file an event source received is kept. A source's own `keepDays`, where it has one, comes first. |
 | `cleanup.folders` | none | For one agent only: folders of its workspace and after how many days a file there is deleted, e.g. `{ "audio": 2 }`. |
 | `cleanup.protect` | none | For one agent only: files and folders of its workspace that nothing ever removes, e.g. `["projects", "contacts.csv"]`. |
@@ -83,27 +83,31 @@ Every agent has the `cleanup` tool for itself. Tell it in your own words; it tur
 | "Delete your sound files after 3 days" | `sweep: "audio: 3"` |
 | "Never touch the projects folder" | `protect: ["projects"]` |
 | "Clean up now" | `now: true`: what is due by its settings goes now |
-| "Delete the old drafts" | `remove: ["drafts"]`: into its trash, now |
+| "Delete the old drafts" | `remove: ["drafts"]`: into pine's trash, now |
 
 | Argument | What it does |
 |---|---|
-| `conversationDays`, `runDays`, `scratchDays`, `cacheMb`, `idleDays`, `trashDays`, `receivedDays` | A number, or `default` for your setting for all agents |
+| `conversationDays`, `runDays`, `scratchDays`, `cacheMb`, `idleDays`, `trashDays`, `receivedDays` | A whole number, or `default` for your setting for all agents |
 | `tidy` | `auto`, `ask`, `off` or `default` |
-| `sweep` | Folders cleared by age, added or changed: `"audio: 3, exports: 14"` |
+| `sweep` | Folders cleared by age, added or changed: `"audio: 3, exports: 14"` (whole days, `1`–`3650`) |
 | `unsweep` | Folders to stop emptying by age |
 | `protect` | Files and folders never removed, added |
 | `unprotect` | Paths to protect no longer |
-| `now` | Clean up now: old temp files, caches over the cap, folders cleared by age, old trash, conversations and sub-agent records that are due |
-| `remove` | Files and folders of its own workspace, into its trash now |
+| `now` | Clean up now: old temp files, caches over the cap, folders cleared by age, old trash, conversations, sub-agent records and received files of the agent's sources that are due |
+| `remove` | Files and folders of its own workspace, into pine's trash now |
 | `agent` | Main agent only: do it for another agent |
 | `review` | Main agent only: go through all workspaces now, in this conversation ("Tidying on request") |
 | `dry` | With `review`: only show what would go and what would stay. Nothing is removed |
 | `days` | With `review`: "unused for at least" for this time only, such as "files older than 2 days". Nothing is saved |
 
-What keeps things longer or protects them holds at once. What lets pine delete sooner (fewer days,
-a folder cleared by age, tidying switched to `auto`, a path no longer protected) is put to you:
-it reaches what the agent cannot delete itself, such as your conversations and the files its
-sources received. In the review pine runs by itself, nobody is there, so such a change is refused.
+Calling `cleanup` with nothing only reads what holds, so it works in `plan` mode too. What keeps
+things longer or protects them holds at once. What lets pine delete sooner (fewer days, a folder
+cleared by age, tidying switched to `auto`, a path no longer protected, or `"default"` where the
+default deletes sooner) is put to you: it reaches what the agent cannot delete itself, such as your
+conversations and the files its sources received. `now` and `remove` also ask you in `manual` mode
+or after the conversation has read outside content, and `remove` asks whenever `trashDays` is `0`
+(since deletion is then permanent). In the review pine runs by itself, nobody is there, so any
+change or action that needs your yes is refused.
 
 A protected path stays whatever happens: no tidying takes it, a folder cleared by age keeps it,
 and the agent cannot release or remove it. A folder can be cleared by age while a folder inside
@@ -118,11 +122,11 @@ For another agent's files the main agent uses `clean_workspace` ("Tidying a work
 | Where | What you get |
 |---|---|
 | `pine storage` | What pine's home holds: for each agent its conversations, sub-agent records, workspace, trash, temp files and caches, with what goes by itself for it; pine's database and log; worktrees nobody works in |
-| `pine storage tidy` | Removes now what the settings say goes |
+| `pine storage tidy` | Runs the same full pass pine runs every six hours (conversations, runs, temp files, caches, swept folders, trash, received files, worktrees, event log, tool pictures and log rotation) |
 | `pine storage review` | Has the main agent go through the agents' workspaces with them now |
 | `pine storage clear <agent> caches\|temp\|trash` | Empties one of an agent's places that hold nothing it relies on |
 | `pine storage fold <folder>`, `pine storage discard <folder>` | A worktree nobody works in: keep its work on its branch and remove the folder, or drop both |
-| Settings > Storage in the Pine app | The same, with Tidy now, Review workspaces and a Clear button per agent |
+| Settings > Storage in the Pine app | The same, with Tidy now, Review workspaces, a Clear button per agent, and a Trash viewer (inspect files, Put back, Delete, Delete all) |
 | `storage` (the main agent's tool) | The same list, for the agent to read when you ask about disk space |
 
 ## Tidying a workspace
@@ -147,20 +151,87 @@ with nobody there.
    the review, not a use; anything before that run is a use, however shortly before.
 
 How pine asks a conversation: `workspace_files` with `ask` has each conversation that used one of
-the files answer in a copy of itself. The copy holds everything said there, answers with
-`release_files` about the files that conversation used, and is then gone. Nothing is added to the
-conversation, and its tab shows nothing new. A conversation that is working then is asked next
-time, and at most 12 are asked at once, the most recently used first. A copy of a conversation
-that read outside content counts as having read it too, so what it releases goes only with your
-yes, unless the agent released the file elsewhere as well.
+the listed files — or a file inside a listed folder — answer in a copy of itself. The copy holds
+everything said there, answers with `release_files` about the files that conversation used, and is
+then gone. Nothing is added to the conversation, and its tab shows nothing new. A conversation
+that is working then is asked next time, and at most 12 are asked at once, the most recently used
+first. A copy of a conversation that read outside content counts as having read it too, so what it
+releases goes only with your yes, unless the agent released the file elsewhere as well. `workspace_files`
+with `ask` starts delegated runs, so it is blocked in `plan` mode.
 
 A released folder means its old files. Each file in it is checked by itself: the old ones go, a
-recent one stays, and so does one the agent's memory names. So a voice agent can release `audio/`
-while it keeps writing new sound files there, even when its instructions name that folder.
+recent one stays, and so do protected paths, files marked `keep`, and files the agent's memory
+names. So a voice agent can release `audio/` while keeping `audio/intro.mp3` and writing new sound
+files there, even when its instructions name that folder.
 
-What passes goes into `.trash` in that workspace, where it lay, and is deleted after
-`cleanup.trashDays`. Until then you or the agent can move it back. What fails stays, and the main
-agent is told why.
+What passes moves out of the workspace into pine's trash (`~/.pine/trash/<agent>/<path>`), where
+it waits for `cleanup.trashDays` before permanent deletion. What fails stays, and the main agent is
+told why.
+
+### From workspace file to permanent deletion
+
+Under `cleanup.tidy: "auto"` (the default), a workspace file is never deleted in one jump. Every
+step below must take place in order before the bytes are permanently gone:
+
+1. **Protected & built-in check** — The file must not be one of the agent's own files (`AGENTS.md`,
+   `SOUL.md`, `TOOLS.md`, `MEMORY.md`), a skill folder, matched by `cleanup.protect`, or marked
+   `keep` by the agent. The agent's `cleanup.tidy` must not be `off`, and the agent must not be
+   actively running.
+2. **The agent releases it (`release_files`)** — During a workspace review (weekly every
+   `cleanup.reviewDays`, or started on demand), pine asks the agent to review its workspace and call
+   `release_files` with `remove`. The release must come from a clean conversation — if it only
+   came from a conversation tainted by outside content, automatic tidying refuses to remove it
+   without your confirmation.
+3. **Every kept conversation agrees** — Any kept conversation of yours that mentioned the file in a
+   tool call or answer is asked in an ephemeral copy of itself. If any conversation still relies on
+   the file, marks it `keep`, or uses it again afterwards, the file stays.
+4. **The main agent selects it (`clean_workspace`)** — The main agent inspects the workspace by name
+   (`workspace_files`) and proposes the exact path in `clean_workspace`. If `cleanup.tidy` is `ask`,
+   pine stops here and presents the full list with sizes for your explicit yes or no.
+5. **Idle & unreferenced gate (`cleanup.idleDays`)** — Under `auto`, pine checks that the file has
+   not been written, read (ignoring bulk scans such as backups or search indexes), or named by the
+   agent in any kept conversation for at least `cleanup.idleDays` (default 14 days), and that
+   neither `MEMORY.md`, instructions, nor any schedule refers to it.
+6. **Waiting in pine's trash (`~/.pine/trash/<agent>/...`)** — Only when all five gates pass does
+   pine move the file out of the workspace into `~/.pine/trash/<agent>/<relative-path>` (for
+   example `~/.pine/trash/coder/nonsense.png` or `~/.pine/trash/scout/document.pdf`). If a file with
+   the same name is already in trash, pine numbers the new copy (`nonsense 2.png`). Metadata
+   (when it was trashed and its original path) is kept in `data/trash.json`, leaving `~/.pine/trash`
+   clean. Until `cleanup.trashDays` (default 7 days) expire, you can inspect or restore it in
+   **Settings > Storage > Trash**. (Setting `cleanup.trashDays` to `0` skips trash and deletes at
+   this step instead.)
+7. **Permanent deletion** — Once an item has waited `cleanup.trashDays` in pine's trash, the next
+   periodic tidy pass (at startup and every six hours, or when you run **Tidy now** / `pine storage tidy`)
+   permanently deletes it from disk. You can also permanently delete one item or empty all trash
+   early in **Settings > Storage > Trash** or with `pine storage clear <agent> trash`.
+
+Two explicit paths skip the idle wait (steps 2–5) when you ask for them directly:
+
+- **`cleanup.folders`** — folders you explicitly configure to sweep by age delete files older than
+  the configured days directly during the periodic tidy pass (still respecting `cleanup.protect` and
+  skill folders).
+- **Direct removal (`cleanup` with `remove`, or `clean_workspace` with `ask: true`)** — when you ask
+  an agent to delete specific files right now, they still move to `~/.pine/trash/<agent>/...` for
+  `cleanup.trashDays` (unless `trashDays` is `0`, in which case pine asks your confirmation first).
+
+### Pine's trash (`~/.pine/trash`)
+
+Trashed workspace files from every agent live together under `~/.pine/trash/<agent>/...` instead of
+inside each workspace, so workspaces stay clean while trashed files remain easy to browse or recover.
+
+In the Pine app, **Settings > Storage > Trash** works like macOS Trash:
+
+- **Inspect** any trashed file or folder in the built-in read-only viewer (text, code, images,
+  video, audio; files holding secrets remain masked), or open `~/.pine/trash` in your file manager.
+- **Put back** moves the item back to its original path in the agent's workspace (refusing to
+  overwrite if a new file already exists there) and marks it `keep` so the next automatic review
+  will not immediately trash it again.
+- **Delete…** permanently deletes the selected item after confirmation.
+- **Delete all…** permanently empties pine's trash (or the selected agent's trash when filtered)
+  after confirmation.
+
+Renaming an agent moves its folder under `~/.pine/trash/` along with it; removing an agent deletes
+its trash folder as well (unless `keep_files` is set).
 
 | Tool | Whose | What it does |
 |---|---|---|
@@ -196,7 +267,7 @@ It does not know. It has three signs, and a file counts as used at the latest of
 |---|---|
 | Last written | Always there |
 | Last read, as the system notes it | Linux notes a read about once a day. macOS notes only the first read after a file was written. A disk may be set up to note none. So it can show that a file was used, never that it was not. A program that reads most of a workspace within a few minutes (a backup, a copy, a search, the system's index) is not counted as a use |
-| Last named by the agent in a tool call or an answer | Only for conversations that are kept. A sub-agent's reading, and what a removed conversation did, leave no trace |
+| Last named by the agent in a tool call or an answer | Only for conversations that are kept (reading the newest 64 MB of very large transcripts). Generic nested filenames such as `index.html` or `output.json` match by their relative path rather than bare name. A sub-agent's reading, and what a removed conversation did, leave no trace |
 
 That is why the agent has to release a file itself, and why the trash keeps it for a while.
 
@@ -208,7 +279,8 @@ is due when it starts and every hour, so a pine that was off for a week does it 
 It counts from when it last ran, not from a fixed weekday.
 
 Only agents with `cleanup.tidy` `auto` are gone through, and only if their workspace holds
-something older than `idleDays`. With none, nothing runs and no model is called. What the review
+something older than `idleDays` outside its own files, protected paths and folders already cleared
+by age (`cleanup.folders`). With none, nothing runs and no model is called. What the review
 did is a task of the main agent (`pine tasks`), and every removal is a line in the log.
 `pine storage review` and Review workspaces in the app start one now in the same way, with you
 there: an agent whose `cleanup.tidy` is `ask` is gone through too, and its list is put to you.
@@ -263,7 +335,7 @@ once your repository has merged it.
 |---|---|
 | A conversation is gone | It was unused for `cleanup.conversationDays`. Pin or group what you keep, or give the agent a larger number |
 | An agent downloads the same packages again and again | Its caches go over `cleanup.cacheMb`. Raise it for that agent |
-| A file an agent needs was tidied away | Move it back out of `.trash/<number>/` in its workspace. Have the agent call `release_files` with `keep` for it, or note it in its `MEMORY.md`: both keep it from then on |
+| A file an agent needs was tidied away | Open **Settings > Storage > Trash** and click **Put back** (or move it back from `~/.pine/trash/<agent>/`). **Put back** automatically marks the file `keep` so automatic tidying will not re-trash it; if you moved it back manually, have the agent call `release_files` with `keep` or note it in `MEMORY.md` |
 | Nothing is ever tidied out of a workspace | The agent has released nothing, or its `cleanup.tidy` is `ask` or `off`. Ask the main agent to tidy that workspace and read why it left each file |
 | The agent released files but they stayed | They are newer than `idleDays`. Ask the main agent to remove them anyway (it asks you with the list), or to clean up with a number of days ("older than 2 days") |
 | A cleanup skipped some agents | Nothing in their workspace was as old as `idleDays`, so nothing could go. The main agent's answer names each one and why |

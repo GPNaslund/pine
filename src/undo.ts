@@ -558,6 +558,25 @@ export async function redoMessage(h: UndoHost, agentId: string, key: string): Pr
 // redo return to them. The session must not be open while this is done.
 
 /**
+ * The parsed entries of a session file that lie on the active branch (from newest back to root).
+ * Avoids double-parsing when callers inspect the JSON objects directly.
+ */
+export function onBranchEntries(lines: string[]): any[] {
+	const entries = lines.map((line) => {
+		try {
+			const e = JSON.parse(line);
+			return e && typeof e.id === "string" && e.type !== "session" ? e : undefined;
+		} catch {
+			return undefined;
+		}
+	});
+	const byId = new Map<string, any>(entries.filter(Boolean).map((e) => [e.id, e]));
+	const kept = new Set<string>();
+	for (let at = entries.findLast(Boolean); at && !kept.has(at.id); at = at.parentId ? byId.get(at.parentId) : undefined) kept.add(at.id);
+	return entries.filter((e) => e && kept.has(e.id));
+}
+
+/**
  * The lines of a session file that are the conversation as it stands: the entries on the way
  * from the newest one to the first. In a file in which nothing was taken back that is all of them.
  */

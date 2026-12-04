@@ -58,7 +58,8 @@ import { subscriber } from "./lenses.ts";
 import { changed, DECIDE_ANSWERS, goTo, LISTS, OPENED, openThing, routeOf, routeSaid, span, wakes } from "./things.ts";
 import { type Entry, entries, GENERAL_DEFAULT_KEYS, LABELS, type Lists, NAV_GROUPS, search, TIMEOUT_KEYS } from "./settings-index.ts";
 import { providerAbout, providerName, providerWords, SUBSCRIPTIONS } from "./providers.ts";
-import { CLEANUP_FIELDS, type CleanupKey, foldersChange, foldersText, numberChange, protectChange, sizeText, TIDY } from "./cleanup-fields.ts";
+import { CLEANUP_FIELDS, type CleanupKey, foldersChange, foldersText, numberChange, protectChange, sizeText, TIDY, tidySummary } from "./cleanup-fields.ts";
+import { TrashSection } from "./TrashSection.tsx";
 import { NearbyComputers, PairLinkField } from "./Pairing.tsx";
 
 const SECTION_ICONS: Record<string, LucideIcon> = {
@@ -926,6 +927,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 	};
 	const cleanText = (key: CleanupKey | "folders" | "protect") => cleaning[key] ?? (key === "folders" ? foldersText(ownCleanup.folders) : key === "protect" ? (ownCleanup.protect ?? []).join(", ") : ownCleanup[key] === undefined ? "" : String(ownCleanup[key]));
 	const cleanBad = (key: CleanupKey | "folders" | "protect") => (key === "folders" ? foldersChange(cleanText(key), ownCleanup.folders) : key === "protect" ? protectChange(cleanText(key), ownCleanup.protect ?? []) : numberChange(key, cleanText(key), ownCleanup[key])).invalid === true;
+	const anyCleanBad = CLEANUP_FIELDS.some((f) => cleanBad(f.key)) || cleanBad("folders") || cleanBad("protect");
 	// How its workspace is tidied: its own way, or the one for all agents.
 	const tidyAll = TIDY.find((x) => x.value === (d.defaultCleanup?.tidy ?? "auto"));
 	const tidyChange = (change.cleanup as Record<string, unknown> | undefined)?.tidy as string | undefined;
@@ -1208,7 +1210,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 								return (
 									<Field key={f.key} data-invalid={cleanBad(f.key) || undefined}>
 										<FieldLabel htmlFor={`${field}-${f.key}`}>{f.label}</FieldLabel>
-										<Input id={`${field}-${f.key}`} inputMode="decimal" aria-invalid={cleanBad(f.key) || undefined} placeholder={all === undefined ? "Default" : `Default (${all})`} value={cleanText(f.key)} onChange={(e) => clean(f.key, e.target.value)} />
+										<Input id={`${field}-${f.key}`} inputMode="numeric" aria-invalid={cleanBad(f.key) || undefined} placeholder={all === undefined ? "Default" : `Default (${all})`} value={cleanText(f.key)} onChange={(e) => clean(f.key, e.target.value)} />
 										<FieldDescription>{f.about} {f.zero}</FieldDescription>
 									</Field>
 								);
@@ -1219,7 +1221,11 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 			</PageTabs>
 
 			{/* While something is changed, the way to keep it stays in sight at the foot of the page, wherever the change was made. */}
-			{dirty ? <UnsavedBar busy={busy} discard={() => (setChange({}), setTexts({}))} save={() => void save()}>Unsaved changes</UnsavedBar> : null}
+			{dirty || anyCleanBad ? (
+				<UnsavedBar busy={busy} invalid={anyCleanBad} discard={() => (setChange({}), setTexts({}), setListening(undefined), setCleaning({}))} save={() => void save()}>
+					{anyCleanBad ? "Fix invalid cleanup fields" : "Unsaved changes"}
+				</UnsavedBar>
+			) : null}
 		</Page>
 	);
 }
@@ -1346,31 +1352,36 @@ function Agents() {
 const CLEARABLE = [
 	{ what: "caches", label: "Caches", field: "caches", about: "Saved downloads (caches) that can always be downloaded again. The agent will grab anything it needs next time." },
 	{ what: "scratch", label: "Temp files", field: "scratch", about: "Temporary files in the agent's scratch folder. Output from background commands that are still running won't be touched." },
-	{ what: "trash", label: "Trash", field: "trash", about: "Old files moved to this agent's trash during cleanup. Clearing this deletes them for good." },
+	{ what: "trash", label: "Trash", field: "trash", about: "Files moved to pine's trash (~/.pine/trash/<agent>) during cleanup. Clearing this deletes them for good." },
 ] as const;
 
 /**
- * What pine keeps on disk and how much room it takes, per agent and for pine itself, and the worktrees no
- * conversation works in any more. What goes by itself is set elsewhere (General > Cleanup, an agent's page); here
- * the owner looks, has pine tidy now, and empties a place that holds nothing an agent relies on.
+ * What pine keeps on disk and how much room it takes, per agent and for pine itself, what waits in
+ * pine's trash, and the worktrees no conversation works in any more. What goes by itself is set
+ * elsewhere (General > Cleanup, an agent's page); here the owner looks, inspects or restores trashed
+ * files, has pine tidy now, and empties a place that holds nothing an agent relies on.
  */
 function StoragePage() {
 	const s = useModel(store);
 	const storage = useLoad(() => api.storage());
 	const settings = useLoad(() => api.settings());
-	const [tab, setTab] = useSettingsTab("storage", "usage", ["usage", "cleanup"], s.settingsFind?.tab);
+	const trash = useLoad(() => api.trash());
+	const [tab, setTab] = useSettingsTab("storage", "usage", ["usage", "trash", "cleanup"], s.settingsFind?.tab);
 	const [busy, setBusy] = useState(false);
 	const [clearing, setClearing] = useState<{ agent: string; what: (typeof CLEARABLE)[number] }>();
 	const [discarding, setDiscarding] = useState<StorageReport["orphans"][number]>();
 	const st = storage.data;
+	const reloadAll = () => {
+		storage.reload();
+		trash.reload();
+	};
 	const tidy = async () => {
 		setBusy(true);
 		const done = await store.attempt(() => api.tidy());
 		setBusy(false);
 		if (!done) return;
-		const went = Object.values(done).some((n) => n > 0);
-		store.flash(went ? "Cleaned up." : "Nothing to clean up.", "good", 3500);
-		storage.reload();
+		store.flash(tidySummary(done) ?? "Nothing to clean up.", "good", 4000);
+		reloadAll();
 	};
 	const review = async () => {
 		setBusy(true);
@@ -1382,7 +1393,7 @@ function StoragePage() {
 		if (!clearing) return;
 		const done = await store.attempt(() => api.clearStorage(clearing.agent, clearing.what.what));
 		if (done) store.flash(`Cleared ${sizeText(done.freed)}.`, "good", 3500);
-		storage.reload();
+		reloadAll();
 	};
 	const settle = async (o: StorageReport["orphans"][number], how: "fold" | "discard") => {
 		const done = await store.attempt(() => api.removeOrphan(o.path, how));
@@ -1422,6 +1433,7 @@ function StoragePage() {
 				onChange={setTab}
 				tabs={[
 					{ id: "usage", label: "Disk usage" },
+					{ id: "trash", label: "Trash", count: trash.data?.items.length },
 					{ id: "cleanup", label: "Cleanup rules" },
 				]}
 			>
@@ -1512,6 +1524,10 @@ function StoragePage() {
 							</ItemGroup>
 						</Section>
 					) : null}
+				</PageTabPanel>
+
+				<PageTabPanel value="trash">
+					<TrashSection data={trash.data} error={trash.error} onChanged={reloadAll} />
 				</PageTabPanel>
 
 				<PageTabPanel value="cleanup">

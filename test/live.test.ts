@@ -377,7 +377,7 @@ test("live: the weekly tidying runs with nobody there, takes the voice agent's o
 	const gone = ["drafts/draft-old.txt", "report-2026-q3.pdf", ...Array.from({ length: 8 }, (_, i) => `audio/said-2026-10-0${i + 1}.mp3`)].filter((f) => !left(f));
 	say(`taken: ${gone.join(", ") || "nothing"}`);
 	assert.ok(gone.length > 0, "the review took something old");
-	const trash = fs.readdirSync(path.join(ws, ".trash"), { recursive: true }) as string[];
+	const trash = fs.readdirSync(path.join(h.home, "trash", "voice"), { recursive: true }) as string[];
 	for (const f of gone) assert.ok(trash.some((x) => x.endsWith(f)), `${f} is in the trash`);
 	await h.close();
 });

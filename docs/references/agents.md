@@ -227,10 +227,10 @@ alone end.
 
 pine removes a named conversation (yours, a delegation thread, a route's) after
 `cleanup.conversationDays` (7; an agent can have its own number) without a message, unless it is a
-`main`, pinned, in a group, open in a tab, subscribed to a source, or has its own schedule. Pin
-what you keep (`/pin`, [tui.md](tui.md)), or set the number to `0`
-([cleanup.md](cleanup.md)). What was set up for that conversation alone is removed
-with it ([setup.md](setup.md)).
+`main`, pinned, in a group, open in a tab, subscribed to a source, has its own schedule, is named
+as a route's session, or has an active or paused goal or swarm. Pin what you keep (`/pin`,
+[tui.md](tui.md)), or set the number to `0` ([cleanup.md](cleanup.md)). What was set up for that
+conversation alone is removed with it ([setup.md](setup.md)).
 
 ### A message while the agent works
 

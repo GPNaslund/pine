@@ -513,16 +513,18 @@ agent's word that "it agreed" is never taken for it). Each of your conversations
 said so too: pine notes which conversation spoke, and one that used the file and has not spoken
 holds it. The main agent named it (`clean_workspace`,
 which refuses a name that is not there, the agent's own files, its skill folders and what the
-agent keeps). And nothing wrote or used it for `cleanup.idleDays`. What goes waits in the
-workspace's trash for `cleanup.trashDays`.
+agent keeps). And nothing wrote or used it for `cleanup.idleDays`. What goes waits in pine's
+trash (`~/.pine/trash/<agent>`) for `cleanup.trashDays` before permanent deletion.
 
 Outside content cannot widen that. `workspace_files` shows the main agent names, sizes and ages,
 reads no file, and marks its conversation, since a name can come from a page or a mail. When pine
 asks an agent to go through its files, the question is pine's own words and that agent's own file
 names: nothing of the main agent's conversation reaches it. When pine asks one of that agent's
-conversations, it asks a copy of it, which carries the conversation's outside-content mark. What
-an agent released only in a conversation that had read outside content goes only with your yes. With `ask`, every list is put
-to you instead.
+conversations, it asks a copy of it, which carries the conversation's outside-content mark. What an agent released only in a conversation that had read outside content goes only with your
+yes. An agent's own `cleanup` tool also asks you before `remove` or `now` in `manual` mode or after
+outside content, before `remove` when `trashDays` is `0`, and before any setting change that lets
+pine delete sooner (including resetting a setting to a shorter default). With `ask`, every list is
+put to you instead.
 
 Unused is a guess: pine cannot see every read of a file ([cleanup.md](cleanup.md), "How pine knows
 a file is unused"). The agent's own release and the trash are what stand against a wrong guess.

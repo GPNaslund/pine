@@ -144,6 +144,7 @@ export const PLACES: Static[] = [
 	// Storage
 	{ id: "storage-agents", section: "storage", tab: "usage", title: "What each agent takes", about: "Disk space used by each agent's chats, workspace files, temp files, caches, and trash.", words: "disk space size room full cache trash temp clear tidy clean conversations", find: at("storage-agents") },
 	{ id: "storage-pine", section: "storage", tab: "usage", title: "What pine itself takes", about: "Disk space used by pine's database, logs, saved pictures, and undo history.", words: "database log events pictures undo disk space size", find: at("storage-pine") },
+	{ id: "storage-trash", section: "storage", tab: "trash", title: "Trash", about: "Inspect files tidied out of agents' workspaces, put them back, or delete them permanently.", words: "trash bin restore put back delete empty file viewer preview", find: at("storage-trash") },
 	{ id: "storage-cleanup", section: "storage", tab: "cleanup", title: "Automatic cleanup rules", about: "Rules for what old files, logs, and chats pine deletes automatically.", words: "cleanup tidy retention days cache trash temp logs events worktree", find: at("storage-cleanup") },
 
 	// Environments & Browser access

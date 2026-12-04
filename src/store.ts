@@ -345,6 +345,57 @@ export class TaskStore {
 	}
 
 	/**
+	 * Delete completed one-off tasks (`session = "_t..."`) of an agent older than `olderThanMs` that
+	 * are roots (e.g. weekly reviews, `session: "new"` schedules) or orphaned, along with their
+	 * completed one-off descendants. Tasks whose parent still exists in a kept conversation, tasks
+	 * in `keep` (e.g. waiting for redo), and any ancestor of a still-kept task stay.
+	 */
+	pruneOneOff(agent: string, olderThanMs: number, keep: Set<number> = new Set()): number {
+		if (!(olderThanMs > 0)) return 0;
+		const cutoff = Date.now() - olderThanMs;
+		return tx(this.db, () => {
+			const sql = `
+				WITH RECURSIVE roots(id) AS (
+					SELECT id FROM tasks
+					WHERE agent = ?
+						AND session LIKE '\\_t%' ESCAPE '\\'
+						AND status NOT IN ('pending', 'running')
+						AND COALESCE(finished, created) < ?
+						AND (parent IS NULL OR parent NOT IN (SELECT id FROM tasks))
+					UNION
+					SELECT t.id FROM tasks t JOIN roots r ON t.parent = r.id
+					WHERE t.session LIKE '\\_t%' ESCAPE '\\'
+						AND t.status NOT IN ('pending', 'running')
+				)
+				SELECT id, parent FROM tasks WHERE id IN (SELECT id FROM roots)
+			`;
+			const rows = this.db.prepare(sql).all(agent, cutoff) as Array<{ id: number; parent: number | null }>;
+			if (!rows.length) return 0;
+			const drop = new Set(rows.map((r) => r.id));
+			for (const id of keep) drop.delete(id);
+			if (!drop.size) return 0;
+			// Any task in `drop` that still has a child NOT in `drop` (active, newer, or kept) must stay, and so must its ancestors.
+			const parents = new Map(rows.map((r) => [r.id, r.parent]));
+			const protectAncestors = (id: number | null) => {
+				for (let cur = id; cur !== null && drop.has(cur); cur = parents.get(cur) ?? null) drop.delete(cur);
+			};
+			const ids = [...drop];
+			const marks = ids.map(() => "?").join(", ");
+			const held = this.db.prepare(`SELECT DISTINCT parent FROM tasks WHERE parent IN (${marks}) AND id NOT IN (${marks})`).all(...ids, ...ids) as Array<{ parent: number }>;
+			for (const h of held) protectAncestors(h.parent);
+			for (const id of keep) protectAncestors(parents.get(id) ?? null);
+			if (!drop.size) return 0;
+			const finalIds = [...drop];
+			let deleted = 0;
+			for (let i = 0; i < finalIds.length; i += 400) {
+				const chunk = finalIds.slice(i, i + 400);
+				deleted += Number(this.db.prepare(`DELETE FROM tasks WHERE id IN (${chunk.map(() => "?").join(", ")})`).run(...chunk).changes);
+			}
+			return deleted;
+		});
+	}
+
+	/**
 	 * Take tasks out of the list, with the one-off work they started (sub-agents, a task handed
 	 * to another agent for one run), and return what was taken. What another agent did in a
 	 * conversation it keeps stays in that conversation.

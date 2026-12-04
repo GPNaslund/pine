@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { TRASH } from "./config.ts";
+import { TRASH_DIR } from "./config.ts";
 import { bin, helperArgv, helperBase, helperPath, isInside, realish } from "./security.ts";
 
 // What pine removes by itself, and the hands it removes with. The policy (what goes after how
@@ -11,7 +11,7 @@ import { bin, helperArgv, helperBase, helperPath, isInside, realish } from "./se
 //   an agent's temp folder     files not written for `scratchDays`
 //   an agent's caches          the ones written longest ago, once they hold more than `cacheMb`
 //   folders of its workspace   only the ones the owner named (`folders`), by age
-//   its workspace's trash      what was tidied out of the workspace, after `trashDays`
+//   pine's trash               what was tidied out of each workspace (`trash/<agent>/...`), after `trashDays`
 //   pine's log                 its oldest lines, once it holds more than `logMb`
 //
 // Nothing else in a workspace is removed by a rule: what an agent keeps there it may rely on, and
@@ -79,40 +79,53 @@ export async function sizeOf(target: string, skip?: (full: string) => boolean, e
 		} catch {
 			continue;
 		}
+		const files: string[] = [];
 		for (const e of entries) {
 			const full = path.join(dir, e.name);
 			if (skip?.(full)) continue;
 			if (e.isDirectory()) todo.push(full);
-			else {
-				try {
-					add(await fs.promises.lstat(full));
-				} catch {
-					// gone meanwhile
-				}
-			}
+			else files.push(full);
+		}
+		for (let i = 0; i < files.length; i += 32) {
+			const stats = await Promise.all(files.slice(i, i + 32).map((f) => fs.promises.lstat(f).catch(() => undefined)));
+			for (const st of stats) if (st) add(st);
 		}
 	}
 	return out;
 }
 
 /**
- * Run a program of the system's with fixed arguments in a sandbox that lets it write in `base` and
- * nowhere else. Undefined where there is no sandbox. `lines` counts what it printed.
+ * Run a program of the system's with fixed arguments in a sandbox that lets it write in `base`
+ * (one folder or several) and nowhere else. Undefined where there is no sandbox. `lines` counts
+ * what it printed.
  */
-function boxed(base: string, argv: string[], timeoutMs = 300_000): Promise<{ code: number; err: string; lines: number }> | undefined {
-	const jail = helperArgv([base]);
+function boxed(base: string | string[], argv: string[], timeoutMs = 300_000): Promise<{ code: number; err: string; lines: number; deleteErrors: number }> | undefined {
+	const jail = helperArgv(Array.isArray(base) ? base : [base]);
 	if (!jail) return undefined;
 	return new Promise((resolve) => {
 		const child = spawn(jail[0], [...jail.slice(1), ...argv], { stdio: ["ignore", "pipe", "pipe"], env: { ...helperBase(), PATH: helperPath(), LC_ALL: "C" } });
 		let err = "";
+		let errTail = "";
+		let deleteErrors = 0;
 		let lines = 0;
 		child.stdout!.on("data", (d: Buffer) => {
 			for (const b of d) if (b === 0) lines++;
 		});
-		child.stderr!.on("data", (d: Buffer) => (err.length < 2000 ? (err += d.toString("utf8")) : undefined));
+		child.stderr!.on("data", (d: Buffer) => {
+			const chunk = d.toString("utf8");
+			if (err.length < 2000) err += chunk.slice(0, 2000 - err.length);
+			// BSD find's -delete returns true even when unlink fails, logging "find: -delete: ..." per file.
+			const parts = (errTail + chunk).split("\n");
+			errTail = parts.pop()!;
+			for (const line of parts) if (line.startsWith("find: -delete:")) deleteErrors++;
+		});
 		const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
-		child.on("error", (e) => (clearTimeout(timer), resolve({ code: 127, err: e.message, lines })));
-		child.on("close", (code) => (clearTimeout(timer), resolve({ code: code ?? 1, err, lines })));
+		child.on("error", (e) => (clearTimeout(timer), resolve({ code: 127, err: e.message, lines, deleteErrors })));
+		child.on("close", (code) => {
+			clearTimeout(timer);
+			if (errTail.startsWith("find: -delete:")) deleteErrors++;
+			resolve({ code: code ?? 1, err, lines, deleteErrors });
+		});
 	});
 }
 
@@ -139,18 +152,18 @@ const literal = (p: string) => p.replace(/[[\]*?\\]/g, "\\$&");
 export async function removeOld(base: string, dir: string, days: number, keep: string[] = []): Promise<number> {
 	if (!(days > 0) || !realFolder(base, dir)) return 0;
 	const root = realish(dir);
-	const kept = [...new Set(keep.map((k) => path.resolve(k)))];
+	const kept = [...new Set(keep.map((k) => realish(k)))];
 	// A folder inside a kept one is not looked at at all.
 	if (kept.some((k) => k === root || isInside(k, root))) return 0;
 	const minutes = Math.max(1, Math.ceil(days * 1440));
 	// (Not -prune: -delete works from the deepest entry up, and -prune does nothing then.)
 	const not = kept.flatMap((k) => ["!", "-path", literal(k), "!", "-path", `${literal(k)}/*`]);
-	const run = boxed(realish(base), [bin("find"), root, "-mindepth", "1", ...not, "(", "-type", "f", "-o", "-type", "l", ")", "-mmin", `+${minutes}`, "-print0", "-delete"]);
+	const run = boxed(realish(base), [bin("find"), root, "-mindepth", "1", ...not, "(", "-type", "f", "-o", "-type", "l", ")", "-mmin", `+${minutes}`, "-delete", "-print0"]);
 	if (run) {
 		const done = await run;
 		// (-delete works from the deepest entry up; a folder that is in use stays, which is no error.)
 		await boxed(realish(base), [bin("find"), root, "-mindepth", "1", ...not, "-depth", "-type", "d", "-empty", "-delete"]);
-		return done.lines;
+		return Math.max(0, done.lines - done.deleteErrors);
 	}
 	// No sandbox on this system: the same in this process, never through a link.
 	let gone = 0;
@@ -170,8 +183,13 @@ export async function removeOld(base: string, dir: string, days: number, keep: s
 				continue;
 			}
 			if (e.isDirectory()) {
-				if (walk(full)) fs.rmdirSync(full);
-				else left++;
+				if (walk(full)) {
+					try {
+						fs.rmdirSync(full);
+					} catch {
+						left++;
+					}
+				} else left++;
 				continue;
 			}
 			try {
@@ -192,7 +210,14 @@ export async function removeOld(base: string, dir: string, days: number, keep: s
 /** Remove these files and folders, each with what is in it, all of them inside `base`. A link is removed itself, never what it points at. */
 export async function removeAll(base: string, targets: string[]): Promise<void> {
 	const real = realish(base);
-	const inside = targets.map((t) => path.resolve(t)).filter((t) => t !== real && isInside(real, t) && (realish(path.dirname(t)) === real || isInside(real, realish(path.dirname(t)))));
+	// Resolve symlinks on the parent chain so a symlinked `base` (e.g. /var -> /private/var) matches,
+	// while keeping the final entry name untouched so a link is removed itself, never its target.
+	const inside = targets
+		.map((t) => {
+			const abs = path.resolve(t);
+			return path.join(realish(path.dirname(abs)), path.basename(abs));
+		})
+		.filter((t) => t !== real && isInside(real, t) && (realish(path.dirname(t)) === real || isInside(real, realish(path.dirname(t)))));
 	if (!inside.length) return;
 	if (helperArgv([real])) {
 		for (let i = 0; i < inside.length; i += 400) {
@@ -207,7 +232,24 @@ export async function removeAll(base: string, targets: string[]): Promise<void> 
 // ---- caches ----------------------------------------------------------------------------------------
 
 /** Folders in an agent's private home that hold only what a program can fetch or build again. */
-const CACHES = [".npm", ".bun/install/cache", ".cargo/registry", ".gradle/caches", ".m2/repository", ".pnpm-store", ".local/share/pnpm/store", ".yarn/cache", ".nuget/packages"];
+const CACHES = [
+	".npm",
+	".bun/install/cache",
+	".cargo/registry",
+	".gradle/caches",
+	".m2/repository",
+	".pnpm-store",
+	".local/share/pnpm/store",
+	"Library/pnpm/store",
+	".yarn/cache",
+	".nuget/packages",
+	"go/pkg/mod/cache",
+	"AppData/Local/npm-cache",
+	"AppData/Local/pnpm/store",
+	"AppData/Local/Yarn/Cache",
+	"AppData/Local/pip/Cache",
+	"AppData/Local/go-build",
+];
 /** Folders whose every entry is such a cache, one per program. */
 const CACHE_FOLDERS = [".cache", "Library/Caches"];
 
@@ -218,7 +260,13 @@ export async function caches(home: string): Promise<Array<{ path: string } & Siz
 	for (const rel of CACHE_FOLDERS) {
 		const dir = path.join(home, rel);
 		if (!realFolder(home, dir)) continue;
-		for (const name of fs.readdirSync(dir)) found.push(path.join(dir, name));
+		let names: string[];
+		try {
+			names = fs.readdirSync(dir);
+		} catch {
+			continue;
+		}
+		for (const name of names) found.push(path.join(dir, name));
 	}
 	return Promise.all(found.map(async (p) => ({ path: p, ...(await sizeOf(p)) })));
 }
@@ -253,6 +301,8 @@ export async function clearCaches(home: string): Promise<number> {
 
 // ---- the log ---------------------------------------------------------------------------------------
 
+const ROLL_CHUNK = 1024 * 1024;
+
 /**
  * Keep pine's log under `capMb`: once it holds more, its newer half stays, from the start of a
  * line. The log is appended to by its path, so the next line goes into the new file.
@@ -268,29 +318,207 @@ export function rollLog(file: string, capMb: number): boolean {
 	}
 	if (size <= cap) return false;
 	const keep = Math.floor(cap / 2);
-	const buf = Buffer.alloc(keep);
-	const fd = fs.openSync(file, "r");
-	let read = 0;
-	try {
-		read = fs.readSync(fd, buf, 0, keep, size - keep);
-	} finally {
-		fs.closeSync(fd);
-	}
-	const tail = buf.subarray(0, read);
-	const cut = tail.indexOf(10);
+	const from = size - keep;
+	const buf = Buffer.allocUnsafe(Math.max(1, Math.min(ROLL_CHUNK, keep)));
 	const fresh = `${file}.rolling`;
-	fs.writeFileSync(fresh, cut >= 0 ? tail.subarray(cut + 1) : tail, { mode: 0o600 });
-	fs.renameSync(fresh, file);
+	const rfd = fs.openSync(file, "r");
+	try {
+		let start = from;
+		let pos = from;
+		while (pos < size) {
+			const n = fs.readSync(rfd, buf, 0, Math.min(buf.length, size - pos), pos);
+			if (n <= 0) break;
+			const cut = buf.subarray(0, n).indexOf(10);
+			if (cut >= 0) {
+				start = pos + cut + 1;
+				break;
+			}
+			pos += n;
+		}
+		const wfd = fs.openSync(fresh, "w", 0o600);
+		try {
+			let cur = start;
+			while (cur < size) {
+				const n = fs.readSync(rfd, buf, 0, Math.min(buf.length, size - cur), cur);
+				if (n <= 0) break;
+				let off = 0;
+				while (off < n) off += fs.writeSync(wfd, buf, off, n - off);
+				cur += n;
+			}
+		} finally {
+			fs.closeSync(wfd);
+		}
+	} catch (e) {
+		try {
+			fs.unlinkSync(fresh);
+		} catch {}
+		throw e;
+	} finally {
+		fs.closeSync(rfd);
+	}
+	try {
+		fs.renameSync(fresh, file);
+	} catch (e) {
+		const code = (e as NodeJS.ErrnoException).code;
+		if (code !== "EBUSY" && code !== "EPERM") {
+			try {
+				fs.unlinkSync(fresh);
+			} catch {}
+			throw e;
+		}
+		const sfd = fs.openSync(fresh, "r");
+		const dfd = fs.openSync(file, "w", 0o600);
+		try {
+			let n: number;
+			while ((n = fs.readSync(sfd, buf, 0, buf.length, null)) > 0) {
+				let off = 0;
+				while (off < n) off += fs.writeSync(dfd, buf, off, n - off);
+			}
+		} finally {
+			fs.closeSync(sfd);
+			fs.closeSync(dfd);
+			try {
+				fs.unlinkSync(fresh);
+			} catch {}
+		}
+	}
 	return true;
 }
 
-// ---- a workspace's trash -----------------------------------------------------------------------------
+// ---- pine's trash (trash/<agent>/...) ---------------------------------------------------------------
 
 /** A file of a workspace as the review names it: from the top of the workspace, forward slashes. */
 const relOf = (workspace: string, full: string) => path.relative(workspace, full).split(path.sep).join("/");
 
+type TrashMeta = Record<string, { at: number; original: string }>;
+
+const metaPath = (trashBase: string, metaFile?: string) => metaFile ?? path.join(trashBase, ".meta.json");
+
+function readTrashMeta(file: string): TrashMeta {
+	try {
+		const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+		const out: TrashMeta = {};
+		for (const [k, v] of Object.entries(raw)) {
+			if (v && typeof v === "object" && typeof (v as any).at === "number" && typeof (v as any).original === "string") {
+				out[k] = { at: (v as any).at, original: (v as any).original };
+			}
+		}
+		return out;
+	} catch {
+		return {};
+	}
+}
+
+function writeTrashMeta(file: string, meta: TrashMeta): void {
+	if (!Object.keys(meta).length) {
+		try {
+			fs.rmSync(file, { force: true });
+		} catch {}
+		return;
+	}
+	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+	const tmp = `${file}.tmp.${process.pid}.${Date.now()}`;
+	fs.writeFileSync(tmp, JSON.stringify(meta, null, 2) + "\n", { mode: 0o600 });
+	fs.renameSync(tmp, file);
+}
+
+/** Rename with cross-device fallback (when an agent's workspace is on another volume than pine's home). */
+function moveSync(src: string, dst: string): void {
+	fs.mkdirSync(path.dirname(dst), { recursive: true });
+	try {
+		fs.renameSync(src, dst);
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e;
+		fs.cpSync(src, dst, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+		fs.rmSync(src, { recursive: true, force: true });
+	}
+}
+
+/** Remove empty directories walking up from `dir` (inclusive) while inside `stopAt` (exclusive). */
+function pruneEmptyUp(dir: string, stopAt: string): void {
+	let cur = dir;
+	const stop = realish(stopAt);
+	while (cur !== stop && isInside(stop, cur)) {
+		try {
+			fs.rmdirSync(cur);
+		} catch {
+			break;
+		}
+		cur = path.dirname(cur);
+	}
+}
+
+/** Remove `dir` itself when it is completely empty (so empty `trash/<agent>` folders vanish). */
+function removeIfEmpty(dir: string): void {
+	try {
+		if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+	} catch {}
+}
+
+/** Split a filename into stem and extension for collision numbering (`nonsense.png` -> `nonsense 2.png`). */
+function splitName(name: string, isDir: boolean): [string, string] {
+	if (isDir) return [name, ""];
+	const dot = name.lastIndexOf(".");
+	if (dot <= 0) return [name, ""];
+	return [name.slice(0, dot), name.slice(dot)];
+}
+
 /**
- * A name in the workspace as it is acted on: the folder it lies in with links resolved (which has
+ * Pick a collision-free relative path inside `agentTrash` for `rel`: preserves `rel` verbatim when
+ * nothing conflicts, or appends ` 2`, ` 3`, ... like macOS Trash. Never nests a newly trashed file
+ * inside an already-tracked trashed folder.
+ */
+function uniqueTrashRel(agentTrash: string, rel: string, agentId: string, isDir: boolean, meta: TrashMeta): string {
+	const parts = rel.split("/");
+	// If any ancestor is already a tracked trashed item or exists as a non-directory, disambiguate that ancestor.
+	for (let i = 0; i < parts.length - 1; i++) {
+		const anc = parts.slice(0, i + 1).join("/");
+		const ancKey = `${agentId}/${anc}`;
+		let nonDir = false;
+		try {
+			nonDir = !fs.lstatSync(path.join(agentTrash, anc)).isDirectory();
+		} catch {}
+		if (ancKey in meta || nonDir) {
+			const parent = parts.slice(0, i).join("/");
+			const seg = parts[i];
+			for (let n = 2; ; n++) {
+				const candAnc = parent ? `${parent}/${seg} ${n}` : `${seg} ${n}`;
+				if (`${agentId}/${candAnc}` in meta) continue;
+				try {
+					if (!fs.lstatSync(path.join(agentTrash, candAnc)).isDirectory()) continue;
+				} catch {}
+				parts[i] = `${seg} ${n}`;
+				break;
+			}
+		}
+	}
+	const dir = parts.slice(0, -1).join("/");
+	const baseName = parts[parts.length - 1];
+	const [stem, ext] = splitName(baseName, isDir);
+	const prefix = `${agentId}/`;
+	const conflicts = (cand: string): boolean => {
+		const key = `${prefix}${cand}`;
+		if (key in meta) return true;
+		if (Object.keys(meta).some((k) => k.startsWith(`${key}/`))) return true;
+		try {
+			fs.lstatSync(path.join(agentTrash, cand));
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	let candidate = parts.join("/");
+	if (!conflicts(candidate)) return candidate;
+	for (let n = 2; ; n++) {
+		const numbered = `${stem} ${n}${ext}`;
+		candidate = dir ? `${dir}/${numbered}` : numbered;
+		if (!conflicts(candidate)) return candidate;
+	}
+}
+
+/**
+ * A name in a folder as it is acted on: the folder it lies in with links resolved (which has
  * to be inside), and its last part as it is, so that a link is moved itself. Throws for a name
  * that is none, leads out, or is not there.
  */
@@ -311,62 +539,315 @@ export function nameIn(workspace: string, rel: unknown): string {
 }
 
 /**
- * Move files and folders of a workspace into its trash (`.trash/<when>/<where they were>`), where
- * they wait until `emptyTrash` removes them. `targets` are names `nameIn` gave. Returns the folder
- * of the trash they are in now, from the top of the workspace.
+ * Move files and folders of an agent's workspace into pine's trash (`trash/<agent>/<rel>`), where
+ * they wait until `emptyTrash` removes them. `targets` are names `nameIn` gave. Returns the
+ * relative paths placed inside `trash/<agent>`.
  */
-export async function toTrash(workspace: string, targets: string[], now = Date.now()): Promise<string> {
+export async function toTrash(trashBase: string, agentId: string, workspace: string, targets: string[], opts: { now?: number; metaFile?: string } = {}): Promise<string[]> {
 	const base = realish(workspace);
-	const trash = path.join(base, TRASH);
-	try {
-		if (!fs.lstatSync(trash).isDirectory()) throw new Error(`${TRASH} in the workspace is not a folder; nothing was moved. Remove it or give it another name`);
-	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+	const now = opts.now ?? Date.now();
+	fs.mkdirSync(trashBase, { recursive: true, mode: 0o700 });
+	const realTrash = realish(trashBase);
+	const agentTrash = path.join(realTrash, agentId);
+	fs.mkdirSync(agentTrash, { recursive: true, mode: 0o700 });
+	if (!fs.lstatSync(agentTrash).isDirectory()) throw new Error(`${agentTrash} is not a folder; nothing was moved`);
+	const mfile = metaPath(realTrash, opts.metaFile);
+	const meta = readTrashMeta(mfile);
+	const moved: Array<{ src: string; dst: string; rel: string; original: string }> = [];
+	for (const t of targets) {
+		const original = relOf(base, t);
+		const isDir = fs.lstatSync(t).isDirectory();
+		const rel = uniqueTrashRel(agentTrash, original, agentId, isDir, meta);
+		meta[`${agentId}/${rel}`] = { at: now, original };
+		moved.push({ src: t, dst: path.join(agentTrash, rel), rel, original });
 	}
-	let stamp = String(now);
-	while (fs.existsSync(path.join(trash, stamp))) stamp = String(Number(stamp) + 1);
-	const into = path.join(trash, stamp);
-	const pairs = targets.flatMap((t) => [t, path.join(into, path.relative(base, t))]);
+	const pairs = moved.flatMap((m) => [m.src, m.dst]);
 	const script = 'set -e; while [ $# -gt 1 ]; do mkdir -p -- "$(dirname -- "$2")"; mv -- "$1" "$2"; shift 2; done';
-	if (helperArgv([base])) {
+	if (helperArgv([base, agentTrash])) {
 		// In batches: a released folder can be thousands of files, more than one command line holds.
 		for (let i = 0; i < pairs.length; i += 400) {
-			const done = await boxed(base, [bin("sh"), "-c", script, "sh", ...pairs.slice(i, i + 400)])!;
+			const done = await boxed([base, agentTrash], [bin("sh"), "-c", script, "sh", ...pairs.slice(i, i + 400)])!;
 			if (done.code !== 0) throw new Error(done.err.trim().split("\n")[0] || `the helper ended with ${done.code}`);
 		}
 	} else {
-		for (let i = 0; i < pairs.length; i += 2) {
-			fs.mkdirSync(path.dirname(pairs[i + 1]), { recursive: true });
-			fs.renameSync(pairs[i], pairs[i + 1]);
+		for (const m of moved) moveSync(m.src, m.dst);
+	}
+	writeTrashMeta(mfile, meta);
+	return moved.map((m) => m.rel);
+}
+
+/** What waits in an agent's trash folder (`trash/<agent>`), with when it was put there and its original workspace path. */
+export function trashed(trashBase: string, agentId: string, metaFile?: string): Array<{ path: string; rel: string; original: string; at: number }> {
+	if (!fs.existsSync(trashBase)) return [];
+	const realTrash = realish(trashBase);
+	const agentTrash = path.join(realTrash, agentId);
+	if (!realFolder(realTrash, agentTrash)) return [];
+	const mfile = metaPath(realTrash, metaFile);
+	const meta = readTrashMeta(mfile);
+	const prefix = `${agentId}/`;
+	const tracked = new Map<string, { path: string; rel: string; original: string; at: number }>();
+	let dirty = false;
+	for (const [k, info] of Object.entries(meta)) {
+		if (!k.startsWith(prefix)) continue;
+		const rel = k.slice(prefix.length);
+		const full = path.resolve(agentTrash, rel);
+		if (!rel || !isInside(agentTrash, full)) {
+			delete meta[k];
+			dirty = true;
+			continue;
+		}
+		try {
+			fs.lstatSync(full);
+			tracked.set(rel, { path: full, rel, original: info.original, at: info.at });
+		} catch {
+			delete meta[k];
+			dirty = true;
 		}
 	}
-	return relOf(base, into);
+	// Discover any untracked files placed directly in `trash/<agent>` outside our manifest.
+	const untracked: Array<{ path: string; rel: string; original: string; at: number }> = [];
+	const walk = (dir: string): void => {
+		let entries: fs.Dirent[];
+		try {
+			entries = fs.readdirSync(dir, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const e of entries) {
+			const full = path.join(dir, e.name);
+			const rel = relOf(agentTrash, full);
+			if (tracked.has(rel)) continue;
+			if (e.isDirectory()) {
+				walk(full);
+				continue;
+			}
+			try {
+				const st = fs.lstatSync(full);
+				untracked.push({ path: full, rel, original: rel, at: st.ctimeMs || st.mtimeMs });
+			} catch {}
+		}
+	};
+	walk(agentTrash);
+	if (dirty) writeTrashMeta(mfile, meta);
+	return [...tracked.values(), ...untracked];
 }
 
-/** What waits in a workspace's trash, by when it was put there. */
-export function trashed(workspace: string): Array<{ path: string; at: number }> {
-	const trash = path.join(realish(workspace), TRASH);
-	if (!realFolder(workspace, trash)) return [];
-	return fs.readdirSync(trash).map((name) => {
-		const full = path.join(trash, name);
-		let at = /^\d{10,16}$/.test(name) ? Number(name) : 0;
-		if (!at) {
+export interface TrashEntry {
+	agent: string;
+	/** Path inside `trash/<agent>`, forward slashes (e.g. `nonsense.png`). */
+	path: string;
+	/** Path from pine's home, for the read-only viewer (`trash/<agent>/...`). */
+	homePath: string;
+	/** Original path from the top of the agent's workspace. */
+	original: string;
+	folder: boolean;
+	bytes: number;
+	files: number;
+	at: number;
+	expires?: number;
+	link?: boolean;
+}
+
+/** List every item waiting in pine's trash across all agents, newest first. */
+export async function listTrash(trashBase: string, agents: Array<{ id: string; trashDays: number }>, metaFile?: string): Promise<TrashEntry[]> {
+	if (!fs.existsSync(trashBase)) return [];
+	const realTrash = realish(trashBase);
+	const daysByAgent = new Map(agents.map((a) => [a.id, a.trashDays]));
+	const ids = new Set<string>(agents.map((a) => a.id));
+	try {
+		for (const e of fs.readdirSync(realTrash, { withFileTypes: true })) {
+			if (e.isDirectory() && !e.name.startsWith(".")) ids.add(e.name);
+		}
+	} catch {}
+	const out: TrashEntry[] = [];
+	for (const agent of ids) {
+		const days = daysByAgent.get(agent) ?? 0;
+		for (const item of trashed(realTrash, agent, metaFile)) {
+			let st: fs.Stats;
 			try {
-				at = fs.lstatSync(full).mtimeMs;
+				st = await fs.promises.lstat(item.path);
 			} catch {
-				at = Date.now();
+				continue;
+			}
+			const folder = st.isDirectory();
+			const s = folder ? await sizeOf(item.path) : { bytes: st.size, files: 1 };
+			out.push({
+				agent,
+				path: item.rel,
+				homePath: `${TRASH_DIR}/${agent}/${item.rel}`,
+				original: item.original,
+				folder,
+				bytes: s.bytes,
+				files: s.files,
+				at: item.at,
+				...(days > 0 ? { expires: item.at + days * DAY } : {}),
+				...(st.isSymbolicLink() ? { link: true } : {}),
+			});
+		}
+	}
+	out.sort((a, b) => b.at - a.at || a.agent.localeCompare(b.agent) || a.path.localeCompare(b.path));
+	return out;
+}
+
+/** Put one trashed item back in its agent's workspace at its original path. Refuses to overwrite an existing file. */
+export async function restoreFromTrash(trashBase: string, agentId: string, rel: string, workspace: string, metaFile?: string): Promise<{ restored: string }> {
+	const realTrash = realish(trashBase);
+	const agentTrash = path.join(realTrash, agentId);
+	if (!realFolder(realTrash, agentTrash)) throw new Error(`there is no trash for ${agentId}`);
+	const src = nameIn(agentTrash, rel.replace(/\/+$/, ""));
+	const normRel = relOf(agentTrash, src);
+	const mfile = metaPath(realTrash, metaFile);
+	const meta = readTrashMeta(mfile);
+	const original = meta[`${agentId}/${normRel}`]?.original ?? normRel;
+	const wsBase = realish(workspace);
+	if (!original || original.includes("\0") || path.isAbsolute(original)) throw new Error(`cannot restore "${original}": invalid workspace path`);
+	const dest = path.resolve(wsBase, original);
+	if (dest === wsBase || !isInside(wsBase, dest)) throw new Error(`cannot restore "${original}": outside the workspace`);
+	// Verify every existing ancestor of `dest` resolves inside `wsBase` (blocks symlink traversal).
+	let anc = path.dirname(dest);
+	while (anc !== wsBase && isInside(wsBase, anc)) {
+		try {
+			fs.lstatSync(anc);
+			const realAnc = realish(anc);
+			if (realAnc !== wsBase && !isInside(wsBase, realAnc)) throw new Error(`cannot restore "${original}": a link on the way points outside the workspace`);
+			break;
+		} catch (e) {
+			if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+			anc = path.dirname(anc);
+		}
+	}
+	if (fs.lstatSync(dest, { throwIfNoEntry: false })) throw new Error(`"${original}" already exists in ${agentId}'s workspace`);
+	const script = 'set -e; mkdir -p -- "$(dirname -- "$2")"; mv -- "$1" "$2"';
+	if (helperArgv([agentTrash, wsBase])) {
+		const done = await boxed([agentTrash, wsBase], [bin("sh"), "-c", script, "sh", src, dest])!;
+		if (done.code !== 0) throw new Error(done.err.trim().split("\n")[0] || `the helper ended with ${done.code}`);
+	} else {
+		moveSync(src, dest);
+	}
+	const key = `${agentId}/${normRel}`;
+	for (const k of Object.keys(meta)) if (k === key || k.startsWith(`${key}/`)) delete meta[k];
+	writeTrashMeta(mfile, meta);
+	pruneEmptyUp(path.dirname(src), agentTrash);
+	removeIfEmpty(agentTrash);
+	return { restored: original };
+}
+
+/** Permanently delete one item from an agent's trash. Returns bytes freed. */
+export async function deleteFromTrash(trashBase: string, agentId: string, rel: string, metaFile?: string): Promise<{ freed: number }> {
+	const realTrash = realish(trashBase);
+	const agentTrash = path.join(realTrash, agentId);
+	if (!realFolder(realTrash, agentTrash)) throw new Error(`there is no trash for ${agentId}`);
+	const full = nameIn(agentTrash, rel.replace(/\/+$/, ""));
+	const normRel = relOf(agentTrash, full);
+	const freed = (await sizeOf(full)).bytes;
+	await removeAll(agentTrash, [full]);
+	const mfile = metaPath(realTrash, metaFile);
+	const meta = readTrashMeta(mfile);
+	const key = `${agentId}/${normRel}`;
+	let changed = false;
+	for (const k of Object.keys(meta)) {
+		if (k === key || k.startsWith(`${key}/`)) {
+			delete meta[k];
+			changed = true;
+		}
+	}
+	if (changed) writeTrashMeta(mfile, meta);
+	pruneEmptyUp(path.dirname(full), agentTrash);
+	removeIfEmpty(agentTrash);
+	return { freed };
+}
+
+/** Delete what has waited in an agent's trash for `days`; all of it with `days` 0. Returns how many items went. */
+export async function emptyTrash(trashBase: string, agentId: string, days: number, metaFile?: string): Promise<number> {
+	if (!fs.existsSync(trashBase)) return 0;
+	const realTrash = realish(trashBase);
+	const agentTrash = path.join(realTrash, agentId);
+	if (!realFolder(realTrash, agentTrash)) return 0;
+	const all = trashed(realTrash, agentId, metaFile);
+	const going = days <= 0 ? all : all.filter((t) => Date.now() - t.at >= days * DAY);
+	if (!going.length) {
+		removeIfEmpty(agentTrash);
+		return 0;
+	}
+	await removeAll(agentTrash, going.map((t) => t.path));
+	const mfile = metaPath(realTrash, metaFile);
+	const meta = readTrashMeta(mfile);
+	let changed = false;
+	for (const g of going) {
+		const key = `${agentId}/${g.rel}`;
+		for (const k of Object.keys(meta)) {
+			if (k === key || k.startsWith(`${key}/`)) {
+				delete meta[k];
+				changed = true;
 			}
 		}
-		return { path: full, at };
-	});
+		pruneEmptyUp(path.dirname(g.path), agentTrash);
+	}
+	if (changed) writeTrashMeta(mfile, meta);
+	removeIfEmpty(agentTrash);
+	return going.length;
 }
 
-/** Delete what has waited in a workspace's trash for `days`; all of it with `days` 0. Returns how many batches went. */
-export async function emptyTrash(workspace: string, days: number): Promise<number> {
-	const going = trashed(workspace).filter((t) => Date.now() - t.at >= days * DAY);
-	if (!going.length) return 0;
-	await removeAll(workspace, going.map((t) => t.path));
-	return going.length;
+/** Empty every agent's trash folder under `trashBase`. Returns total bytes freed and items removed. */
+export async function emptyAllTrash(trashBase: string, metaFile?: string): Promise<{ freed: number; removed: number }> {
+	if (!fs.existsSync(trashBase)) return { freed: 0, removed: 0 };
+	const realTrash = realish(trashBase);
+	let freed = 0;
+	let removed = 0;
+	let entries: fs.Dirent[];
+	try {
+		entries = fs.readdirSync(realTrash, { withFileTypes: true });
+	} catch {
+		return { freed: 0, removed: 0 };
+	}
+	for (const e of entries) {
+		if (!e.isDirectory() || e.name.startsWith(".")) continue;
+		const agentTrash = path.join(realTrash, e.name);
+		freed += (await sizeOf(agentTrash)).bytes;
+		removed += await emptyTrash(realTrash, e.name, 0, metaFile);
+	}
+	writeTrashMeta(metaPath(realTrash, metaFile), {});
+	return { freed, removed };
+}
+
+/** Move an agent's trash folder and metadata when the agent is renamed. */
+export function renameTrashAgent(trashBase: string, from: string, to: string, metaFile?: string): void {
+	if (!fs.existsSync(trashBase)) return;
+	const realTrash = realish(trashBase);
+	const src = path.join(realTrash, from);
+	const dst = path.join(realTrash, to);
+	if (fs.existsSync(src)) {
+		fs.rmSync(dst, { recursive: true, force: true });
+		fs.renameSync(src, dst);
+	}
+	const mfile = metaPath(realTrash, metaFile);
+	const meta = readTrashMeta(mfile);
+	const prefix = `${from}/`;
+	let changed = false;
+	for (const k of Object.keys(meta)) {
+		if (!k.startsWith(prefix)) continue;
+		meta[`${to}/${k.slice(prefix.length)}`] = meta[k];
+		delete meta[k];
+		changed = true;
+	}
+	if (changed) writeTrashMeta(mfile, meta);
+}
+
+/** Remove an agent's trash folder and metadata when the agent is erased. */
+export function removeTrashAgent(trashBase: string, id: string, metaFile?: string): void {
+	if (!fs.existsSync(trashBase)) return;
+	const realTrash = realish(trashBase);
+	fs.rmSync(path.join(realTrash, id), { recursive: true, force: true });
+	const mfile = metaPath(realTrash, metaFile);
+	const meta = readTrashMeta(mfile);
+	const prefix = `${id}/`;
+	let changed = false;
+	for (const k of Object.keys(meta)) {
+		if (!k.startsWith(prefix)) continue;
+		delete meta[k];
+		changed = true;
+	}
+	if (changed) writeTrashMeta(mfile, meta);
 }
 
 /** A scan reads at least this many files of a workspace, and at least this share of them, within a few minutes. */
@@ -381,13 +862,19 @@ const SCAN_SHARE = 0.4;
 export async function scanMinutes(workspace: string): Promise<Set<number>> {
 	const base = realish(workspace);
 	const counts = new Map<number, number>();
-	const s = await sizeOf(base, (f) => f === path.join(base, TRASH), (st) => {
+	const s = await sizeOf(base, undefined, (st) => {
 		const m = Math.floor(st.atimeMs / 60_000);
 		counts.set(m, (counts.get(m) ?? 0) + 1);
 	});
 	const least = Math.max(SCAN_LEAST, Math.ceil(s.files * SCAN_SHARE));
 	const out = new Set<number>();
-	for (const m of counts.keys()) if ((counts.get(m - 1) ?? 0) + counts.get(m)! + (counts.get(m + 1) ?? 0) >= least) out.add(m);
+	for (const m of counts.keys()) {
+		if ((counts.get(m - 1) ?? 0) + counts.get(m)! + (counts.get(m + 1) ?? 0) >= least) {
+			if (counts.has(m - 1)) out.add(m - 1);
+			out.add(m);
+			if (counts.has(m + 1)) out.add(m + 1);
+		}
+	}
 	return out;
 }
 
@@ -417,8 +904,8 @@ export interface WorkspaceEntry {
 
 /**
  * What lies in one folder of a workspace (the top without `rel`), as names with sizes and ages:
- * a folder as one line with what it holds in all. The trash is left out. Links are never
- * followed, and a folder that leads out of the workspace is not listed.
+ * a folder as one line with what it holds in all. Links are never followed, and a folder that
+ * leads out of the workspace is not listed.
  */
 export async function listWorkspace(workspace: string, rel = "", own: (full: string) => string | undefined = () => undefined): Promise<{ entries: WorkspaceEntry[]; total: Size } | undefined> {
 	const base = realish(workspace);
@@ -429,7 +916,6 @@ export async function listWorkspace(workspace: string, rel = "", own: (full: str
 	const total: Size = { ...NOTHING };
 	for (const e of await fs.promises.readdir(real, { withFileTypes: true })) {
 		const full = path.join(real, e.name);
-		if (real === base && e.name === TRASH) continue;
 		const why = own(full);
 		if (e.isDirectory()) {
 			const s = await sizeOf(full);

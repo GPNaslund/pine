@@ -163,36 +163,42 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 	timers.start();
 	// The tidying, at the start and every few hours (src/cleanup.ts): the event log and the log file keep to
 	// their window, and then what conversations and agents left behind goes by the owner's settings.
-	const tidy = () => {
+	const runTidy = async () => {
 		const window = cfg.cleanup.eventDays * 86_400_000;
-		const pruned = bus.prune(window);
-		if (pruned) log.info(`removed ${pruned} events older than ${cfg.cleanup.eventDays} days`);
-		if (compact(db)) log.info("the database was compacted");
-		agents.pruneMedia(window);
-		if (opts.logFile && rollLog(opts.logFile, cfg.cleanup.logMb)) log.info(`the log held more than ${cfg.cleanup.logMb} MB: its older half was dropped`);
-		void agents
-			.tidy()
-			.then((t) => {
-				const said = [
-					t.conversations && `${t.conversations} conversation${t.conversations === 1 ? "" : "s"} not used for their time`,
-					t.runs && `what ${t.runs} sub-agent run${t.runs === 1 ? "" : "s"} did step by step`,
-					t.scratch && `${t.scratch} old temp file${t.scratch === 1 ? "" : "s"}`,
-					t.caches && `${Math.round(t.caches / 1024 / 1024)} MB of caches`,
-					t.folders && `${t.folders} old file${t.folders === 1 ? "" : "s"} in swept workspace folders`,
-					t.trash && `${t.trash} batch${t.trash === 1 ? "" : "es"} of trash`,
-					t.worktrees && `${t.worktrees} worktree${t.worktrees === 1 ? "" : "s"} no conversation worked in`,
-				].filter(Boolean);
-				if (said.length) log.info(`tidied: ${said.join(", ")}`);
-			})
-			.catch((e) => log.warn(`could not tidy: ${errText(e)}`));
+		const events = bus.prune(window);
+		if (events) log.info(`removed ${events} events older than ${cfg.cleanup.eventDays} days`);
+		const oneOff = agents.pruneOneOff(window);
+		if (oneOff) log.info(`removed ${oneOff} one-off task record${oneOff === 1 ? "" : "s"} older than ${cfg.cleanup.eventDays} days`);
+		const compacted = compact(db);
+		if (compacted) log.info("the database was compacted");
+		const media = agents.pruneMedia(window);
+		const logRolled = Boolean(opts.logFile && rollLog(opts.logFile, cfg.cleanup.logMb));
+		if (logRolled) log.info(`the log held more than ${cfg.cleanup.logMb} MB: its older half was dropped`);
+		const t = await agents.tidy();
+		const said = [
+			t.conversations && `${t.conversations} conversation${t.conversations === 1 ? "" : "s"} not used for their time`,
+			t.runs && `what ${t.runs} sub-agent run${t.runs === 1 ? "" : "s"} did step by step`,
+			t.scratch && `${t.scratch} old temp file${t.scratch === 1 ? "" : "s"}`,
+			t.caches && `${Math.round(t.caches / 1024 / 1024)} MB of caches`,
+			t.folders && `${t.folders} old file${t.folders === 1 ? "" : "s"} in swept workspace folders`,
+			t.trash && `${t.trash} trashed item${t.trash === 1 ? "" : "s"}`,
+			t.sources && `${t.sources} received file${t.sources === 1 ? "" : "s"}`,
+			t.worktrees && `${t.worktrees} worktree${t.worktrees === 1 ? "" : "s"} no conversation worked in`,
+			events && `${events} old event${events === 1 ? "" : "s"}`,
+			media && `${media} old tool picture${media === 1 ? "" : "s"}`,
+			logRolled && "rolled the log",
+		].filter(Boolean);
+		if (said.length) log.info(`tidied: ${said.join(", ")}`);
+		return { ...t, events, media, compacted, logRolled };
 	};
+	const tidy = () => void runTidy().catch((e) => log.warn(`could not tidy: ${errText(e)}`));
 	tidy();
 	const pruner = setInterval(tidy, 6 * 3_600_000);
 	pruner.unref();
 
 	let http: HttpServer | undefined;
 	if (cfg.http && opts.http !== false) {
-		http = new HttpServer({ cfg, bus, state, tasks, manager: agents, approvals, sources, schedules: timers, router, log: log.child("http"), token, notices });
+		http = new HttpServer({ cfg, bus, state, tasks, manager: agents, approvals, sources, schedules: timers, router, log: log.child("http"), token, notices, tidy: runTidy });
 		await http.start();
 	}
 

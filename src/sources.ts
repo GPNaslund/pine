@@ -10,6 +10,7 @@ import { Value } from "typebox/value";
 import { parseEnv } from "node:util";
 import { secretName, setEnv, unsetEnv } from "./env-file.ts";
 import { editJson } from "./mcp-config.ts";
+import { pruneFiles } from "./mime.ts";
 import type { SourcePlan, SourceType } from "./source-types.ts";
 import type { AgentManager } from "./agents.ts";
 import { automationsChanged, type Router } from "./router.ts";
@@ -597,7 +598,7 @@ export class SourceHost {
 		const mod: any = await import(pathToFileURL(file).href);
 		const setup: PineSource | undefined = typeof mod.default === "function" ? mod.default : undefined;
 		if (!setup) throw new Error(`${file} has no default export function`);
-		const dataDir = path.join(this.cfg.dataDir, "sources", key.replace(/[^A-Za-z0-9_@.-]/g, "_"));
+		const dataDir = this.dataDirFor(key);
 		fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 		const run: Running = { stops: [] };
 		// Aborted when the source stops: what it left running (a followed command) ends with it.
@@ -692,11 +693,7 @@ export class SourceHost {
 			kv: { get: (k) => this.kv.get(prefix + k), set: (k, v) => this.kv.set(prefix + k, v) },
 			secret: (value) => this.redactor.add([value]),
 			media: (dir) => void this.media.set(key, [...new Set([...(this.media.get(key) ?? []), realish(dir)])]),
-			keepMs: () => {
-				const own = Number((source.options as Record<string, unknown> | undefined)?.keepDays);
-				const days = own > 0 ? own : cleanupOf(this.cfg, (owner && this.cfg.agents[owner]) || { cleanup: { folders: {}, protect: [] } }).receivedDays;
-				return days > 0 ? days * 86_400_000 : Number.POSITIVE_INFINITY;
-			},
+			keepMs: () => this.keepMsFor(source, owner),
 			http: (handler) => {
 				if (!this.httpEnabled) throw new Error("this source receives web requests, which needs the control API (\"http\" in pine.json) to be on");
 				run.hook = handler;
@@ -1049,6 +1046,7 @@ export class SourceHost {
 		await this.halt(key);
 		// What it kept for itself goes with it: a source of the same name set up later starts from nothing (nobody paired, no place in a queue).
 		this.kv.forget(`source:${key}:`);
+		fs.rmSync(this.dataDirFor(key), { recursive: true, force: true });
 		const dir = source.type === "folder" && typeof source.options.dir === "string" ? resolvePath(source.options.dir, source.base) : undefined;
 		// Whose read access came with it: the agent's own, or the main agent's for a source of all agents.
 		const reader = agent ?? this.cfg.agents[mainAgentId(this.cfg)];
@@ -1083,6 +1081,74 @@ export class SourceHost {
 	/** The sources that were set up for one conversation of an agent. */
 	boundTo(agentId: string, session: string): string[] {
 		return Object.entries(this.cfg.agents[agentId]?.sources ?? {}).filter(([, s]) => s.session === session).map(([name]) => name);
+	}
+
+	private dataDirFor(key: string): string {
+		return path.join(this.cfg.dataDir, "sources", key.replace(/[^A-Za-z0-9_@.-]/g, "_"));
+	}
+
+	private keepMsFor(source: SourceConfig, owner?: string): number {
+		const own = Number((source.options as Record<string, unknown> | undefined)?.keepDays);
+		const days = own > 0 ? own : cleanupOf(this.cfg, (owner && this.cfg.agents[owner]) || { cleanup: { folders: {}, protect: [] } }).receivedDays;
+		return days > 0 ? days * 86_400_000 : Number.POSITIVE_INFINITY;
+	}
+
+	/**
+	 * Prune received files for configured sources (running or stopped). When `agentId` is given, only
+	 * that agent's own sources are pruned; otherwise all sources are pruned and orphaned `data/sources/*`
+	 * folders whose source is no longer configured are removed once older than `cleanup.receivedDays`.
+	 */
+	pruneReceived(agentId?: string): number {
+		let gone = 0;
+		const configured = new Set<string>();
+		const entries: Array<{ key: string; source: SourceConfig; owner?: string }> = [];
+		for (const [name, source] of Object.entries(this.cfg.sources)) {
+			configured.add(name.replace(/[^A-Za-z0-9_@.-]/g, "_"));
+			if (!agentId) entries.push({ key: name, source });
+		}
+		for (const agent of Object.values(this.cfg.agents)) {
+			for (const [name, source] of Object.entries(agent.sources)) {
+				const key = `${name}@${agent.id}`;
+				configured.add(key.replace(/[^A-Za-z0-9_@.-]/g, "_"));
+				if (!agentId || agent.id === agentId) entries.push({ key, source, owner: agent.id });
+			}
+		}
+		for (const { key, source, owner } of entries) {
+			const keepMs = this.keepMsFor(source, owner);
+			if (!Number.isFinite(keepMs)) continue;
+			const dataDir = this.dataDirFor(key);
+			const dirs = new Set<string>([path.join(dataDir, "files"), path.join(dataDir, "media")]);
+			const realData = fs.existsSync(dataDir) ? realish(dataDir) : undefined;
+			if (realData) {
+				for (const m of this.media.get(key) ?? []) {
+					if (m === realData || m.startsWith(`${realData}${path.sep}`)) dirs.add(m);
+				}
+			}
+			for (const d of dirs) gone += pruneFiles(d, keepMs);
+		}
+		if (!agentId && this.cfg.cleanup.receivedDays > 0) {
+			const root = path.join(this.cfg.dataDir, "sources");
+			const cutoff = Date.now() - this.cfg.cleanup.receivedDays * 86_400_000;
+			let names: string[] = [];
+			try {
+				names = fs.readdirSync(root);
+			} catch {
+				names = [];
+			}
+			for (const name of names) {
+				if (configured.has(name)) continue;
+				const dir = path.join(root, name);
+				try {
+					if (fs.lstatSync(dir).mtimeMs < cutoff) {
+						fs.rmSync(dir, { recursive: true, force: true });
+						gone++;
+					}
+				} catch {
+					// gone already
+				}
+			}
+		}
+		return gone;
 	}
 
 	/**
