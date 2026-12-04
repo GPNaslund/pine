@@ -101,6 +101,7 @@ export const NoRelay: Story = {
 	args: { state: waiting },
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
+		await userEvent.click(canvas.getByRole("button", { name: /Advanced network & testing/i }));
 		await expect(canvas.getByText("Relay server (TURN)")).toBeInTheDocument();
 		await expect(canvas.getByText(/Used when a direct connection is not possible/)).toBeInTheDocument();
 		await expect(canvas.getByLabelText("Address")).toHaveValue("");
@@ -178,6 +179,8 @@ export const BrowserAccessLoadError: Story = {
 export const TestServicesOff: Story = {
 	args: { state: waiting },
 	play: async ({ canvasElement, args }) => {
+		const canvas = within(canvasElement);
+		await userEvent.click(canvas.getByRole("button", { name: /Advanced network & testing/i }));
 		const setting = canvasElement.querySelector<HTMLElement>('[data-setting="access-test-services"]')!;
 		await expect(within(setting).getByRole("switch")).not.toBeChecked();
 		await userEvent.click(within(setting).getByRole("switch"));

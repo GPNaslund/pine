@@ -27,10 +27,15 @@ const overview: Overview = {
 const settings: Setting[] = [
 	{ key: "defaults.model", title: "Model", about: "The model an agent runs on when its agent.json names none.", kind: "model", now: "anthropic/claude-sonnet", live: true },
 	{ key: "defaults.mode", title: "Mode", about: "How much an agent asks, and how far it reaches.\nsafe and manual work in the sandbox; auto and bypass without one.", kind: { one: ["manual", "safe", "auto", "bypass"] }, now: "safe", live: true },
+	{ key: "defaults.thinking", title: "Reasoning", about: "How long the model thinks before answering.", kind: { one: ["off", "minimal", "low", "medium", "high", "xhigh"] }, now: "medium", live: true },
+	{ key: "ui.toolCalls", title: "Tool calls in conversations", about: "How tool calls are shown while an agent works.", kind: { one: ["compact", "expanded", "off"] }, now: "compact", live: true },
 	{ key: "limits.taskTimeout", title: "Time for a task", about: "How long one task may run before pine stops it.", kind: "duration", now: "10m", live: true },
 	{ key: "limits.parallel", title: "Model slots", about: "How many requests go to the models at once.", kind: { from: 1, to: 16 }, now: "4", live: false },
 	{ key: "security.askAccess", title: "Ask for access", about: "Ask you when a command needs more than its sandbox gives it.", kind: "boolean", now: "true", live: true },
 	{ key: "security.bypassWhenTainted", title: "Bypass after outside content", about: "Whether bypass mode still asks nothing once a conversation has read outside content.", kind: "boolean", now: "false", live: true },
+	{ key: "cleanup.tidy", title: "Workspace tidying", about: "How pine cleans up unused files in agent workspaces.", kind: { one: ["auto", "ask", "off"] }, now: "auto", live: true },
+	{ key: "cleanup.conversationDays", title: "Old conversations", about: "Days before idle conversations are removed.", kind: { from: 0, to: 3650 }, now: "90", live: true },
+	{ key: "cleanup.cacheMb", title: "Cache limit (MB)", about: "Maximum cache size per agent.", kind: { from: 0, to: 100000 }, now: "500", live: true },
 ];
 
 // One name longer than a control: its list is as wide as it, and wraps it at a phone's width.
@@ -130,6 +135,15 @@ const answers: Record<string, unknown> = {
 		{ name: "TOOLS.md", about: "Tooling for all agents: defaults and preferences for the tools, and other technical details of your setup.", text: "" },
 		{ name: "USER.md", about: "What every agent knows about you.", text: "" },
 	],
+	"/storage": {
+		total: 42_500_000,
+		agents: [
+			{ id: "main", conversations: 12_000_000, runs: 2_500_000, workspace: 8_000_000, scratch: 1_200_000, caches: 4_000_000, trash: 500_000, home: 1_000_000 },
+			{ id: "scout", conversations: 3_000_000, runs: 800_000, workspace: 2_500_000, scratch: 0, caches: 2_000_000, trash: 0, home: 200_000 },
+		],
+		pine: { database: 2_400_000, log: 900_000, media: 1_000_000, snapshots: 400_000, sources: 100_000 },
+		orphans: [],
+	},
 };
 
 window.pine.call = async (_method, url) => (url in answers ? { ok: true, status: 200, data: answers[url] } : { ok: false, status: 404, data: { error: `no stand-in for ${url}` } });
@@ -212,13 +226,19 @@ export const Models: Story = {
 	},
 };
 
+/** Safety & Limits: approval gates, taint rules, concurrency limits, and timeouts. */
+export const Safety: Story = { args: { section: "safety" } };
+
+/** Storage: disk usage breakdown and automatic cleanup rules. */
+export const Storage: Story = { args: { section: "storage" } };
+
 /** The search at the top of the navigation, with words typed: what fits in place of the page, best first, and the pages with nothing that fits faded. */
 export const Search: Story = {
 	args: { section: "general" },
 	play: async ({ canvas, userEvent }) => {
 		await userEvent.type(await canvas.findByRole("searchbox", { name: "Search Settings" }), "mode");
 		await canvas.findByText("“mode”");
-		await expect(await canvas.findByText("General › Defaults for agents · How much an agent asks, and how far it reaches.")).toBeVisible();
+		await expect(await canvas.findByText("General › Agent defaults · How much an agent asks, and how far it reaches.")).toBeVisible();
 	},
 };
 

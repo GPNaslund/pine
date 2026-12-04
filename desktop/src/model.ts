@@ -548,8 +548,8 @@ export class Store extends Model {
 	/** The page the settings tab shows, and the agent whose page is open there. */
 	section = "general";
 	settingsAgent?: string;
-	/** What the search of Settings (or the palette) picked on that page: the element to show, and the words for the page's own search. Taken once the page shows it. */
-	settingsFind?: { find?: string; filter?: string };
+	/** What the search of Settings (or the palette) picked on that page: the element to show, the tab inside the page, and the words for the page's own search. Taken once the page shows it. */
+	settingsFind?: { find?: string; filter?: string; tab?: string };
 	/** Where the Manual tab stands: a chapter, the section in it to show (its top without one), the row of a table in it; `n` rises with each move. */
 	manualAt: { chapter: string; section?: string; row?: string; n: number } = { chapter: "pine", n: 0 };
 	/** Whether the dialog that makes a new agent is open: over whatever is in front, from the side bar's agent picker and from Settings > Agents. */
@@ -1095,7 +1095,7 @@ export class Store extends Model {
 			if (noHome && !failed) void this.setUp();
 			else if (noHome) this.flash("pine init did not finish. The output is shown above.", "bad");
 			// A home was made and something else was not (the browser, when offline): the app goes on, and asks about the browser as at any start.
-			else if (failed && s.status === "ready") this.flash("pine is set up, but pine init did not finish all of it. The browser of the web tools may be missing: see Settings > General.", "warn", 10000);
+			else if (failed && s.status === "ready") this.flash("pine is set up, but pine init did not finish all of it. The browser of the web tools may be missing: see Settings > Tools & Web.", "warn", 10000);
 		}
 		const envKey = s.host ?? "";
 		const again = s.status === "ready" && (was !== "ready" || (!this.agents.length && this.loadingHost !== envKey));
@@ -2375,7 +2375,7 @@ export class Store extends Model {
 		this.browserFetching = false;
 		await this.checkBrowser();
 		if (this.browser) this.flash(`The browser for the web tools is now installed on this ${computerWord(this.platform)}.`, "good");
-		else this.flash(code === 0 ? "The browser is still missing. See the output in Settings > General." : "Could not download the browser. See the output in Settings > General, and try again when you are online.", "bad", 8000);
+		else this.flash(code === 0 ? "The browser is still missing. See the output in Settings > Tools & Web." : "Could not download the browser. See the output in Settings > Tools & Web, and try again when you are online.", "bad", 8000);
 		this.touch();
 	}
 

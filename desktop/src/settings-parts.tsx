@@ -1,31 +1,36 @@
 // The parts every page of Settings is made of, so that all of them look alike: Settings.tsx and
 // BrowserAccess.tsx draw their pages with these and stock components, and nothing else frames a page.
-import { ChevronLeftIcon } from "lucide-react";
-import { useId, type ComponentProps, type ReactNode } from "react";
+import { ChevronDownIcon, ChevronLeftIcon } from "lucide-react";
+import { Children, Fragment, isValidElement, useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { FieldContent, FieldDescription, FieldGroup, FieldLegend, FieldSet } from "@/components/ui/field";
+import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { FieldGroup, FieldSeparator } from "@/components/ui/field";
+import { Separator } from "@/components/ui/separator";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "cn";
 
-// One grid for every page: a header (a way back above the title, the title, one line on what the page is
-// for, the page's buttons on the right), then its parts in a stock FieldGroup. A section is a stock FieldSet
-// (its legend, a line, its buttons on the right, and what it holds), with a stock FieldSeparator between two
-// sections that follow each other. What a section holds is one of three things, the same on every page:
-// - settings: stock Fields in a FieldGroup, no frame. A row has its text on the left and its control on the
-//   right, in one column of one width (CONTROL, inside Control); a wide control (a toggle group, an editor)
-//   goes under its label.
-// - a list of things: an ItemGroup of outline Items of size sm, each with its buttons (sm) on the right; the
-//   button that adds one is in the section's header.
-// - a note: a stock Alert.
-// Every control and every button outside a list is the stock height (h-8); in a list `sm`, an icon alone
-// `icon-sm`. Forms that add something open in a Dialog.
-// A button's variant says what it does (docs/dev/desktop.md, "How the page is drawn"):
-// - default (filled): the one action that finishes something (a dialog's submit, Save changes). At most one in view.
-// - outline: everything that opens, adds, changes or shows something (New…, Add…, Connect…, Sign in, Change…).
-// - ghost: taking something away or backing out (Remove on a row, which asks first; Sign out; Discard; the way back).
-// - destructive: the last step of what cannot be undone (Remove… on an agent's page, a removal's confirmation).
+// One rhythm for every page:
+// - Page: header (optional back button, title, concise lead, right-aligned actions), then a uniform vertical
+//   stack of bounded blocks (Section cards, Disclosures, Alerts, or PageTabs).
+// - Section: a stock Card with a bordered CardHeader (title, optional one-line description, optional right-aligned
+//   CardAction) and CardContent. When there is no body content (e.g. a compact empty card), only CardHeader renders.
+// - SettingsRows: a stock FieldGroup that separates consecutive settings rows with stock FieldSeparators, so
+//   every setting has clear boundaries and aligns its text on the same left edge as the CardHeader.
+// - Disclosure: a stock Collapsible inside a Card for secondary or expert settings, collapsed to one clean row
+//   until opened (or auto-opened when Settings search targets something inside it).
+// - PageTabs: stock line Tabs that keep multi-part pages (Models, Agents, Events, Storage) short and scannable.
+//
+// Button variants follow docs/dev/desktop.md:
+// - default (filled): finishes what you are doing (submit, Save changes, Restart to update). At most one in view.
+// - outline: opens, adds, changes or shows something (New…, Add…, Connect…, Sign in, Change…).
+// - ghost: removes or backs out (Remove on a row, Sign out, Discard, back).
+// - destructive: the last step of what cannot be undone (Remove… on an agent's page, confirmation buttons).
 
 export function Page({ title, lead, children, actions, back }: { title: ReactNode; lead?: ReactNode; children: ReactNode; actions?: ReactNode; back?: { label: string; onClick: () => void } }) {
 	return (
-		<div data-slot="settings-page" className="flex w-full max-w-3xl flex-col gap-8 px-4 pt-6 pb-16 text-sm select-text @lg/settings:px-9 @lg/settings:pt-8">
+		<div data-slot="settings-page" className="flex w-full max-w-3xl flex-col gap-6 px-4 pt-6 pb-16 text-sm select-text @lg/settings:px-8 @lg/settings:pt-8">
 			<header className="flex flex-col gap-1">
 				{back ? (
 					<Button variant="ghost" size="sm" className="-ml-2.5 self-start" onClick={back.onClick}>
@@ -34,46 +39,173 @@ export function Page({ title, lead, children, actions, back }: { title: ReactNod
 					</Button>
 				) : null}
 				<div className="flex flex-wrap items-start gap-x-4 gap-y-3">
-					<div className="flex min-w-0 grow basis-80 flex-col gap-1">
+					<div className="flex min-w-0 grow basis-72 flex-col gap-1">
 						<h1 data-slot="settings-title" className="text-xl font-semibold tracking-tight">{title}</h1>
 						{lead ? <p className="max-w-2xl text-muted-foreground">{lead}</p> : null}
 					</div>
 					{actions ? <div className="flex flex-none items-center gap-2">{actions}</div> : null}
 				</div>
 			</header>
-			<FieldGroup>{children}</FieldGroup>
+			<div className="flex flex-col gap-5">{children}</div>
 		</div>
 	);
 }
 
 /**
- * A part of a page: a stock FieldSet with its FieldLegend and FieldDescription, its buttons on the right, then
- * what it holds. A page puts a stock FieldSeparator between two sections that follow each other.
+ * A bounded group on a Settings page: a stock Card with an optional bordered header (title, concise subtitle,
+ * right-aligned actions), body content, and optional footer. When `children` is empty, only the header renders
+ * so empty optional cards stay compact.
  */
-export function Section({ title, about, actions, children, ...rest }: { title?: ReactNode; about?: ReactNode; actions?: ReactNode; children: ReactNode } & Omit<ComponentProps<"fieldset">, "title" | "about">) {
-	const legend = useId();
-	if (!actions)
-		return (
-			<FieldSet className="min-w-0" {...rest}>
-				{title ? <FieldLegend>{title}</FieldLegend> : null}
-				{about ? <FieldDescription>{about}</FieldDescription> : null}
-				{children}
-			</FieldSet>
-		);
-	// With buttons beside the title the legend is not the set's first child, so it names the set by its id.
+export function Section({
+	title,
+	about,
+	actions,
+	footer,
+	children,
+	className,
+	contentClassName,
+	...rest
+}: {
+	title?: ReactNode;
+	about?: ReactNode;
+	actions?: ReactNode;
+	footer?: ReactNode;
+	children?: ReactNode;
+	contentClassName?: string;
+} & Omit<ComponentProps<typeof Card>, "title" | "about">) {
+	const hasHeader = Boolean(title || about || actions);
+	const hasBody = children !== undefined && children !== null && children !== false;
 	return (
-		<FieldSet className="min-w-0" aria-labelledby={title ? legend : undefined} {...rest}>
-			<div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-				<FieldContent className="min-w-0 grow basis-80">
-					{title ? <FieldLegend id={legend}>{title}</FieldLegend> : null}
-					{about ? <FieldDescription>{about}</FieldDescription> : null}
-				</FieldContent>
-				<div className="flex flex-none items-center gap-2">{actions}</div>
-			</div>
-			{children}
-		</FieldSet>
+		<Card className={cn("min-w-0", className)} {...rest}>
+			{hasHeader ? (
+				<CardHeader className={cn(hasBody && "border-b")}>
+					{title ? <CardTitle>{title}</CardTitle> : null}
+					{about ? <CardDescription>{about}</CardDescription> : null}
+					{actions ? <CardAction className="flex items-center gap-2">{actions}</CardAction> : null}
+				</CardHeader>
+			) : null}
+			{hasBody ? <CardContent className={contentClassName}>{children}</CardContent> : null}
+			{footer ? <CardFooter>{footer}</CardFooter> : null}
+		</Card>
 	);
 }
+
+/** Flatten nested fragments/arrays and drop empty slots so dividers never double up or trail. */
+function collectRows(node: ReactNode, out: ReactNode[] = []): ReactNode[] {
+	for (const child of Children.toArray(node)) {
+		if (isValidElement<{ children?: ReactNode }>(child) && child.type === Fragment) collectRows(child.props.children, out);
+		else if (child !== "") out.push(child);
+	}
+	return out;
+}
+
+/**
+ * A list of settings fields inside a Section: stock FieldGroup with stock FieldSeparators inserted cleanly
+ * between every two rendered rows, so each setting has a clear boundary without manual separator bookkeeping.
+ */
+export function SettingsRows({ children, className }: { children: ReactNode; className?: string }) {
+	const rows = collectRows(children);
+	if (!rows.length) return null;
+	return (
+		<FieldGroup className={cn("gap-4", className)}>
+			{rows.map((row, i) => (
+				<Fragment key={isValidElement(row) && row.key !== null ? row.key : i}>
+					{i > 0 ? <FieldSeparator /> : null}
+					{row}
+				</Fragment>
+			))}
+		</FieldGroup>
+	);
+}
+
+/**
+ * Secondary or expert settings tucked into one clean expandable Card: collapsed by default so everyday
+ * pages stay short and scannable, and auto-opened whenever `openWhen` turns true (e.g. from Settings search).
+ */
+export function Disclosure({
+	title,
+	about,
+	badge,
+	defaultOpen = false,
+	openWhen = false,
+	children,
+	className,
+	...rest
+}: {
+	title: ReactNode;
+	about?: ReactNode;
+	badge?: ReactNode;
+	defaultOpen?: boolean;
+	openWhen?: boolean;
+	children: ReactNode;
+} & Omit<ComponentProps<typeof Card>, "title" | "about">) {
+	const [open, setOpen] = useState(defaultOpen || openWhen);
+	useEffect(() => {
+		if (openWhen) setOpen(true);
+	}, [openWhen]);
+	return (
+		<Collapsible open={open} onOpenChange={setOpen}>
+			<Card className={cn("min-w-0 gap-0 py-0", className)} {...rest}>
+				<CollapsibleTrigger
+					render={
+						<Button
+							variant="ghost"
+							className={cn(
+								"h-auto w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left font-normal hover:bg-muted/50",
+								open && "rounded-b-none",
+							)}
+						/>
+					}
+				>
+					<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+						<span className="flex flex-wrap items-center gap-2 font-medium text-foreground">
+							{title}
+							{badge}
+						</span>
+						{about ? <span className="text-xs font-normal whitespace-normal text-muted-foreground">{about}</span> : null}
+					</span>
+					<ChevronDownIcon className={cn("shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-180")} />
+				</CollapsibleTrigger>
+				<CollapsibleContent>
+					<Separator />
+					<CardContent className="py-4">{children}</CardContent>
+				</CollapsibleContent>
+			</Card>
+		</Collapsible>
+	);
+}
+
+export interface PageTab {
+	id: string;
+	label: string;
+	count?: number;
+	dirty?: boolean;
+}
+
+/**
+ * Stock line Tabs for pages with distinct sub-views (Models, Agents, Events, Storage), keeping each view
+ * short instead of stacking unrelated sections vertically.
+ */
+export function PageTabs({ tabs, value, onChange, children }: { tabs: PageTab[]; value: string; onChange: (id: string) => void; children: ReactNode }) {
+	return (
+		<Tabs value={value} onValueChange={(v) => v && onChange(v)} className="gap-5">
+			<div className="border-b">
+				<TabsList variant="line" className="max-w-full justify-start gap-2 overflow-x-auto pb-1">
+					{tabs.map((t) => (
+						<TabsTrigger key={t.id} value={t.id} data-settings-tab={t.id} className="flex-none px-2">
+							{t.label}
+							{t.count !== undefined && t.count > 0 ? <Badge variant="secondary" className="h-4 px-1.5 text-xs tabular-nums">{t.count}</Badge> : null}
+							{t.dirty ? <span aria-label="unsaved changes" className="size-1.5 rounded-full bg-primary" /> : null}
+						</TabsTrigger>
+					))}
+				</TabsList>
+			</div>
+			{children}
+		</Tabs>
+	);
+}
+
+export { TabsContent as PageTabPanel };
 
 /** The width of a control in a row: one column for all of them, the whole row where it is narrow. */
 export const CONTROL = "w-full @md/field-group:w-52";
@@ -95,4 +227,3 @@ export function Wrapped({ children }: { children: ReactNode }) {
 export function Control({ children }: { children: ReactNode }) {
 	return <div className="flex flex-wrap items-center justify-end gap-2">{children}</div>;
 }
-

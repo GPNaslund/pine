@@ -47,7 +47,7 @@ export function WelcomeLetter({ main, home, here, settings, reveal, say }: Lette
 					</ItemActions>
 				</Item>
 				<p data-slot="welcome-browser">
-					Agents browse with pine's built-in browser. To let them work in your Chrome or Brave with your logins too, <Button variant="link" className="h-auto p-0 [font-size:inherit]" onClick={() => settings("general", "[data-setting=own-browser]")}>connect your browser</Button>.
+					Agents browse with pine's built-in browser. To let them work in your Chrome or Brave with your logins too, <Button variant="link" className="h-auto p-0 [font-size:inherit]" onClick={() => settings("mcp", "[data-setting=own-browser]")}>connect your browser</Button>.
 				</p>
 				<p>
 					{/* Links in the text do something in the app and never open an address: the stock link button, at the size of the text around it. The home's path wraps inside the sentence: a long one would overflow a narrow window. */}

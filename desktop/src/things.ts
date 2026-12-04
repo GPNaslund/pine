@@ -74,6 +74,6 @@ export const routeOf = (r: Route, agent: string) => r.of === agent || r.agent ==
 
 /** Where a thing found in Settings is: its page opens, and the page shows it (see Settings below). */
 export function goTo(place: Place): void {
-	store.settingsFind = place.find || place.filter ? { find: place.find, filter: place.filter } : undefined;
+	store.settingsFind = place.find || place.filter || place.tab ? { find: place.find, filter: place.filter, tab: place.tab } : undefined;
 	store.openSettings(place.section, place.agent);
 }
