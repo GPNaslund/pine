@@ -180,7 +180,7 @@ export function meeting(room: Room, options: Options = {}) {
 	};
 
 	const MAX_UNPROVEN_HOSTS = 4;
-	const MAX_JOINERS = 8;
+	const MAX_JOINERS = 16;
 
 	const later = (ms: number, then: () => void) => {
 		const timer = setTimeout(then, ms) as { unref?: () => void };

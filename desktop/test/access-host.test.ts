@@ -182,6 +182,7 @@ test("access host: at most eight browsers at a time; the ninth is turned away by
 	await until(() => host.status() === "waiting", "the host waits");
 	const browsers = Array.from({ length: 8 }, () => join(m.url, host.machineId));
 	await Promise.all(browsers.map((b) => b.channel));
+	await Promise.all(browsers.map((b) => b.closed));
 	const ninth = join(m.url, host.machineId);
 	assert.equal(await ninth.closed, 1000, "the computer ended the ninth's meeting");
 	await assert.rejects(ninth.channel);
