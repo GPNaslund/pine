@@ -1,8 +1,8 @@
 # Security: how it works inside
 
 For contributors. What an owner or an agent needs is in `docs/references/security.md`; this file
-is not indexed by the `manual` tool. The invariants are the "Rules that keep it safe" in the
-repository's `AGENTS.md`; this file only says where the mechanism lives.
+is not indexed by the `manual` tool. The invariants are summarized in `AGENTS.md` and spelled out
+in full in `docs/dev/invariants.md`; this file says where the mechanism lives.
 
 ## The gate (`coreExtension` in `src/agents.ts`)
 
