@@ -355,7 +355,7 @@ export const LensAllFolded: Story = {
 	},
 };
 
-/** By folder: each folder's line with its conversations and its worktrees under it, then what works in no folder. */
+/** By folder: each folder's line with its conversations (including worktree conversations directly under it), then what works in no folder. */
 export const LensAllByFolder: Story = {
 	...side,
 	render: () => <Side conversations={MANY} view={{ scope: [], group: "folder", filters: [] }} />,
@@ -363,7 +363,7 @@ export const LensAllByFolder: Story = {
 		await waitFor(() => expect(document.querySelectorAll("[data-slot=project]")).toHaveLength(3));
 		await expect(document.querySelectorAll("[data-slot=project] [data-project-action=new]")).toHaveLength(3);
 		await expect(document.querySelector("[data-slot=lens-section][data-section=pinned]")).not.toBeNull();
-		await expect(document.querySelectorAll('[data-slot=project][data-folder="/home/me/dev/pine"] [data-slot=worktree-line]')).toHaveLength(2);
+		await expect(document.querySelectorAll('[data-slot=project][data-folder="/home/me/dev/pine"] [data-worktree]')).toHaveLength(2);
 		await expect(document.querySelector("[data-slot=lens-section][data-section=no-folder]")).not.toBeNull();
 	},
 };

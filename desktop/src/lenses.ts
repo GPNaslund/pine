@@ -362,7 +362,7 @@ export interface Project {
 
 /** Every conversation in a project: those in the repository itself and those in its worktrees. */
 export function projectEntries(project: Project): Entry[] {
-	return [...project.entries, ...project.worktrees.flatMap((w) => w.entries)];
+	return project.entries;
 }
 
 export function projects(entries: Entry[]): Project[] {
@@ -373,7 +373,7 @@ export function projects(entries: Entry[]): Project[] {
 			const members = entries.filter((e) => folderOf(e) === folder);
 			return {
 				folder,
-				entries: members.filter((e) => !e.c.worktree).sort(newestFirst),
+				entries: [...members].sort(newestFirst),
 				worktrees: worktreeGroups(members),
 				count: members.length,
 				last: newest(members),
@@ -388,8 +388,8 @@ function pinnedFirst<T>(rows: T[], key: (row: T) => string, pins: ReadonlySet<st
 }
 
 /**
- * The filters applied to a project's rows: a project stays while one of its rows passes, a worktree while one of its
- * own does. Pinned keeps every row of a pinned project or worktree.
+ * The filters applied to a project's rows: a project stays while one of its rows passes.
+ * Pinned keeps every row of a pinned project.
  */
 export function filterProjects(list: Project[], filters: readonly Filter[], standing: (e: Entry) => Standing | undefined, pins: ReadonlySet<string>): Project[] {
 	if (!filters.length) return list;
@@ -397,29 +397,29 @@ export function filterProjects(list: Project[], filters: readonly Filter[], stan
 	return list.flatMap((p) => {
 		const held = pins.has(projectKey(p.folder));
 		const entries = p.entries.filter((e) => keep(e, held));
-		const worktrees = p.worktrees.map((w) => ({ ...w, entries: w.entries.filter((e) => keep(e, held || pins.has(worktreeKey(w.path)))) })).filter((w) => w.entries.length);
-		return entries.length || worktrees.length ? [{ ...p, entries, worktrees }] : [];
+		return entries.length ? [{ ...p, entries, worktrees: worktreeGroups(entries) }] : [];
 	});
 }
 
-/** The Agents lens by folder: each project with its worktrees, then the conversations that work in no folder. */
+/** The Agents lens by folder: each project with its conversations (including worktrees), then those that work in no folder. */
 export interface FolderView {
 	projects: Project[];
 	loose: Entry[];
 }
 
 /**
- * The entries in scope by folder: projects and their worktrees, pinned ones first, with the filters applied
- * (`filterProjects`); then what works in no folder and passes the filters, the newest first.
+ * The entries in scope by folder: projects with their conversations (including worktree conversations directly under
+ * their parent repository), pinned ones first, with the filters applied (`filterProjects`); then what works in no
+ * folder and passes the filters, the newest first.
  */
 export function folderView(entries: Entry[], input: { filters: readonly Filter[]; standing: (e: Entry) => Standing | undefined; pins: ReadonlySet<string>; sort?: Sort; titleOf?: (e: Entry) => string; nameOf?: (folder: string) => string }): FolderView {
 	const { filters, standing, pins, sort = DEFAULT_SORT, titleOf = (e) => e.c.session, nameOf = (folder) => folder } = input;
-	// The side bar's order, for the folders, the worktrees in each and the conversations in each; what is pinned still comes first.
+	// The side bar's order, for the folders and the conversations in each; what is pinned still comes first.
 	const rows = compareBy<Entry>(sort, (e) => e.c.last, titleOf);
 	const folders = compareBy<Project>(sort, (p) => p.last, (p) => nameOf(p.folder));
 	const trees = compareBy<WorktreeGroup>(sort, (w) => w.last, (w) => w.branch);
 	const inOrder = filterProjects(projects(entries), filters, standing, pins)
-		.map((p) => ({ ...p, entries: [...p.entries].sort(rows), worktrees: pinnedFirst([...p.worktrees].sort(trees).map((w) => ({ ...w, entries: [...w.entries].sort(rows) })), (w) => worktreeKey(w.path), pins) }))
+		.map((p) => ({ ...p, entries: [...p.entries].sort(rows), worktrees: [...p.worktrees].sort(trees).map((w) => ({ ...w, entries: [...w.entries].sort(rows) })) }))
 		.sort(folders);
 	const loose = entries.filter((e) => !e.c.folder && !e.c.worktree && passes(filters, e.c.pinned, standing(e))).sort(rows);
 	return { projects: pinnedFirst(inOrder, (p) => projectKey(p.folder), pins), loose };

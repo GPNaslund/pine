@@ -20,7 +20,7 @@ import { computerWord, deviceWord, homeScreenKeeps, httpService, isPaired, machi
 import { applyLook, cleanLook, type ThemeEntry } from "./theme.ts";
 import * as dock from "./dock.ts";
 import { STANDING_WEIGHT, type Standing } from "./standing.ts";
-import { activity, activityFirst, type AgentBody, agentBody, agentOrder, compareBy, DEFAULT_SORT, defaultGroupBy, isSort, type Sort, conversationKey, isPinned, type AutomationLists, type AutomationSection, automationSections, type ConversationSection, conversationSections, dayOf, worktreeKey, DEFAULT_LENS, LENSES, type Entry, FILTERS, type Filter, type FolderView, folderView, freshLensViews, GROUP_BY, type GroupBy, groupByOf, inScope, isLens, type Lens, type LensView, mostStanding, passes, projectKey, toggledIn, viewKey, viewKeyAgent, viewKeyLens, WOKE_SHOWN, wokeTargets, woken } from "./lenses.ts";
+import { activity, activityFirst, type AgentBody, agentBody, agentOrder, compareBy, DEFAULT_SORT, defaultGroupBy, isSort, type Sort, conversationKey, isPinned, type AutomationLists, type AutomationSection, automationSections, type ConversationSection, conversationSections, dayOf, DEFAULT_LENS, LENSES, type Entry, FILTERS, type Filter, type FolderView, folderView, freshLensViews, GROUP_BY, type GroupBy, groupByOf, inScope, isLens, type Lens, type LensView, mostStanding, passes, projectKey, toggledIn, viewKey, viewKeyAgent, viewKeyLens, WOKE_SHOWN, wokeTargets, woken } from "./lenses.ts";
 
 /** The reasoning levels, each with what it means for the answer. */
 export const REASONING_ABOUT: Record<string, string> = { off: "answers at once", minimal: "a moment of thought", low: "thinks briefly", medium: "thinks it through", high: "thinks long", xhigh: "thinks very long", max: "as long as the model can" };
@@ -270,8 +270,8 @@ export class Tab extends Model {
 	swarm?: SwarmInfo;
 	folder?: string;
 	workspace?: string;
-	/** The worktree it works in, if it has one: its branch and what it was made from. */
-	worktree?: { branch: string; base: string };
+	/** The worktree it works in, if it has one: its branch, base, checkout path, and parent repository. */
+	worktree?: { branch: string; base: string; path: string; repo: string };
 	programs: Program[] = [];
 	/** Whether `programs` has been read once, so an empty list is told apart from one not read yet. */
 	programsRead = false;
@@ -2008,8 +2008,8 @@ export class Store extends Model {
 			if (t.kind !== "chat" || t.agent !== id) continue;
 			const at = rows.findIndex((c) => c.session === t.session);
 			// A conversation a tab shows and nothing was said in yet: not in the daemon's list, or there without a time. It is as new as its tab.
-			if (at < 0) rows.push({ session: t.session, tasks: 0, last: t.createdAt, pinned: this.pins.has(t.key), open: true, group: this.placed.get(`${id}:${t.session}`), ...(t.folder ? { folder: t.folder } : {}) });
-			else if (!rows[at].tasks) rows[at] = { ...rows[at], last: rows[at].last || (t.session === "main" ? 0 : t.createdAt), pinned: rows[at].pinned || this.pins.has(t.key), open: true };
+			if (at < 0) rows.push({ session: t.session, tasks: 0, last: t.createdAt, pinned: this.pins.has(t.key), open: true, group: this.placed.get(`${id}:${t.session}`), ...(t.folder ? { folder: t.folder } : {}), ...(t.worktree ? { worktree: t.worktree } : {}) });
+			else if (!rows[at].tasks) rows[at] = { ...rows[at], last: rows[at].last || (t.session === "main" ? 0 : t.createdAt), pinned: rows[at].pinned || this.pins.has(t.key), open: true, ...(!rows[at].folder && t.folder ? { folder: t.folder } : {}), ...(!rows[at].worktree && t.worktree ? { worktree: t.worktree } : {}) };
 		}
 		return rows;
 	}
@@ -2866,7 +2866,7 @@ export class Store extends Model {
 			group === "agent"
 				? [section(`agent:${agent}`), ...(c?.group ? [`${agent}:group:${c.group}`] : [])]
 				: group === "folder"
-					? [section(folder ? projectKey(folder) : "no-folder"), ...(c?.worktree ? [section(worktreeKey(c.worktree.path))] : [])]
+					? [section(folder ? projectKey(folder) : "no-folder")]
 					: group === "time"
 						? [section(dayOf(c?.last ?? 0, Date.now()))]
 						: [];
@@ -3183,7 +3183,7 @@ export class Store extends Model {
 		const { agent, session } = tab;
 		const [folder, goal, tree] = await Promise.all([api.folder(agent, session).catch(() => undefined), api.goal(agent, session).catch(() => undefined), api.worktree(agent, session).catch(() => undefined)]);
 		tab.folder = folder?.folder;
-		tab.worktree = tree?.worktree ? { branch: tree.worktree.branch, base: tree.worktree.base } : undefined;
+		tab.worktree = tree?.worktree ? { branch: tree.worktree.branch, base: tree.worktree.base, path: tree.worktree.path, repo: tree.worktree.repo } : undefined;
 		tab.workspace = folder?.workspace;
 		learnHome(folder?.workspace);
 		tab.goal = goal?.goal;
@@ -3753,7 +3753,7 @@ export class Store extends Model {
 	/** What a conversation's tabs and the side bar show of its folder and worktree, as the daemon says now. */
 	private async followWorktree(agent: string, session: string): Promise<void> {
 		const [folder, tree] = await Promise.all([api.folder(agent, session).catch(() => undefined), api.worktree(agent, session).catch(() => undefined)]);
-		const worktree = tree?.worktree ? { branch: tree.worktree.branch, base: tree.worktree.base } : undefined;
+		const worktree = tree?.worktree ? { branch: tree.worktree.branch, base: tree.worktree.base, path: tree.worktree.path, repo: tree.worktree.repo } : undefined;
 		for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent && t.session === session) ((t.folder = folder?.folder), (t.worktree = worktree), t.codeTick++, t.touch());
 		await this.refreshConversations(agent);
 	}

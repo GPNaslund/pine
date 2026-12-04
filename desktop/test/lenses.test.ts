@@ -1,7 +1,7 @@
 // Sidebar lens grouping defaults and option ordering (src/lenses.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultGroupBy, groupByOf, groupByOptions, viewKey, viewKeyAgent, viewKeyLens } from "../src/lenses.ts";
+import { defaultGroupBy, folderView, groupByOf, groupByOptions, viewKey, viewKeyAgent, viewKeyLens } from "../src/lenses.ts";
 
 test("Agents lens defaults to Agent for all or several agents, and Folder for one agent alone", () => {
 	assert.equal(defaultGroupBy("all", []), "agent");
@@ -52,4 +52,30 @@ test("viewKey separates All agents from each single agent", () => {
 	assert.equal(viewKeyAgent("all"), undefined);
 	assert.equal(viewKeyAgent("all:dev"), "dev");
 	assert.equal(viewKeyAgent("bad:dev"), undefined);
+});
+
+test("folderView lists worktree conversations directly under their parent repository folder", () => {
+	const repo = "/Users/me/dev/pine";
+	const entries = [
+		{ agent: "dev", c: { session: "s1", tasks: 2, last: 200, pinned: false, open: false, folder: repo } },
+		{
+			agent: "dev",
+			c: {
+				session: "s2",
+				tasks: 0,
+				last: 300,
+				pinned: false,
+				open: true,
+				folder: `${repo}/.pine/worktrees/s2`,
+				worktree: { branch: "pine/s2", base: "main", path: `${repo}/.pine/worktrees/s2`, repo },
+			},
+		},
+		{ agent: "dev", c: { session: "main", tasks: 1, last: 100, pinned: false, open: false } },
+	];
+	const view = folderView(entries, { filters: [], standing: () => undefined, pins: new Set() });
+	assert.equal(view.projects.length, 1);
+	assert.equal(view.projects[0].folder, repo);
+	assert.deepEqual(view.projects[0].entries.map((e) => e.c.session), ["s2", "s1"]);
+	assert.equal(view.projects[0].count, 2);
+	assert.deepEqual(view.loose.map((e) => e.c.session), ["main"]);
 });

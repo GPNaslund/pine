@@ -213,3 +213,28 @@ test("a conversation with no folder has no worktree to make, which is said", asy
 	assert.equal(p.toasts.length, told + 1);
 	assert.equal(p.toasts.at(-1)?.type, "error");
 });
+
+test("opening a new worktree in a folder starts an auto-titled conversation immediately under the parent folder even before the first message", sandboxed, async (t) => {
+	const folder = repository(t);
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const regular = await inFolder(p, folder);
+
+	// Directly starts a worktree conversation with no name dialog.
+	await p.store.openFolder(folder, "main", true);
+	const wt = p.tab();
+	assert.notEqual(wt, regular);
+	assert.match(wt.session, /^s[0-9a-z]{6,10}$/, "uses an auto-titled session key");
+	assert.equal(p.store.titleOf("main", wt.session), "new conversation");
+	assert.ok(wt.worktree?.branch.startsWith("pine/"));
+	assert.ok(samePlace(wt.worktree?.repo, folder));
+
+	// Even with 0 messages sent, folderView groups it under the parent repository, never as a separate .pine/worktrees folder.
+	const view = p.store.folderView();
+	assert.equal(view.projects.length, 1, `expected only the parent repo project, got: ${view.projects.map((x) => x.folder).join(", ")}`);
+	assert.ok(samePlace(view.projects[0].folder, folder));
+	const sessions = view.projects[0].entries.map((e) => e.c.session);
+	assert.ok(sessions.includes(regular.session));
+	assert.ok(sessions.includes(wt.session));
+	assert.ok(view.projects[0].entries.find((e) => e.c.session === wt.session)?.c.worktree?.branch.startsWith("pine/"));
+});

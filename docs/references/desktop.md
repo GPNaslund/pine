@@ -178,7 +178,7 @@ agent): after a restart the side bar is as you left it.
 | Agents, grouped by | The list |
 |---|---|
 | Agent | A line per agent, and under it its own conversation, its groups, then the rest. An agent with only its own conversation is one line, which opens it. One agent shown alone has none (the picker is its line), and the menu calls this Groups |
-| Folder | A line per folder, like an agent's, with the conversations that work in it, a repository's worktrees under it (a click on one offers to merge, update or discard it), then No folder (without the heading when there are no folders). The filter Pinned keeps all of a pinned folder or worktree |
+| Folder | A line per folder, like an agent's, with the conversations that work in it (including conversations in worktrees of that repository, marked with a branch icon), then No folder (without the heading when there are no folders). The filter Pinned keeps all of a pinned folder |
 | Time | Today, Yesterday, This week, Earlier, then Not used yet: conversations nothing was said in, such as a new agent's own |
 | None | One list, the newest first |
 
@@ -193,9 +193,9 @@ stay with the window.
 | On a line | What it does |
 |---|---|
 | The plus | A new conversation there: with that agent, in that group, in that folder |
-| The folder button, the branch button | A conversation with that agent in a folder you choose; one in a new worktree of that folder. On a worktree's line, the merge button: merge, update or discard it |
+| The folder button, the branch button | A conversation with that agent in a folder you choose; a fresh conversation in a new worktree of that folder (no name dialog — auto-titled from your first message, with Worktree… in its menu and header to merge, update or discard it) |
 | More (⋯) or a right click, on an agent | The agent's menu: New Conversation, Open a Folder…, New Group…, Rename…, Avatar…, Agent Settings…, Remove… (not the main agent). Also on its row in the agent picker, and on the picker while it shows that agent alone |
-| More (⋯) or a right click, on a folder | New Conversation, New Worktree…, Rename… (a name of your own in the side bar; the folder keeps its name), Pin or Unpin: pinned, it goes first and has a star. A worktree is pinned the same way |
+| More (⋯) or a right click, on a folder | New Conversation, New Worktree, Rename… (a name of your own in the side bar; the folder keeps its name), Pin or Unpin: pinned, it goes first and has a star |
 
 More (⋯) on any line or row opens the same menu as right-clicking it. Each conversation row
 displays its status mark (or a star when pinned, a branch icon for a branch or worktree, or a
