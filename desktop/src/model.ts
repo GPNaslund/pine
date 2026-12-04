@@ -770,7 +770,7 @@ export class Store extends Model {
 			if (first.windowLayout.settings?.section) this.section = first.windowLayout.settings.section;
 			if (first.windowLayout.settings?.agent) this.settingsAgent = first.windowLayout.settings.agent;
 		}
-		if (typeof window !== "undefined") {
+		if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
 			window.addEventListener("pagehide", () => {
 				if (this.layoutSoon) this.saveTabs();
 			});

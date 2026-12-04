@@ -57,7 +57,7 @@ const bridge = new Proxy(named, {
 const root = { style: { setProperty() {}, removeProperty() {} }, classList: { toggle() {} }, dataset: {} as Record<string, string> };
 const kept = new Map<string, string>();
 const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, String(v)), removeItem: (k: string) => void kept.delete(k) };
-Object.assign(globalThis, { window: { pine: bridge }, document: { documentElement: root } });
+Object.assign(globalThis, { window: { pine: bridge, addEventListener() {} }, document: { documentElement: root } });
 Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
 
 const { Store } = await import("../../desktop/src/model.ts");

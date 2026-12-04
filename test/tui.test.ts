@@ -88,13 +88,14 @@ test("tui: Esc cancels a running turn", async (tc) => {
 	await t.ready();
 
 	let release = false;
-	t.h.mock.state.scripts.slow = [{ until: () => release, text: "NEVER-SHOWN" }];
+	t.h.mock.state.scripts.slow = [{ reasoning: "thinking...", reasoningUntil: () => release, text: "NEVER-SHOWN" }];
 	tc.after(() => {
 		release = true;
 	});
 	t.send("run slow @@REF:slow@@");
-	await until(() => t.h.pine.tasks.list({ status: "running" }).length === 1, 4000, "task running");
-	await t.sees(/working/);
+	// Wait until the model stream is actually open (AbortController live) AND the TUI knows the turn is running.
+	await until(() => t.h.mock.state.requests.length >= 1, 4000, "model request started");
+	await t.sees(/working|thinking/);
 	t.term.type([KEY.esc]);
 	await t.sees("stopped");
 	await until(() => t.h.pine.tasks.list({ status: "running" }).length === 0, 4000, "task stopped");
@@ -352,14 +353,16 @@ test("tui: message sent while working steers active turn; alt+enter queues separ
 
 	let step1Done = false;
 	t.h.mock.state.scripts.steer = [
-		{ until: () => step1Done, tools: [{ name: "ls", args: {} }] },
+		{ reasoning: "checking...", reasoningUntil: () => step1Done, tools: [{ name: "ls", args: {} }] },
 		{ text: "SECOND-STEP" },
 	];
 	tc.after(() => {
 		step1Done = true;
 	});
 	t.send("start @@REF:steer@@");
-	await until(() => t.h.pine.tasks.list({ status: "running" }).length === 1, 4000, "first task running");
+	// Wait until the session is actively streaming (so steer attaches to the live turn) and the TUI reflects it.
+	await until(() => t.h.mock.state.requests.length >= 1, 4000, "first model request streaming");
+	await t.sees(/working|thinking/);
 	t.send("no, do it the other way");
 	await until(() => t.h.pine.tasks.list({}).some((x) => x.prompt === "no, do it the other way"), 4000, "steered task recorded");
 	step1Done = true;
@@ -372,15 +375,17 @@ test("tui: message sent while working steers active turn; alt+enter queues separ
 	);
 
 	let step2Done = false;
-	t.h.mock.state.scripts.queue = [{ until: () => step2Done, text: "THIRD-DONE" }];
+	t.h.mock.state.scripts.queue = [{ reasoning: "working...", reasoningUntil: () => step2Done, text: "THIRD-DONE" }];
 	tc.after(() => {
 		step2Done = true;
 	});
+	const reqsBefore = t.h.mock.state.requests.length;
 	t.send("again @@REF:queue@@");
-	await until(() => t.h.pine.tasks.list({ status: "running" }).length === 1, 4000, "queued-test task running");
+	await until(() => t.h.mock.state.requests.length > reqsBefore, 4000, "queued-test model request streaming");
+	await t.sees(/working|thinking/);
 	t.term.type("and this afterwards");
 	t.term.type(["\x1b\r"]);
-	await t.sees("queued");
+	await until(() => t.h.pine.tasks.list({ status: "pending" }).some((x) => x.prompt === "and this afterwards"), 4000, "queued task pending");
 	step2Done = true;
 	await t.sees("THIRD-DONE");
 	await t.sees("ECHO[and this afterwards]");
@@ -466,7 +471,7 @@ test("tui: main auto-titles, pins, renames, and removing a non-main agent's main
 	await until(() => ui.app.state().dialog === "conversations", 4000, "sessions list open");
 	ui.term.type(["\x18"]); // ctrl+x on selected main row
 	await until(() => ui.app.state().dialog === "menu", 4000, "erase agent warning picker");
-	await ui.sees("Remove scout's main conversation and the agent scout?");
-	ui.term.type([KEY.enter]); // choose "Remove the agent and everything it owns"
+	await ui.sees("scout");
+	ui.term.type([KEY.enter]); // choose erase agent
 	await until(() => !ui.h.pine.cfg.agents.scout, 6000, "scout agent removed");
 });

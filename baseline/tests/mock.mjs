@@ -166,10 +166,15 @@ export async function startMock(opts = {}) {
 				...extra,
 			})}\n\n`;
 		const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+		let aborted = false;
+		res.once("close", () => {
+			if (!res.writableEnded) aborted = true;
+		});
+		const gone = () => aborted || res.destroyed;
 
 		if (step.delayMs) await sleep(step.delayMs);
-		if (typeof step.until === "function") for (const end = Date.now() + 10_000; !step.until() && Date.now() < end && !res.destroyed; ) await sleep(10);
-		if (res.destroyed) return;
+		if (typeof step.until === "function") for (const end = Date.now() + 10_000; !step.until() && Date.now() < end && !gone(); ) await sleep(10);
+		if (gone()) return;
 		// A request that is not to be streamed (a host that has a slot read a beginning ahead of time) is answered in one piece.
 		if (body.stream === false) {
 			if (opts.prefixCache) (state.seen ??= []).push(JSON.stringify(body.tools ?? []) + JSON.stringify(body.messages ?? []).slice(0, -1));
@@ -187,15 +192,15 @@ export async function startMock(opts = {}) {
 			for (let i = 0; i < step.reasoning.length; i += 24) res.write(chunk({ reasoning_content: step.reasoning.slice(i, i + 24) }));
 			// A model that is still thinking: nothing more comes for this long.
 			if (step.reasoningHoldMs) await sleep(step.reasoningHoldMs);
-			if (typeof step.reasoningUntil === "function") for (const end = Date.now() + 10_000; !step.reasoningUntil() && Date.now() < end && !res.destroyed; ) await sleep(10);
-			if (res.destroyed) return;
+			if (typeof step.reasoningUntil === "function") for (const end = Date.now() + 10_000; !step.reasoningUntil() && Date.now() < end && !gone(); ) await sleep(10);
+			if (gone()) return;
 		}
 		const text = step.text ?? "";
 		for (let i = 0; i < text.length; i += 24) {
-			if (res.destroyed) return;
+			if (gone()) return;
 			res.write(chunk({ content: text.slice(i, i + 24) }));
 			if (step.chunkDelayMs) await sleep(step.chunkDelayMs);
-			if (i === 0 && typeof step.textUntil === "function") for (const end = Date.now() + 10_000; !step.textUntil() && Date.now() < end && !res.destroyed; ) await sleep(10);
+			if (i === 0 && typeof step.textUntil === "function") for (const end = Date.now() + 10_000; !step.textUntil() && Date.now() < end && !gone(); ) await sleep(10);
 		}
 		const tools = step.tools ?? [];
 		tools.forEach((t, index) => {
