@@ -48,7 +48,7 @@ import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { useLoad } from "./use-load.ts";
-import { APP_DOWNLOAD, computerWord, isPaired, isTestServiceHost, meetingLine, type NearbyFound, reachedThrough, relayLine } from "./machines.ts";
+import { APP_DOWNLOAD, computerWord, isLocalHome, isPaired, isTestServiceHost, localHomeOf, meetingLine, type NearbyFound, reachedThrough, relayLine } from "./machines.ts";
 import { Textarea } from "@/components/ui/textarea";
 import { type Look, type ThemeEntry } from "./theme.ts";
 import { AgentAvatar } from "@/components/agent-avatar";
@@ -85,10 +85,10 @@ const SECTIONS: Array<{ id: string; label: string; icon: LucideIcon }> = NAV_GRO
  * and only while the app uses this computer's pine. Browser access is this computer's door: the web client,
  * the mobile apps and another machine's pine have none to show.
  */
-export const offersAccess = (s: { local: boolean; remote?: string }) => s.local && !s.remote && typeof bridge.access === "function";
+export const offersAccess = (s: { local: boolean; remote?: string; service?: { host?: string } }) => s.local && !s.remote && !s.service?.host && typeof bridge.access === "function";
 
 /** The sections the navigation lists for this state: every one, but Browser access only where it is offered. */
-const offeredSections = (s: { local: boolean; remote?: string }) => SECTIONS.filter((x) => x.id !== "access" || offersAccess(s));
+const offeredSections = (s: { local: boolean; remote?: string; service?: { host?: string } }) => SECTIONS.filter((x) => x.id !== "access" || offersAccess(s));
 
 /** Shared sub-tab state per Settings page so the left TOC tree and in-page PageTabs stay in lockstep. */
 class SectionTabs extends Model {
@@ -619,7 +619,7 @@ function General() {
 								<Badge variant={s.connected ? "default" : "outline"} className="h-4">{s.connected ? "connected" : "not connected"}</Badge>
 							</FieldTitle>
 							{overview.data ? <FieldDescription>{`Main agent: ${overview.data.main} · ${overview.data.sandbox ? "sandbox ready (safe locked-down mode works)" : "no sandbox on this computer"}`}</FieldDescription> : !overview.error ? <Skeleton data-slot="settings-overview-skeleton" className="h-3.5 w-48" /> : null}
-							<FieldDescription>{service?.host ? `Connected to ${service.host} over SSH (remote connection).` : service ? (service.started ? `Started by this app (${service.mode}).` : "Already running when you opened the app.") : "Not running."}</FieldDescription>
+							<FieldDescription>{service?.host && !isLocalHome(service.host) ? `Connected to ${service.host} over SSH (remote connection).` : service ? (service.started ? `Started by this app (${service.mode}).` : isLocalHome(service.host) ? "Already running on this computer." : "Already running when you opened the app.") : "Not running."}</FieldDescription>
 						</FieldContent>
 						{(service?.started && local) || (overview.data && !s.remote) ? (
 							<Control>
@@ -699,14 +699,16 @@ function General() {
 							<FieldContent className="min-w-0">
 								<FieldTitle>Home folder</FieldTitle>
 								<FieldDescription>
-									<span className="block font-mono wrap-anywhere">{tilde((service?.host ? undefined : service?.home) ?? s.prefs.home ?? "~/.pine")}</span>
-									The folder on this {computerWord(s.platform)} where Pine saves your agents, chats, and settings.
+									<span className="block font-mono wrap-anywhere">{tilde((service?.host && !isLocalHome(service.host) ? undefined : service?.home) ?? s.prefs.home ?? "~/.pine")}</span>
+									{isLocalHome(service?.host) ? `This window is using another local home folder. Switch back to this ${computerWord(s.platform)} to change your default home folder.` : `The folder on this ${computerWord(s.platform)} where Pine saves your agents, chats, and settings.`}
 								</FieldDescription>
 							</FieldContent>
-							<Control>
-								{s.prefs.home ? <Button variant="outline" onClick={() => void setPref({ home: "" })}>Use ~/.pine</Button> : null}
-								<Button variant="outline" onClick={() => void bridge.pickFolder("Choose a pine home folder").then((dir: string | undefined) => (dir ? setPref({ home: dir }) : undefined))}><FolderIcon data-icon="inline-start" />Choose…</Button>
-							</Control>
+							{isLocalHome(service?.host) ? null : (
+								<Control>
+									{s.prefs.home ? <Button variant="outline" onClick={() => void setPref({ home: "" })}>Use ~/.pine</Button> : null}
+									<Button variant="outline" onClick={() => void bridge.pickFolder("Choose a pine home folder").then((dir: string | undefined) => (dir ? setPref({ home: dir }) : undefined))}><FolderIcon data-icon="inline-start" />Choose…</Button>
+								</Control>
+							)}
 						</Field>
 					</SettingsRows>
 				</Disclosure>
@@ -4297,11 +4299,22 @@ export function MachineList() {
 	const [installing, setInstalling] = useState<string>();
 	useEffect(() => {
 		// (A bridge without WSL, or a stand-in, may answer with anything: only a list of names counts.)
-		if (s.local)
+		if (s.local) {
+			void s.refreshLocalDaemons();
 			Promise.resolve(bridge.wslDistros?.())
 				.then((d) => setDistros(Array.isArray(d) ? d.filter((x): x is string => typeof x === "string") : []))
 				.catch(() => setDistros([]));
-	}, [s.local]);
+		}
+	}, [s, s.local]);
+	const addLocalHome = async (dir: string) => {
+		setError(undefined);
+		try {
+			s.prefs = await bridge.addHost(`local:${dir}`);
+			s.touch();
+		} catch (e) {
+			setError(errText(e));
+		}
+	};
 	const addWsl = async (d: string) => {
 		setError(undefined);
 		try {
@@ -4351,22 +4364,30 @@ export function MachineList() {
 		if (state.status === "error") return <Badge variant="destructive">unreachable</Badge>;
 		return <Badge variant={s.connected ? "default" : "outline"} data-state={s.connected ? "in-use" : "not-answering"}>{s.connected ? "in use" : "not answering"}</Badge>;
 	};
-	/** What a row says of its machine when nothing is wrong: a paired computer by its name (its id says nothing), user@host as written. */
-	const about = (h: string) => (isPaired(h) ? <>Paired with the Pine app on {s.nameOf(h)}.</> : <>Pine running on <Breakable host={h} /> over SSH.</>);
+	/** What a row says of its machine when nothing is wrong: a local home by its path, a paired computer by its name (its id says nothing), user@host as written. */
+	const about = (h: string) =>
+		isLocalHome(h) ? (
+			<span className="font-mono wrap-anywhere">{tilde(localHomeOf(h)!)}</span>
+		) : isPaired(h) ? (
+			<>Paired with the Pine app on {s.nameOf(h)}.</>
+		) : (
+			<>Pine running on <Breakable host={h} /> over SSH.</>
+		);
 	const row = (h: string | undefined) => (
 		<SettingsItem
 			key={h ?? ""}
 			data-environment={h ?? "local"}
-			media={h?.startsWith("wsl:") ? <TerminalSquareIcon /> : h && !isPaired(h) ? <ServerIcon /> : <LaptopIcon />}
+			media={isLocalHome(h) ? <FolderIcon /> : h?.startsWith("wsl:") ? <TerminalSquareIcon /> : h && !isPaired(h) ? <ServerIcon /> : <LaptopIcon />}
 			mediaVariant="icon"
 			// The text asks for 20rem before it shares its line: where the buttons would leave it less (a phone, the Gate, the four of a machine in error), the Item wraps them onto a line of their own.
 			contentClassName="grow basis-80"
 			// A long host (a Tailscale Funnel name and its port) wraps where it breaks naturally, and the badge goes onto the next line: neither spills out of the row. `flex` again after `line-clamp-none`, which sets `display: block`.
 			titleClassName="name line-clamp-none flex w-full min-w-0 flex-wrap"
 			title={<>
-					{/* A machine with a name (a paired computer, one the owner renamed) is shown by it; user@host without one as written, in mono. */}
-					<span className={cn("min-w-0 wrap-anywhere", h && !isPaired(h) && !h.startsWith("wsl:") && !s.prefs.names?.[h] && "font-mono")}>{h?.startsWith("wsl:") ? `${h.slice(4)} (WSL)` : h ? isPaired(h) || s.prefs.names?.[h] ? s.nameOf(h) : <Breakable host={h} /> : here}</span>
+					{/* A machine with a name (a local home, a paired computer, one the owner renamed) is shown by it; user@host without one as written, in mono. */}
+					<span className={cn("min-w-0 wrap-anywhere", h && !isLocalHome(h) && !isPaired(h) && !h.startsWith("wsl:") && !s.prefs.names?.[h] && "font-mono")}>{h?.startsWith("wsl:") ? `${h.slice(4)} (WSL)` : h ? isLocalHome(h) || isPaired(h) || s.prefs.names?.[h] ? s.nameOf(h) : <Breakable host={h} /> : here}</span>
 					{status(h)}
+					{h && isLocalHome(h) && state.host !== h && s.isLocalDaemonRunning(h) ? <Badge variant="outline" data-slot="local-running">running</Badge> : null}
 					{h && s.otherWindowsOn(h) > 0 ? <Badge variant="outline" data-slot="in-another-window">in another window</Badge> : null}
 				</>}
 			description={state.host === h && state.status === "error" ? state.message : h?.startsWith("wsl:") ? `Pine inside ${h.slice(4)} (a Windows Subsystem for Linux environment on this PC), which gives agents a full sandbox.` : h ? about(h) : "Pine running right on this computer, either one you already started or one this app starts for you."}
@@ -4393,10 +4414,45 @@ export function MachineList() {
 	// Each part is a block of the column it is drawn in, a FieldGroup (Settings > Environments, the Gate): one gap
 	// between any two, which that FieldGroup says. A part with nothing to show is not drawn, so it takes no gap.
 	const rows = [...(s.local ? [undefined] : []), ...s.prefs.hosts];
+	const runningLocal = s.local ? s.runningLocalDaemons : [];
 	const wsl = distros.filter((d) => !s.prefs.hosts.includes(`wsl:${d}`));
 	return (
 		<>
 			{rows.length ? <div data-toc-title={shown.view === "pair" ? "Paired computers" : "Machines"} className="scroll-mt-6"><ItemGroup>{rows.map(row)}</ItemGroup></div> : null}
+			{runningLocal.length ? (
+				<FieldSet data-slot="local-daemons">
+					<FieldLegend>Running on this {computerWord(s.platform)}</FieldLegend>
+					<FieldDescription>Other Pine daemons currently running on this {computerWord(s.platform)}. Switch straight to one, or save it to keep it in your list.</FieldDescription>
+					<ItemGroup>
+						{runningLocal.map((d) => (
+							<SettingsItem
+								key={d.host}
+								data-environment={d.host}
+								media={<FolderIcon />}
+								mediaVariant="icon"
+								contentClassName="grow basis-80"
+								titleClassName="name line-clamp-none flex w-full min-w-0 flex-wrap"
+								title={
+									<>
+										<span className="min-w-0 wrap-anywhere">{s.nameOf(d.host)}</span>
+										{status(d.host) ?? <Badge variant="outline" data-slot="local-running">running</Badge>}
+										{s.otherWindowsOn(d.host) > 0 ? <Badge variant="outline" data-slot="in-another-window">in another window</Badge> : null}
+									</>
+								}
+								description={state.host === d.host && state.status === "error" ? state.message : <span className="font-mono wrap-anywhere">{tilde(d.home)}</span>}
+								actions={
+									<>
+										{state.host === d.host && state.status === "error" ? <Button variant="outline" size="sm" onClick={() => void bridge.retry()}>Try again</Button> : null}
+										{state.host === d.host ? null : <Button variant="outline" size="sm" onClick={() => void s.useMachine(d.host)}>Use</Button>}
+										{s.canOpenWindow ? <Button variant="outline" size="sm" data-slot="open-in-new-window" onClick={() => void s.openMachineWindow(d.host)}>Open in new window</Button> : null}
+										<Button variant="outline" size="sm" data-action="save-local" onClick={() => void addLocalHome(d.home)}><PlusIcon data-icon="inline-start" />Save</Button>
+									</>
+								}
+							/>
+						))}
+					</ItemGroup>
+				</FieldSet>
+			) : null}
 			{installed ? (
 				<Alert data-slot="wsl-installed">
 					<InfoIcon />
@@ -4445,6 +4501,17 @@ export function MachineList() {
 							<FieldDescription>{s.local ? "Type the same address you'd use with ssh, like host, user@host, or a nickname from ~/.ssh/config. Pine connects once you pick it." : "Type the same address you'd use with ssh, like user@host or user@host:port. Pine connects once you pick it."}</FieldDescription>
 							{refused ? <FieldError>{refused}</FieldError> : null}
 						</Field>
+						{s.local ? (
+							<Field orientation="responsive" data-find="add-local-home">
+								<FieldContent>
+									<FieldTitle>Local home folder</FieldTitle>
+									<FieldDescription>Add another Pine home folder on this {computerWord(s.platform)} to switch to it from the sidebar even when its daemon isn't running yet.</FieldDescription>
+								</FieldContent>
+								<Control>
+									<Button variant="outline" data-action="add-local-home" onClick={() => void bridge.pickFolder("Choose a pine home folder").then((dir: string | undefined) => (dir ? addLocalHome(dir) : undefined))}><FolderIcon data-icon="inline-start" />Choose folder…</Button>
+								</Control>
+							</Field>
+						) : null}
 						{error ? <Failed error={error} /> : null}
 					</FieldGroup>
 				</Section>

@@ -152,6 +152,7 @@ export interface AppState {
 }
 
 export type { AccessChange, AccessDevice, AccessProblem, AccessState } from "../electron/access/control.ts";
+export type { LocalDaemon } from "./machines.ts";
 
 /**
  * Browser access to this computer's pine (Settings > Browser access): only the desktop app's bridge
@@ -175,9 +176,11 @@ export type WindowCalls = "newWindow" | "closeWindow" | "windowLayout" | "onOpen
  * The bridge as the page sees it: the preload script's, or a stand-in of the same shape (the
  * preview's, the mobile app's, the web client's).
  */
-export type PageBridge = Omit<Bridge, "state" | "mediaBase" | "termFocus" | "wslDistros" | "wslInstall" | "appMenu" | "contextMenu" | AccessCalls | UpdateCalls | BrowserCalls | WindowCalls> & Partial<Pick<Bridge, AccessCalls | UpdateCalls | BrowserCalls | WindowCalls>> & {
+export type PageBridge = Omit<Bridge, "state" | "mediaBase" | "termFocus" | "localDaemons" | "wslDistros" | "wslInstall" | "appMenu" | "contextMenu" | AccessCalls | UpdateCalls | BrowserCalls | WindowCalls> & Partial<Pick<Bridge, AccessCalls | UpdateCalls | BrowserCalls | WindowCalls>> & {
 	state: () => Promise<AppState>;
 	onPrefs?: (fn: (prefs: Prefs) => void) => () => void;
+	/** Other running local pine daemons on this computer, discovered via `pine list --json`. The desktop app's only. */
+	localDaemons?: Bridge["localDaemons"];
 	/** WSL on Windows: its distributions, and the pine the app carries brought into one. The desktop app's only. */
 	wslDistros?: Bridge["wslDistros"];
 	wslInstall?: (distro: string) => Promise<{ sandbox: string }>;

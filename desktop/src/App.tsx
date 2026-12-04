@@ -32,13 +32,13 @@ import { ViewAside } from "./View.tsx";
 import { Breakable, MachineList, NewAgent, Settings, ThingDialog } from "./Settings.tsx";
 import { HomeFiles } from "./HomeFiles.tsx";
 import { Manual } from "./Manual.tsx";
-import { computerWord, firstScreen, isPaired, noMachineSaid } from "./machines.ts";
+import { computerWord, firstScreen, isLocalHome, isPaired, localHomeOf, noMachineSaid } from "./machines.ts";
 import { ApprovalDialog, ApprovalsDialog } from "./ApprovalDialog.tsx";
 import { Palette } from "./Palette.tsx";
 import { PairConfirm } from "./Pairing.tsx";
 import { PickDialog } from "./PickDialog.tsx";
 import { PublishDialog } from "./PublishDialog.tsx";
-import { ago, newApp, shortcut, until } from "./text.ts";
+import { ago, newApp, shortcut, tilde, until } from "./text.ts";
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
 import { LISTBOX, onPick } from "./lists.tsx";
 import { Logo } from "@/components/logo";
@@ -152,11 +152,12 @@ export function Gate() {
 		</Button>
 	) : null;
 	type Screen = [React.ReactNode, React.ReactNode, React.ReactNode];
-	// A machine by the name the owner sees: a paired computer by its name, never its id; user@host as written, in mono.
+	// A machine by the name the owner sees: a paired computer or local home by its name, never its id; user@host as written, in mono.
 	const paired = host ? isPaired(host) : false;
+	const localHome = isLocalHome(host);
 	// The button back to this computer's pine, in the desktop app: "Use this Mac" on macOS.
 	const useHere = `Use this ${computerWord(s.platform)}`;
-	const named = host ? paired || s.prefs.names?.[host] ? <span>{s.nameOf(host)}</span> : <span className="font-mono"><Breakable host={host} /></span> : null;
+	const named = host ? paired || localHome || s.prefs.names?.[host] ? <span>{s.nameOf(host)}</span> : <span className="font-mono"><Breakable host={host} /></span> : null;
 	// Reaching another machine's pine and loading its agents are one wait: one screen, only what it says changes.
 	const connecting = (about: string): Screen => [
 		<>Connecting to {named}</>,
@@ -184,9 +185,9 @@ export function Gate() {
 			]
 		: state.status === "starting"
 			? host
-				? connecting(paired ? `Reaching ${s.nameOf(host)}, then the pine there…` : "Reaching pine on that machine over SSH, or starting it there…")
+				? connecting(localHome ? "Looking for a running pine, or starting one…" : paired ? `Reaching ${s.nameOf(host)}, then the pine there…` : "Reaching pine on that machine over SSH, or starting it there…")
 				: ["Starting pine", "Looking for a running pine, or starting one…", <Pulse label="Loading" key="s" />]
-			: state.status === "error" && state.kind === "no-home"
+			: state.status === "error" && state.kind === "no-home" && (!host || !s.local)
 				? [
 						// No home yet: this computer's is made without a question (setUp in model.ts), and what pine init says is shown as it comes.
 						s.initRunning ? "Setting up pine" : "pine is not ready yet",
@@ -391,13 +392,21 @@ function MachineMenuContent({ side, align, close }: { side: "top" | "bottom"; al
 	const state = s.service;
 	const here = `This ${computerWord(s.platform)}`;
 	const openNewRef = useRef(false);
-	const iconFor = (host?: string) => (host?.startsWith("wsl:") ? <TerminalSquareIcon /> : host && !isPaired(host) ? <ServerIcon /> : <LaptopIcon />);
-	const renderRow = (host: string | undefined, label: string) => (
+	const iconFor = (host?: string) => (isLocalHome(host) ? <FolderIcon /> : host?.startsWith("wsl:") ? <TerminalSquareIcon /> : host && !isPaired(host) ? <ServerIcon /> : <LaptopIcon />);
+	const onPick = (host: string) => {
+		if (openNewRef.current) {
+			openNewRef.current = false;
+			return;
+		}
+		void s.useMachine(host || undefined);
+	};
+	const renderRow = (host: string | undefined, label: string, hint?: string) => (
 		<div key={host ?? ""} className="flex items-center gap-0.5">
 			<DropdownMenuRadioItem
 				value={host ?? ""}
 				closeOnClick
 				data-host={host}
+				title={hint}
 				className="min-w-0 flex-1"
 				onClick={(e) => {
 					if (s.canOpenWindow && (e.metaKey || e.ctrlKey)) {
@@ -433,24 +442,30 @@ function MachineMenuContent({ side, align, close }: { side: "top" | "bottom"; al
 			) : null}
 		</div>
 	);
+	const runningLocal = s.local ? s.runningLocalDaemons : [];
+	// Keep the currently selected unsaved local home visible even if its daemon just stopped.
+	const activeUnsavedLocal = isLocalHome(state.host) && !s.prefs.hosts.includes(state.host!) && !runningLocal.some((d) => d.host === state.host) ? state.host : undefined;
 	return (
 		<DropdownMenuContent side={side} align={align} className="min-w-56">
 			<DropdownMenuGroup>
 				<DropdownMenuLabel>Use the pine on</DropdownMenuLabel>
-				<DropdownMenuRadioGroup
-					value={state.host ?? ""}
-					onValueChange={(host: string) => {
-						if (openNewRef.current) {
-							openNewRef.current = false;
-							return;
-						}
-						void s.useMachine(host || undefined);
-					}}
-				>
+				<DropdownMenuRadioGroup value={state.host ?? ""} onValueChange={onPick}>
 					{s.local ? renderRow(undefined, here) : null}
-					{s.prefs.hosts.map((host) => renderRow(host, s.nameOf(host)))}
+					{s.prefs.hosts.map((host) => renderRow(host, s.nameOf(host), isLocalHome(host) ? tilde(localHomeOf(host)!) : undefined))}
+					{activeUnsavedLocal ? renderRow(activeUnsavedLocal, s.nameOf(activeUnsavedLocal), tilde(localHomeOf(activeUnsavedLocal)!)) : null}
 				</DropdownMenuRadioGroup>
 			</DropdownMenuGroup>
+			{runningLocal.length ? (
+				<>
+					<DropdownMenuSeparator />
+					<DropdownMenuGroup data-slot="running-local-daemons">
+						<DropdownMenuLabel>Running on this {computerWord(s.platform)}</DropdownMenuLabel>
+						<DropdownMenuRadioGroup value={state.host ?? ""} onValueChange={onPick}>
+							{runningLocal.map((d) => renderRow(d.host, s.nameOf(d.host), tilde(d.home)))}
+						</DropdownMenuRadioGroup>
+					</DropdownMenuGroup>
+				</>
+			) : null}
 			<DropdownMenuSeparator />
 			{/* Back to the list of machines, the one in use kept: only a bridge with no local machine offers it (the web client's). */}
 			<DropdownMenuGroup>
@@ -475,6 +490,7 @@ function MachineButton({ compact }: { compact?: boolean }) {
 	const s = useModel(store);
 	const [open, setOpen] = useState(false);
 	const state = s.service;
+	const localHome = isLocalHome(state.host);
 	const on = state.status === "ready" ? state.label : state.host;
 	// A paired computer by its name, never its id.
 	const reached = state.host && s.nameOf(state.host);
@@ -490,10 +506,29 @@ function MachineButton({ compact }: { compact?: boolean }) {
 				? "pine is not responding"
 				: `pine${state.version ? ` ${state.version}` : ""} · ${on ?? (state.started ? "started here" : "attached")}`;
 	const short = fine ? (on ?? `pine${state.version ? ` ${state.version}` : ""}`) : text;
-	const about = state.status === "ready" ? `${state.home} · ${state.host ? (isPaired(state.host) ? `paired with this ${s.device}` : `over SSH (${state.host})`) : state.started ? "started by this app" : "already running when the app started"}` : "";
+	const about =
+		state.status === "ready"
+			? `${state.home} · ${
+					state.host && !localHome
+						? isPaired(state.host)
+							? `paired with this ${s.device}`
+							: `over SSH (${state.host})`
+						: state.started
+							? "started by this app"
+							: localHome
+								? "already running on this computer"
+								: "already running when the app started"
+				}`
+			: "";
 	return (
-		<DropdownMenu open={open} onOpenChange={setOpen}>
-			<DropdownMenuTrigger render={<SidebarMenuButton data-slot="service-status" data-origin={state.status !== "ready" ? undefined : state.host ? "remote" : state.started ? "started" : "attached"} title={compact ? [text, about].filter(Boolean).join("\n") : about} aria-label={`The pine this app uses: ${text}. Switch to another`} className={compact ? "@container/machine min-w-0 flex-1" : undefined} />}>
+		<DropdownMenu
+			open={open}
+			onOpenChange={(next) => {
+				setOpen(next);
+				if (next) void s.refreshLocalDaemons();
+			}}
+		>
+			<DropdownMenuTrigger render={<SidebarMenuButton data-slot="service-status" data-origin={state.status !== "ready" ? undefined : state.host && !localHome ? "remote" : state.started ? "started" : "attached"} title={compact ? [text, about].filter(Boolean).join("\n") : about} aria-label={`The pine this app uses: ${text}. Switch to another`} className={compact ? "@container/machine min-w-0 flex-1" : undefined} />}>
 				{/* The dot stands in the place of the icons in the rows above it: its middle under theirs, and what is written beside it under their names. */}
 				<span className="grid size-4 flex-none place-items-center"><span className={cn(DOT, state.status === "error" ? "bg-destructive" : state.status !== "ready" ? "bg-warn" : s.connected ? "bg-primary" : "bg-destructive")} /></span>
 				{/* Beside the icons there is room for a few letters: "pine" goes first where the row is at its narrowest, the version stays. */}
@@ -1386,7 +1421,8 @@ export function App() {
 	const ready = s.service.status === "ready" && s.agents.length > 0 && s.opened;
 	const tab = s.active;
 	const tabLabel = !ready || !tab ? undefined : tab.kind === "events" ? "Events" : tab.kind === "settings" ? "Settings" : tab.kind === "manual" ? "Manual" : tab.kind === "files" ? "Files" : tab.kind === "task" ? `${tab.agent} #${tab.task}` : !s.hasTitle(tab.agent, tab.session) ? tab.agent : `${tab.agent} · ${s.titleKnown(tab.agent, tab.session) ? s.titleOf(tab.agent, tab.session) : tab.session}`;
-	const windowTitle = [tabLabel, s.remote, "Pine"].filter(Boolean).join(" — ");
+	const envLabel = s.remote ?? (isLocalHome(s.service.host) ? (s.service.status === "ready" ? s.service.label : s.nameOf(s.service.host!)) : undefined);
+	const windowTitle = [tabLabel, envLabel, "Pine"].filter(Boolean).join(" — ");
 	useEffect(() => {
 		document.title = windowTitle;
 	}, [windowTitle]);

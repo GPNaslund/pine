@@ -2,6 +2,7 @@
 // for, each by name. The page has no Node, no token and no other way out.
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { AccessChange, AccessState } from "./access/control.ts";
+import type { LocalDaemon } from "./service.ts";
 import type { NewWindowOptions, TabDrag, TabDragEnd, WindowLayout } from "./window-layout.ts";
 
 const windowIdArg = process.argv.find((a) => a.startsWith("--pine-window-id="));
@@ -74,6 +75,8 @@ const bridge = {
 	/** Where a file that was dropped on the window lies: a folder is opened by its path, not read. */
 	// By the path the daemon knows it under (under /mnt where it runs in WSL).
 	pathOf: (file: File) => String(ipcRenderer.sendSync("pine:daemon-path", webUtils.getPathForFile(file)) ?? ""),
+	/** Other pine daemons currently running on this computer with a different home folder (`pine list --json`). */
+	localDaemons: () => ipcRenderer.invoke("pine:local-daemons") as Promise<LocalDaemon[]>,
 	wslDistros: () => ipcRenderer.invoke("pine:wsl-distros"),
 	wslInstall: (distro: string) => ipcRenderer.invoke("pine:wsl-install", distro),
 	/** The owner's terminal of a conversation: started in `cwd` when it does not run yet; what it printed so far comes back. */

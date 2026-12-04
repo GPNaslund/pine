@@ -22,7 +22,8 @@ import "./page-hooks.mjs";
 import { harness, type Harness, PATIENCE } from "../../../test/support/harness.ts";
 import { callDaemon, type Daemon, followEvents } from "../../electron/daemon.ts";
 import { cleanWindowLayout, type WindowLayout } from "../../electron/window-layout.ts";
-import type { AppState, PageBridge, Prefs, WindowAppearanceSupport } from "../../src/bridge.ts";
+import type { AppState, LocalDaemon, PageBridge, Prefs, WindowAppearanceSupport } from "../../src/bridge.ts";
+import { isLocalHome, localHomeLabel } from "../../src/machines.ts";
 import type { Store, Tab } from "../../src/model.ts";
 import type { Said } from "./toast-stub.ts";
 
@@ -142,6 +143,8 @@ type Options = {
 	windowLayout?: WindowLayout;
 	/** Desktop-only: window backdrop translucency capability exposed by `bridge.state()`. */
 	windowAppearance?: WindowAppearanceSupport;
+	/** Desktop-only: other local daemons returned by `bridge.localDaemons()`. */
+	localDaemons?: LocalDaemon[];
 	/** Variables of the environment the daemon reads (the ones that exist for tests: PINE_LOGIN_STAND_IN, PINE_LOCAL_PORTS...), set before it starts and put back when the page closes. */
 	env?: Record<string, string>;
 };
@@ -186,7 +189,16 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 			void outside.push({ what, args });
 	let prefs = { keepRunning: false, hosts: [], notify: false, updates: false, questionCards: true, ...(spec.prefs ?? {}) } as Prefs;
 	let savedLayout: WindowLayout | undefined = spec.windowLayout ? cleanWindowLayout(spec.windowLayout) : undefined;
-	const state = () => ({ status: "ready" as const, mode: "attached", started: false, home: h.home, version: "0.0.0-test", from: "a test" });
+	let currentHost: string | undefined;
+	const state = () => ({
+		status: "ready" as const,
+		mode: "attached",
+		started: false,
+		home: currentHost && isLocalHome(currentHost) ? currentHost.slice("local:".length) : h.home,
+		version: "0.0.0-test",
+		from: "a test",
+		...(currentHost ? { host: currentHost, label: isLocalHome(currentHost) ? localHomeLabel(currentHost) : currentHost } : {}),
+	});
 	const following = new AbortController();
 	let up = false;
 	const notHere = (what: string) => async () => {
@@ -231,10 +243,20 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 		browserInstall: async () => 1,
 		prefs: async (change: Record<string, unknown>) => (prefs = { ...prefs, ...change } as Prefs),
 		use: async (host?: string) => {
-			if (host) throw new Error("Other machines are in the Pine app only.");
+			if (host && !isLocalHome(host)) throw new Error("Other machines are in the Pine app only.");
+			currentHost = host;
+			listeners.service.forEach((fn) => fn(state()));
 		},
-		addHost: notHere("Another machine"),
-		forgetHost: async () => ({ ...prefs }),
+		localDaemons: async () => spec.localDaemons ?? [],
+		addHost: async (raw: string) => {
+			if (!isLocalHome(raw)) throw new Error("Another machine is in the Pine app only.");
+			if (!prefs.hosts.includes(raw)) prefs = { ...prefs, hosts: [...prefs.hosts, raw] };
+			return { ...prefs };
+		},
+		forgetHost: async (host: string) => {
+			prefs = { ...prefs, hosts: prefs.hosts.filter((x) => x !== host) };
+			return { ...prefs };
+		},
 		pickFolder: async () => undefined,
 		saveText: async (name: string) => name,
 		open: note("open"),

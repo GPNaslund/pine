@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { withoutFds } from "./fds.ts";
+import { LOCAL, type LocalDaemon, localHomeLabel, localHomeOf } from "../src/machines.ts";
 import { connectRemote, connectWsl, RemoteError, sshHost, wslDistro } from "../../src/remote.ts";
 
 export interface Service {
@@ -222,7 +223,7 @@ export function runPine(launch: Launch, args: string[], onLine: (line: string) =
  * Ask `pine service` for a daemon. It attaches to the one of this home if one runs; otherwise it
  * becomes one. `keep`: a daemon started here goes on when the app quits.
  */
-export function connect(launch: Launch, opts: { home?: string; keep?: boolean } = {}): Promise<Service> {
+export function connect(launch: Launch, opts: { home?: string; keep?: boolean; host?: string; label?: string } = {}): Promise<Service> {
 	return new Promise((resolve, reject) => {
 		const [file, ...args] = withoutFds([...launch.argv, "service", ...(opts.home ? ["--home", opts.home] : []), ...(opts.keep ? ["--keep"] : [])]);
 		// Its stdin is the leash: when this app dies without a word, the pipe closes and the daemon stops.
@@ -270,6 +271,8 @@ export function connect(launch: Launch, opts: { home?: string; keep?: boolean } 
 				started: said.started === true,
 				home: String(said.home ?? opts.home ?? ""),
 				version: typeof said.version === "string" ? said.version : undefined,
+				...(opts.host ? { host: opts.host } : {}),
+				...(opts.label ? { label: opts.label } : {}),
 				stop: async (kept?: boolean) => {
 					if (gone || (opts.keep && !kept)) return;
 					// Its input is the leash: closed, the daemon stops its agents and closes its database, and
@@ -315,29 +318,107 @@ export async function connectSsh(host: string, env: NodeJS.ProcessEnv): Promise<
 	}
 }
 
-/** The machines the owner added (Settings > Environments), as prefs.json keeps them: each a host for ssh, once. */
+/** Expand a leading `~` to the account's home folder. */
+export function expandHomePath(p: string): string {
+	const v = p.trim();
+	if (v === "~") return os.homedir();
+	if (v.startsWith("~/") || v.startsWith("~\\")) return path.join(os.homedir(), v.slice(2));
+	return v;
+}
+
+/** Whether two local folder paths name the same folder (case-insensitive on macOS and Windows). */
+export const samePath = (a: string, b: string, platform: string = process.platform): boolean => {
+	const ra = path.resolve(expandHomePath(a));
+	const rb = path.resolve(expandHomePath(b));
+	return platform === "darwin" || platform === "win32" ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
+};
+
+/** A local pine home folder as kept among environments (`local:<resolved-path>`), or undefined when not a valid path. */
+export function localHomeHost(value: string): string | undefined {
+	const raw = value.trim();
+	if (!raw || /[\x00-\x1f\x7f]/.test(raw)) return undefined;
+	const expanded = expandHomePath(raw);
+	if (!path.isAbsolute(expanded)) return undefined;
+	return `${LOCAL}${path.resolve(expanded)}`;
+}
+
+/**
+ * Other pine daemons currently running on this computer, found via `pine list --json`.
+ * Excludes the primary home (which is already "This Mac / computer") and daemons whose control API is not answering.
+ */
+export async function listLocalDaemons(launch: Launch, opts: { primaryHome?: string } = {}): Promise<LocalDaemon[]> {
+	const [file, ...args] = withoutFds([...launch.argv, "list", "--json"]);
+	const { code, out } = await run(file, args, { env: launch.env, timeout: 10_000 });
+	if (code !== 0 || !out.trim()) return [];
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(out);
+	} catch {
+		return [];
+	}
+	if (!Array.isArray(parsed)) return [];
+	const primary = opts.primaryHome ? path.resolve(expandHomePath(opts.primaryHome)) : undefined;
+	const found: LocalDaemon[] = [];
+	for (const item of parsed) {
+		if (!item || typeof item !== "object") continue;
+		const d = item as Record<string, unknown>;
+		if (typeof d.home !== "string" || typeof d.pid !== "number" || !Number.isInteger(d.pid) || d.pid <= 0) continue;
+		const base = typeof d.base === "string" && d.base ? d.base : undefined;
+		if (d.portsKnown === true && !base) continue;
+		const host = localHomeHost(d.home);
+		if (!host) continue;
+		const home = localHomeOf(host)!;
+		if (primary && samePath(home, primary)) continue;
+		const entry: LocalDaemon = {
+			host,
+			home,
+			label: localHomeLabel(host),
+			...(base ? { base } : {}),
+			how: typeof d.how === "string" ? d.how : "start",
+			pid: d.pid,
+			age: typeof d.age === "number" && Number.isFinite(d.age) ? d.age : 0,
+			app: d.app === true,
+		};
+		const existing = found.findIndex((x) => samePath(x.home, home));
+		if (existing >= 0) {
+			if (!found[existing].base && entry.base) found[existing] = entry;
+		} else {
+			found.push(entry);
+		}
+	}
+	return found;
+}
+
+/** The machines the owner added (Settings > Environments), as prefs.json keeps them: each an SSH host, WSL distro, or local home, once. */
 export function readHosts(raw: unknown): string[] {
 	const out: string[] = [];
 	if (!Array.isArray(raw)) return out;
 	for (const value of raw) {
 		try {
 			const host = typeof value === "string" ? hostOf(value) : undefined;
-			if (host && !out.includes(host)) out.push(host);
+			if (!host) continue;
+			const dir = localHomeOf(host);
+			const dup = dir ? out.some((h) => { const other = localHomeOf(h); return Boolean(other && samePath(other, dir)); }) : out.includes(host);
+			if (!dup) out.push(host);
 		} catch {
-			// not a host for ssh: not kept
+			// not a valid environment: not kept
 		}
 	}
 	return out.slice(0, 20);
 }
 
-/** A machine as the app keeps it: a host for ssh, or "wsl:<distribution>" for one of this Windows computer's. */
+/** An environment as the app keeps it: a host for ssh, "wsl:<distribution>" for WSL, or "local:<path>" for another local pine home. */
 export function hostOf(value: string): string | undefined {
 	const v = value.trim();
 	if (v.toLowerCase().startsWith("wsl:")) {
 		const d = wslDistro(v.slice(4))?.distro;
 		return d ? `wsl:${d}` : undefined;
 	}
+	if (v.toLowerCase().startsWith(LOCAL)) {
+		return localHomeHost(v.slice(LOCAL.length));
+	}
 	return sshHost(v)?.host;
 }
 
 export { sshHost };
+export type { LocalDaemon };

@@ -35,7 +35,8 @@ function standIn(): Omit<Bridge, "mediaBase" | AccessCalls | UpdateCalls | Brows
 	};
 
 	return {
-		// No WSL in a browser's preview.
+		// No other local daemons or WSL in a browser's preview.
+		localDaemons: async () => [],
 		wslDistros: async () => [],
 		wslInstall: async () => {
 			throw new Error("The preview brings pine into no WSL distribution.");

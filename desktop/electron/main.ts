@@ -16,7 +16,8 @@ import { startStandIn } from "./access/stand-in.ts";
 import { type Command, install, look, remove, said } from "./command.ts";
 import { callDaemon, followEvents, mediaFromDaemon, pageCsp, VIEW_CSP } from "./daemon.ts";
 import { droppedHosts, notePrefs, readPrefsFile, setAside, writePrefsFile } from "./prefs-file.ts";
-import { connect, connectSsh, findPine, hostOf, type Launch, loginEnv, onPath, pineRoot, pineVersion, readHosts, runPine, type Service, ServiceError } from "./service.ts";
+import { connect, connectSsh, expandHomePath, findPine, hostOf, type Launch, listLocalDaemons, type LocalDaemon, loginEnv, onPath, pineRoot, pineVersion, readHosts, runPine, samePath, type Service, ServiceError } from "./service.ts";
+import { localHomeLabel, localHomeOf } from "../src/machines.ts";
 import { fromWsl, install as installIntoWsl, toWsl } from "./wsl.ts";
 import { wslDistros } from "../../src/remote.ts";
 import { shellKeeps, Terminals } from "./terminal.ts";
@@ -228,12 +229,12 @@ function savePrefs(): void {
 type ServiceState = { status: "starting"; host?: string } | { status: "ready"; mode: string; started: boolean; home: string; version?: string; from: string; host?: string; label?: string; olderThan?: string } | { status: "error"; kind: ServiceError["kind"]; message: string; host?: string };
 
 /**
- * The version of the pine this app runs (the one it carries, in a packed app) when the daemon of
- * this computer it attached to says an older one, by the rule of the update check. A daemon the
- * app started, another machine's, or one on the same or a newer version: undefined.
+ * The version of the pine this app runs (the one it carries, in a packed app) when a local daemon
+ * it attached to says an older one, by the rule of the update check. A daemon the app started,
+ * another machine's, or one on the same or a newer version: undefined.
  */
 function olderThan(s: Service, host: string | undefined): string | undefined {
-	if (host || s.started || !s.version || !launch) return undefined;
+	if ((host && !localHomeOf(host)) || s.started || !s.version || !launch) return undefined;
 	const mine = pineVersion(launch);
 	return mine && ahead(mine, s.version) ? mine : undefined;
 }
@@ -434,7 +435,7 @@ async function startService(w: ManagedWindow): Promise<void> {
 		// Another machine was picked while this one connected, or the window closed: it stays held.
 		if (mine !== w.round || w.win.isDestroyed()) return;
 		w.service = s;
-		setWindowState(w, { status: "ready", mode: s.mode, started: s.started, home: s.home, version: s.version, from: host ? (host.startsWith("wsl:") ? `wsl ${host.slice(4)}` : `ssh ${host}`) : (launch?.from ?? ""), host: s.host, label: s.label, olderThan: olderThan(s, host) });
+		setWindowState(w, { status: "ready", mode: s.mode, started: s.started, home: s.home, version: s.version, from: host ? (localHomeOf(host) ? (launch?.from ?? "") : host.startsWith("wsl:") ? `wsl ${host.slice(4)}` : `ssh ${host}`) : (launch?.from ?? ""), host: s.host, label: s.label, olderThan: olderThan(s, host) });
 		const entry = ensureStream(envKey, s);
 		sendTo(w, "pine:connection", entry.connected);
 	} catch (e) {
@@ -443,17 +444,27 @@ async function startService(w: ManagedWindow): Promise<void> {
 	}
 }
 
-/**
- * The pines this app holds: this computer's ("") and each machine's it used, by host. Switching
- * changes which one a window shows and lets go of none, so that an agent at work in one goes on
- * while another is shown. They are let go of when the app quits.
- */
+/** The pines this app holds: this computer's ("") and each environment it used, by host. */
 const held = new Map<string, Service>();
 /** In-flight connection attempts keyed by `host ?? ""` so concurrent callers share one connection. */
 const connecting = new Map<string, Promise<Service>>();
+/** Other running local daemons spotted by `pine list --json`, keyed by their `local:<path>` host id. */
+const discoveredLocal = new Map<string, LocalDaemon>();
 
 /** The WSL distribution for a host string, if it names one. */
 const wslOf = (host: string | undefined) => (host?.startsWith("wsl:") ? host.slice(4) : undefined);
+
+/** Whether an environment runs on this computer (the primary home or another `local:<path>` home). */
+const isLocalEnv = (host: string | undefined) => !host || Boolean(localHomeOf(host));
+
+/** Whether a held Service is on another machine (SSH or WSL), as opposed to a local home on this computer. */
+const isRemoteService = (s: Service | undefined) => Boolean(s?.host && !localHomeOf(s.host));
+
+/** The primary local home path this app uses when no environment host is selected. */
+const primaryHome = () => path.resolve(expandHomePath(prefs.home ?? process.env.PINE_HOME ?? "~/.pine"));
+
+/** Whether a window may switch to `host`: primary local, a saved environment, or a running local daemon discovered by the main process. */
+const isKnownHost = (host: string | undefined) => host === undefined || prefs.hosts.includes(host) || (Boolean(localHomeOf(host)) && discoveredLocal.has(host));
 
 /** A path of this computer as the daemon for `host` knows it: the same, or under /mnt in WSL (undefined where WSL cannot reach it). */
 const forDaemon = (host: string | undefined, p: string) => {
@@ -462,9 +473,9 @@ const forDaemon = (host: string | undefined, p: string) => {
 };
 
 /**
- * The pine of a machine (none: this computer's) as the app holds it: the one held from before when
- * it answers still, else one made anew and held. Windows use it, and browser access for this
- * computer's, also while a window shows another machine's pine.
+ * The pine of an environment (none: this computer's primary home) as the app holds it: the one held
+ * from before when it answers still, else one made anew and held. Windows use it, and browser access
+ * for this computer's primary home, also while a window shows another environment's pine.
  */
 async function hold(host: string | undefined): Promise<Service> {
 	const key = host ?? "";
@@ -479,7 +490,15 @@ async function hold(host: string | undefined): Promise<Service> {
 			s = undefined;
 		}
 		if (s) return s;
-		const made = host ? await connectSsh(host, await loginEnv()) : await connect((launch = await findPine(APP_ROOT, app.isPackaged ? process.resourcesPath : undefined)), { home: prefs.home ?? process.env.PINE_HOME, keep: prefs.keepRunning });
+		const localHome = localHomeOf(host);
+		const made =
+			host && !localHome
+				? await connectSsh(host, await loginEnv())
+				: await connect((launch = await findPine(APP_ROOT, app.isPackaged ? process.resourcesPath : undefined)), {
+						home: localHome ?? prefs.home ?? process.env.PINE_HOME,
+						keep: prefs.keepRunning,
+						...(localHome ? { host, label: localHomeLabel(host!) } : {}),
+					});
 		// Asked for twice (Try again while it connected, or browser access at the same time): the one that came first is kept.
 		const first = held.get(key);
 		if (first) void letGo(made);
@@ -499,24 +518,25 @@ const answers = (s: Service) => fetch(`${s.base}/health`, { signal: AbortSignal.
 
 /** Lets go of a pine: the SSH connection to another machine ends (and a pine it started there); one this app started here stops, unless it is to go on. */
 async function letGo(s: Service | undefined): Promise<void> {
-	if (s?.host || (s?.started && !prefs.keepRunning)) await s.stop();
+	if (isRemoteService(s) || (s?.started && !prefs.keepRunning)) await s?.stop();
 }
 
 /** Changes which environment a single window views without affecting any other open window. */
 async function useInWindow(w: ManagedWindow, host: string | undefined): Promise<void> {
-	if (host !== undefined && !prefs.hosts.includes(host)) throw new Error("That machine is not in the list. Add it in Settings > Environments.");
+	if (!isKnownHost(host)) throw new Error("That environment is not in the list. Add it in Settings > Environments.");
 	if (host === w.host && w.service) return;
-	const wasLocal = !w.host;
+	const wasPrimary = !w.host;
+	const wasLocal = isLocalEnv(w.host);
 	w.host = host;
 	w.layout = undefined;
 	w.tabKeys.clear();
 	w.badgeCount = 0;
-	prefs.use = host;
+	if (!host || prefs.hosts.includes(host)) prefs.use = host;
 	persistOpenWindows();
 	broadcastOpenHosts();
-	// Detach this window's embedded browser and close only this window's local terminals when switching away from local.
-	if (wasLocal && host) {
-		browsers.detach(w.win);
+	// Detach this window's embedded browser when leaving the primary local pine, and close this window's local terminals when changing environments.
+	if (wasPrimary && host) browsers.detach(w.win);
+	if (wasLocal) {
 		terminals.closeWindow(w.id);
 		w.terminalFocused = false;
 	}
@@ -1066,7 +1086,7 @@ function createWindow(opts: CreateWindowOptions = {}): ManagedWindow {
 function openNewWindow(options?: NewWindowOptions, caller?: ManagedWindow, bounds?: WindowBounds): ManagedWindow {
 	if (windows.size >= MAX_WINDOWS) throw new Error(`${MAX_WINDOWS} windows are already open. Close one first.`);
 	const host = options?.host === null ? undefined : typeof options?.host === "string" ? options.host : (caller?.host ?? prefs.use);
-	if (host !== undefined && !prefs.hosts.includes(host)) throw new Error("That machine is not in the list. Add it in Settings > Environments.");
+	if (!isKnownHost(host)) throw new Error("That environment is not in the list. Add it in Settings > Environments.");
 	const envAlreadyOpen = windowsForHost(host).length > 0;
 	const hasTab = Boolean(options?.tab);
 	const chrome = caller?.layout ? chromeOf(caller.layout) : caller?.chromeLayout ?? prefs.layout;
@@ -1079,7 +1099,7 @@ function openNewWindow(options?: NewWindowOptions, caller?: ManagedWindow, bound
 		initialTab: options?.tab,
 		initialDraft: options?.draft,
 	});
-	if (options?.moveFrom && options.tab && caller && !host && !caller.host) {
+	if (options?.moveFrom && options.tab && caller && isLocalEnv(host) && (host ?? "") === (caller.host ?? "")) {
 		terminals.transfer(caller.id, created.id, `${options.tab.agent}:${options.tab.session}`);
 	}
 	return created;
@@ -1198,7 +1218,7 @@ function dropTab(w: ManagedWindow): TabDrag | undefined {
 	broadcast("pine:tab-drag", false);
 	const key = `${drag.tab.agent}:${drag.tab.session}`;
 	// The conversation's shell goes with it, unless this window has one of its own for it already (it was open in both).
-	if (!w.host) {
+	if (isLocalEnv(w.host)) {
 		if (terminals.has(key, w.id)) terminals.close(key, drag.from.id);
 		else terminals.transfer(drag.from.id, w.id, key);
 	}
@@ -1303,7 +1323,7 @@ async function installUpdate(): Promise<void> {
 	installing = true;
 	for (const entry of streams.values()) entry.abort.abort();
 	streams.clear();
-	const ours = [...held.entries()].filter(([, s]) => s.started && !s.host);
+	const ours = [...held.entries()].filter(([, s]) => s.started && !isRemoteService(s));
 	for (const [key] of ours) held.delete(key);
 	await Promise.all(ours.map(([, s]) => s.stop(true)));
 	updater.install();
@@ -1625,13 +1645,16 @@ function wire(): void {
 		if (!quitting) persistOpenWindows();
 		await syncDaemonTabs(w.host, w);
 	});
-	// A machine is added by its name alone; it is connected to when it is picked.
+	// A machine or local home is added by its name/path alone; it is connected to when it is picked.
 	handle("pine:hosts-add", (_w, value: string) => {
 		const host = hostOf(String(value ?? ""));
 		if (!host) throw new Error("Write the machine as you would after ssh: host or user@host.");
 		if (host.startsWith("wsl:") && process.platform !== "win32") throw new Error("WSL exists only on Windows. This computer has none.");
-		if (!prefs.hosts.includes(host)) {
-			if (prefs.hosts.length >= 20) throw new Error("The list already has 20 machines. Forget one first.");
+		const dir = localHomeOf(host);
+		if (dir && samePath(dir, primaryHome())) throw new Error("That folder is already this computer's main Pine home.");
+		const already = dir ? prefs.hosts.some((h) => { const other = localHomeOf(h); return Boolean(other && samePath(other, dir)); }) : prefs.hosts.includes(host);
+		if (!already) {
+			if (prefs.hosts.length >= 20) throw new Error("The list already has 20 environments. Forget one first.");
 			prefs.hosts.push(host);
 			savePrefs();
 			broadcastPrefs();
@@ -1763,6 +1786,18 @@ function wire(): void {
 			return;
 		}
 		e.returnValue = typeof p === "string" && p ? (forDaemon(w.host, p) ?? "") : "";
+	});
+	// Other pine daemons currently running on this computer with a different home folder (`pine list --json`).
+	handle("pine:local-daemons", async () => {
+		try {
+			launch ??= await findPine(APP_ROOT, app.isPackaged ? process.resourcesPath : undefined);
+		} catch {
+			return [];
+		}
+		const found = await listLocalDaemons(launch, { primaryHome: primaryHome() });
+		discoveredLocal.clear();
+		for (const d of found) discoveredLocal.set(d.host, d);
+		return found;
 	});
 	// WSL on this Windows computer: its distributions, and the pine this app carries brought into one.
 	handle("pine:wsl-distros", async () => (process.platform === "win32" ? await wslDistros() : []));
@@ -2058,7 +2093,7 @@ else {
 		for (const entry of streams.values()) entry.abort.abort();
 		streams.clear();
 		// The connections to other machines end with the app, and a pine one started there with it.
-		const going = [...held.values()].filter((s) => s.host || (s.started && !prefs.keepRunning));
+		const going = [...held.values()].filter((s) => isRemoteService(s) || (s.started && !prefs.keepRunning));
 		if (!going.length) return;
 		// A daemon this app started ends with it, as the terminal UI's does: its agents are stopped
 		// and its database closed before the app is gone.

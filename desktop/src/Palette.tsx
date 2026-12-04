@@ -5,7 +5,7 @@ import { api, type ManualHit } from "./api.ts";
 import { COMMANDS } from "./commands.ts";
 import { projects } from "./lenses.ts";
 import { bridge } from "./bridge.ts";
-import { computerWord } from "./machines.ts";
+import { computerWord, isLocalHome, localHomeOf } from "./machines.ts";
 import { useNamedLine } from "./lists.tsx";
 import { store, useModel } from "./model.ts";
 import { ago, baseName, fuzzy, plural, shortcut, tilde } from "./text.ts";
@@ -21,6 +21,9 @@ export function Palette() {
 	useModel(s);
 	// What Settings has, found by the same search as in Settings: asked for once the palette opens.
 	const index = useSettingsIndex(true);
+	useEffect(() => {
+		if (s.local) void s.refreshLocalDaemons();
+	}, [s, s.local]);
 	// What the manual says about the words, asked of the daemon once the typing pauses.
 	const [manual, setManual] = useState<ManualHit[]>([]);
 	useEffect(() => {
@@ -45,11 +48,20 @@ export function Palette() {
 		if (typeof bridge.newWindow === "function") rows.push({ id: "c:new-window", group: "Commands", label: "New window", about: "Open another Pine window", keys: "⌘N", run: () => void bridge.newWindow?.() });
 		for (const a of s.agents) rows.push({ id: `a:${a.id}`, group: "Agents", label: `New conversation with ${a.id}`, about: a.description, run: () => void s.newConversation(a.id) });
 		for (const id of NAV_GROUPS.flatMap((g) => g.sections)) if (id !== "access" || offersAccess(s)) rows.push({ id: `p:${id}`, group: "Settings", label: `Settings: ${LABELS[id]}`, run: () => void s.command(`settings:${id}`) });
-		// The machines whose pine the app can use (Settings > Environments), but the one it uses; this computer only where there is one.
-		for (const host of [...(s.local ? [undefined] : []), ...s.prefs.hosts]) if (host !== s.service.host) rows.push({ id: `e:${host ?? ""}`, group: "Environments", label: `Use the pine on ${host ? s.nameOf(host) : `this ${computerWord(s.platform)}`}`, run: () => void s.useMachine(host) });
+		// The environments whose pine the app can use (Settings > Environments + running local daemons), except the one it uses.
+		const envHosts = [...(s.local ? [undefined] : []), ...s.prefs.hosts, ...(s.local ? s.runningLocalDaemons.map((d) => d.host) : [])];
+		for (const host of envHosts)
+			if (host !== s.service.host)
+				rows.push({
+					id: `e:${host ?? ""}`,
+					group: "Environments",
+					label: `Use the pine ${isLocalHome(host) ? `in ${s.nameOf(host!)}` : `on ${host ? s.nameOf(host) : `this ${computerWord(s.platform)}`}`}`,
+					about: isLocalHome(host) ? tilde(localHomeOf(host)!) : undefined,
+					run: () => void s.useMachine(host),
+				});
 		return rows;
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [s.titles, s.titled, [...s.conversations.values()].reduce((n, c) => n + c.length, s.conversations.size)]);
+	}, [s.titles, s.titled, s.localDaemons, s.prefs.hosts, s.service.host, [...s.conversations.values()].reduce((n, c) => n + c.length, s.conversations.size)]);
 	// Until every agent's conversations and what was said are in, a query that fits nothing may yet fit one of them.
 	const loading = !s.titled || s.agents.some((a) => !s.conversations.has(a.id));
 	// What fits by its name comes first; then the conversations in which the words were said; then

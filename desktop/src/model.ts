@@ -17,7 +17,7 @@ import { runnable } from "./runnable.ts";
 import { type QuoteSource, type SentQuote, withQuotes } from "../../src/quotes.ts";
 import { silent } from "../../src/silent.ts";
 import type { Bookmark, NewBookmark } from "../../src/bookmarks.ts";
-import { computerWord, deviceWord, homeScreenKeeps, httpService, isPaired, machineName, machinesView, pairingEnded, readPairLink, type MachinesViewName, type NearbyComputer, type PairLink } from "./machines.ts";
+import { computerWord, deviceWord, homeScreenKeeps, httpService, isLocalHome, isPaired, localHomeOf, machineName, machinesView, pairingEnded, readPairLink, type LocalDaemon, type MachinesViewName, type NearbyComputer, type PairLink } from "./machines.ts";
 import { applyAppearance, applyLook, cleanLook, type ThemeEntry } from "./theme.ts";
 import * as dock from "./dock.ts";
 import { STANDING_WEIGHT, type Standing } from "./standing.ts";
@@ -705,6 +705,8 @@ export class Store extends Model {
 	tabDragIn = false;
 	/** Desktop-only: remote hosts currently displayed in any open window. */
 	openHosts: string[] = [];
+	/** Desktop-only: other running local pine daemons discovered via `pine list --json`. */
+	localDaemons: LocalDaemon[] = [];
 	/** Per-window panel widths in pixels, synced with the main process on desktop. */
 	widths: WindowWidths = {};
 
@@ -843,6 +845,7 @@ export class Store extends Model {
 		this.updates = first.updates;
 		this.selfUpdate = first.selfUpdate === true;
 		void this.lookForUpdate();
+		if (this.local) void this.refreshLocalDaemons();
 		this.home = first.home;
 		this.envHome = first.prefs.home ? undefined : first.home;
 		document.documentElement.dataset.platform = this.platform;
@@ -1346,9 +1349,39 @@ export class Store extends Model {
 		this.timers = [];
 	}
 
-	/** The machine whose pine the app uses, by its short name; none when it is this computer's. */
+	/** Refresh the list of other pine daemons currently running on this computer. */
+	async refreshLocalDaemons(): Promise<void> {
+		if (!this.local || typeof bridge.localDaemons !== "function") return;
+		try {
+			const list = await bridge.localDaemons();
+			this.localDaemons = Array.isArray(list) ? list.filter((d): d is LocalDaemon => Boolean(d && typeof d.host === "string" && typeof d.home === "string")) : [];
+			this.touch();
+		} catch {
+			// Best-effort discovery: keep the previous list on transient failures.
+		}
+	}
+
+	/** Running local daemons whose home folder is not already saved in `prefs.hosts`. */
+	get runningLocalDaemons(): LocalDaemon[] {
+		const fold = this.platform === "darwin" || this.platform === "win32";
+		const norm = (p: string) => (fold ? p.toLowerCase() : p);
+		const saved = new Set(this.prefs.hosts.map(localHomeOf).filter((p): p is string => Boolean(p)).map(norm));
+		return this.localDaemons.filter((d) => !saved.has(norm(d.home)));
+	}
+
+	/** Whether a saved `local:<path>` environment currently has a running daemon. */
+	isLocalDaemonRunning(host: string): boolean {
+		const dir = localHomeOf(host);
+		if (!dir) return false;
+		const fold = this.platform === "darwin" || this.platform === "win32";
+		const norm = (p: string) => (fold ? p.toLowerCase() : p);
+		return this.localDaemons.some((d) => norm(d.home) === norm(dir));
+	}
+
+	/** The machine whose pine the app uses, by its short name; none when it is on this computer (primary or another local home). */
 	get remote(): string | undefined {
 		const s = this.service;
+		if (isLocalHome(s.host)) return undefined;
 		return s.status === "ready" ? s.label : s.host && this.nameOf(s.host);
 	}
 

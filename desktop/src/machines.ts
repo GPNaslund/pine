@@ -20,6 +20,41 @@ export const MACHINE_ID = /^[A-Za-z0-9_-]{43}$/;
 /** Whether a machine of the list is a computer paired by its link (`paired:<machine id>`), rather than a user@host one. */
 export const isPaired = (host: string): boolean => host.startsWith(PAIRED) && MACHINE_ID.test(host.slice(PAIRED.length));
 
+/** Another pine home folder on this computer, kept among the environments as `local:<path>`. */
+export const LOCAL = "local:";
+
+/** Whether an environment of the list is another pine home folder on this computer (`local:<path>`). */
+export const isLocalHome = (host: string | undefined): boolean => Boolean(host?.startsWith(LOCAL) && host.length > LOCAL.length);
+
+/** The home folder path of a `local:<path>` environment, or undefined for anything else. */
+export const localHomeOf = (host: string | undefined): string | undefined => (isLocalHome(host) ? host!.slice(LOCAL.length) : undefined);
+
+/** Short display name for a `local:<path>` home folder: its last path segment (falling back to the path itself). */
+export function localHomeLabel(host: string): string {
+	const dir = localHomeOf(host) ?? host;
+	const trimmed = dir.replace(/[/\\]+$/, "");
+	const seg = trimmed.split(/[/\\]/).filter(Boolean).pop();
+	return seg || dir;
+}
+
+/** A running local pine daemon on another home directory, discovered via `pine list --json`. */
+export interface LocalDaemon {
+	/** Canonical `local:<path>` environment id. */
+	host: string;
+	/** Resolved home directory path. */
+	home: string;
+	/** Short display name (last path segment). */
+	label: string;
+	/** Control API base URL, if answering. */
+	base?: string;
+	/** How it was started ("start", "service", "tui"). */
+	how: string;
+	pid: number;
+	age: number;
+	/** Whether it was started by the Pine app. */
+	app: boolean;
+}
+
 /**
  * The address of the project's own service (the web client and the meeting service), which the
  * Pine app uses unless the owner names another: the Worker `pine-main` of web/relay, deployed from
@@ -164,9 +199,9 @@ export function isDesktopBrowser(userAgent: string, touchPoints = 0): boolean {
 /** What a paired computer is called while no name is known for it: before the pairing, and where none was given. */
 export const YOUR_COMPUTER = "your computer";
 
-/** The name the owner sees for a machine: the one kept for it; else for a paired computer "your computer", for user@host the host as written. Never a machine id. */
+/** The name the owner sees for a machine: the one kept for it; else for a paired computer "your computer", for a local home its folder name, for user@host the host as written. Never a machine id. */
 export function machineName(host: string, names?: Record<string, string>): string {
-	return names?.[host] ?? (isPaired(host) ? YOUR_COMPUTER : host);
+	return names?.[host] ?? (isPaired(host) ? YOUR_COMPUTER : isLocalHome(host) ? localHomeLabel(host) : host);
 }
 
 /** Where the Pine app is downloaded, for a browser that is to pair with a computer that does not have it yet. */

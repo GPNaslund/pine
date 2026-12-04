@@ -802,19 +802,30 @@ agent "make scout blue") applies only to its avatar across all themes. In the sa
 **Initials** lets you put one or two characters (`initials`) on the avatar instead of the first
 letter of its name, without changing the name itself.
 
-## Environments: the pine of another machine
+## Environments: another local home or another machine
 
-The app can connect to a pine running on any machine you reach over SSH, alongside or instead of
-this computer's. Each window picks its own pine, shown at the bottom of the side bar as the version
-number locally (`0.23.0`) or the machine's name remotely (`server`). Hover it for the full label
-(`pine 0.23.0 · started here`, `pine 0.23.0 · server`). `pine --ssh <host>` works the same way for
-the terminal UI ([tui.md](tui.md#the-pine-of-another-machine)), and on Windows this is also how you
-reach pine in WSL ([operations.md](operations.md), "On Windows").
+The app can switch between multiple pine daemons on this computer (each with its own `--home`
+folder) as well as a pine running on any machine you reach over SSH. Each window picks its own
+pine, shown at the bottom of the side bar as the version number on your primary home (`0.23.0`),
+the home folder's name on another local home (`work`), or the machine's name remotely (`server`).
+Hover it for the full label (`pine 0.23.0 · started here`, `pine 0.23.0 · work`,
+`pine 0.23.0 · server`). `pine --ssh <host>` works the same way for the terminal UI
+([tui.md](tui.md#the-pine-of-another-machine)), and on Windows this is also how you reach pine in
+WSL ([operations.md](operations.md), "On Windows").
+
+Other pine daemons already running on this computer with different `--home` folders (the same ones
+`pine list` shows) appear automatically under **Running on this Mac** / **Running on this computer**
+in the side bar switcher, Settings > Environments, and the command palette. You can switch straight
+to one, open it in a new window, or **Save** it to keep it in your list even when it isn't running.
+All local tools (terminal, Run buttons, folder picker, Show in Finder) stay available on another
+local home.
 
 | What | How |
 |---|---|
+| Switch to a running local pine | Pick it under **Running on this Mac** / **Running on this computer** in the side bar's foot, Settings > Environments, or the palette — no setup needed |
+| Save a local home folder | Click **Save** beside a running local pine, or choose a folder under **Local home folder** in Settings > Environments. Each home must use its own `http.port` in `pine.json` to run side by side |
 | Add a machine | In Settings > Environments, the host as typed after `ssh` (`server`, `user@server`, a name from `~/.ssh/config`), then Add. Options, spaces and `;` are refused |
-| Use another pine | Pick it in the side bar's foot, Use in Settings > Environments, or "Use the pine on …" in the palette. Only that window switches; **Open in new window** (or `⌘`-click) opens it in its own |
+| Use another pine | Pick it in the side bar's foot, Use in Settings > Environments, or "Use the pine on …" / "Use the pine in …" in the palette. Only that window switches; **Open in new window** (or `⌘`-click) opens it in its own |
 | Switch back | The pine you left keeps working; its approvals and notices wait until a window uses it |
 | Connecting, or not reached | "Connecting to <host>", then "Loading the agents…". If unreachable, ssh's reason with Try again and Use this Mac (and Disconnect where offered) |
 | Agents that do not load | "Could not load the agents on <host>", the reason, Try again and the machine list |
