@@ -2409,8 +2409,7 @@ export class AgentManager {
 
 	/**
 	 * Remove a group and every conversation in it, each the way it is removed by itself
-	 * (removeSession). All or nothing: while one of them works, nothing is removed. The main
-	 * conversation is the agent itself: it stays, in no group.
+	 * (removeSession). All or nothing: while one of them works, nothing is removed.
 	 */
 	async removeGroup(agentId: string, wanted: string): Promise<{ group: string; removed: string[]; kept: string[]; unsubscribed: string[]; sources: string[]; servers: string[]; worktrees: string[] }> {
 		const name = this.groupNamed(agentId, wanted);
@@ -2419,11 +2418,6 @@ export class AgentManager {
 		if (busy.length) throw new Error(`${busy.join(", ")} ${busy.length === 1 ? "is" : "are"} working; stop ${busy.length === 1 ? "it" : "them"} first, then remove the group`);
 		const out = { group: name, removed: [] as string[], kept: [] as string[], unsubscribed: [] as string[], sources: [] as string[], servers: [] as string[], worktrees: [] as string[] };
 		for (const m of members) {
-			if (m === "main") {
-				this.kv.set(`group:${agentId}:main`, null);
-				out.kept.push(m);
-				continue;
-			}
 			const gone = await this.removeSession(agentId, m);
 			out.removed.push(m);
 			out.unsubscribed.push(...gone.unsubscribed);
@@ -2612,16 +2606,16 @@ export class AgentManager {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
 		const keys = this.keysOf(session);
-		if (keys[0] === "main") throw new Error("the main conversation is the agent itself and stays. Reset it to forget what was said in it");
 		for (const key of keys) if (this.lives.get(`${agentId}:${key}`)?.current) throw new Error(`the conversation ${session} of ${agentId} is working; stop it first`);
 		const own = !session.endsWith("~u");
 		const unsubscribed = own ? ((await this.sources?.closeSession(agentId, keys[0])) ?? []) : [];
 		// What was set up for this conversation alone goes with it: its event sources and its MCP servers.
+		// Agent-scoped subscriptions, sources, servers, skills and schedules stay with the agent.
 		const sources = own ? (this.sources?.boundTo(agentId, keys[0]) ?? []) : [];
 		for (const name of sources) await this.sources!.remove(agentId, name);
 		const servers = own ? Object.entries(agent.mcp).filter(([, s]) => s.session === keys[0]).map(([name]) => name) : [];
 		for (const name of servers) removeServer(this.cfg, name, agentId);
-		if (own) dropConversationSkills(agent, keys[0]);
+		if (own && keys[0] !== "main") dropConversationSkills(agent, keys[0]);
 		if (own) this.schedules?.closeSession(agentId, keys[0]);
 		// Its worktree goes with it when everything of it is merged; one with work in it stays where it is.
 		const worktree = own ? await this.dropWorktree(agentId, keys[0]) : undefined;
@@ -2636,19 +2630,11 @@ export class AgentManager {
 				fs.rmSync(path.join(root, name), { recursive: true, force: true });
 				removed = true;
 			}
-			this.kv.set(`taint:${agentId}:${key}`, null);
-			this.kv.set(`keep:${agentId}:${key}`, null);
-			this.kv.set(`prefix:${agentId}:${key}`, null);
-			this.kv.set(`note:${agentId}:${key}`, null);
-			this.kv.set(`branch:${agentId}:${key}`, null);
-			this.kv.set(`visited:${agentId}:${key}`, null);
-			this.kv.set(`chrome:${agentId}:${key}`, null);
-			this.kv.set(`bookmarks:${agentId}:${key}`, null);
+			for (const mark of ["taint", "keep", "prefix", "note", "branch", "visited", "chrome", "bookmarks", "todos", "folder", "model", "group", "name"]) {
+				if (this.kv.get(`${mark}:${agentId}:${key}`) !== undefined) removed = true;
+				this.kv.set(`${mark}:${agentId}:${key}`, null);
+			}
 			this.slots.forget(`${agentId}:${key}`);
-			this.kv.set(`folder:${agentId}:${key}`, null);
-			this.kv.set(`model:${agentId}:${key}`, null);
-			this.kv.set(`group:${agentId}:${key}`, null);
-			this.kv.set(`name:${agentId}:${key}`, null);
 			this.goals.drop(agentId, key);
 			this.swarms.drop(agentId, key);
 			this.turns.forget(agentId, key);
@@ -2681,7 +2667,10 @@ export class AgentManager {
 		// What its sub-agents did, step by step, goes with their tasks.
 		this.tidyRuns(agent);
 		// (Its pin goes with it, without a word of its own: that it is gone is said below.)
-		this.kv.set("conversations:pinned", this.pinned().filter((x) => x !== `${agentId}:${session}`));
+		const pinnedBefore = this.pinned();
+		const pinnedAfter = pinnedBefore.filter((x) => x !== `${agentId}:${session}`);
+		if (pinnedAfter.length !== pinnedBefore.length) removed = true;
+		this.kv.set("conversations:pinned", pinnedAfter);
 		const ui = this.uiTabs();
 		this.saveUiTabs(ui.tabs.filter((t) => !(t.agent === agentId && t.session === session)), ui.active);
 		if (removed) this.log.info(`removed the conversation ${session} of ${agentId}${sources.length ? `, with the sources ${sources.join(", ")}` : ""}${servers.length ? `, with the MCP servers ${servers.join(", ")}` : ""}`);
@@ -3089,8 +3078,8 @@ export class AgentManager {
 	 * removed with the original as a removal removes it. The other agent begins it with its own
 	 * instructions.
 	 *
-	 * An agent's own conversation is the agent itself and stays. One that works, one that works in
-	 * a worktree (merge or discard it first) and one of an outside run stay where they are.
+	 * One that works, one that works in a worktree (merge or discard it first) and one of an
+	 * outside run stay where they are.
 	 */
 	async moveSession(agentId: string, session: string, toAgent: string): Promise<{ agent: string; session: string; tasks: number; outside?: string; unsubscribed: string[]; sources: string[]; servers: string[] }> {
 		const agent = this.cfg.agents[agentId];
@@ -3100,7 +3089,6 @@ export class AgentManager {
 		if (agentId === toAgent) throw new Error(`that conversation is with ${toAgent} already`);
 		if (session.endsWith("~u")) throw new Error("this conversation holds what came from outside and stays where it is");
 		const from = sessionKey(session);
-		if (from === "main") throw new Error("the main conversation is the agent itself and stays with it");
 		for (const key of this.keysOf(session)) if (this.lives.get(`${agentId}:${key}`)?.current) throw new Error(`the conversation ${from} of ${agentId} is working; move it when it is done`);
 		if (this.worktreeOf(agentId, from)) throw new Error(`the conversation ${from} works in a worktree of ${agentId}'s; merge or discard the worktree first`);
 		const rows = this.tasks.list({ agent: agentId, session: from, limit: 1000 }).reverse();
@@ -3108,8 +3096,9 @@ export class AgentManager {
 
 		const root = path.join(target.dir, "sessions");
 		const taken = (k: string) => k === "main" || k === "new" || fs.existsSync(path.join(root, k)) || fs.existsSync(path.join(root, `${k}~u`)) || this.tasks.sessions(toAgent).some((s) => s.session.replace(/~u$/, "") === k);
-		let to = from;
-		for (let n = 2; taken(to); n++) to = `${from}-${n}`;
+		const stamp = Date.now();
+		let to = from === "main" ? `s${stamp.toString(36)}` : from;
+		for (let n = 2; taken(to); n++) to = from === "main" ? `s${(stamp + n).toString(36)}` : `${from}-${n}`;
 		// Where the other agent will work in it: the folder the owner opened for it, where that agent may work there, else its own workspace.
 		const opened = this.kv.get<string>(`folder:${agentId}:${from}`);
 		const folder = opened && !this.folderProblem(target, opened) ? opened : undefined;

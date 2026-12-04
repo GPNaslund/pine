@@ -292,7 +292,7 @@ list ([tui.md](tui.md)). To open or close a tab for your owner on a conversation
 | `set_conversation` `name` [`agent`] [`pinned`] [`tab`] [`rename`] [`group`] | Pins, opens or closes a tab, renames, or sets a group (made if missing; `""` removes it). A new name with `tab: true` opens a new conversation |
 | `remove_conversation` `name` [`agent`] | Removes a conversation for good, with what was set up for it alone. You confirm every time |
 | `rename_group` `name` `to` [`agent`] | Renames a group. Asks only in manual mode |
-| `remove_group` `name` [`agent`] | Removes a group and its conversations for good (not an agent's main one). You confirm every time ([agents.md](agents.md), "Groups of conversations") |
+| `remove_group` `name` [`agent`] | Removes a group and its conversations for good. You confirm every time ([agents.md](agents.md), "Groups of conversations") |
 
 - Renaming a conversation keeps its history, pin, tab, group, and local setup, and grouping a
   conversation brings its branches along. Names accept any text, with spaces and emoji ("Login fix

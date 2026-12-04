@@ -227,31 +227,28 @@ fit show, followed by `+N`, which opens the picker. When nothing's going on, the
 The marks of a run that ended are kept while the window is open; reloading it clears them.
 
 A conversation's right click: Open, Pin, Rename, Branch, Move to Group and Move to Agent (submenus),
-Select, Open in New Window, Remove (for an agent's initial `main` conversation, Start over is also
-offered; removing a non-main agent's `main` conversation asks to remove the agent itself). Agents
+Select, Open in New Window, Remove. Agents
 made or removed elsewhere (by the main agent, `pine agent add`, the terminal UI) show up or
 go within seconds.
 
 **Groups of conversations** ([agents.md](agents.md#groups-of-conversations)) show in Agents
-grouped by Agent; New Group… is in the agent's menu. Any conversation, including `main`, can be
+grouped by Agent; New Group… is in the agent's menu. Any conversation can be
 moved into a group. Without a mouse, use Move to Group or `Move conversation to group` in the
 palette (`/group`). A group's Remove Group… asks first, then removes the group and its
-conversations for good (leaving `main` under the agent).
+conversations for good.
 
 **Several at once.** `⌘`-click a conversation to select it or take it out; click one, then
 `⇧`-click another, to select all between, as in an editor's file list. The toolbar's place then
 says how many, with Pin, Remove and `✕` (`esc`). The right click of a selected row is for all of
 them: Pin, Move to Group, Move to Agent, and Remove, which asks once and removes them all; what is
-for one conversation is greyed out. When multiple conversations are selected, `main` conversations
-are skipped so agents are never removed in bulk.
+for one conversation is greyed out.
 
 **Dragging.** Drag a conversation, the selection, or a group by its line (which moves its
 conversations with it) onto a group of the same agent, onto the agent's line to remove them from
 their group, or onto Pinned to pin them. Drop them on another agent (its line or one of its groups)
 to hand them over after a confirmation prompt
 ([agents.md](agents.md#moving-a-conversation-to-another-agent)). Valid drop targets show a ring,
-and dragging near the top or bottom scrolls the list. An agent's main conversation can't be
-dragged.
+and dragging near the top or bottom scrolls the list.
 
 **The tab in front.** The side bar follows it: its agent is shown (in place of the one agent
 shown), whatever holds its row is unfolded, the row is highlighted, and the list scrolls to it if

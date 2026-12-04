@@ -44,7 +44,7 @@ test("group CRUD: create, move with branches, main protection, external sync, re
 	assert.deepEqual([await groupOf(p, "alpha"), await groupOf(p, "alpha-branch"), await groupOf(p, "beta")], ["Okapi", "Okapi", undefined]);
 	assert.equal(shownIn(p, "alpha"), "Okapi");
 
-	// Agent's main conversation can also be moved into a group (and stays under the agent if the group is removed).
+	// Agent's main conversation can also be moved into a group and removed with it like any other conversation.
 	await p.store.moveToGroup("scout", "main", "Okapi");
 	assert.equal(await groupOf(p, "main"), "Okapi");
 	assert.equal(shownIn(p, "main"), "Okapi");
@@ -74,7 +74,7 @@ test("group CRUD: create, move with branches, main protection, external sync, re
 	await confirm;
 	assert.deepEqual(names(p), []);
 	assert.ok(!p.store.tabs.includes(tab));
-	assert.deepEqual((await kept(p)).map((c) => c.session).sort(), ["beta", "main"]);
+	assert.deepEqual((await kept(p)).map((c) => c.session).sort(), ["beta"]);
 });
 
 test("new conversation started inside a group is placed there once persisted", async (t) => {

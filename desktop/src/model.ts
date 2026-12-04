@@ -901,24 +901,22 @@ export class Store extends Model {
 
 	/**
 	 * Remove an agent, after asking how: with everything it has, or with its folder kept. The
-	 * settings page, the side bar's agent picker, and removing a non-main agent's initial conversation
-	 * all come here. Says whether it is gone.
+	 * settings page and the side bar's agent picker both come here. Says whether it is gone.
 	 */
-	async removeAgent(id: string, options?: { fromMainSession?: boolean }): Promise<boolean> {
+	async removeAgent(id: string): Promise<boolean> {
 		const d = await this.attempt(() => api.agentDetail(id));
 		if (!d) return false;
 		if (d.main) return this.flash("The main agent administers pine and cannot be removed."), false;
-		const fromMain = options?.fromMainSession === true;
 		const how = await this.pick({
-			title: fromMain ? `Remove ${id}'s main conversation and the agent ${id}?` : `Remove the agent ${id}?`,
+			title: `Remove the agent ${id}?`,
 			items: [
 				{
 					value: "erase",
 					label: "Remove the agent and everything it owns",
-					about: `${fromMain ? "Removing this conversation removes the agent itself, along with " : ""}the agent's ${plural(d.holdings.conversations.length, "conversation")}, sources, schedules, servers, skills and folder. This cannot be undone`,
+					about: `the agent's ${plural(d.holdings.conversations.length, "conversation")}, sources, schedules, servers, skills and folder. This cannot be undone`,
 					tone: "bad",
 				},
-				{ value: "keep", label: "Remove the agent but keep the folder", about: `${fromMain ? "Removing this conversation removes the agent; " : ""}the folder is moved to removed/ in pine's home` },
+				{ value: "keep", label: "Remove the agent but keep the folder", about: "the folder is moved to removed/ in pine's home" },
 				{ value: "no", label: "Cancel" },
 			],
 		});
@@ -2116,17 +2114,18 @@ export class Store extends Model {
 		return this.allEntries().filter((e) => inScope(this.scope, e.agent));
 	}
 
-	/** Every conversation of an agent's: its own one (there always is one), those it keeps, and those only a tab shows yet. */
+	/** Every conversation of an agent's: those it keeps, those only a tab shows yet, or an untouched placeholder when it has none. */
 	private agentRows(id: string): Conversation[] {
 		const list = this.conversations.get(id) ?? [];
-		const rows: Conversation[] = list.some((c) => c.session === "main") ? [...list] : [{ session: "main", tasks: 0, last: 0, pinned: false, open: false }, ...list];
+		const rows: Conversation[] = [...list];
 		for (const t of this.tabs) {
 			if (t.kind !== "chat" || t.agent !== id) continue;
 			const at = rows.findIndex((c) => c.session === t.session);
 			// A conversation a tab shows and nothing was said in yet: not in the daemon's list, or there without a time. It is as new as its tab.
-			if (at < 0) rows.push({ session: t.session, tasks: 0, last: t.createdAt, pinned: this.pins.has(t.key), open: true, group: this.placed.get(`${id}:${t.session}`), ...(t.folder ? { folder: t.folder } : {}), ...(t.repo ? { repo: true } : {}), ...(t.worktree ? { worktree: t.worktree } : {}) });
+			if (at < 0) rows.push({ session: t.session, tasks: 0, last: t.session === "main" ? 0 : t.createdAt, pinned: this.pins.has(t.key), open: true, group: this.placed.get(`${id}:${t.session}`), ...(t.folder ? { folder: t.folder } : {}), ...(t.repo ? { repo: true } : {}), ...(t.worktree ? { worktree: t.worktree } : {}) });
 			else if (!rows[at].tasks) rows[at] = { ...rows[at], last: rows[at].last || (t.session === "main" ? 0 : t.createdAt), pinned: rows[at].pinned || this.pins.has(t.key), open: true, ...(!rows[at].folder && t.folder ? { folder: t.folder } : {}), ...(!rows[at].repo && t.repo ? { repo: true } : {}), ...(!rows[at].worktree && t.worktree ? { worktree: t.worktree } : {}) };
 		}
+		if (!rows.length && !(this.groups.get(id)?.groups.length)) rows.push({ session: "main", tasks: 0, last: 0, pinned: false, open: false });
 		return rows;
 	}
 
@@ -2850,58 +2849,38 @@ export class Store extends Model {
 	async removeSelected(): Promise<void> {
 		const entries = this.selectedEntries();
 		if (!entries.length) return;
-		const own = entries.filter((e) => e.c.session === "main");
-		const others = entries.filter((e) => e.c.session !== "main");
-		if (entries.length === 1 && own.length) {
-			const agent = own[0].agent;
-			if (!this.agent(agent)?.main) {
-				if (await this.removeAgent(agent, { fromMainSession: true })) this.clearSelection();
-				return;
-			}
-			const sure = await this.pick({ title: `Start ${agent}'s conversation over?`, items: [{ value: "yes", label: "Forget it and start fresh", about: "The main agent administers pine and cannot be removed: this deletes its messages, the permissions you gave it there, the goal and its own subscriptions.", tone: "bad" }, { value: "no", label: "Cancel" }] });
-			if (sure !== "yes") return;
-			if (await this.attempt(() => api.reset(agent, "main"))) {
-				const tab = this.tabs.find((t) => t.kind === "chat" && t.agent === agent && t.session === "main");
-				if (tab) this.freshen(tab);
-				this.flash(`Started ${agent}'s conversation over.`, "muted", 4000);
-				void this.refreshConversations(agent);
-			}
-			this.clearSelection();
-			return;
-		}
-		if (!others.length) {
-			this.flash("Remove an agent's main conversation one at a time, since removing it removes the agent.");
-			return;
-		}
-		if (others.length === 1 && !own.length) {
-			const [{ agent, c }] = others;
+		if (entries.length === 1) {
+			const [{ agent, c }] = entries;
 			const sure = await this.pick({ title: `Remove the conversation ${this.titleOf(agent, c.session)} with ${agent}?`, items: [{ value: "yes", label: "Remove permanently", about: "This deletes the messages, the permissions you gave the agent here, the conversation's subscriptions, and anything set up only for this conversation.", tone: "bad" }, { value: "no", label: "Cancel" }] });
 			if (sure !== "yes") return;
 		} else {
-			const names = others.map((e) => this.titleOf(e.agent, e.c.session));
-			const skipped = own.length ? ` Skipped ${own.map((e) => `${e.agent}'s main`).join(", ")} (remove those one at a time, since removing them removes the agent).` : "";
-			const sure = await this.pick({ title: `Remove ${plural(others.length, "conversation")} permanently?`, items: [{ value: "yes", label: `Remove ${plural(others.length, "conversation")} permanently`, about: `${names.slice(0, 8).join(", ")}${names.length > 8 ? ` and ${names.length - 8} more` : ""}: the messages, the permissions you gave the agents there, and anything set up only for these conversations are deleted. This cannot be undone.${skipped}`, tone: "bad" }, { value: "no", label: "Cancel" }] });
+			const names = entries.map((e) => this.titleOf(e.agent, e.c.session));
+			const sure = await this.pick({ title: `Remove ${plural(entries.length, "conversation")} permanently?`, items: [{ value: "yes", label: `Remove ${plural(entries.length, "conversation")} permanently`, about: `${names.slice(0, 8).join(", ")}${names.length > 8 ? ` and ${names.length - 8} more` : ""}: the messages, the permissions you gave the agents there, and anything set up only for these conversations are deleted. This cannot be undone.`, tone: "bad" }, { value: "no", label: "Cancel" }] });
 			if (sure !== "yes") return;
 		}
 		let gone = 0;
-		for (const { agent, c } of others) {
-			if (!(await this.attempt(() => api.removeSession(agent, c.session)))) continue;
+		for (const { agent, c } of entries) {
+			const unmark = this.markRemove(agent, c.session);
+			if (!(await this.attempt(() => api.removeSession(agent, c.session)))) {
+				unmark();
+				continue;
+			}
 			this.dropTabs(agent, c.session);
 			gone++;
 		}
 		this.clearSelection();
-		if (gone) this.flash(`Removed ${plural(gone, "conversation")}.${own.length ? " Main conversations were skipped." : ""}`, "muted", 4000);
-		for (const agent of new Set(others.map((e) => e.agent))) void this.refreshConversations(agent);
+		if (gone) this.flash(`Removed ${plural(gone, "conversation")}.`, "muted", 4000);
+		for (const agent of new Set(entries.map((e) => e.agent))) void this.refreshConversations(agent);
 	}
 
 	/**
 	 * Hands conversations to another agent (a drop on that agent, Move to Agent in a menu), after one yes for all of
-	 * them: the other agent will read everything that was said, and what was the first agent's does not go along. An
-	 * agent's own conversation stays, and so does one that is with that agent already. With `group`, they go into
-	 * that group of the agent's. A tab that showed one goes on with it under the other agent.
+	 * them: the other agent will read everything that was said, and what was the first agent's does not go along. One
+	 * that is with that agent already stays. With `group`, they go into that group of the agent's. A tab that showed
+	 * one goes on with it under the other agent.
 	 */
 	async moveToAgent(items: Array<{ agent: string; session: string }>, to: string, group?: string): Promise<void> {
-		const moving = items.filter((i) => i.agent !== to && i.session !== "main" && !i.session.endsWith("~u"));
+		const moving = items.filter((i) => i.agent !== to && !i.session.endsWith("~u"));
 		if (!moving.length || !this.agent(to)) return;
 		const from = [...new Set(moving.map((i) => i.agent))];
 		const what = moving.length === 1 ? `the conversation ${this.titleOf(moving[0].agent, moving[0].session)}` : `${moving.length} conversations`;
@@ -2918,8 +2897,12 @@ export class Store extends Model {
 		const arrived: string[] = [];
 		for (const { agent, session } of moving) {
 			const shown = this.tabs.find((t) => t.kind === "chat" && t.agent === agent && t.session === session);
+			const unmark = this.markRemove(agent, session);
 			const done = await this.attempt(() => api.moveSession(agent, session, to));
-			if (!done) continue;
+			if (!done) {
+				unmark();
+				continue;
+			}
 			arrived.push(done.session);
 			// It is called what it was called, before what was said in it is read again.
 			const title = this.titles.get(`${agent}:${session}`);
@@ -3898,16 +3881,19 @@ export class Store extends Model {
 		await this.refreshConversations(agent);
 	}
 
-	/** Remove a group and every conversation in it, after the owner's yes; the main conversation stays. */
+	/** Remove a group and every conversation in it, after the owner's yes. */
 	async removeGroup(agent: string, name: string): Promise<void> {
 		const inIt = (this.conversations.get(agent) ?? []).filter((c) => c.group === name && !c.session.endsWith("~u"));
-		const goes = inIt.filter((c) => c.session !== "main").map((c) => this.titleOf(agent, c.session));
-		const stays = inIt.some((c) => c.session === "main");
-		const about = goes.length ? `${goes.join(", ")}: the messages and anything set up only for ${goes.length === 1 ? "this conversation" : "these conversations"} are deleted. This cannot be undone.${stays ? ` The main conversation stays, under ${agent}.` : ""}` : stays ? `The group has no conversation to remove. The main conversation stays, under ${agent}.` : "The group has no conversations.";
+		const goes = inIt.map((c) => this.titleOf(agent, c.session));
+		const about = goes.length ? `${goes.join(", ")}: the messages and anything set up only for ${goes.length === 1 ? "this conversation" : "these conversations"} are deleted. This cannot be undone.` : "The group has no conversations.";
 		const sure = await this.pick({ title: goes.length ? `Remove the group ${name} and the ${plural(goes.length, "conversation")} in it permanently?` : `Remove the group ${name}?`, items: [{ value: "yes", label: goes.length ? "Remove permanently" : "Remove the group", about, tone: goes.length ? "bad" : undefined }, { value: "no", label: "Cancel" }] });
 		if (sure !== "yes") return;
+		const unmarks = inIt.map((c) => this.markRemove(agent, c.session));
 		const gone = await this.attempt(() => api.removeGroup(agent, name));
-		if (!gone) return;
+		if (!gone) {
+			for (const u of unmarks) u();
+			return;
+		}
 		for (const session of gone.removed) this.dropTabs(agent, session);
 		if (this.folded.delete(`${agent}:group:${name}`)) {
 			if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.folded", JSON.stringify([...this.folded]));
@@ -4502,20 +4488,56 @@ export class Store extends Model {
 		if (to?.trim()) await this.rename(tab.agent, tab.session, to.trim());
 	}
 
+	/** Marks of removals started in this window (`agent:session` -> tab id watermarks), so their delayed SSE echoes do not close a fresh tab opened right after under the same key. */
+	private ownRemoves = new Map<string, number[]>();
+
+	private markRemove(agent: string, session: string): () => void {
+		const key = `${agent}:${session}`;
+		const mark = uid();
+		const queue = this.ownRemoves.get(key) ?? [];
+		queue.push(mark);
+		this.ownRemoves.set(key, queue);
+		return () => {
+			const i = queue.indexOf(mark);
+			if (i >= 0) queue.splice(i, 1);
+			if (!queue.length) this.ownRemoves.delete(key);
+		};
+	}
+
 	async removeConversation(agent: string, session: string): Promise<void> {
+		const title = this.titleOf(agent, session);
+		const unmark = this.markRemove(agent, session);
 		const gone = await this.attempt(() => api.removeSession(agent, session));
-		if (!gone) return;
+		if (!gone) {
+			unmark();
+			return;
+		}
 		this.dropTabs(agent, session);
 		const with_ = [...(gone.sources.length ? [`${plural(gone.sources.length, "event source")} ${gone.sources.join(", ")}`] : gone.unsubscribed.length ? [`${plural(gone.unsubscribed.length, "subscription")} to ${gone.unsubscribed.join(", ")}`] : []), ...(gone.servers.length ? [`${plural(gone.servers.length, "MCP server")} ${gone.servers.join(", ")}`] : [])];
-		this.flash(`Removed ${agent}'s conversation ${this.titleOf(agent, session)}${with_.length ? `, with ${with_.join(" and ")}` : ""}.`, "muted", with_.length ? 7000 : 4000);
+		this.flash(`Removed ${agent}'s conversation ${title}${with_.length ? `, with ${with_.join(" and ")}` : ""}.`, "muted", with_.length ? 7000 : 4000);
 		void this.refreshConversations(agent);
 	}
 
-	/** A conversation is gone: a tab that showed it has nothing left to show. */
-	private dropTabs(agent: string, session: string): void {
-		this.ended.delete(`${agent}:${session}`);
-		const showing = this.tabs.filter((t) => t.kind === "chat" && t.agent === agent && t.session === session);
-		if (!showing.length) return;
+	/** A conversation is gone: drop its cached state and any tabs that showed it (up to `maxId` when echoing our own removal). */
+	private dropTabs(agent: string, session: string, maxId?: number): void {
+		const key = `${agent}:${session}`;
+		const newer = maxId !== undefined && this.tabs.some((t) => t.kind === "chat" && t.agent === agent && t.session === session && t.id > maxId);
+		if (!newer) {
+			this.ended.delete(key);
+			this.titles.delete(key);
+			this.pins.delete(key);
+			this.taints.delete(key);
+			this.sessionModes.delete(key);
+			this.placed.delete(key);
+			this.selected.delete(conversationKey(agent, session));
+			const list = this.conversations.get(agent);
+			if (list) this.conversations.set(agent, list.filter((c) => c.session !== session));
+		}
+		const showing = this.tabs.filter((t) => t.kind === "chat" && t.agent === agent && t.session === session && (maxId === undefined || t.id <= maxId));
+		if (!showing.length) {
+			if (!newer) this.touch();
+			return;
+		}
 		const holder = this.active && showing.includes(this.active) ? dock.groupHolding(this.dock, this.active.item) : undefined;
 		this.tabs = this.tabs.filter((t) => !showing.includes(t));
 		this.recentTabs = this.recentTabs.filter((t) => this.tabs.includes(t));
@@ -4523,8 +4545,10 @@ export class Store extends Model {
 			this.dock = dock.remove(this.dock, tab.item);
 			tab.approvals.clear();
 		}
-		this.drafts.delete(`${agent}:${session}`);
-		void bridge.termClose(`${agent}:${session}`).catch(() => {});
+		if (!newer) {
+			this.drafts.delete(key);
+			void bridge.termClose(key).catch(() => {});
+		}
 		if (this.active && showing.includes(this.active)) {
 			const { tab: next, reveal } = this.nextAfterClose(holder);
 			if (next) this.activate(next, { reveal });
@@ -5317,7 +5341,13 @@ export class Store extends Model {
 			const ended = this.ended.get(`${agent}:${session}`);
 			if (ended) this.ended.delete(`${agent}:${session}`), this.ended.set(`${agent}:${p.to}`, ended);
 			void this.refreshTaints();
-		} else if (p.change === "remove") this.dropTabs(agent, session);
+		} else if (p.change === "remove") {
+			const key = `${agent}:${session}`;
+			const queue = this.ownRemoves.get(key);
+			const mark = queue?.shift();
+			if (queue && !queue.length) this.ownRemoves.delete(key);
+			this.dropTabs(agent, session, mark);
+		}
 		// Its folder was changed, or a worktree made or discarded, elsewhere (a terminal UI): the chip and the side bar say where it works now.
 		else if (p.change === "folder") return void (await this.followWorktree(agent, session), this.touch());
 		else if (p.change === "model") return void (await this.followModel(agent, session), this.touch());

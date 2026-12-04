@@ -86,10 +86,11 @@ test("conversations: main lists, reads without tool output, pins, renames and ma
 	await h.close();
 });
 
-test("conversations: removing or closing a subscribed tab asks the owner; main and active conversations stay", async () => {
+test("conversations: removing or closing a subscribed tab asks the owner; active conversation stays", async () => {
 	let yes = false;
 	const { h, asked, told, main, as, talk, conv, tabs } = await pine(() => yes);
 	await talk("notes", "Read.");
+	await talk("main", "Helper main.");
 	h.pine.agents.saveUiTabs([{ agent: "main", session: "main" }, { agent: "helper", session: "notes" }], 0);
 	h.pine.agents.pinSession("helper", "notes", true);
 	await until(() => told.length > 0, 2000, "pin event");
@@ -97,14 +98,22 @@ test("conversations: removing or closing a subscribed tab asks the owner; main a
 	const dir = path.join(h.home, "agents", "helper", "sessions", "notes");
 	assert.ok(fs.existsSync(dir));
 
-	// Refuses main, nonexistent, and current conversation without asking.
-	let out = await main(call("remove_conversation", { agent: "helper", name: "main" }), call("remove_conversation", { name: "main" }), call("remove_conversation", { agent: "helper", name: "nothing" }));
-	assert.match(out[0], /main/);
-	assert.match(out[1], /main/);
-	assert.match(out[2], /nothing/);
+	// Refuses nonexistent and current conversation without asking.
+	let out = await main(call("remove_conversation", { name: "main" }), call("remove_conversation", { agent: "helper", name: "nothing" }));
+	assert.match(out[0], /conversation you are in/i);
+	assert.match(out[1], /nothing/);
 	out = await as("main", "side")(call("remove_conversation", { name: "side" }));
 	assert.match(out[0], /conversation/i);
 	assert.equal(asked.length, 0);
+
+	// Another agent's main conversation can be removed with owner approval (keeping agent-scoped subscriptions).
+	yes = true;
+	await main(call("remove_conversation", { agent: "helper", name: "main" }));
+	assert.equal(asked.length, 1);
+	assert.equal(conv("helper", "main"), undefined);
+	asked.length = 0;
+	told.length = 0;
+	yes = false;
 
 	// Denial preserves conversation; approval deletes it.
 	out = await main(call("remove_conversation", { agent: "helper", name: "notes" }));
@@ -223,10 +232,10 @@ test("groups: API and main tools manage groups, branch affinity, expiry protecti
 
 	told.length = 0;
 	const gone = await api.post<any>("/agents/helper/groups", { action: "remove", name: "Okapi 2026" });
-	assert.deepEqual([gone.removed.sort(), gone.kept], [["okapi-api", "okapi-api-branch", "okapi-site", "web-try"], ["main"]]);
+	assert.deepEqual([gone.removed.sort(), gone.kept], [["main", "okapi-api", "okapi-api-branch", "okapi-site", "web-try"], []]);
 	assert.deepEqual([m.conversations("helper"), m.groupOf("helper", "main")], [[], undefined]);
 	assert.ok(!fs.existsSync(path.join(h.home, "agents", "helper", "sessions", "okapi-api")));
-	assert.deepEqual(told.map((x) => x.change).sort(), ["group", "remove", "remove", "remove", "remove"]);
+	assert.deepEqual(told.map((x) => x.change).sort(), ["group", "remove", "remove", "remove", "remove", "remove"]);
 	await assert.rejects(api.post("/agents/helper/groups", { action: "remove", name: "Okapi 2026" }));
 
 	// Main agent group tools: assign, rename, remove (requires owner yes), blocked when tainted.
@@ -368,7 +377,11 @@ test("move: transfers history, pin and outside-content mark to another agent wit
 	await say("scout", "s-2", "GAMMA question", "GAMMA-ANSWER");
 	assert.ok(context(h).includes("ALPHA-ANSWER") && context(h).includes("BETA-ANSWER") && !context(h).includes("TAKEN"));
 
-	await assert.rejects(h.pine.agents.moveSession("main", "main", "scout"));
+	const movedMain = await h.pine.agents.moveSession("main", "main", "scout");
+	assert.equal(movedMain.agent, "scout");
+	assert.match(movedMain.session, /^s[0-9a-z]{6,10}$/);
+	assert.deepEqual(said(h, "scout", movedMain.session), ["MAIN question"]);
+	assert.ok(!h.pine.agents.conversations("main").some((c) => c.session === "main"));
 	await assert.rejects(h.pine.agents.moveSession("scout", "s", "scout"));
 	await assert.rejects(h.pine.agents.moveSession("scout", "s", "nobody"));
 	await assert.rejects(h.pine.agents.moveSession("scout", "s~u", "main"));

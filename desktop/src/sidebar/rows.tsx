@@ -94,8 +94,8 @@ function selectionItems(): MenuEntry[] {
 		{ id: "pin", label: entries.every((e) => e.c.pinned) ? `Unpin ${n} Conversations` : `Pin ${n} Conversations` },
 		{ id: "rename", label: "Rename…", enabled: false },
 		agent ? { id: "move", label: `Move ${n} to Group`, items: groupEntries(agent, entries.every((e) => e.c.group === entries[0].c.group) ? entries[0].c.group : undefined) } : { id: "move", label: `Move ${n} to Group`, enabled: false },
-		// Handed to another agent: every agent but the one all of them are with. An agent's own conversation stays.
-		otherAgents(agent).length && entries.some((e) => e.c.session !== "main") ? { id: "to-agent", label: `Move ${n} to Agent`, items: otherAgents(agent) } : { id: "to-agent", label: `Move ${n} to Agent`, enabled: false },
+		// Handed to another agent: every agent but the one all of them are with.
+		otherAgents(agent).length && entries.some((e) => !e.c.session.endsWith("~u")) ? { id: "to-agent", label: `Move ${n} to Agent`, items: otherAgents(agent) } : { id: "to-agent", label: `Move ${n} to Agent`, enabled: false },
 		{ id: "clear", label: "Clear Selection" },
 		{ id: "sep", label: "", separator: true },
 		{ id: "remove", label: `Remove ${n} Conversations…`, danger: true },
@@ -117,8 +117,6 @@ async function selectionPicked(picked: string | undefined | null): Promise<void>
 
 /** What a conversation's right click offers. */
 export function conversationItems(c: Conv, movable: boolean, agent?: string): MenuEntry[] {
-	const main = c.session === "main";
-	const canRemoveAgent = Boolean(agent && !store.agent(agent)?.main);
 	return [
 		{ id: "open", label: "Open" },
 		...(typeof bridge.newWindow === "function" ? [{ id: "open-in-new-window", label: "Open in New Window" }] : []),
@@ -128,10 +126,10 @@ export function conversationItems(c: Conv, movable: boolean, agent?: string): Me
 		{ id: "pin", label: c.pinned ? "Unpin" : "Pin" },
 		{ id: "rename", label: "Rename…" },
 		...(movable && agent ? [{ id: "move", label: "Move to Group", items: groupEntries(agent, c.group) }] : []),
-		...(!main && agent && !c.session.endsWith("~u") && otherAgents(agent).length ? [{ id: "to-agent", label: "Move to Agent", items: otherAgents(agent) }] : []),
+		...(agent && !c.session.endsWith("~u") && otherAgents(agent).length ? [{ id: "to-agent", label: "Move to Agent", items: otherAgents(agent) }] : []),
 		{ id: "select", label: "Select" },
 		{ id: "sep", label: "", separator: true },
-		...(main ? [{ id: "reset", label: "Start over…" }, ...(canRemoveAgent ? [{ id: "remove", label: "Remove…", danger: true }] : [])] : [{ id: "remove", label: "Remove…", danger: true }]),
+		{ id: "remove", label: "Remove…", danger: true },
 	];
 }
 
@@ -158,12 +156,8 @@ export async function conversationPicked(agent: string, c: Conv, picked: string 
 		if (to?.trim()) await s.rename(agent, c.session, to.trim());
 	}
 	if (picked === "remove") {
-		if (c.session === "main") {
-			await s.removeAgent(agent, { fromMainSession: true });
-		} else {
-			const sure = await s.pick({ title: `Remove the conversation ${s.titleOf(agent, c.session)} with ${agent}?`, items: [{ value: "yes", label: "Remove permanently", about: "This deletes the messages, the permissions you gave the agent here, the conversation's subscriptions, and anything set up only for this conversation.", tone: "bad" }, { value: "no", label: "Cancel" }] });
-			if (sure === "yes") await s.removeConversation(agent, c.session);
-		}
+		const sure = await s.pick({ title: `Remove the conversation ${s.titleOf(agent, c.session)} with ${agent}?`, items: [{ value: "yes", label: "Remove permanently", about: "This deletes the messages, the permissions you gave the agent here, the conversation's subscriptions, and anything set up only for this conversation.", tone: "bad" }, { value: "no", label: "Cancel" }] });
+		if (sure === "yes") await s.removeConversation(agent, c.session);
 	}
 	if (picked === "reset") {
 		await s.openTab(agent, c.session);

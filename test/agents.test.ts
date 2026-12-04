@@ -702,15 +702,21 @@ test("conversations stay until they are removed or unused for too long; pinned, 
 	assert.ok(!fs.existsSync(dir("old")) && !fs.existsSync(dir("tax_2026")) && fs.existsSync(dir("keep")));
 	assert.ok(!fs.existsSync(dir(`keep.reset-${Date.now() - 40 * 86_400_000}`)) && !fs.readdirSync(dir("..")).some((n) => n.includes(".reset-")), "old copies of reset conversations go too");
 
-	// Removed by hand: it stops listening, and its name starts empty. The main conversation is the agent and stays.
-	await assert.rejects(h.pine.agents.removeSession("main", "main"), /stays/);
+	// Removed by hand: it stops listening, and its name starts empty. Removing main clears its history and metadata while keeping agent-scoped subscriptions.
+	await h.pine.sources.subscribe("main", "clock");
 	assert.deepEqual(await h.pine.agents.removeSession("main", "ears"), { removed: true, unsubscribed: ["clock"], sources: [], servers: [] });
-	assert.deepEqual(h.pine.cfg.agents.main.subscribe, []);
+	assert.deepEqual(h.pine.cfg.agents.main.subscribe.map((x) => [x.source, x.session]), [["clock", "main"]]);
+	assert.deepEqual(await h.pine.agents.removeSession("main", "main"), { removed: true, unsubscribed: [], sources: [], servers: [] });
+	assert.deepEqual(h.pine.cfg.agents.main.subscribe.map((x) => [x.source, x.session]), [["clock", "main"]], "agent-scoped subscriptions stay when main is removed");
+	assert.deepEqual(names(), ["keep", "tabbed"]);
 	await h.pine.agents.removeSession("main", "keep");
-	assert.deepEqual(names(), ["main", "tabbed"]);
+	assert.deepEqual(names(), ["tabbed"]);
 	await say("keep", "again");
 	assert.deepEqual(users(h.mock.state.requests.at(-1)), ["again"]);
 	assert.equal(h.pine.agents.conversations("main").find((x) => x.session === "keep")!.pinned, false);
+	await say("main", "after remove");
+	assert.deepEqual(users(h.mock.state.requests.at(-1)), ["after remove"]);
+	assert.equal(h.pine.agents.conversations("main").find((x) => x.session === "main")?.name, undefined);
 	await h.close();
 });
 

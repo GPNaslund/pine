@@ -447,7 +447,7 @@ test("tui: remote (--ssh) mode passes remote folders verbatim, rejects local dro
 	assert.match(said, /ssh me@far pine mcp login tools/);
 });
 
-test("tui: main auto-titles, pins, renames, and removing a non-main agent's main prompts to erase the agent", async (tc) => {
+test("tui: main auto-titles, pins, renames, and removing main deletes only the conversation", async (tc) => {
 	const ui = await open({ agents: { main: {}, scout: {} } }, [110, 30]);
 	tc.after(() => ui.close());
 	await ui.ready();
@@ -464,16 +464,32 @@ test("tui: main auto-titles, pins, renames, and removing a non-main agent's main
 	await until(() => ui.app.screen()[0].includes("main·Release Ops"), 4000, "main tab renamed");
 	assert.equal(ui.app.state().tabs[0].session, "main");
 
-	// On a non-main agent, pressing ctrl+x on main in /sessions opens the agent-removal warning picker.
-	ui.send("/agent scout");
-	await until(() => ui.app.state().tabs.some((x) => x.agent === "scout"), 4000, "scout tab open");
+	// Removing main from /sessions removes the conversation (never the agent) and works for main agent too.
+	ui.send("/new second");
+	await until(() => ui.app.state().tabs.some((x) => x.session === "second"), 4000, "second tab open");
 	ui.send("/sessions");
 	await until(() => ui.app.state().dialog === "conversations", 4000, "sessions list open");
-	ui.term.type(["\x18"]); // ctrl+x on selected main row
-	await until(() => ui.app.state().dialog === "menu", 4000, "erase agent warning picker");
-	await ui.sees("scout");
-	ui.term.type([KEY.enter]); // choose erase agent
-	await until(() => !ui.h.pine.cfg.agents.scout, 6000, "scout agent removed");
+	ui.term.type([KEY.down]); // select Release Ops (pinned, first row)
+	ui.term.type(["\x18"]); // first ctrl+x asks confirmation
+	await ui.sees("remove? ×");
+	ui.term.type(["\x18"]); // second ctrl+x removes main conversation
+	await until(() => !ui.h.pine.agents.conversations("main").some((c) => c.session === "main"), 6000, "main conversation removed");
+	assert.ok(ui.h.pine.cfg.agents.main, "main agent stays");
+	ui.term.type([KEY.esc]);
+	await until(() => !ui.app.state().dialog, 4000, "sessions list closed");
+
+	// On a non-main agent, removing its main conversation removes only the conversation, keeping the agent.
+	ui.send("/agent scout");
+	await until(() => ui.app.state().tabs.some((x) => x.agent === "scout"), 4000, "scout tab open");
+	ui.send("scout work");
+	await until(() => ui.h.pine.agents.conversations("scout").some((c) => c.session === "main"), 4000, "scout main created");
+	ui.send("/sessions");
+	await until(() => ui.app.state().dialog === "conversations", 4000, "scout sessions list open");
+	ui.term.type(["\x18"]); // first ctrl+x asks confirmation
+	await ui.sees("remove? ×");
+	ui.term.type(["\x18"]); // second ctrl+x removes scout's main conversation
+	await until(() => !ui.h.pine.agents.conversations("scout").some((c) => c.session === "main"), 6000, "scout main conversation removed");
+	assert.ok(ui.h.pine.cfg.agents.scout, "scout agent stays");
 });
 
 test("tui: /model switches only the active conversation tab and /model default clears it", async (tc) => {

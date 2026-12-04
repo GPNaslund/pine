@@ -67,15 +67,53 @@ test("conversation create, empty-close cleanup, rename, cross-UI sync, and remov
 	assert.ok(!p.store.tabs.includes(toRemove));
 	assert.ok(!(await kept(p, "scout")).includes(toRemove.session));
 
-	// Selecting a non-main agent's main conversation and removing it prompts to remove the agent itself.
+	// Removing main agent's main conversation removes it cleanly without leaving a phantom main row.
+	await p.store.newConversation("main");
+	const otherMain = p.tab();
+	await p.store.submit(otherMain, say("OTHER", "still here"));
+	await p.until(() => p.answers(otherMain).length === 1 && !otherMain.busy, "second main conversation answered");
+	await p.store.removeConversation("main", "main");
+	assert.ok(!p.store.tabs.includes(mainTab));
+	assert.deepEqual(await kept(p, "main"), [otherMain.session]);
+	await p.until(() => p.store.agentBody("main").rest.map((r) => r.c.session).join(",") === otherMain.session, "no phantom main row left in sidebar");
+
+	// Selecting a non-main agent's main conversation and removing it removes only the conversation, keeping the agent.
 	await p.store.openTab("scout", "main");
+	const scoutMain = p.tab();
+	await p.store.submit(scoutMain, say("SCOUT_MAIN", "hello"));
+	await p.until(() => p.answers(scoutMain).length === 1 && !scoutMain.busy, "scout main answered");
 	p.store.toggleSelected("scout", "main");
 	const removeScoutMain = p.store.removeSelected();
-	const askAgent = await picker(p);
-	assert.match(askAgent.title, /Remove scout's main conversation and the agent scout/);
-	askAgent.done("erase");
+	const askConv = await picker(p);
+	assert.match(askConv.title, /Remove the conversation .* with scout\?/);
+	askConv.done("yes");
 	await removeScoutMain;
-	assert.equal(p.store.agent("scout"), undefined);
+	assert.ok(p.store.agent("scout"), "scout agent stays after removing its main conversation");
+	assert.deepEqual(await kept(p, "scout"), []);
+	assert.ok(p.store.soleConversation("scout"), "empty agent collapses to single untouched row");
+
+	// Bulk remove and move-to-agent include main conversations without skipping them.
+	await p.store.openTab("scout", "main");
+	const scoutMain2 = p.tab();
+	await p.store.submit(scoutMain2, say("MOVE_ME", "moving"));
+	await p.until(() => p.answers(scoutMain2).length === 1 && !scoutMain2.busy, "scout main2 answered");
+	const moving = p.store.moveToAgent([{ agent: "scout", session: "main" }], "main");
+	(await picker(p)).done("yes");
+	await moving;
+	assert.deepEqual(await kept(p, "scout"), []);
+	assert.equal((await kept(p, "main")).length, 2);
+
+	await p.store.openTab("main", "main");
+	const mainAgain = p.tab();
+	await p.store.submit(mainAgain, say("BULK_MAIN", "bulk"));
+	await p.until(() => p.answers(mainAgain).length === 1 && !mainAgain.busy, "main again answered");
+	p.store.toggleSelected("main", "main");
+	p.store.toggleSelected("main", otherMain.session);
+	const removeBulk = p.store.removeSelected();
+	(await picker(p)).done("yes");
+	await removeBulk;
+	assert.ok(!(await kept(p, "main")).includes("main"));
+	assert.ok(!(await kept(p, "main")).includes(otherMain.session));
 });
 
 test("agent refresh, rename, and remove propagate to tabs, scope, and disk; main cannot be removed", async (t) => {

@@ -835,10 +835,6 @@ interface ConversationActions {
 	pin(conv: Conversation): Promise<boolean>;
 	/** Remove for good; resolves with whether it is gone. */
 	remove(conv: Conversation): Promise<boolean>;
-	/** Remove a non-main agent's main conversation (which asks to remove the agent). */
-	removeMain?: (conv: Conversation) => Promise<void>;
-	/** Start the agent's own conversation over (used for the main agent, which cannot be removed). */
-	reset(conv: Conversation): Promise<boolean>;
 	close(): void;
 	redraw(): void;
 }
@@ -889,23 +885,12 @@ class ConversationList implements Component {
 	}
 
 	private async remove(conv: Conversation): Promise<void> {
-		if (conv.session === "main" && this.act.removeMain) {
-			this.asked = undefined;
-			await this.act.removeMain(conv);
-			return;
-		}
 		if (this.asked !== conv.session) {
 			this.asked = conv.session;
 			return this.act.redraw();
 		}
 		this.asked = undefined;
-		// The main agent's own conversation stays: what can be taken away is what was said in it.
-		if (conv.session === "main") {
-			if (await this.act.reset(conv)) {
-				conv.tasks = 0;
-				conv.topic = undefined;
-			}
-		} else if (await this.act.remove(conv)) {
+		if (await this.act.remove(conv)) {
 			this.items = this.items.filter((x) => x !== conv);
 			this.selected = Math.min(this.selected, this.shown().length);
 		}
@@ -964,7 +949,6 @@ class ConversationList implements Component {
 				continue;
 			}
 			const conv = shown[i - 1];
-			const mainResetOnly = conv.session === "main" && !this.act.removeMain;
 			const state = conv.pinned ? "pinned" : conv.group ? "kept in a group" : conv.open ? "open in a tab" : conv.expires ? until(conv.expires) : "kept";
 			const mark = conv.pinned ? c.accent("★") : " ";
 			const label = short(this.labelOf(conv), name - 1);
@@ -974,7 +958,7 @@ class ConversationList implements Component {
 			const left = `${mark} ${on ? c.accent(padded) : padded} ${group}${c.gray(`${conv.tasks} message${conv.tasks === 1 ? "" : "s"} · ${since(conv.last)} · ${state}${tree}`)}`;
 			// At the end of the row, the two things that can be done to it, as words to click.
 			const pin = conv.pinned ? "unpin" : "pin";
-			const x = mainResetOnly ? (this.asked === conv.session ? "reset? ×" : "reset") : this.asked === conv.session ? "remove? ×" : "×";
+			const x = this.asked === conv.session ? "remove? ×" : "×";
 			const right = `${c.accent(pin)}   ${this.asked === conv.session ? c.red(x) : c.gray(x)}`;
 			const room = inner - visibleWidth(right) - 2;
 			const cut = truncateToWidth(left, room);
@@ -2654,57 +2638,15 @@ export class PineTui {
 		this.say(t, c.gray("fresh conversation"));
 	}
 
-	private async eraseAgentFromMain(agent: string): Promise<void> {
-		const d = await this.client.agentDetail(agent).catch(() => undefined);
-		if (d?.main) return this.flash("the main agent administers pine and cannot be removed");
-		const convs = d?.holdings.conversations.length ?? 0;
-		const how = await this.pick(`Remove ${agent}'s main conversation and the agent ${agent}?`, [
-			{ value: "erase", label: "Remove the agent and everything it owns", description: `removing this conversation removes the agent itself, its ${convs} conversation${convs === 1 ? "" : "s"} and its folder (cannot be undone)` },
-			{ value: "keep", label: "Remove the agent but keep the folder", description: "removing this conversation removes the agent; its folder moves to removed/ in pine's home" },
-			{ value: "reset", label: "Just start this conversation over", description: "keeps the agent, deletes only this conversation's messages and settings" },
-			{ value: "no", label: "Cancel" },
-		]);
-		if (how === "reset") {
-			try {
-				await this.client.reset(agent, "main");
-			} catch (e) {
-				return this.flash(errText(e), 6000);
-			}
-			for (const tab of this.tabs) if (tab.kind === "chat" && tab.agent === agent && tab.session === "main") this.freshen(tab);
-			this.flash(`the main conversation of ${agent} starts fresh`);
-			return;
-		}
-		if (how !== "erase" && how !== "keep") return;
-		try {
-			const gone = await this.client.eraseAgent(agent, how === "keep");
-			this.agents = await this.client.agents().catch(() => this.agents.filter((a) => a.id !== agent));
-			for (let i = this.tabs.length - 1; i >= 0; i--) {
-				if (this.tabs[i].kind === "chat" && this.tabs[i].agent === agent) this.tabs.splice(i, 1);
-			}
-			this.convs.delete(agent);
-			if (!this.tabs.includes(this.active)) {
-				if (this.tabs.length) this.activate(this.tabs[0]);
-				else if (this.agents[0]) await this.openTab((this.agents.find((a) => a.main) ?? this.agents[0]).id, "main");
-			}
-			this.saveTabs();
-			this.tui.requestRender();
-			if (gone.problem) this.flash(`${agent} was removed, but the remaining configuration does not load: ${gone.problem}`, 10_000);
-			else this.flash(`removed the agent ${agent}${gone.kept ? ` (folder kept at ${tilde(gone.kept)})` : ""}`, 5000);
-		} catch (e) {
-			this.flash(errText(e), 6000);
-		}
-	}
-
 	private async pickSession(): Promise<void> {
 		const t = this.active;
 		if (t.kind !== "chat") return;
 		if (this.dialog) return;
 		const agent = t.agent;
-		const canRemoveMain = !this.agents.find((a) => a.id === agent)?.main;
 		const isOpen = (session: string) => this.tabs.some((x) => x.kind === "chat" && x.agent === agent && x.session === session);
 		const [found, groups] = await Promise.all([this.client.sessions(agent).catch(() => [] as Conversation[]), this.client.groups(agent).catch((): GroupList => ({ order: "recent", groups: [] }))]);
-		const withMain = found.some((s) => s.session === "main") ? found : [{ session: "main", tasks: 0, last: 0, pinned: false, open: isOpen("main") }, ...found];
-		const list = grouped(withMain.map((s) => ({ ...s, open: isOpen(s.session) })), groups);
+		const rows = found.length ? found : [{ session: "main", tasks: 0, last: 0, pinned: false, open: isOpen("main") }];
+		const list = grouped(rows.map((s) => ({ ...s, open: isOpen(s.session) })), groups);
 		const close = () => this.closeDialog();
 		const view = new ConversationList(`Conversations of ${agent}`, list, t.session, {
 			open: (session) => (close(), void this.openTab(agent, session)),
@@ -2722,6 +2664,7 @@ export class PineTui {
 			},
 			remove: async (conv) => {
 				let gone: { unsubscribed: string[]; sources: string[]; servers: string[] };
+				const title = this.titleOf(agent, conv.session);
 				const inFront = this.active.kind === "chat" && this.active.agent === agent && this.active.session === conv.session;
 				try {
 					gone = await this.client.removeSession(agent, conv.session);
@@ -2729,6 +2672,11 @@ export class PineTui {
 					this.flash(errText(e), 6000);
 					return false;
 				}
+				const key = `${agent}:${conv.session}`;
+				this.topics.delete(key);
+				this.pins.delete(key);
+				const cached = this.convs.get(agent);
+				if (cached) this.convs.set(agent, cached.filter((x) => x.session !== conv.session));
 				// A tab that showed it has nothing left to show. (pine says so to every UI, this one too: the tabs
 				// may have followed that already.)
 				const showing = this.tabs.filter((x) => x.kind === "chat" && x.agent === agent && x.session === conv.session);
@@ -2742,19 +2690,7 @@ export class PineTui {
 				this.saveTabs();
 				// What was set up for it alone went with it; say so, since it is gone for good.
 				const with_ = [...(gone.sources.length ? [`event source${gone.sources.length === 1 ? "" : "s"} ${gone.sources.join(", ")}`] : gone.unsubscribed.length ? [`subscription${gone.unsubscribed.length === 1 ? "" : "s"} to ${gone.unsubscribed.join(", ")}`] : []), ...(gone.servers.length ? [`MCP server${gone.servers.length === 1 ? "" : "s"} ${gone.servers.join(", ")}`] : [])];
-				this.flash(`removed the conversation ${this.titleOf(agent, conv.session)} of ${agent}${with_.length ? `, with ${with_.join(" and ")}` : ""}`, with_.length ? 7000 : 4000);
-				return true;
-			},
-			...(canRemoveMain ? { removeMain: async () => (close(), await this.eraseAgentFromMain(agent)) } : {}),
-			reset: async (conv) => {
-				try {
-					await this.client.reset(agent, conv.session);
-				} catch (e) {
-					this.flash(errText(e), 6000);
-					return false;
-				}
-				for (const tab of this.tabs) if (tab.kind === "chat" && tab.agent === agent && tab.session === conv.session) this.freshen(tab);
-				this.flash(`the ${this.titleOf(agent, conv.session)} conversation of ${agent} starts fresh`);
+				this.flash(`removed the conversation ${title} of ${agent}${with_.length ? `, with ${with_.join(" and ")}` : ""}`, with_.length ? 7000 : 4000);
 				return true;
 			},
 			close,

@@ -806,7 +806,7 @@ given to it there: what the owner allowed in the conversation, the yes to change
 files (`keep:`), its frozen instruction files (`prefix:`: the other agent begins with its own), its
 group, and what was set up for the conversation alone, which `removeSession` removes. The other
 agent then reads what the first one's tools returned: that is the owner's decision, and every UI
-says so in the question before it moves anything. An agent's own conversation, one of an outside
+says so in the question before it moves anything. A conversation of an outside
 run (`~u`), one that works and one in a worktree stay where they are. `test/move.test.ts` fails
 without the mark and with a permission carried over.
 

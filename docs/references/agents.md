@@ -261,8 +261,8 @@ Groups are named folders of an agent's conversations, one level deep, that keep 
 
 A conversation's branches stay in its group. A conversation in a group is never removed for being
 unused. **Removing a group removes every conversation in it for good**, with what was set up for
-each, except the main conversation, and nothing while one of them works. Lists sort by last use or
-by name, main and pinned first.
+each, and nothing while one of them works. Lists sort by last use or
+by name, pinned first.
 
 | Where | Groups |
 |---|---|
@@ -303,9 +303,8 @@ its name and the outside-content mark. It reads everything, also what the first 
 does not get what you allowed the first agent in that conversation (it asks again), the group, or
 what was set up only for that conversation (event sources, MCP servers, skills, schedules, a goal):
 those are removed with the original, as when you remove a conversation. If the other agent has a
-conversation of that name, the moved one is called `name-2`. An agent's own (main) conversation
-stays with it, and so does one that is working or works in a worktree: merge or discard the
-worktree first.
+conversation of that name, the moved one is called `name-2`. A conversation that is working or
+works in a worktree stays where it is: merge or discard the worktree first.
 
 ## Handing work to another agent
 
