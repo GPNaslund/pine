@@ -309,3 +309,20 @@
 [data-slot="message-scroller-viewport"][data-autoscrolling] {
 	scrollbar-color: auto;
 }
+
+/* Base UI's ScrollArea disables the native overlay scrollbar and draws its own track, which stock
+   scroll-area.tsx leaves visible at full opacity whenever content overflows. Hide it at rest like
+   macOS overlay scrollbars, showing it only while scrolling or while the pointer is on the scrollbar
+   itself. Outside any layer so it wins over stock ScrollBar's utilities without modifying it. */
+[data-slot="scroll-area-scrollbar"] {
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 200ms ease 250ms;
+}
+[data-slot="scroll-area-scrollbar"][data-scrolling],
+[data-slot="scroll-area-scrollbar"]:hover,
+[data-slot="scroll-area-scrollbar"]:active {
+	opacity: 1;
+	pointer-events: auto;
+	transition: opacity 100ms ease 0ms;
+}
