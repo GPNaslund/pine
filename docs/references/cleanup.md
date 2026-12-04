@@ -7,7 +7,7 @@ while. Nobody has to be there for it.
 
 ## What goes by itself
 
-pine tidies when it starts and every six hours. `pine storage tidy` does it now.
+pine tidies in the background on its own. `pine storage tidy` does it now.
 
 | What | When it goes | Set by |
 |---|---|---|
