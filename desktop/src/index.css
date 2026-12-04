@@ -241,6 +241,10 @@
 	#root {
 		@apply h-full;
 	}
+	/* Keep the app's own z-indices below Base UI's portals (including a modal popover's backdrop). */
+	#root {
+		@apply isolate;
+	}
 	html {
 		@apply font-sans;
 	}
@@ -271,6 +275,11 @@
 	   a portal is not part of the window's frame, and its DOM is not ours to put a class on. */
 	[data-base-ui-portal] * {
 		-webkit-app-region: no-drag;
+	}
+	/* Base UI's modal backdrop sits inside a portal without a z-index; match the portals' z-50 so a popover or menu
+	   opened inside a Sheet (also a z-50 portal) covers the sheet instead of falling behind it. */
+	[data-base-ui-portal] > [role="presentation"][data-base-ui-inert] {
+		z-index: 50;
 	}
 }
 

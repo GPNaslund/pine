@@ -53,7 +53,8 @@ export function AgentPicker({ agents, scope, standing, onPick, onToggle, onMenu,
 				? `${plural(picked.length, "agent")}: ${picked.map((a) => a.id).join(", ")}`
 				: `All agents (${plural(agents.length, "agent")})`;
 	return (
-		<Popover open={shown} onOpenChange={show} onOpenChangeComplete={(opened) => !opened && onClosed?.()}>
+		// Modal so Base UI's portal backdrop covers the window's drag regions and iframes, letting any click outside close it.
+		<Popover modal open={shown} onOpenChange={show} onOpenChangeComplete={(opened) => !opened && onClosed?.()}>
 			<HoverTooltip disabled={shown}>
 				<TooltipTrigger render={<PopoverTrigger render={<SidebarMenuButton data-slot="agent-picker" data-scope={scope.join(" ")} className="min-w-0 flex-1" aria-label={`Agents shown: ${picked.length ? picked.map((a) => a.id).join(", ") : "all agents"}. Pick others`} onContextMenu={onContextMenu} />} />}>
 					<Shown picked={picked} />
