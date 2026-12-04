@@ -128,8 +128,8 @@ export function BrowserAccessView({ state, now, platform, actions }: { state: Ac
 							</FieldLabel>
 							<FieldDescription>
 								{state.status === "unreachable"
-									? `The app cannot reach the service that browsers use to find this ${computer}. It will keep trying. The rest of the app works as usual.`
-									: "Open your conversations from anywhere in a paired browser over a peer-to-peer connection. When off, the app contacts no service and lets nobody in."}
+									? `Pine can't reach the service that helps your paired devices find this ${computer}. It'll keep trying, and everything else works as usual.`
+									: "Use your Pine chats from a paired phone or browser anywhere over a direct device-to-device connection (peer-to-peer), so no server can read your messages. When off, Pine doesn't contact any service and blocks all remote connections."}
 							</FieldDescription>
 						</FieldContent>
 						<Switch id={`${field}-on`} data-slot="access-switch" checked={state.enabled} disabled={state.problem?.kind === "keychain"} onCheckedChange={turn} />
@@ -139,8 +139,8 @@ export function BrowserAccessView({ state, now, platform, actions }: { state: Ac
 							<FieldLabel htmlFor={`${field}-visible`}>Visible on this network</FieldLabel>
 							<FieldDescription>
 								{state.paused
-									? `Paused until ${new Date(state.paused).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} after 3 refusals. Turn it on to end the pause now.`
-									: `Lets the Pine app on a phone on this network find this ${computer} and ask to connect without a code. You still approve after comparing four digits.`}
+									? `Paused until ${new Date(state.paused).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} because 3 pairing requests were turned down. Turn this back on to unpause it now.`
+									: `Lets the Pine app on a phone on your network spot this ${computer} and ask to pair without a code. You still confirm by matching four digits on both screens.`}
 							</FieldDescription>
 						</FieldContent>
 						<Switch id={`${field}-visible`} data-slot="access-visible" checked={state.visible && !state.paused} disabled={!state.enabled} onCheckedChange={(visible) => change({ visible })} />
@@ -148,7 +148,7 @@ export function BrowserAccessView({ state, now, platform, actions }: { state: Ac
 					<Field orientation="horizontal" data-setting="access-login">
 						<FieldContent>
 							<FieldLabel htmlFor={`${field}-login`}>Open Pine at login</FieldLabel>
-							<FieldDescription>Keeps this {computer} reachable after a restart, without you opening the app.</FieldDescription>
+							<FieldDescription>Starts Pine automatically when you sign in, so your paired devices can still reach this {computer} after a restart.</FieldDescription>
 						</FieldContent>
 						<Switch id={`${field}-login`} data-slot="access-login" checked={state.openAtLogin} onCheckedChange={(openAtLogin) => change({ openAtLogin })} />
 					</Field>
@@ -182,7 +182,7 @@ export function BrowserAccessView({ state, now, platform, actions }: { state: Ac
 											<AlertDialogContent>
 												<AlertDialogHeader>
 													<AlertDialogTitle className="wrap-anywhere">Remove {d.name}?</AlertDialogTitle>
-													<AlertDialogDescription>The device is disconnected now and has to be added again before it can reconnect.</AlertDialogDescription>
+													<AlertDialogDescription>This disconnects the device right away. You'll need to pair it again before it can reconnect.</AlertDialogDescription>
 												</AlertDialogHeader>
 												<AlertDialogFooter>
 													<AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -196,13 +196,13 @@ export function BrowserAccessView({ state, now, platform, actions }: { state: Ac
 						))}
 					</ItemGroup>
 				) : (
-					<Empty className="border-0 py-6"><EmptyHeader><EmptyMedia variant="icon"><LaptopIcon /></EmptyMedia><EmptyTitle>No paired devices</EmptyTitle><EmptyDescription>Scan a code with the device's camera or open a link in its browser.</EmptyDescription></EmptyHeader></Empty>
+					<Empty className="border-0 py-6"><EmptyHeader><EmptyMedia variant="icon"><LaptopIcon /></EmptyMedia><EmptyTitle>No paired devices</EmptyTitle><EmptyDescription>Pair a phone or browser by scanning a QR code or opening a pairing link so it can connect here.</EmptyDescription></EmptyHeader></Empty>
 				)}
 			</Section>
 
 			<Disclosure
 				title="Advanced network & testing"
-				about="Custom service address, TURN relay server, and preview test services."
+				about="Change the connection service, add a backup relay server (TURN) for strict networks, or allow preview test builds."
 				badge={state.testServices ? <Badge variant="destructive" className="h-4">test services on</Badge> : state.relay?.address ? <Badge variant="secondary" className="h-4">relay set</Badge> : undefined}
 				openWhen={openAdvanced}
 			>
@@ -215,13 +215,13 @@ export function BrowserAccessView({ state, now, platform, actions }: { state: Ac
 								<InputGroupButton variant="outline" data-action="save" disabled={service.trim() === state.service} onClick={() => void saveService()}>Save</InputGroupButton>
 							</InputGroupAddon>
 						</InputGroup>
-						<FieldDescription>Where browsers open the web client and find this {computer}. Changing it requires re-pairing existing devices.</FieldDescription>
+						<FieldDescription>The web address where browsers open Pine and find this {computer}. If you change it, you'll need to pair your existing devices again.</FieldDescription>
 						{serviceError ? <FieldError>{serviceError}</FieldError> : null}
 					</Field>
 
 					<FieldSet data-setting="access-relay">
 						<FieldLegend variant="label">Relay server (TURN)</FieldLegend>
-						<FieldDescription>Used when a direct connection is not possible, for example on some mobile networks. Leave empty if you have no relay.</FieldDescription>
+						<FieldDescription>A backup server (TURN relay) that passes your encrypted connection along when strict Wi-Fi or mobile networks block a direct link. Leave this blank if you don't have one.</FieldDescription>
 						<FieldGroup className="gap-3">
 							<Field data-invalid={relayError ? true : undefined}>
 								<FieldLabel htmlFor={`${field}-relay`}>Address</FieldLabel>
@@ -257,7 +257,7 @@ export function BrowserAccessView({ state, now, platform, actions }: { state: Ac
 									Test services
 									<Badge variant="destructive" className="h-4">sensitive</Badge>
 								</FieldTitle>
-								<FieldDescription>Lets a preview of pine's web client pair through its own service. Anyone who can open a pull request can publish one: turn on only while testing.</FieldDescription>
+								<FieldDescription>Lets unreleased preview builds of Pine's web app pair through their own test servers instead of your normal service. Anyone who submits a code change can publish a preview, so turn this on only while testing.</FieldDescription>
 							</FieldContent>
 							<Switch id={`${field}-test`} data-slot="access-test-services" checked={state.testServices === true} onCheckedChange={(testServices) => change({ testServices })} />
 						</Field>
@@ -271,7 +271,7 @@ export function BrowserAccessView({ state, now, platform, actions }: { state: Ac
 					<div data-slot="access-turn-on" className="contents">
 						<AlertDialogHeader>
 							<AlertDialogTitle>Turn on browser access?</AlertDialogTitle>
-							<AlertDialogDescription>This {computer} will wait at the service for the browsers you paired. They can reach it while Pine is open.</AlertDialogDescription>
+							<AlertDialogDescription>This {computer} will stay ready at the connection service so your paired browsers and phones can connect while Pine is open.</AlertDialogDescription>
 						</AlertDialogHeader>
 						<Field orientation="horizontal">
 							<Checkbox id={`${field}-login-first`} checked={login} onCheckedChange={setLogin} />

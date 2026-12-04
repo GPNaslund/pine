@@ -86,11 +86,11 @@ export function settingPlace(key: string): SettingPlacement | undefined {
 
 /** Legacy export kept for callers that list high-level setting groups. */
 export const GROUPS: Array<{ prefix: string; title: string; about: string }> = [
-	{ prefix: "defaults.", title: "Agent defaults", about: "Used by all agents unless an agent's own page says otherwise." },
-	{ prefix: "limits.", title: "Limits & timeouts", about: "How much work runs at the same time, and how long a command or task may run." },
-	{ prefix: "security.", title: "Security & approvals", about: "When pine asks you before an agent continues." },
-	{ prefix: "cleanup.", title: "Cleanup rules", about: "What pine deletes on its own, and when. Each agent can override most of these on its settings page." },
-	{ prefix: "ui.toolCalls", title: "Appearance & conversations", about: "How a conversation shows an agent's work, in this app, the terminal UI and the web client." },
+	{ prefix: "defaults.", title: "Agent defaults", about: "Shared defaults for all agents unless an agent sets its own." },
+	{ prefix: "limits.", title: "Limits & timeouts", about: "How many tasks can run at once, and how long commands or tasks can run." },
+	{ prefix: "security.", title: "Security & approvals", about: "When pine asks for your permission before an agent acts." },
+	{ prefix: "cleanup.", title: "Cleanup rules", about: "What pine deletes automatically and when. Each agent can set its own rules too." },
+	{ prefix: "ui.toolCalls", title: "Appearance & conversations", about: "How conversations show what an agent is doing in this app, the terminal, and the web client." },
 ];
 
 const at = (name: string) => `[data-find="${name}"]`;
@@ -99,86 +99,86 @@ type Static = { id: string; section: string; tab?: string; path?: string[]; titl
 
 export const PLACES: Static[] = [
 	// General
-	{ id: "theme", section: "general", path: ["Appearance & conversations"], title: "Theme", about: "The app's colors, from a VS Code color theme.", words: "dark light appearance color colour look", find: "[data-setting=theme]" },
-	{ id: "notifications", section: "general", path: ["Appearance & conversations"], title: "Notifications", about: "When an agent is done, stops, or asks you something while the window is in the background.", words: "notify alert banner sound", find: at("notifications") },
-	{ id: "question-cards", section: "general", path: ["Appearance & conversations"], title: "Answer questions with a card", about: "An agent's questions as a card above the box you type in, or in the conversation only.", words: "question ask choices options card questionnaire answer", find: at("question-cards") },
-	{ id: "updates", section: "general", path: ["App & pine"], title: "Updates", about: "Look for a newer version of the app now.", words: "version release new check restart upgrade", find: "[data-setting=updates]", when: (s) => s.updates },
-	{ id: "updates-at-start", section: "general", path: ["App & pine"], title: "Check for updates at start", words: "github version", find: at("updates-at-start"), when: (s) => s.updates },
-	{ id: "auto-update", section: "general", path: ["App & pine"], title: "Update automatically", words: "background install download", find: at("auto-update"), when: (s) => s.updates && s.selfUpdate },
-	{ id: "pine", section: "general", path: ["App & pine"], title: "pine and the log", about: "The program behind the app that runs your agents.", words: "daemon service connected version log restart sandbox", find: at("pine") },
-	{ id: "keep-running", section: "general", path: ["App & pine"], title: "Keep pine running after the app quits", words: "background quit close window daemon", find: at("keep-running"), when: (s) => s.local },
-	{ id: "command", section: "general", path: ["System & CLI"], title: "The pine command in a terminal", words: "cli shell path install command line", find: at("command"), when: (s) => s.local },
-	{ id: "home", section: "general", path: ["System & CLI"], title: "Home folder", about: "Where pine keeps agents and settings on this computer.", words: "~/.pine data location directory", find: at("home"), when: (s) => s.local },
+	{ id: "theme", section: "general", path: ["Appearance & conversations"], title: "Theme", about: "Pick the app's colors using any VS Code color theme.", words: "dark light appearance color colour look", find: "[data-setting=theme]" },
+	{ id: "notifications", section: "general", path: ["Appearance & conversations"], title: "Notifications", about: "Get desktop alerts when an agent finishes, stops, or needs your input while the app is in the background.", words: "notify alert banner sound done", find: at("notifications") },
+	{ id: "question-cards", section: "general", path: ["Appearance & conversations"], title: "Answer questions with a card", about: "Show an agent's questions in a card above the message box, or inline in the chat.", words: "question ask choices options card questionnaire answer conversation", find: at("question-cards") },
+	{ id: "updates", section: "general", path: ["App & pine"], title: "Updates", about: "Check if a newer version of Pine is available right now.", words: "version release new check restart upgrade", find: "[data-setting=updates]", when: (s) => s.updates },
+	{ id: "updates-at-start", section: "general", path: ["App & pine"], title: "Check for updates at start", about: "Check GitHub for a new app version each time Pine starts.", words: "github version", find: at("updates-at-start"), when: (s) => s.updates },
+	{ id: "auto-update", section: "general", path: ["App & pine"], title: "Update automatically", about: "Download app updates in the background and install them when you restart or quit.", words: "background install download", find: at("auto-update"), when: (s) => s.updates && s.selfUpdate },
+	{ id: "pine", section: "general", path: ["App & pine"], title: "pine and the log", about: "Status, logs, and restart controls for the background service running your agents.", words: "daemon service connected version log restart sandbox", find: at("pine") },
+	{ id: "keep-running", section: "general", path: ["App & pine"], title: "Keep pine running after the app quits", about: "Keep schedules, event sources, and Telegram active even after you quit the app.", words: "background quit close window daemon", find: at("keep-running"), when: (s) => s.local },
+	{ id: "command", section: "general", path: ["System & CLI"], title: "The pine command in a terminal", about: "Install or remove the pine command so you can run pine from your terminal.", words: "cli shell path install command line", find: at("command"), when: (s) => s.local },
+	{ id: "home", section: "general", path: ["System & CLI"], title: "Home folder", about: "The folder on this computer where pine stores your agents and settings.", words: "~/.pine data location directory", find: at("home"), when: (s) => s.local },
 
 	// Models
-	{ id: "default-model", section: "models", tab: "providers", title: "Default model", about: "The model all agents use unless an agent has its own.", words: "fallback llm", find: "[data-setting=fallback-model]" },
-	{ id: "providers", section: "models", tab: "providers", title: "Subscriptions and API keys", about: "Sign in to a provider on the internet.", words: "sign in login account key token claude chatgpt openai anthropic gemini mistral openrouter copilot", find: at("providers") },
-	{ id: "model-servers", section: "models", tab: "providers", title: "Models on your own computer", about: "Connect a model you run yourself.", words: "local llama.cpp llama ollama lm studio server offline limit runs at the same time at once parallel concurrent slots", find: at("model-servers") },
-	{ id: "acp", section: "models", tab: "acp", title: "Agent Client Protocol", about: "Use a coding agent you already pay for as the model of a pine agent.", words: "acp claude code codex coding agent program plan install registry harness antigravity gemini opencode", find: at("acp") },
-	{ id: "decision-models", section: "models", tab: "decisions", title: "Decision models", about: "Fast models that answer a route's questions with a probability, an option or a level.", words: "decision decide typesafe jev pinecone classify classifier probability judge triage urgent route ask", find: at("decision-models") },
+	{ id: "default-model", section: "models", tab: "providers", title: "Default model", about: "The AI model all agents use unless an agent picks its own.", words: "fallback llm", find: "[data-setting=fallback-model]" },
+	{ id: "providers", section: "models", tab: "providers", title: "Subscriptions and API keys", about: "Connect your cloud AI accounts or API keys.", words: "sign in login account key token internet cloud claude chatgpt openai anthropic gemini mistral openrouter copilot", find: at("providers") },
+	{ id: "model-servers", section: "models", tab: "providers", title: "Models on your own computer", about: "Connect a local AI server running on your own computer.", words: "local llama.cpp llama ollama lm studio server offline limit runs at the same time at once parallel concurrent slots", find: at("model-servers") },
+	{ id: "acp", section: "models", tab: "acp", title: "Agent Client Protocol", about: "Run a coding agent you already pay for (like Claude Code or Codex) as a pine agent's model.", words: "acp claude code codex coding agent program plan install registry harness antigravity gemini opencode", find: at("acp") },
+	{ id: "decision-models", section: "models", tab: "decisions", title: "Decision models", about: "Fast models that answer quick yes/no, choice, or level questions for automation routes.", words: "decision decide typesafe jev pinecone classify classifier probability option judge triage urgent route ask", find: at("decision-models") },
 
 	// Agents
-	{ id: "new-agent", section: "agents", tab: "list", title: "New agent", words: "create add make agent" },
-	{ id: "shared-instructions", section: "agents", tab: "shared", title: "Instructions for all agents", about: "Notes that all agents read with each message.", words: "AGENTS.md TOOLS.md USER.md shared everybody prompt rules", find: at("shared-instructions") },
+	{ id: "new-agent", section: "agents", tab: "list", title: "New agent", about: "Create a new agent with its own instructions, model, and permissions.", words: "create add make agent" },
+	{ id: "shared-instructions", section: "agents", tab: "shared", title: "Instructions for all agents", about: "Shared instruction files that every agent reads before replying.", words: "AGENTS.md TOOLS.md USER.md shared everybody prompt rules notes", find: at("shared-instructions") },
 
 	// Tools & Web (section: mcp)
-	{ id: "add-mcp", section: "mcp", title: "MCP servers", about: "Servers that give agents more tools.", words: "add tools connect integration plugin mcp", find: at("mcp-servers") },
-	{ id: "web-search", section: "mcp", title: "Web search", about: "The engine agents search with, and keys for Brave and Keenable.", words: "brave keenable duckduckgo search engine api key token", find: at("web-search") },
-	{ id: "browser", section: "mcp", path: ["Browser"], title: "Browser for the web tools", words: "chromium playwright download fetch web", find: "[data-setting=browser]", when: (s) => s.local },
-	{ id: "own-browser", section: "mcp", path: ["Browser"], title: "Your own browser", about: "Agents work in your Chrome, Brave or Edge, in a tab group of their own.", words: "chrome brave edge extension tab group logins cookies sign in captcha", find: "[data-setting=own-browser]" },
+	{ id: "add-mcp", section: "mcp", title: "MCP servers", about: "Add external tool servers (MCP) that give your agents extra abilities.", words: "add tools connect integration plugin mcp", find: at("mcp-servers") },
+	{ id: "web-search", section: "mcp", title: "Web search", about: "Pick which search engine agents use, and add API keys for Brave or Keenable.", words: "brave keenable duckduckgo search engine api key token", find: at("web-search") },
+	{ id: "browser", section: "mcp", path: ["Browser"], title: "Browser for the web tools", about: "Download or check the built-in browser that agents use to open web pages.", words: "chromium playwright download fetch web", find: "[data-setting=browser]", when: (s) => s.local },
+	{ id: "own-browser", section: "mcp", path: ["Browser"], title: "Your own browser", about: "Let agents open pages in your own Chrome, Brave, or Edge inside a separate tab group.", words: "chrome brave edge extension tab group logins cookies sign in captcha", find: "[data-setting=own-browser]" },
 
 	// Skills & Extensions
-	{ id: "new-skill", section: "skills", title: "New skill", words: "add write recipe how-to" },
-	{ id: "install-extension", section: "extensions", title: "Install an extension", about: "A pi extension or package, from npm, git or a file.", words: "add plugin plugins package pi npm git addon add-on install" },
+	{ id: "new-skill", section: "skills", title: "New skill", about: "Add a reusable step-by-step guide that agents can follow.", words: "add write recipe how-to" },
+	{ id: "install-extension", section: "extensions", title: "Install an extension", about: "Install a pi extension or package from npm, git, or a local file.", words: "add plugin plugins package pi npm git addon add-on install" },
 
 	// Events
-	{ id: "sources", section: "events", tab: "sources", title: "Sources", about: "Sources report when something happens in a folder, a web page, a chat or a device.", words: "subscribe watch trigger telegram mail folder webhook", find: at("sources") },
-	{ id: "schedules", section: "events", tab: "schedules", title: "Schedules", about: "Tasks for agents at set times.", words: "cron timer reminder every morning later", find: at("schedules") },
-	{ id: "routes", section: "events", tab: "routes", title: "Routes", about: "Rules that do one thing when an event arrives.", words: "rule automation filter", find: at("routes") },
-	{ id: "event-log", section: "events", title: "Event log", words: "history what happened" },
+	{ id: "sources", section: "events", tab: "sources", title: "Sources", about: "Watch folders, web pages, email, chats, or devices and report when something changes.", words: "subscribe watch trigger telegram mail folder webhook", find: at("sources") },
+	{ id: "schedules", section: "events", tab: "schedules", title: "Schedules", about: "Run agent tasks automatically on a schedule or when pine starts.", words: "cron timer reminder every morning later", find: at("schedules") },
+	{ id: "routes", section: "events", tab: "routes", title: "Routes", about: "Rules that react automatically when an event arrives.", words: "rule automation filter", find: at("routes") },
+	{ id: "event-log", section: "events", title: "Event log", about: "Live history of events from your sources, schedules, and agents.", words: "history what happened" },
 
 	// Safety & Limits
-	{ id: "safety-security", section: "safety", title: "Security & approvals", about: "When pine asks you before an agent continues.", words: "approval timeout taint outside content bypass sandbox ask access", find: at("safety-security") },
-	{ id: "safety-limits", section: "safety", title: "Limits & timeouts", about: "Concurrent runs, sub-agents, downloads, and command/task timeouts.", words: "concurrent parallel subagents pool download timeout bash task", find: at("safety-limits") },
+	{ id: "safety-security", section: "safety", title: "Security & approvals", about: "When pine asks for your permission before an agent acts.", words: "approval timeout taint outside content bypass sandbox ask access", find: at("safety-security") },
+	{ id: "safety-limits", section: "safety", title: "Limits & timeouts", about: "How many tasks and helpers can run at once, download limits, and time limits.", words: "concurrent parallel subagents pool download timeout bash task", find: at("safety-limits") },
 
 	// Storage
-	{ id: "storage-agents", section: "storage", tab: "usage", title: "What each agent takes", about: "Conversations, workspace, temp files, caches and trash, per agent.", words: "disk space size room full cache trash temp clear tidy clean", find: at("storage-agents") },
-	{ id: "storage-pine", section: "storage", tab: "usage", title: "What pine itself takes", words: "database log events pictures undo disk space size", find: at("storage-pine") },
-	{ id: "storage-cleanup", section: "storage", tab: "cleanup", title: "Automatic cleanup rules", about: "What pine deletes on its own, and when.", words: "cleanup tidy retention days cache trash temp logs events worktree", find: at("storage-cleanup") },
+	{ id: "storage-agents", section: "storage", tab: "usage", title: "What each agent takes", about: "Disk space used by each agent's chats, workspace files, temp files, caches, and trash.", words: "disk space size room full cache trash temp clear tidy clean conversations", find: at("storage-agents") },
+	{ id: "storage-pine", section: "storage", tab: "usage", title: "What pine itself takes", about: "Disk space used by pine's database, logs, saved pictures, and undo history.", words: "database log events pictures undo disk space size", find: at("storage-pine") },
+	{ id: "storage-cleanup", section: "storage", tab: "cleanup", title: "Automatic cleanup rules", about: "Rules for what old files, logs, and chats pine deletes automatically.", words: "cleanup tidy retention days cache trash temp logs events worktree", find: at("storage-cleanup") },
 
 	// Environments & Browser access
-	{ id: "add-machine", section: "environments", title: "Add a machine", about: "Use the pine of another machine over SSH.", words: "ssh remote server host computer", find: at("add-machine") },
-	{ id: "machine-needs", section: "environments", title: "Machine requirements", words: "ssh key authorized_keys setup", find: at("machine-needs") },
-	{ id: "access-computer", section: "access", title: "Browser access on this computer", about: "Reach this computer's pine from a browser or a phone.", words: "remote phone mobile web pair qr", find: at("access-computer"), when: (s) => s.access },
-	{ id: "access-devices", section: "access", title: "Paired devices", words: "phone browser pair qr code remove", find: at("access-devices"), when: (s) => s.access },
-	{ id: "access-service", section: "access", path: ["Advanced"], title: "Service address", words: "meeting service worker url web client", find: "[data-setting=access-service]", when: (s) => s.access },
-	{ id: "access-relay", section: "access", path: ["Advanced"], title: "Relay server (TURN)", words: "turn stun nat network mobile", find: "[data-setting=access-relay]", when: (s) => s.access },
-	{ id: "access-test-services", section: "access", path: ["Advanced"], title: "Test services", words: "preview pr test sensitive", find: "[data-setting=access-test-services]", when: (s) => s.access },
+	{ id: "add-machine", section: "environments", title: "Add a machine", about: "Connect to pine running on another computer over SSH (secure remote login).", words: "ssh remote server host computer", find: at("add-machine") },
+	{ id: "machine-needs", section: "environments", title: "Machine requirements", about: "What a remote computer needs set up before you can connect over SSH.", words: "ssh key authorized_keys setup", find: at("machine-needs") },
+	{ id: "access-computer", section: "access", title: "Browser access on this computer", about: "Let a paired browser or phone reach pine on this computer directly.", words: "remote phone mobile web pair qr", find: at("access-computer"), when: (s) => s.access },
+	{ id: "access-devices", section: "access", title: "Paired devices", about: "Browsers and phones paired with this computer, plus options to add or remove them.", words: "phone browser pair qr code remove", find: at("access-devices"), when: (s) => s.access },
+	{ id: "access-service", section: "access", path: ["Advanced"], title: "Service address", about: "The web address browsers use to find this computer when connecting.", words: "meeting service worker url web client", find: "[data-setting=access-service]", when: (s) => s.access },
+	{ id: "access-relay", section: "access", path: ["Advanced"], title: "Relay server (TURN)", about: "A TURN relay server that passes traffic through when a direct connection is blocked.", words: "turn stun nat network mobile", find: "[data-setting=access-relay]", when: (s) => s.access },
+	{ id: "access-test-services", section: "access", path: ["Advanced"], title: "Test services", about: "Allow preview builds of the web client to pair with this computer while testing.", words: "preview pr test sensitive", find: "[data-setting=access-test-services]", when: (s) => s.access },
 ];
 
 /** The fields of an agent's page, found for each agent, with the tab they live on. */
-export const AGENT_PLACES: Array<{ id: string; tab: string; path: string; title: string; words?: string; main?: false }> = [
-	{ id: "model", tab: "overview", path: "Overview", title: "Model", words: "llm" },
-	{ id: "reasoning", tab: "overview", path: "Overview", title: "Reasoning", words: "thinking effort think" },
-	{ id: "mode", tab: "overview", path: "Overview", title: "Mode", words: "safe manual auto bypass sandbox ask" },
-	{ id: "scroll", tab: "overview", path: "Overview", title: "When you send a message", words: "scroll conversation" },
-	{ id: "subagent-wait", tab: "overview", path: "Overview", title: "Wait for sub-agents", words: "subagent background wait" },
-	{ id: "conversations", tab: "overview", path: "Overview", title: "Conversations and workspace", words: "workspace folder files chats" },
-	{ id: "remove", tab: "overview", path: "Overview", title: "Remove this agent", words: "delete", main: false },
-	{ id: "instructions", tab: "instructions", path: "Instructions", title: "Instructions", words: "AGENTS.md SOUL.md TOOLS.md MEMORY.md prompt files" },
-	{ id: "network", tab: "permissions", path: "Permissions", title: "Network for shell commands", words: "internet offline" },
-	{ id: "tools", tab: "permissions", path: "Permissions", title: "Built-in tools", words: "bash edit write read grep" },
-	{ id: "delegates", tab: "permissions", path: "Permissions", title: "Can delegate to", words: "hand tasks other agents" },
-	{ id: "folders", tab: "permissions", path: "Permissions", title: "Folders outside the workspace", words: "read write access directory" },
-	{ id: "listen", tab: "permissions", path: "Permissions", title: "Events its routes can react to", words: "listen topics routes hear webhook hook emit own events", main: false },
-	{ id: "mcp", tab: "capabilities", path: "Capabilities", title: "MCP servers", words: "tools connect integration own" },
-	{ id: "skills", tab: "capabilities", path: "Capabilities", title: "Skills", words: "recipe how-to own" },
-	{ id: "extensions", tab: "capabilities", path: "Capabilities", title: "Extensions", words: "plugin plugins package pi addon own" },
-	{ id: "sources", tab: "capabilities", path: "Capabilities", title: "Sources", words: "events subscribe listen watch trigger own" },
-	{ id: "schedules", tab: "capabilities", path: "Capabilities", title: "Schedules", words: "cron timer reminder every morning own" },
-	{ id: "routes", tab: "capabilities", path: "Capabilities", title: "Routes", words: "rule automation filter events own" },
-	{ id: "cleanup", tab: "cleanup", path: "Cleanup", title: "Cleanup", words: "tidy delete remove old days cache temp trash storage disk space conversations folders workspace automatic ask off unused received" },
-	{ id: "protect", tab: "cleanup", path: "Cleanup", title: "Protected files and folders", words: "protect keep safe never delete folder files tidy" },
+export const AGENT_PLACES: Array<{ id: string; tab: string; path: string; title: string; about?: string; words?: string; main?: false }> = [
+	{ id: "model", tab: "overview", path: "Overview", title: "Model", about: "Pick the AI model this agent uses, or follow the global default.", words: "llm" },
+	{ id: "reasoning", tab: "overview", path: "Overview", title: "Reasoning", about: "Set how long the model thinks before answering.", words: "thinking effort think" },
+	{ id: "mode", tab: "overview", path: "Overview", title: "Mode", about: "Choose whether this agent works in a sandbox (locked workspace) and when it asks permission.", words: "safe manual auto bypass sandbox ask" },
+	{ id: "scroll", tab: "overview", path: "Overview", title: "When you send a message", about: "Control how the chat scrolls when you send a new message.", words: "scroll conversation" },
+	{ id: "subagent-wait", tab: "overview", path: "Overview", title: "Wait for sub-agents", about: "Decide if this agent waits for its helper sub-agents to finish or moves on.", words: "subagent background wait" },
+	{ id: "conversations", tab: "overview", path: "Overview", title: "Conversations and workspace", about: "View this agent's chats and open its workspace folder.", words: "workspace folder files chats" },
+	{ id: "remove", tab: "overview", path: "Overview", title: "Remove this agent", about: "Delete this agent along with its chats, skills, sources, schedules, and routes.", words: "delete", main: false },
+	{ id: "instructions", tab: "instructions", path: "Instructions", title: "Instructions", about: "Edit the instruction and memory files this agent reads before replying.", words: "AGENTS.md SOUL.md TOOLS.md MEMORY.md prompt files" },
+	{ id: "network", tab: "permissions", path: "Permissions", title: "Network for shell commands", about: "Let shell commands reach the internet in safe or manual mode.", words: "internet offline" },
+	{ id: "tools", tab: "permissions", path: "Permissions", title: "Built-in tools", about: "Pick which built-in tools (like bash, read, edit, and write) this agent can use.", words: "bash edit write read grep" },
+	{ id: "delegates", tab: "permissions", path: "Permissions", title: "Can delegate to", about: "Choose which other agents this agent can hand tasks to.", words: "hand tasks other agents" },
+	{ id: "folders", tab: "permissions", path: "Permissions", title: "Folders outside the workspace", about: "Give this agent read or write access to extra folders outside its workspace.", words: "read write access directory" },
+	{ id: "listen", tab: "permissions", path: "Permissions", title: "Events its routes can react to", about: "List custom event topics this agent's own routes can react to.", words: "listen topics routes hear webhook hook emit own events", main: false },
+	{ id: "mcp", tab: "capabilities", path: "Capabilities", title: "MCP servers", about: "External tool servers (MCP) only this agent can use.", words: "tools connect integration own" },
+	{ id: "skills", tab: "capabilities", path: "Capabilities", title: "Skills", about: "Reusable step-by-step guides only this agent uses.", words: "recipe how-to own" },
+	{ id: "extensions", tab: "capabilities", path: "Capabilities", title: "Extensions", about: "pi extensions and packages installed only for this agent.", words: "plugin plugins package pi addon own" },
+	{ id: "sources", tab: "capabilities", path: "Capabilities", title: "Sources", about: "Event sources that watch for changes for this agent.", words: "events subscribe listen watch trigger own" },
+	{ id: "schedules", tab: "capabilities", path: "Capabilities", title: "Schedules", about: "Timed tasks that run on a schedule for this agent.", words: "cron timer reminder every morning own" },
+	{ id: "routes", tab: "capabilities", path: "Capabilities", title: "Routes", about: "Rules that react automatically to events for this agent.", words: "rule automation filter events own" },
+	{ id: "cleanup", tab: "cleanup", path: "Cleanup", title: "Cleanup", about: "Set automatic cleanup rules for this agent, overriding the global defaults.", words: "tidy delete remove old days cache temp trash storage disk space conversations folders workspace automatic ask off unused received" },
+	{ id: "protect", tab: "cleanup", path: "Cleanup", title: "Protected files and folders", about: "Files and folders in this workspace that pine and the agent can never delete.", words: "protect keep safe never delete folder files tidy" },
 ];
 
 /** What pine has, as the pages show it. Each list may be missing: a page that failed to load finds nothing. */
@@ -229,6 +229,7 @@ export function entries(shown: Shown, lists: Lists): Entry[] {
 					id: `agent:${a.id}:${f.id}`,
 					title: f.title,
 					path: [LABELS.agents, a.id, ...(f.path === f.title ? [] : [f.path])],
+					about: f.about,
 					words: f.words,
 					place: { section: "agents", agent: a.id, tab: f.tab, find: at(`agent-${f.id}`) },
 				});

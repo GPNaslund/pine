@@ -121,7 +121,7 @@ function matchesFind(find: string | undefined, needles: readonly string[]): bool
 
 function Access() {
 	return (
-		<Page title="Browser access" lead={`Use your conversations from a browser on your phone or another computer, running on this ${computerWord(store.platform)}'s pine. You pair a device once by scanning a code here, and it connects automatically after that.`}>
+		<Page title="Browser access" lead={`Use your Pine chats from a browser or phone on another device, powered by this ${computerWord(store.platform)}. Pair a device once by scanning a QR code here, and it connects automatically after that.`}>
 			<BrowserAccess />
 		</Page>
 	);
@@ -200,7 +200,7 @@ function ForField({ id, items, value, onChange }: { id: string; items: Array<{ v
 		<Field>
 			<FieldLabel htmlFor={id}>For</FieldLabel>
 			<Choose id={id} items={items} value={value} onChange={onChange} />
-			<FieldDescription>{value ? `Only ${value} gets it. It appears on ${value}'s page.` : "All agents get it."}</FieldDescription>
+			<FieldDescription>{value ? `Only ${value} can use it. You'll find it on ${value}'s page.` : "Every agent can use it."}</FieldDescription>
 		</Field>
 	);
 }
@@ -545,11 +545,11 @@ function General() {
 	const systemOpen = matchesFind(s.settingsFind?.find, ["command", "home"]);
 
 	return (
-		<Page title="General" lead="Appearance, everyday defaults, updates and the pine service.">
+		<Page title="General" lead="How Pine looks, everyday agent defaults, app updates, and the Pine background service.">
 			{service?.olderThan ? (
 				<Alert data-notice="older-pine">
 					<TriangleAlertIcon />
-					<AlertDescription>{`This pine is ${service.version}, older than the pine this app ships with (${service.olderThan}). The app did not start it and so leaves it alone. Restart that pine on ${service.olderThan} (update it with "pine update" if it was installed separately), or stop it and the app will start the pine it ships with.`}</AlertDescription>
+					<AlertDescription>{`This computer is running Pine ${service.version}, which is older than the version built into this app (${service.olderThan}). Because this app didn't start it, it won't stop it automatically. Update it with "pine update" and restart it, or stop it so this app can start Pine ${service.olderThan} for you.`}</AlertDescription>
 				</Alert>
 			) : null}
 			{notes.length ? (
@@ -565,21 +565,21 @@ function General() {
 			{!overview.data && !overview.error ? <div data-slot="settings-overview-skeleton"><SettingsItem skeleton /></div> : null}
 			{overview.error ? <Failed error={overview.error} /> : null}
 
-			<Section title="Appearance & conversations" about="How Pine looks and notifies you.">
+			<Section title="Appearance & conversations" about="Pick your theme, choose how chats look, and set up notifications.">
 				<SettingsRows>
 					<ThemePicker />
 					{toolCalls ? <SettingRow s={toolCalls} reload={settings.reload} /> : null}
 					<Field orientation="horizontal" data-find="question-cards">
 						<FieldContent>
 							<FieldLabel htmlFor={`${field}-question-cards`}>Answer questions with a card</FieldLabel>
-							<FieldDescription>Show an agent's choices in a card above the input box instead of inline.</FieldDescription>
+							<FieldDescription>When on, an agent's questions pop up in a neat card right above the message box. When off, they show up inside the chat instead.</FieldDescription>
 						</FieldContent>
 						<Switch id={`${field}-question-cards`} checked={s.prefs.questionCards !== false} onCheckedChange={(questionCards) => void setPref({ questionCards })} />
 					</Field>
 					<Field orientation="horizontal" data-find="notifications">
 						<FieldContent>
 							<FieldLabel htmlFor={`${field}-notify`}>Notifications</FieldLabel>
-							<FieldDescription>Alert you in the background when an agent finishes, stops or needs approval.</FieldDescription>
+							<FieldDescription>Send a desktop notification when Pine is in the background and an agent finishes, stops, or needs your OK.</FieldDescription>
 						</FieldContent>
 						<Switch id={`${field}-notify`} checked={s.prefs.notify} onCheckedChange={(notify) => void setPref({ notify })} />
 					</Field>
@@ -590,7 +590,7 @@ function General() {
 				quickDefaults && quickDefaults.length > 0 ? (
 					<Section
 						title="Agent defaults"
-						about="Applied to all agents unless an agent overrides them."
+						about="Starting settings for every agent. You can still pick different ones on any agent's page."
 						actions={<Button variant="ghost" size="sm" onClick={() => s.setSettingsPlace("safety", undefined)}>Safety & limits<ChevronRightIcon data-icon="inline-end" /></Button>}
 					>
 						<SettingsRows>
@@ -604,7 +604,7 @@ function General() {
 				<SettingsGroupSkeleton rows={3} />
 			)}
 
-			<Section title="App & pine" about="The background service running your agents, and app updates.">
+			<Section title="App & pine" about="The Pine background service that runs your agents, plus app updates.">
 				<SettingsRows>
 					<Field orientation="responsive" data-find="pine">
 						<FieldContent className="min-w-0">
@@ -612,8 +612,8 @@ function General() {
 								{service ? `pine ${service.version ?? ""}` : "pine"}
 								<Badge variant={s.connected ? "default" : "outline"} className="h-4">{s.connected ? "connected" : "not connected"}</Badge>
 							</FieldTitle>
-							{overview.data ? <FieldDescription>{`Main agent: ${overview.data.main} · ${overview.data.sandbox ? "sandbox available" : "no sandbox on this system"}`}</FieldDescription> : !overview.error ? <Skeleton data-slot="settings-overview-skeleton" className="h-3.5 w-48" /> : null}
-							<FieldDescription>{service?.host ? `Connected to ${service.host} over SSH.` : service ? (service.started ? `Started by this app (${service.mode}).` : "Already running when the app started.") : "Not running."}</FieldDescription>
+							{overview.data ? <FieldDescription>{`Main agent: ${overview.data.main} · ${overview.data.sandbox ? "sandbox ready (safe locked-down mode works)" : "no sandbox on this computer"}`}</FieldDescription> : !overview.error ? <Skeleton data-slot="settings-overview-skeleton" className="h-3.5 w-48" /> : null}
+							<FieldDescription>{service?.host ? `Connected to ${service.host} over SSH (remote connection).` : service ? (service.started ? `Started by this app (${service.mode}).` : "Already running when you opened the app.") : "Not running."}</FieldDescription>
 						</FieldContent>
 						{(service?.started && local) || (overview.data && !s.remote) ? (
 							<Control>
@@ -626,7 +626,7 @@ function General() {
 						<Field orientation="horizontal" data-find="keep-running">
 							<FieldContent>
 								<FieldLabel htmlFor={`${field}-keep-running`}>Keep pine running after the app quits</FieldLabel>
-								<FieldDescription>Schedules, sources and Telegram stay active while the window is closed.</FieldDescription>
+								<FieldDescription>When on, Pine stays running after you quit the app so schedules, sources, and Telegram keep working. When off, quitting the app stops Pine too.</FieldDescription>
 							</FieldContent>
 							<Switch id={`${field}-keep-running`} checked={s.prefs.keepRunning} onCheckedChange={(keepRunning) => void setPref({ keepRunning })} />
 						</Field>
@@ -638,7 +638,7 @@ function General() {
 									Pine {s.versions.app}
 									{update ? <Badge variant="outline" className="h-4">{update.version} is available</Badge> : s.update?.status === "latest" ? <Badge className="h-4">latest</Badge> : null}
 								</FieldTitle>
-								<FieldDescription>{update ? UPDATE_TEXT[update.phase](update) : s.selfUpdate ? "Checks GitHub for new releases and installs them on restart or quit." : "Checks GitHub for new releases and links to the download."}</FieldDescription>
+								<FieldDescription>{update ? UPDATE_TEXT[update.phase](update) : s.selfUpdate ? "Checks GitHub for new versions and installs them next time you restart or quit." : "Checks GitHub for new versions and gives you a link to download them."}</FieldDescription>
 							</FieldContent>
 							<Control>
 								{update?.phase === "waiting" ? <Button variant="outline" data-action="cancel-wait" onClick={() => s.cancelUpdateWait()}><XIcon data-icon="inline-start" />Cancel the wait</Button> : null}
@@ -652,7 +652,7 @@ function General() {
 						<Field orientation="horizontal" data-find="updates-at-start">
 							<FieldContent>
 								<FieldLabel htmlFor={`${field}-updates`}>Check for updates at start</FieldLabel>
-								<FieldDescription>Makes one anonymous request to GitHub when the app opens.</FieldDescription>
+								<FieldDescription>Checks GitHub once when Pine opens to see if there's a newer version, without sending any personal info.</FieldDescription>
 							</FieldContent>
 							<Switch id={`${field}-updates`} checked={s.prefs.updates} onCheckedChange={(updates) => void setPref({ updates })} />
 						</Field>
@@ -661,7 +661,7 @@ function General() {
 						<Field orientation="horizontal" data-find="auto-update">
 							<FieldContent>
 								<FieldLabel htmlFor={`${field}-auto-update`}>Update automatically</FieldLabel>
-								<FieldDescription>Download updates in the background and install on restart or quit.</FieldDescription>
+								<FieldDescription>Downloads new versions quietly in the background and installs them next time you restart or quit Pine.</FieldDescription>
 							</FieldContent>
 							<Switch id={`${field}-auto-update`} checked={s.prefs.autoUpdate !== false} onCheckedChange={(autoUpdate) => void setPref({ autoUpdate })} />
 						</Field>
@@ -670,7 +670,7 @@ function General() {
 			</Section>
 
 			{local ? (
-				<Disclosure title="System & CLI" about="Terminal command and pine home folder." openWhen={systemOpen}>
+				<Disclosure title="System & CLI" about="Set up the pine terminal command and see where Pine saves its files." openWhen={systemOpen}>
 					<SettingsRows>
 						{command === undefined ? <FieldSkeleton data-find="command" /> : null}
 						{command && (command.state !== "unavailable" || command.why) ? (
@@ -694,7 +694,7 @@ function General() {
 								<FieldTitle>Home folder</FieldTitle>
 								<FieldDescription>
 									<span className="block font-mono wrap-anywhere">{tilde((service?.host ? undefined : service?.home) ?? s.prefs.home ?? "~/.pine")}</span>
-									Where pine stores agents and settings on this {computerWord(s.platform)}.
+									The folder on this {computerWord(s.platform)} where Pine saves your agents, chats, and settings.
 								</FieldDescription>
 							</FieldContent>
 							<Control>
@@ -729,25 +729,25 @@ function SafetyPage() {
 	);
 
 	return (
-		<Page title="Safety & Limits" lead="Approval prompts, timeouts, concurrency limits and specialist agent defaults.">
+		<Page title="Safety & Limits" lead="When agents ask for your OK, how long tasks can run, how many run at once, and extra agent defaults.">
 			{settings.data ? (
 				<>
 					{security.length ? (
-						<Section title="Security & approvals" data-find="safety-security" about="When pine asks you before an agent continues.">
+						<Section title="Security & approvals" data-find="safety-security" about="Choose when Pine should pause and ask for your OK before an agent acts.">
 							<SettingsRows>
 								{security.map((x) => <SettingRow key={x.key} s={x} models={modelList} reload={settings.reload} />)}
 							</SettingsRows>
 						</Section>
 					) : null}
 					{limits.length ? (
-						<Section title="Limits & timeouts" data-find="safety-limits" about="How much work runs at once, and how long commands or tasks may run.">
+						<Section title="Limits & timeouts" data-find="safety-limits" about="Set how many jobs can run at the same time and how long commands or tasks can take before stopping.">
 							<SettingsRows>
 								{limits.map((x) => <SettingRow key={x.key} s={x} models={modelList} reload={settings.reload} />)}
 							</SettingsRows>
 						</Section>
 					) : null}
 					{moreDefaults.length ? (
-						<Section title="More agent defaults" data-find="safety-defaults" about="Sub-agent waiting, introductions, and models used for goal judges and swarm checks.">
+						<Section title="More agent defaults" data-find="safety-defaults" about="Whether agents wait for helper sub-agents, whether new agents introduce themselves, and which models check goals and swarms.">
 							<SettingsRows>
 								{moreDefaults.map((x) => <SettingRow key={x.key} s={x} models={modelList} reload={settings.reload} />)}
 							</SettingsRows>
@@ -792,12 +792,12 @@ function CheckList({ label, items, onToggle }: { label: string; items: Array<{ v
 /** What each built-in tool does, in a few words for the agent's page. */
 const TOOL_ABOUT: Record<string, string> = {
 	read: "Read files",
-	bash: "Run shell commands",
+	bash: "Run terminal commands",
 	edit: "Change part of a file",
-	write: "Write whole files",
-	grep: "Search inside files",
+	write: "Create or overwrite whole files",
+	grep: "Search text inside files",
 	find: "Find files by name",
-	ls: "List a folder",
+	ls: "List what's in a folder",
 };
 
 /**
@@ -958,7 +958,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 		<Page
 			back={{ label: "Agents", onClick: back }}
 			title={<AgentHeading id={d.id} color={(store.agent(d.id) ?? d).color} initials={(store.agent(d.id) ?? d).initials} />}
-			lead={d.main ? "The main agent. It sets up pine for you and can delegate tasks to all other agents." : d.description || `Works in ${tilde(d.workspace)}.`}
+			lead={d.main ? "Your main agent. It manages Pine for you and can hand tasks off to any other agent." : d.description || `Works in ${tilde(d.workspace)}.`}
 			actions={<Button variant="outline" data-action="open-conversation" onClick={() => void store.openTab(id, "main")}><MessageSquareIcon data-icon="inline-start" />Open conversation</Button>}
 		>
 			<PageTabs
@@ -978,14 +978,14 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 							<Field orientation="responsive" data-find="agent-model">
 								<FieldContent className="min-w-0">
 									<FieldLabel htmlFor={`${field}-model`}>Model</FieldLabel>
-									<FieldDescription>The model this agent runs on.</FieldDescription>
+									<FieldDescription>The AI model that powers this agent.</FieldDescription>
 								</FieldContent>
 								{models.data || models.error ? select(`${field}-model`, modelItems, (change.model as string) ?? d.model ?? "", (v) => put("model", v || "default")) : <SelectPending id={`${field}-model`} />}
 							</Field>
 							<Field orientation="responsive" data-find="agent-reasoning">
 								<FieldContent className="min-w-0">
 									<FieldLabel htmlFor={`${field}-reasoning`}>Reasoning</FieldLabel>
-									<FieldDescription>How long the model thinks before answering. Higher levels take longer.</FieldDescription>
+									<FieldDescription>How hard the model thinks before answering. Higher levels can give better answers, but take longer.</FieldDescription>
 								</FieldContent>
 								{select(`${field}-reasoning`, reasoningItems, now("thinking"), (v) => put("thinking", v))}
 							</Field>
@@ -1049,7 +1049,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 							<Field orientation="responsive">
 								<FieldContent className="min-w-0">
 									<FieldTitle>Remove this agent</FieldTitle>
-									<FieldDescription>{`Removes the agent and everything on this page: the conversations, skills, servers, sources, schedules and routes, plus the agent's folder and private home.${d.holdings.outside ? " The workspace is outside pine's home and is left untouched." : ""}`}</FieldDescription>
+									<FieldDescription>{`Deletes this agent and everything that belongs to it: its chats, skills, servers, sources, schedules, routes, folder, and private home.${d.holdings.outside ? " Its workspace sits outside Pine's home folder, so those files won't be touched." : ""}`}</FieldDescription>
 								</FieldContent>
 								<Control>
 									<Button variant="destructive" onClick={() => void remove()}><Trash2Icon data-icon="inline-start" />Remove…</Button>
@@ -1060,29 +1060,29 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 				</PageTabPanel>
 
 				<PageTabPanel value="instructions">
-					<Section title="Instructions" about="The files the agent reads with each message." data-find="agent-instructions">
+					<Section title="Instructions" about="The instruction and memory files this agent reads to know what its job is and how to help you." data-find="agent-instructions">
 						<AgentFiles id={id} files={d.files} texts={texts} onText={(key, v) => setTexts((was) => ({ ...was, [key]: v }))} onSave={() => void save()} />
 					</Section>
 				</PageTabPanel>
 
 				<PageTabPanel value="permissions">
-					<Section title="Sandbox & access" about="What the agent may reach and run without asking you.">
+					<Section title="Sandbox & access" about="What this agent can touch and run without asking you first.">
 						<SettingsRows>
 							<Field orientation="horizontal" data-find="agent-network">
 								<FieldContent className="min-w-0">
 									<FieldLabel htmlFor={`${field}-network`}>Network for shell commands</FieldLabel>
-									<FieldDescription>In safe and manual mode, commands have no network access unless this is on. When on, a command can send anything the agent has read to any address.</FieldDescription>
+									<FieldDescription>In Safe and Manual modes, terminal commands run in a sandbox (a locked-down space) with no internet access. Turn this on to let commands reach the internet. Keep in mind a command could then send out anything the agent has read.</FieldDescription>
 								</FieldContent>
 								<Switch id={`${field}-network`} checked={now("network")} onCheckedChange={(on) => put("network", on)} />
 							</Field>
 							<FieldSet data-find="agent-tools">
 								<FieldLegend variant="label">Built-in tools</FieldLegend>
-								<FieldDescription>Without bash, edit and write, the agent can only read.</FieldDescription>
+								<FieldDescription>Pick which built-in tools this agent can use. If you turn off bash, edit, and write, it can only look at files and can't change anything.</FieldDescription>
 								<CheckList label="Built-in tools" items={d.allTools.map((t) => ({ value: t, label: <span className="font-mono">{t}</span>, about: TOOL_ABOUT[t], checked: tools.includes(t) }))} onToggle={(t, on) => put("tools", toggle(tools, t, on))} />
 							</FieldSet>
 							<FieldSet data-find="agent-delegates">
 								<FieldLegend variant="label">Can delegate to</FieldLegend>
-								<FieldDescription>Agents this agent can delegate tasks to. A delegated task runs in the stricter of the two agents' modes.</FieldDescription>
+								<FieldDescription>Other agents this one can hand tasks off to. Any handed-off task runs in whichever of the two agents has the stricter safety mode.</FieldDescription>
 								{others.length ? (
 									<CheckList
 										label="Can delegate to"
@@ -1097,7 +1097,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 										onToggle={(v, on) => put("delegates", v === "*" ? (on ? ["*"] : []) : toggle(delegates, v, on))}
 									/>
 								) : (
-									<FieldDescription>There are no other agents yet.</FieldDescription>
+									<FieldDescription>You haven't created any other agents yet.</FieldDescription>
 								)}
 							</FieldSet>
 						</SettingsRows>
@@ -1105,7 +1105,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 					<Section
 						title="Folders outside the workspace"
 						data-find="agent-folders"
-						about="Other folders the agent may use in safe and manual mode. In auto and bypass mode the agent can reach all your files anyway."
+						about="Extra folders this agent is allowed to open in Safe and Manual modes. In Auto and Bypass modes, it can already reach all your files."
 						flush={folders.length > 0}
 						actions={
 							<DropdownMenu>
@@ -1149,21 +1149,21 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 								})}
 							</ItemGroup>
 						) : (
-							<NoneYet icon={FolderIcon} title="No other folders">The agent works only in its own workspace.</NoneYet>
+							<NoneYet icon={FolderIcon} title="No other folders">Right now, this agent can only use its own workspace folder.</NoneYet>
 						)}
 					</Section>
 					{/* The main agent's routes listen to anything: a list would say nothing. */}
 					{d.main ? null : (
 						<Disclosure
 							title="Events its routes can react to"
-							about="Custom event topics this agent's own routes may listen to."
+							about="Extra event topics this agent's own rules (routes) are allowed to watch."
 							data-find="agent-listen"
 							openWhen={d.listen.length > 0 || Boolean(listening) || matchesFind(s.settingsFind?.find, ["agent-listen"])}
 						>
 							<Field>
 								<FieldLabel htmlFor={`${field}-listen`}>Topics</FieldLabel>
 								<Input id={`${field}-listen`} placeholder="house/#, hook/door" value={listening ?? d.listen.join(", ")} onChange={(e) => listen(e.target.value)} />
-								<FieldDescription>Topics of your own events, separated by commas: ones you publish yourself, or a webhook's. Its own sources, schedules and tasks need no entry here.</FieldDescription>
+								<FieldDescription>List your own event topics separated by commas, like ones you publish yourself or webhook events. You don't need to list the agent's own sources, schedules, or tasks.</FieldDescription>
 							</Field>
 						</Disclosure>
 					)}
@@ -1180,7 +1180,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 				</PageTabPanel>
 
 				<PageTabPanel value="cleanup">
-					<Section title="Workspace tidying" data-find="agent-cleanup" about="Overrides Storage > Cleanup rules for this agent. Leave empty to use the global default.">
+					<Section title="Workspace tidying" data-find="agent-cleanup" about="Custom cleanup settings just for this agent. Leave anything blank to use the default from Storage > Cleanup rules.">
 						<SettingsRows>
 							<Field orientation="responsive" data-find="agent-tidy">
 								<FieldContent className="min-w-0">
@@ -1192,16 +1192,16 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 							<Field data-invalid={cleanBad("protect") || undefined} data-find="agent-protect">
 								<FieldLabel htmlFor={`${field}-protect`}>Protected files and folders</FieldLabel>
 								<Input id={`${field}-protect`} placeholder="projects, contacts.csv" aria-invalid={cleanBad("protect") || undefined} value={cleanText("protect")} onChange={(e) => clean("protect", e.target.value)} />
-								<FieldDescription>Paths in the workspace that are never deleted, whether by tidying, by age or by the agent itself.</FieldDescription>
+								<FieldDescription>Files or folders in this workspace that should never be deleted by automatic tidying, age rules, or the agent itself.</FieldDescription>
 							</Field>
 							<Field data-invalid={cleanBad("folders") || undefined}>
 								<FieldLabel htmlFor={`${field}-sweep`}>Folders cleared by age</FieldLabel>
 								<Input id={`${field}-sweep`} placeholder="audio: 2, exports: 14" aria-invalid={cleanBad("folders") || undefined} value={cleanText("folders")} onChange={(e) => clean("folders", e.target.value)} />
-								<FieldDescription>Folders in the workspace with a number of days, separated by commas. Files in them are deleted permanently once unchanged for that long.</FieldDescription>
+								<FieldDescription>Workspace folders and how many days to keep files in them, separated by commas (like audio: 2, exports: 14). Files left untouched that long are deleted permanently.</FieldDescription>
 							</Field>
 						</SettingsRows>
 					</Section>
-					<Section title="Retention overrides" about="Leave blank to inherit the global default from Storage > Cleanup rules. Enter 0 to keep forever.">
+					<Section title="Retention overrides" about="Leave any box blank to use the default from Storage > Cleanup rules. Each box below explains what 0 does.">
 						<div className="grid grid-cols-1 gap-x-6 gap-y-4 @lg/settings:grid-cols-2">
 							{CLEANUP_FIELDS.map((f) => {
 								const all = d.defaultCleanup?.[f.key];
@@ -1209,7 +1209,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 									<Field key={f.key} data-invalid={cleanBad(f.key) || undefined}>
 										<FieldLabel htmlFor={`${field}-${f.key}`}>{f.label}</FieldLabel>
 										<Input id={`${field}-${f.key}`} inputMode="decimal" aria-invalid={cleanBad(f.key) || undefined} placeholder={all === undefined ? "Default" : `Default (${all})`} value={cleanText(f.key)} onChange={(e) => clean(f.key, e.target.value)} />
-										<FieldDescription>{f.about}</FieldDescription>
+										<FieldDescription>{f.about} {f.zero}</FieldDescription>
 									</Field>
 								);
 							})}
@@ -1255,12 +1255,12 @@ export function NewAgent({ close, made }: { close: () => void; made: (id: string
 							<Field>
 								<FieldLabel htmlFor={`${field}-name`}>Name</FieldLabel>
 								<Input id={`${field}-name`} ref={name} className="font-mono" value={f.id} onChange={(e) => setF({ ...f, id: e.target.value.toLowerCase() })} />
-								<FieldDescription>Lowercase letters, digits, - and _ (for example research, home, books).</FieldDescription>
+								<FieldDescription>Use lowercase letters, numbers, dashes (-), or underscores (_), like research, home, or books.</FieldDescription>
 							</Field>
 							<Field>
 								<FieldLabel htmlFor={`${field}-instructions`}>Instructions</FieldLabel>
 								<Textarea id={`${field}-instructions`} className="min-h-24 max-h-64" value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} placeholder={`You are ${f.id || "books"}. You keep the household's accounts.\n\nHow you work: …`} />
-								<FieldDescription>What the new agent is for and how it should work. This becomes the agent's AGENTS.md, which the agent keeps up to date afterwards. Other agents read the first paragraph when deciding who to delegate to.</FieldDescription>
+								<FieldDescription>Describe what this agent does and how it should work. Pine saves this as the agent's AGENTS.md file, which the agent can update later. Other agents read the first paragraph to know when to hand tasks to it.</FieldDescription>
 							</Field>
 							<Field>
 								<FieldLabel htmlFor={`${field}-model`}>Model</FieldLabel>
@@ -1294,7 +1294,7 @@ function Agents() {
 	return (
 		<Page
 			title="Agents"
-			lead="Each agent has its own instructions, model, permissions and workspace."
+			lead="Every agent has its own job, instructions, AI model, permissions, and workspace folder."
 			actions={<Button variant="outline" data-action="new-agent" onClick={() => setAdding(true)}><PlusIcon data-icon="inline-start" />New agent</Button>}
 		>
 			<PageTabs
@@ -1323,7 +1323,7 @@ function Agents() {
 											{/* A mode is a fact, gray like the mode everywhere else; only bypass, where nothing asks, is marked. */}
 											<Badge variant={a.mode === "bypass" ? "destructive" : "secondary"}>{a.mode}</Badge>
 										</>}
-										description={a.description || "No description"}
+										description={a.description || "No description yet"}
 										actions={<ChevronRightIcon className="size-4 text-muted-foreground" />}
 									>
 										<ItemDescription className="truncate"><span className="font-mono text-xs">{[a.model || "no model yet", `reasoning ${a.thinking}`, tilde(a.workspace)].join(" · ")}</span></ItemDescription>
@@ -1344,9 +1344,9 @@ function Agents() {
 // ---- storage ----------------------------------------------------------------------------------------
 
 const CLEARABLE = [
-	{ what: "caches", label: "Caches", field: "caches", about: "Downloads that can be fetched again. The agent downloads what it needs next time." },
-	{ what: "scratch", label: "Temp files", field: "scratch", about: "All files in the agent's temp folder, except output of background commands that are still running." },
-	{ what: "trash", label: "Trash", field: "trash", about: "Files tidied out of the agent's workspace. They will be deleted permanently and can't be restored." },
+	{ what: "caches", label: "Caches", field: "caches", about: "Saved downloads (caches) that can always be downloaded again. The agent will grab anything it needs next time." },
+	{ what: "scratch", label: "Temp files", field: "scratch", about: "Temporary files in the agent's scratch folder. Output from background commands that are still running won't be touched." },
+	{ what: "trash", label: "Trash", field: "trash", about: "Old files moved to this agent's trash during cleanup. Clearing this deletes them for good." },
 ] as const;
 
 /**
@@ -1391,11 +1391,11 @@ function StoragePage() {
 	};
 	const total = (a: StorageReport["agents"][number]) => a.conversations + a.runs + a.workspace + a.trash + a.scratch + a.caches + a.home;
 	const own = [
-		["Database", st?.pine.database, "Events, tasks and shared state."],
-		["Log", st?.pine.log, "The pine activity log."],
-		["Pictures from tools", st?.pine.media, "Kept as long as the event log."],
-		["Undo history", st?.pine.snapshots, "Snapshots that /undo restores."],
-		["Received files", st?.pine.sources, "Email attachments, pictures, uploads."],
+		["Database", st?.pine.database, "Saved events, tasks, and shared data that agents pass around."],
+		["Log", st?.pine.log, "Pine's behind-the-scenes activity log."],
+		["Pictures from tools", st?.pine.media, "Screenshots and images from tools, kept as long as the event log."],
+		["Undo history", st?.pine.snapshots, "Saved backups of your folders so /undo can roll changes back."],
+		["Received files", st?.pine.sources, "Files sent in through your sources, like email attachments, photos, and uploads."],
 	] as const;
 
 	const cleanupList = (settings.data ?? []).filter((x) => x.key.startsWith("cleanup."));
@@ -1411,7 +1411,7 @@ function StoragePage() {
 	return (
 		<Page
 			title="Storage"
-			lead="Disk usage and automatic cleanup rules across agents and pine."
+			lead="See how much disk space Pine and your agents use, clear out old files, and set automatic cleanup rules."
 			actions={<>
 				<Button variant="outline" disabled={busy} data-action="review" onClick={() => void review()}>Review workspaces</Button>
 				<Button variant="outline" disabled={busy} data-action="tidy" onClick={() => void tidy()}>{busy ? <Spinner data-icon="inline-start" /> : null}Tidy now</Button>
@@ -1429,7 +1429,7 @@ function StoragePage() {
 					<Section
 						title="Agents"
 						data-find="storage-agents"
-						about={st ? `${sizeText(st.total)} in total. Review workspaces has the main agent go through each agent's files with that agent.` : undefined}
+						about={st ? `${sizeText(st.total)} used in total. Clicking "Review workspaces" asks the main agent to check each agent's folder and find old files that can be tidied up.` : undefined}
 						flush={Boolean(st || !storage.error)}
 					>
 						{st ? (
@@ -1447,7 +1447,7 @@ function StoragePage() {
 												variant="default"
 												data-storage-agent={a.id}
 												title={<>{a.id}<Badge variant="secondary">{sizeText(total(a))}</Badge></>}
-												description={said ? `${said[0].toUpperCase()}${said.slice(1)}` : "Nothing yet."}
+												description={said ? `${said[0].toUpperCase()}${said.slice(1)}` : "Nothing stored yet."}
 												actions={
 													can.length ? (
 														<DropdownMenu>
@@ -1491,7 +1491,7 @@ function StoragePage() {
 						)}
 					</Section>
 					{st?.orphans.length ? (
-						<Section title="Abandoned worktrees" data-find="storage-worktrees" about="Their conversation was deleted while they still had unmerged work. Fold commits the work to the branch and deletes the folder; Discard deletes both." flush>
+						<Section title="Abandoned worktrees" data-find="storage-worktrees" about="Leftover project copies (git worktrees) whose chats were deleted while they still had unsaved or unmerged changes. Fold saves the work to its git branch and removes the folder; Discard deletes both for good." flush>
 							<ItemGroup className={FLUSH_LIST}>
 								{st.orphans.map((o, idx) => (
 									<Fragment key={o.path}>
@@ -1522,21 +1522,21 @@ function StoragePage() {
 					) : (
 						<>
 							{workspaceCleanup.length ? (
-								<Section title="Workspace tidying" data-find="storage-cleanup" about="How pine cleans up unused files in agent workspaces. Each agent can override these on its Cleanup tab.">
+								<Section title="Workspace tidying" data-find="storage-cleanup" about="How Pine tidies up unused files in your agents' workspaces. You can set different rules for any agent on its Cleanup tab.">
 									<SettingsRows>
 										{workspaceCleanup.map((x) => <SettingRow key={x.key} s={x} reload={settings.reload} />)}
 									</SettingsRows>
 								</Section>
 							) : null}
 							{historyCleanup.length ? (
-								<Section title="Conversations & runs" about="How long finished conversations, sub-agent runs and abandoned worktrees are kept.">
+								<Section title="Conversations & runs" about="How long Pine keeps old chats, helper sub-agent logs, and leftover project copies (worktrees).">
 									<SettingsRows>
 										{historyCleanup.map((x) => <SettingRow key={x.key} s={x} reload={settings.reload} />)}
 									</SettingsRows>
 								</Section>
 							) : null}
 							{cacheCleanup.length ? (
-								<Section title="Temp files, caches & logs" about="Retention limits for scratch folders, caches, received attachments and logs.">
+								<Section title="Temp files, caches & logs" about="How long to keep temporary files, saved downloads (caches), received files, and logs before clearing them out.">
 									<SettingsRows>
 										{cacheCleanup.map((x) => <SettingRow key={x.key} s={x} reload={settings.reload} />)}
 									</SettingsRows>
@@ -1562,7 +1562,7 @@ function StoragePage() {
 				<AlertDialogContent>
 					<AlertDialogHeader>
 						<AlertDialogTitle>Discard {discarding?.branch}?</AlertDialogTitle>
-						<AlertDialogDescription>This deletes the folder and the branch, including any unmerged work. It can't be undone.</AlertDialogDescription>
+						<AlertDialogDescription>This deletes the folder and its git branch, including any unmerged work. You can't undo this.</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
 						<AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -1631,7 +1631,7 @@ function SignIn({ provider, type, reload }: { provider: string; type?: "api_key"
 										<InputGroupButton variant="default" data-action="submit" disabled={!answer.trim()} onClick={() => void send(answer.trim())}>Continue</InputGroupButton>
 									</InputGroupAddon>
 								</InputGroup>
-								{q.secret ? <FieldDescription>What you type stays hidden. It is stored in auth.json in pine's home, where agents cannot read it.</FieldDescription> : null}
+								{q.secret ? <FieldDescription>What you type stays hidden. Pine saves it in auth.json inside Pine's home folder, where no agent can read it.</FieldDescription> : null}
 							</Field>
 						)
 					) : !state?.done && !error ? (
@@ -1656,7 +1656,7 @@ function SignIn({ provider, type, reload }: { provider: string; type?: "api_key"
 /** One provider: whether you are signed in, and the way in (a sign-in in the browser, or an API key). */
 function ProviderRow({ p, reload }: { p: Provider; reload: () => void }) {
 	const name = providerName(p);
-	const about = p.signedIn ? `Signed in · ${plural(p.models, "model")}` : providerAbout(p) ?? (p.oauth ? "Sign in with your account, or use an API key" : "Needs an API key");
+	const about = p.signedIn ? `Signed in · ${plural(p.models, "model")}` : providerAbout(p) ?? (p.oauth ? "Sign in with your account or paste an API key" : "Paste an API key to connect");
 	return (
 		<SettingsItem
 			variant="default"
@@ -1718,7 +1718,7 @@ function NewModelServer({ made }: { made: () => void }) {
 		<>
 			<DialogHeader>
 				<DialogTitle>Connect a model server</DialogTitle>
-				<DialogDescription>A model you run yourself with LM Studio, Ollama or llama.cpp. Start the server first, then pine asks it which models it has.</DialogDescription>
+				<DialogDescription>Connect a local AI server you run yourself, like LM Studio, Ollama, or llama.cpp. Start the server first so Pine can ask which models it has.</DialogDescription>
 			</DialogHeader>
 			<ScrollArea className="-mx-4 flex max-h-[50vh] min-w-0 wrap-break-word min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 				<ScrollContent>
@@ -1731,19 +1731,19 @@ function NewModelServer({ made }: { made: () => void }) {
 						<Field>
 							<FieldLabel htmlFor={`${field}-name`}>Name</FieldLabel>
 							<Input id={`${field}-name`} className="font-mono" placeholder="studio" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value.toLowerCase() })} />
-							<FieldDescription>A short name you choose. The server's models are then called {f.name.trim() || "studio"}/model.</FieldDescription>
+							<FieldDescription>Pick a short nickname. Its models will show up as {f.name.trim() || "studio"}/model.</FieldDescription>
 						</Field>
 						{locked || f.key ? (
 							<Field>
 								<FieldLabel htmlFor={`${field}-key`}>API key</FieldLabel>
 								<Input id={`${field}-key`} className="font-mono" type="password" autoComplete="off" value={f.key} onChange={(e) => setF({ ...f, key: e.target.value })} />
-								<FieldDescription>This server requires a key. pine keeps it in the .env file in pine's home.</FieldDescription>
+								<FieldDescription>This server asks for an API key. Pine saves it in its .env file, where no agent can read it.</FieldDescription>
 							</Field>
 						) : null}
 						<Field>
 							<FieldLabel htmlFor={`${field}-context`}>Context size (tokens)</FieldLabel>
 							<Input id={`${field}-context`} className="font-mono" placeholder="ask the server" value={f.context} onChange={(e) => setF({ ...f, context: e.target.value.replace(/\D/g, "") })} />
-							<FieldDescription>Optional. Leave it empty and pine asks the server. Fill it in only if the server cannot tell.</FieldDescription>
+							<FieldDescription>Optional. Leave this blank and Pine will ask the server automatically. Only fill it in if the server doesn't report its limit.</FieldDescription>
 						</Field>
 					</FieldGroup>
 				</ScrollContent>
@@ -1852,7 +1852,7 @@ function Models() {
 	const more = hosted.length - listed.length;
 	const anyModel = Boolean(fallback.data) && !stuck.some((a) => !a.model);
 	return (
-		<Page title="Models" lead="Sign in with a subscription, add an API key, connect a local model server, or wire up a coding agent.">
+		<Page title="Models" lead="Connect the AI models that power your agents using a subscription, an API key, a local server on your computer, or a coding agent you already pay for.">
 			{/* With no model at all, connecting one is said once, not for every agent. */}
 			{stuck.some((a) => !a.model) ? <ModelNotice agent="" problem="" /> : null}
 			{stuck.filter((a) => a.model).map((a) => (
@@ -1878,7 +1878,7 @@ function Models() {
 							<Field orientation="responsive" data-setting="fallback-model">
 								<FieldContent className="min-w-0">
 									<FieldTitle><span className="font-mono">{fallback.data}</span></FieldTitle>
-									<FieldDescription>All agents use this model unless you pick another on the agent's page or under a conversation.</FieldDescription>
+									<FieldDescription>Every agent uses this model by default unless you pick a different one on the agent's page or inside a chat.</FieldDescription>
 								</FieldContent>
 								<Control>
 									<Button variant="outline" data-action="change" onClick={() => void store.chooseDefaultModel().then(reload)}>Change…</Button>
@@ -1889,7 +1889,7 @@ function Models() {
 
 					<Section
 						title="Subscriptions and API keys"
-						about="Hosted providers you sign in to with an account or API key."
+						about="Online AI services you connect with an account sign-in or an API key."
 						data-find="providers"
 						flush
 						footer={providers.data && !q && more > 0 ? <p className="text-xs text-muted-foreground">{plural(more, "more provider")} available with an API key or account. Search above to find one.</p> : undefined}
@@ -1907,7 +1907,7 @@ function Models() {
 								) : null}
 							</InputGroup>
 						</div>
-						<Listed load={providers} list={providers.data ? listed : undefined} empty={<NoneYet icon={SearchIcon} title="No provider by that name">Try another word, or connect your own model below.</NoneYet>}>
+						<Listed load={providers} list={providers.data ? listed : undefined} empty={<NoneYet icon={SearchIcon} title="No provider by that name">Try a different search word, or connect your own local server below.</NoneYet>}>
 							{(p) => <ProviderRow key={p.id} p={p} reload={reload} />}
 						</Listed>
 					</Section>
@@ -1915,7 +1915,7 @@ function Models() {
 					<Section
 						title="Models on your own computer"
 						data-find="model-servers"
-						about="Run LM Studio, Ollama or llama.cpp locally, then connect it here and set concurrency limits per model."
+						about="Run AI models right on your own computer with LM Studio, Ollama, or llama.cpp, then connect them here and pick how many chats each model handles at once."
 						flush={!servers.data && !servers.error}
 						actions={
 							<Dialog actionsRef={connecting}>
@@ -1975,7 +1975,7 @@ function AcpProgramRow({ p, acp }: { p: AcpProgram; acp: AcpPrograms }) {
 			description={[
 				`Models: ${p.models.map((m) => m.slice(`acp-${p.id}/`.length)).join(", ")}`,
 				...(p.limit ? [limitText(p.limit)] : []),
-				...(inUse ? [`Used by ${p.users.join(", ")}. To remove it, choose another model there first.`] : []),
+				...(inUse ? [`Used by ${p.users.join(", ")}. Switch those agents to another model first if you want to remove this.`] : []),
 			]}
 			actions={<>
 				<Button variant="outline" size="sm" data-action="sign-in" disabled={Boolean(acp.busy || acp.signing)} onClick={() => void acp.signIn(p.id)}>Sign in</Button>
@@ -1987,7 +1987,7 @@ function AcpProgramRow({ p, acp }: { p: AcpProgram; acp: AcpPrograms }) {
 					<AlertDialogContent>
 						<AlertDialogHeader>
 							<AlertDialogTitle>Remove {p.name}?</AlertDialogTitle>
-							<AlertDialogDescription>Its program and its sign-in are deleted from pine's home. You can install it again later.</AlertDialogDescription>
+							<AlertDialogDescription>This removes the program and signs you out of it inside Pine. You can always install it again later.</AlertDialogDescription>
 						</AlertDialogHeader>
 						<AlertDialogFooter>
 							<AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -2042,8 +2042,8 @@ function AcpSignInDialog({ acp }: { acp: AcpPrograms }) {
 					<DialogTitle>Sign in to {name}</DialogTitle>
 					<DialogDescription>
 						{s.step === "terminal"
-							? `${name} signs in interactively in a terminal. Run this command ${wherePineRuns(st)}, then ask for models again.`
-							: `Sign in with your account in your browser. The sign-in stays with ${name}, in pine's home.`}
+							? `${name} needs you to sign in from a terminal. Run this command ${wherePineRuns(st)}, then click "Ask for models again".`
+							: `Sign in with your account in the browser. Pine keeps your sign-in saved privately for ${name} inside Pine's home folder.`}
 					</DialogDescription>
 				</DialogHeader>
 				<FieldGroup className="select-text">
@@ -2073,7 +2073,7 @@ function AcpSignInDialog({ acp }: { acp: AcpPrograms }) {
 									<InputGroupButton variant="default" data-action="send-code" disabled={!code.trim()} onClick={() => void send()}>Continue</InputGroupButton>
 								</InputGroupAddon>
 							</InputGroup>
-							<FieldDescription>When you have signed in, the page shows a code. Paste it here.</FieldDescription>
+							<FieldDescription>After you sign in, the page will show you a code. Paste it here.</FieldDescription>
 						</Field>
 					) : s.step !== "failed" && s.step !== "terminal" ? (
 						<div className="flex items-center gap-2 text-muted-foreground"><Pulse label="Loading" /> {s.url ? "Waiting for you to sign in in the browser…" : "Starting…"}</div>
@@ -2112,7 +2112,7 @@ function AcpInstallDialog({ acp, close }: { acp: AcpPrograms; close: () => void 
 						<DialogHeader>
 							<DialogTitle>Install {picked.name}?</DialogTitle>
 							<DialogDescription>
-								This runs {whose}'s own program {wherePineRuns(s)}. It signs in with your account at {whose}, and your plan's terms decide whether this use is allowed. pine keeps the program in a sandbox and turns its own tools off, so it acts only through pine's tools, which ask you as they do for any agent.
+								This installs and runs {whose}'s program {wherePineRuns(s)} using your {whose} account (check your plan's terms to make sure that's allowed). Pine keeps it in a sandbox (a locked-down space) with its own tools turned off, so it can only use Pine's tools and follows all your usual approval rules.
 							</DialogDescription>
 						</DialogHeader>
 						{picked.terms && /^https?:\/\//.test(picked.terms) ? (
@@ -2135,14 +2135,14 @@ function AcpInstallDialog({ acp, close }: { acp: AcpPrograms; close: () => void 
 					<>
 						<DialogHeader>
 							<DialogTitle>Install a program</DialogTitle>
-							<DialogDescription>Agents of other companies that pine can use as a model, from the ACP Registry. You sign in to each with your own account.</DialogDescription>
+							<DialogDescription>Coding agents from other companies (via the ACP Registry) that Pine can use as an AI model. You sign in to each one with your own account.</DialogDescription>
 						</DialogHeader>
 						<ScrollArea className="-mx-4 flex max-h-[50vh] min-w-0 wrap-break-word min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 							<ScrollContent className="px-4 select-text">
 								{acp.lookError ? (
 									<Failed error={acp.lookError} />
 								) : acp.available && !acp.available.length ? (
-									<NoneYet icon={BotIcon} title="Nothing to install">The ACP Registry lists none of the programs pine knows right now.</NoneYet>
+									<NoneYet icon={BotIcon} title="Nothing to install">None of the supported coding agents are available in the ACP Registry right now.</NoneYet>
 								) : (
 									<ItemGroup>
 										{acp.available && !acp.looking ? acp.available.map((a) => (
@@ -2193,7 +2193,7 @@ function AcpSection() {
 		<Section
 			title="Agent Client Protocol"
 			data-find="acp"
-			about="Use a coding agent you already pay for, such as Google Antigravity, Gemini CLI, Claude Code or Codex, as the model of a pine agent."
+			about="Use a coding agent you already pay for, like Google Antigravity, Gemini CLI, Claude Code, or Codex, as the AI model behind a Pine agent."
 			flush
 			actions={acp.list && !cannot ? (
 				<Button variant="outline" size="sm" data-action="acp-available" onClick={() => (setInstalling(true), void acp.look())}><PlusIcon data-icon="inline-start" />Install a program…</Button>
@@ -2208,7 +2208,7 @@ function AcpSection() {
 					</Alert>
 				</div>
 			) : null}
-			<Listed load={acp} list={acp.list?.installed} bars={1} empty={cannot ? null : <NoneYet icon={BotIcon} title="No program installed">Install one, then sign in to it with your account.</NoneYet>}>
+			<Listed load={acp} list={acp.list?.installed} bars={1} empty={cannot ? null : <NoneYet icon={BotIcon} title="No program installed">Install a coding agent here, then sign in with your account to start using its models.</NoneYet>}>
 				{(p) => <AcpProgramRow key={p.id} p={p} acp={acp} />}
 			</Listed>
 			{installing ? <AcpInstallDialog acp={acp} close={() => setInstalling(false)} /> : null}
@@ -2225,7 +2225,7 @@ function DecisionModels({ servers }: { servers: string[] }) {
 		<Section
 			title="Decision models"
 			data-find="decision-models"
-			about="Fast models that answer a route's typed questions (probability, choice, or level) in a fraction of a second. Agents do not run on these models."
+			about="Fast models that help event rules (routes) make quick yes/no, multiple-choice, or rating decisions in a split second. Regular agents don't chat with these models."
 			flush={!list.error}
 			actions={
 				<Dialog actionsRef={adding}>
@@ -2253,7 +2253,7 @@ function DecisionModels({ servers }: { servers: string[] }) {
 										<AlertDialogContent>
 											<AlertDialogHeader>
 												<AlertDialogTitle>Remove the decision model {d.name}?</AlertDialogTitle>
-												{d.routes.length ? <AlertDialogDescription>{`${d.routes.length === 1 ? "The route" : "The routes"} ${d.routes.join(", ")} ${d.routes.length === 1 ? "uses" : "use"} it. Remove ${d.routes.length === 1 ? "that route" : "those routes"} first, under Events.`}</AlertDialogDescription> : null}
+												{d.routes.length ? <AlertDialogDescription>{`Still used by ${d.routes.length === 1 ? "route" : "routes"} ${d.routes.join(", ")}. Remove ${d.routes.length === 1 ? "it" : "them"} under Events first.`}</AlertDialogDescription> : null}
 											</AlertDialogHeader>
 											<AlertDialogFooter>
 												<AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -2288,7 +2288,7 @@ function TypesafeRow({ decisions, reload }: { decisions: Decisions; reload: () =
 					TypeSafe
 					{signedIn ? <Badge>signed in</Badge> : null}
 				</>}
-			description={signedIn ? "You can now add the decision model Jev: choose Add a decision model, then TypeSafe." : "A service that offers the decision model Jev. Sign in with an API key from your TypeSafe account."}
+			description={signedIn ? 'You\'re signed in. Click "Add a decision model" and pick TypeSafe to add Jev.' : "Offers the fast Jev decision model. Add an API key from your TypeSafe account to use it."}
 			actions={<>
 				{signedIn ? (
 					<AlertDialog>
@@ -2296,7 +2296,7 @@ function TypesafeRow({ decisions, reload }: { decisions: Decisions; reload: () =
 						<AlertDialogContent>
 							<AlertDialogHeader>
 								<AlertDialogTitle>Sign out of TypeSafe?</AlertDialogTitle>
-								<AlertDialogDescription>Decision models at TypeSafe stop answering until pine is signed in again.</AlertDialogDescription>
+								<AlertDialogDescription>Your TypeSafe decision models will stop working until you sign in again.</AlertDialogDescription>
 							</AlertDialogHeader>
 							<AlertDialogFooter>
 								<AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -2335,13 +2335,13 @@ function TypesafeKey({ console: where }: { console: string }) {
 		<>
 			<DialogHeader>
 				<DialogTitle>Sign in to TypeSafe</DialogTitle>
-				<DialogDescription>Enter an API key from your TypeSafe account. pine checks the key with TypeSafe and keeps it in pine's .env file, which no agent can read.</DialogDescription>
+				<DialogDescription>Paste an API key from your TypeSafe account. Pine checks that it works and saves it in its .env file, where no agent can read it.</DialogDescription>
 			</DialogHeader>
 			<FieldGroup>
 				<Field data-invalid={refused ? true : undefined}>
 					<FieldLabel htmlFor={`${field}-key`}>API key</FieldLabel>
 					<Input id={`${field}-key`} autoFocus className="font-mono" type="password" autoComplete="off" aria-invalid={refused ? true : undefined} value={key} disabled={done} onChange={(e) => (setKey(e.target.value), setRefused(""))} onKeyDown={(e) => e.key === "Enter" && key.trim() && !busy && void save()} />
-					<FieldDescription>{done ? "Signed in. To add Jev now, choose Add a decision model, then TypeSafe." : refused || <>Get one at <Button variant="link" className="h-auto p-0" onClick={() => void bridge.open(where)}>{where.replace(/^https:\/\//, "")}</Button>.</>}</FieldDescription>
+					<FieldDescription>{done ? 'Signed in! Click "Add a decision model" and pick TypeSafe to add Jev.' : refused || <>Get one at <Button variant="link" className="h-auto p-0" onClick={() => void bridge.open(where)}>{where.replace(/^https:\/\//, "")}</Button>.</>}</FieldDescription>
 				</Field>
 			</FieldGroup>
 			<DialogFooter>
@@ -2374,13 +2374,13 @@ function NewDecision({ servers, signedIn, made }: { servers: string[]; signedIn:
 		<>
 			<DialogHeader>
 				<DialogTitle>Add a decision model</DialogTitle>
-				<DialogDescription>A route uses the model by name. Set that up under Events: New route, then Make a decision.</DialogDescription>
+				<DialogDescription>Give this decision model a name so your event rules can use it. To put it to work, go to Events &gt; New route &gt; Make a decision.</DialogDescription>
 			</DialogHeader>
 			<FieldGroup>
 				<Field>
 					<FieldLabel htmlFor={`${field}-where`}>Where it runs</FieldLabel>
 					<Choose id={`${field}-where`} items={whereItems} value={f.where} onChange={(where) => setF({ ...f, where })} />
-					<FieldDescription>{typesafe ? (signedIn ? "TypeSafe's Jev, using the key pine is signed in with." : "Sign in to TypeSafe first, below the list.") : f.where === "url" ? "A server that speaks TypeSafe's API (POST /v1/systemone)." : "A server pine already knows. pine uses the same address and key."}</FieldDescription>
+					<FieldDescription>{typesafe ? (signedIn ? "Uses TypeSafe's Jev model with your saved TypeSafe key." : "Sign in to TypeSafe below the list first.") : f.where === "url" ? "Any server that supports the TypeSafe decision API (POST /v1/systemone)." : "Uses a local model server you already connected, with its saved address and key."}</FieldDescription>
 				</Field>
 				{f.where === "url" ? (
 					<>
@@ -2395,19 +2395,19 @@ function NewDecision({ servers, signedIn, made }: { servers: string[]; signedIn:
 						<Field>
 							<FieldLabel htmlFor={`${field}-key`}>Key</FieldLabel>
 							<Input id={`${field}-key`} className="font-mono" type="password" autoComplete="off" value={f.key} onChange={(e) => setF({ ...f, key: e.target.value })} />
-							<FieldDescription>Optional. Only needed if the server requires one. Kept in pine's .env file.</FieldDescription>
+							<FieldDescription>Optional. Only needed if this server asks for a key. Saved in Pine's .env file, where no agent can read it.</FieldDescription>
 						</Field>
 					</>
 				) : null}
 				<Field>
 					<FieldLabel htmlFor={`${field}-model`}>Model</FieldLabel>
 					<Input id={`${field}-model`} className="font-mono" placeholder={typesafe ? "jev-latest" : "decider"} value={f.model} onChange={(e) => setF({ ...f, model: e.target.value })} />
-					<FieldDescription>{typesafe ? "Optional: jev-latest unless you name another." : "The server's name for the model. For Pinecone, the resource name."}</FieldDescription>
+					<FieldDescription>{typesafe ? "Optional. Leave blank to use jev-latest." : "The exact model name your server expects (for Pinecone, use the resource name)."}</FieldDescription>
 				</Field>
 				<Field>
 					<FieldLabel htmlFor={`${field}-name`}>Name</FieldLabel>
 					<Input id={`${field}-name`} className="font-mono" placeholder="decider" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value.toLowerCase() })} />
-					<FieldDescription>The name routes use for it: lowercase letters, digits, - and _.</FieldDescription>
+					<FieldDescription>A short nickname your routes will use. Lowercase letters, numbers, dashes (-), and underscores (_) only.</FieldDescription>
 				</Field>
 			</FieldGroup>
 			<DialogFooter>
@@ -2447,7 +2447,7 @@ function NewMcpServer({ agent, made }: { agent?: string; made: () => void }) {
 		<>
 			<DialogHeader>
 				<DialogTitle>Add an MCP server</DialogTitle>
-				<DialogDescription>Paste the address or command from the server's documentation.</DialogDescription>
+				<DialogDescription>MCP (Model Context Protocol) servers give your agents extra tools. Paste the web address or command from the server's setup guide.</DialogDescription>
 			</DialogHeader>
 			<ScrollArea className="-mx-4 flex max-h-[50vh] min-w-0 wrap-break-word min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 				<ScrollContent>
@@ -2459,25 +2459,25 @@ function NewMcpServer({ agent, made }: { agent?: string; made: () => void }) {
 						<Field>
 							<FieldLabel htmlFor={`${field}-target`}>{f.kind === "remote" ? "Address" : "Command"}</FieldLabel>
 							<Input id={`${field}-target`} className="font-mono" placeholder={f.kind === "remote" ? "https://mcp.example.com/mcp" : "npx -y @example/mcp@latest"} value={f.target} onChange={(e) => setF({ ...f, target: e.target.value })} />
-							<FieldDescription>{f.kind === "remote" ? "The server's https address." : "The program and arguments. Use a single program, without shell operators such as | or &&. It runs where the agent's commands run, which is in the sandbox in safe and manual mode."}</FieldDescription>
+							<FieldDescription>{f.kind === "remote" ? "The server's https web address." : "The program and its arguments as one command (don't use shell symbols like | or &&). In Safe and Manual modes, it runs inside the agent's sandbox (locked-down area)."}</FieldDescription>
 						</Field>
 						<FieldGroup className={FORM_GRID}>
 							<Field>
 								<FieldLabel htmlFor={`${field}-name`}>Name</FieldLabel>
 								<Input id={`${field}-name`} className="font-mono" placeholder="home_link" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-								<FieldDescription>Lowercase letters, digits and _.</FieldDescription>
+								<FieldDescription>Lowercase letters, numbers, and underscores (_) only.</FieldDescription>
 							</Field>
 							{agent ? null : <ForField id={`${field}-for`} items={forItems} value={f.agent} onChange={(v) => setF({ ...f, agent: v })} />}
 						</FieldGroup>
 						<Field>
 							<FieldLabel htmlFor={`${field}-description`}>Description</FieldLabel>
 							<Input id={`${field}-description`} placeholder="Reads and writes my notes" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
-							<FieldDescription>Optional. One sentence that tells the agents when to use it.</FieldDescription>
+							<FieldDescription>Optional. One short sentence explaining when agents should use this tool.</FieldDescription>
 						</Field>
 						<Field orientation="horizontal">
 							<FieldContent>
 								<FieldLabel htmlFor={`${field}-taints`}>Brings in outside content</FieldLabel>
-								<FieldDescription>Turn this on for a server that reads the web, mail or other people's messages. pine then treats the results like a web page and asks before the agent sends anything out.</FieldDescription>
+								<FieldDescription>Turn this on if this server reads websites, email, or messages from other people. Pine will treat its answers carefully and ask for your OK before the agent sends anything out.</FieldDescription>
 							</FieldContent>
 							<Switch id={`${field}-taints`} checked={f.taints} onCheckedChange={(taints) => setF({ ...f, taints })} />
 						</Field>
@@ -2513,7 +2513,7 @@ function McpList({ agent }: { agent?: string }) {
 		<Section
 			title={agent ? "MCP servers" : "MCP servers"}
 			data-find={agent ? "agent-mcp" : "mcp-servers"}
-			about={agent ? `Tools only ${agent} gets.` : "Servers available to all agents."}
+			about={agent ? `Extra tool servers (MCP) that only ${agent} can use.` : "Extra tool servers (MCP) that every agent can use."}
 			flush
 			actions={
 				<Dialog actionsRef={adding}>
@@ -2524,7 +2524,7 @@ function McpList({ agent }: { agent?: string }) {
 		>
 			{compactEmpty ? null : (
 				<>
-					<Listed load={servers} list={list} bars={agent ? 1 : 3} empty={<NoneYet agent={agent} icon={PlugIcon} title="No MCP servers for all agents">Add one by address or command, or ask an agent to add one.</NoneYet>}>
+					<Listed load={servers} list={list} bars={agent ? 1 : 3} empty={<NoneYet agent={agent} icon={PlugIcon} title="No MCP servers for all agents">Add a tool server with its web address or command, or just ask an agent to set one up for you.</NoneYet>}>
 						{(x) => {
 							const state = !x.enabled ? "turned off" : (states.data?.[x.name] ?? (states.loading ? undefined : x.remote ? "unknown" : "local"));
 							const of = x.scope === "global" ? undefined : x.scope;
@@ -2566,8 +2566,8 @@ function McpList({ agent }: { agent?: string }) {
 
 /** The engines of web search that take a key, as the app names and describes them. */
 const SEARCH_KEYS = [
-	{ engine: "brave", name: "Brave", with: "Agents can search Brave's own index: the broadest for news, recent pages, exact names and rare pages. Each search counts against your Brave plan.", without: "A search engine with an index of its own, the broadest for news and recent pages. With an API key from Brave, agents can search it." },
-	{ engine: "keenable", name: "Keenable", with: "Agents search Keenable with your key, without its hourly limit.", without: "A search engine made for agents, good with questions in plain words. Agents use it without a key, up to 1000 searches an hour; a key lifts that limit." },
+	{ engine: "brave", name: "Brave", with: "Agents can search Brave, which is great for news, recent pages, exact names, and hard-to-find sites. Each search counts toward your Brave plan.", without: "A search engine with its own big web index, great for news and recent pages. Add a Brave API key so agents can search with it." },
+	{ engine: "keenable", name: "Keenable", with: "Agents search Keenable with your key, with no hourly limit.", without: "A search engine built for AI agents, great with everyday questions. Works for free up to 1,000 searches an hour; add a key to remove that limit." },
 ] as const;
 
 /** Settings › Tools & Web › Web search: the engine agents search with when they name none, and keys for Brave and Keenable. */
@@ -2578,7 +2578,7 @@ function WebSearchSection() {
 	const setting = settings.data?.find((x) => x.key === "defaults.search");
 	const reload = () => (state.reload(), settings.reload());
 	return (
-		<Section title="Web search" data-find="web-search" about="Default search engine and optional API keys for Brave and Keenable." flush>
+		<Section title="Web search" data-find="web-search" about="Pick which search engine agents use by default, and add optional API keys for Brave or Keenable." flush>
 			<div className="border-b px-4 py-4">
 				<FieldGroup>{setting ? <SettingRow s={setting} reload={reload} /> : settings.error ? <Failed error={settings.error} /> : <FieldSkeleton />}</FieldGroup>
 			</div>
@@ -2621,7 +2621,7 @@ function SearchKeyRow({ engine: k, state, reload }: { engine: (typeof SEARCH_KEY
 						<AlertDialogContent>
 							<AlertDialogHeader>
 								<AlertDialogTitle>Remove pine's {k.name} key?</AlertDialogTitle>
-								<AlertDialogDescription>Agents go on searching with the engines that need no key.</AlertDialogDescription>
+								<AlertDialogDescription>Agents will keep searching with the free engines that don't need an API key.</AlertDialogDescription>
 							</AlertDialogHeader>
 							<AlertDialogFooter>
 								<AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -2660,13 +2660,13 @@ function SearchKey({ engine, name, console: where }: { engine: "brave" | "keenab
 		<>
 			<DialogHeader>
 				<DialogTitle>{name} API key</DialogTitle>
-				<DialogDescription>pine tries the key with one search and keeps it in pine's .env file, which no agent can read. Agents' web search can use {name} from their next message on.</DialogDescription>
+				<DialogDescription>Pine tests your key with one quick search and saves it in Pine's .env file, where no agent can read it. Agents can start searching with {name} on their next message.</DialogDescription>
 			</DialogHeader>
 			<FieldGroup>
 				<Field data-invalid={refused ? true : undefined}>
 					<FieldLabel htmlFor={`${field}-key`}>API key</FieldLabel>
 					<Input id={`${field}-key`} autoFocus className="font-mono" type="password" autoComplete="off" aria-invalid={refused ? true : undefined} value={key} disabled={done} onChange={(e) => (setKey(e.target.value), setRefused(""))} onKeyDown={(e) => e.key === "Enter" && key.trim() && !busy && void save()} />
-					<FieldDescription>{done ? `Kept. Agents can search with ${name} now.` : refused || <>Get one at <Button variant="link" className="h-auto p-0" onClick={() => void bridge.open(where)}>{where.replace(/^https:\/\//, "")}</Button>.</>}</FieldDescription>
+					<FieldDescription>{done ? `Saved! Agents can search with ${name} now.` : refused || <>Get one at <Button variant="link" className="h-auto p-0" onClick={() => void bridge.open(where)}>{where.replace(/^https:\/\//, "")}</Button>.</>}</FieldDescription>
 				</Field>
 			</FieldGroup>
 			<DialogFooter>
@@ -2686,7 +2686,7 @@ function BrowserToolsSection() {
 	// Checked each time this page opens: the browser may have been fetched in a terminal.
 	useEffect(() => void (local && store.checkBrowser()), [local]);
 	return (
-		<Section title="Browser" data-find="browser-tools" about="Which browser agents use to open web pages and interact with sites.">
+		<Section title="Browser" data-find="browser-tools" about="Choose which browser your agents use to open websites, click buttons, and fill out forms.">
 			<SettingsRows>
 				{browserSetting ? <SettingRow s={browserSetting} reload={settings.reload} /> : settings.loading ? <FieldSkeleton data-setting-key="defaults.browser" /> : null}
 				<OwnBrowser />
@@ -2698,7 +2698,7 @@ function BrowserToolsSection() {
 								Browser for the web tools
 								<Badge variant={s.browser ? "default" : "outline"} className="h-4">{`${s.browser ? "on" : "not on"} this ${computerWord(s.platform)}`}</Badge>
 							</FieldTitle>
-							<FieldDescription>{s.browser ? "Pine's built-in browser build for opening web pages." : "The browser build for this version of pine is not downloaded yet (~600 MB, once). Web search and page fetching work without it."}</FieldDescription>
+							<FieldDescription>{s.browser ? "Pine's built-in browser is ready for agents to visit and interact with websites." : "Pine's built-in browser isn't downloaded yet (about 600 MB, downloaded once). Agents can still search the web and read pages without it."}</FieldDescription>
 							{!s.browser && s.initLines.length ? (
 								<CodeBlock size="sm">
 									<CodeBlockContent wrap className="max-h-60 select-text">{s.initLines.slice(-12).join("\n")}</CodeBlockContent>
@@ -2721,11 +2721,11 @@ function Mcp() {
 	useModel(LISTS);
 	const servers = useLoad(() => api.mcp(), [LISTS.v]);
 	return (
-		<Page title="Tools & Web" lead="MCP servers, web search engines, and browser automation available to your agents.">
+		<Page title="Tools & Web" lead="Extra tool servers (MCP), web search engines, and browsers your agents can use.">
 			<McpList />
 			<WebSearchSection />
 			<BrowserToolsSection />
-			<AgentsOwn own={ownBy(servers.data, (x) => (x.scope === "global" ? undefined : x.scope), (x) => x.name)} find="mcp" about="Servers that only one agent gets. They are listed on that agent's page." />
+			<AgentsOwn own={ownBy(servers.data, (x) => (x.scope === "global" ? undefined : x.scope), (x) => x.name)} find="mcp" about="Tool servers that belong to just one agent. Click an agent to open its page." />
 		</Page>
 	);
 }
@@ -2761,7 +2761,7 @@ function SkillDialog({ draft, close, lockAgent }: { draft: SkillDraft; close: ()
 			<DialogContent showCloseButton={false} className="sm:max-w-3xl">
 				<DialogHeader>
 					<DialogTitle>{was ? was.name : "New skill"}</DialogTitle>
-					<DialogDescription>{managed ? "Steps an agent follows for one kind of task. The agent always sees the “when to use it” line and reads the steps only when that applies." : was?.own ? `This skill is a file in ${was.agent}'s skill folder. ${was.agent} writes and edits it itself, in ${tilde(was.dir)}.` : was?.scope === "local" ? `This skill exists only in ${was.agent}'s conversation “${was.session}”. Ask the agent there to change it.` : "This skill is in one of your folders, listed in pine.json. Change it there."}</DialogDescription>
+					<DialogDescription>{managed ? "A saved checklist for a specific task. The agent always sees the “When to use it” summary and opens the full steps only when needed." : was?.own ? `This skill lives in ${was.agent}'s own skill folder at ${tilde(was.dir)}, where ${was.agent} can edit it itself.` : was?.scope === "local" ? `This skill only exists in ${was.agent}'s chat “${was.session}”. Ask the agent in that chat if you want to change it.` : "This skill comes from a folder you added in pine.json. Edit the files directly in that folder."}</DialogDescription>
 				</DialogHeader>
 				<ScrollArea className="-mx-4 flex max-h-[65vh] min-w-0 wrap-break-word min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 					<ScrollContent>
@@ -2770,7 +2770,7 @@ function SkillDialog({ draft, close, lockAgent }: { draft: SkillDraft; close: ()
 								<Field>
 									<FieldLabel htmlFor={`${field}-name`}>Name</FieldLabel>
 									<Input id={`${field}-name`} className="font-mono" disabled={!!was} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value.toLowerCase() })} placeholder="invoices" />
-									{was ? null : <FieldDescription>Lowercase letters, digits and single hyphens.</FieldDescription>}
+									{was ? null : <FieldDescription>Lowercase letters, numbers, and single dashes (-) only.</FieldDescription>}
 								</Field>
 								{was || lockAgent ? (
 									<Field>
@@ -2817,18 +2817,18 @@ function SkillFolderDialog({ agent, workspace, close }: { agent: string; workspa
 			<DialogContent showCloseButton={false}>
 				<DialogHeader>
 					<DialogTitle>Add a skill folder</DialogTitle>
-					<DialogDescription>A folder in {agent}'s workspace whose skills {agent} writes and edits itself. Every folder in it that holds a SKILL.md is a skill.</DialogDescription>
+					<DialogDescription>Pick a folder inside {agent}'s workspace where {agent} can write and update its own skills. Any subfolder containing a SKILL.md file counts as a skill.</DialogDescription>
 				</DialogHeader>
 				<FieldGroup>
 					<Field>
 						<FieldLabel htmlFor={`${field}-folder`}>Folder</FieldLabel>
 						<Input id={`${field}-folder`} className="font-mono" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="skills" onKeyDown={(e) => e.key === "Enter" && folder.trim() && void add()} />
-						<FieldDescription>{workspace ? `Inside ${tilde(workspace)}. It has to be there already.` : `Inside ${agent}'s workspace. It has to be there already.`}</FieldDescription>
+						<FieldDescription>{workspace ? `Must already exist inside ${tilde(workspace)}.` : `Must already exist inside ${agent}'s workspace.`}</FieldDescription>
 					</Field>
 					<Alert>
 						<InfoIcon />
 						<AlertTitle>{agent} changes these skills without asking you</AlertTitle>
-						<AlertDescription>Good for knowledge that keeps growing. After {agent} has read something from outside, pine asks you first in safe and manual mode, and not in auto and bypass mode. For a skill that should stay as it is written, use New skill.</AlertDescription>
+						<AlertDescription>Handy for notes and skills that grow over time. After {agent} reads outside content (like a web page), Pine asks for your OK before letting it edit these files in Safe and Manual modes, though not in Auto or Bypass modes. If you want a skill the agent can't change itself, use "New skill" instead.</AlertDescription>
 					</Alert>
 				</FieldGroup>
 				<DialogFooter>
@@ -2859,7 +2859,7 @@ function SkillList({ agent, workspace }: { agent?: string; workspace?: string })
 		<Section
 			title={agent ? "Skills" : "For all agents"}
 			data-find={agent ? "agent-skills" : undefined}
-			about={agent ? `Skills only ${agent} uses.` : "Available to all agents."}
+			about={agent ? `Saved checklists that only ${agent} uses.` : "Saved checklists that every agent can use."}
 			flush
 			actions={<>
 					{agent ? <Button variant="outline" size="sm" data-action="new-skill-folder" onClick={() => setAdding(true)}><FolderIcon data-icon="inline-start" />Add skill folder</Button> : null}
@@ -2883,14 +2883,14 @@ function SkillList({ agent, workspace }: { agent?: string; workspace?: string })
 												<span className="font-mono">{f.folder}</span>
 												<Badge variant="secondary">skill folder</Badge>
 											</>}
-										description={`${f.skills.length ? plural(f.skills.length, "skill") : "No skills yet"}. ${agent} writes and edits them itself, in ${tilde(f.dir)}.`}
+										description={`${f.skills.length ? plural(f.skills.length, "skill") : "No skills yet"} · ${agent} edits these itself in ${tilde(f.dir)}.`}
 										actions={f.listed ? <RemoveButton what={`${f.folder} as a skill folder (its files stay)`} onRemove={() => removeFolder(f.dir)} /> : null}
 									/>
 								</Fragment>
 							))}
 						</ItemGroup>
 					) : null}
-					<Listed load={skills} list={list} bars={agent ? 1 : 3} empty={mine.length ? null : <NoneYet agent={agent} icon={BookIcon} title="No skills for all agents">Ask an agent to make one (“make a skill of this”), or add one here.</NoneYet>}>
+					<Listed load={skills} list={list} bars={agent ? 1 : 3} empty={mine.length ? null : <NoneYet agent={agent} icon={BookIcon} title="No skills for all agents">Tell an agent “make a skill of this” to save a workflow, or click New skill to write one yourself.</NoneYet>}>
 						{(x) => (
 							<SettingsItem
 								key={x.dir}
@@ -2918,9 +2918,9 @@ function Skills() {
 	useModel(LISTS);
 	const skills = useLoad(() => api.skills(), [LISTS.v]);
 	return (
-		<Page title="Skills" lead="Steps an agent follows for one kind of task, written down so it can do the task again. Ask an agent to “make a skill of this”, or write one here.">
+		<Page title="Skills" lead="Reusable instructions and checklists your agents can follow again later. Tell an agent “make a skill of this”, or write one yourself here.">
 			<SkillList />
-			<AgentsOwn own={ownBy(skills.data, (x) => x.agent, (x) => x.name)} find="skills" about="Skills that only one agent uses. They are listed on that agent's page." />
+			<AgentsOwn own={ownBy(skills.data, (x) => x.agent, (x) => x.name)} find="skills" about="Skills that belong to just one agent. Click an agent to open its page." />
 		</Page>
 	);
 }
@@ -2965,7 +2965,7 @@ function InstallExtensionDialog({ agent, source, close }: { agent?: string; sour
 			<DialogContent showCloseButton={false} className="sm:max-w-2xl">
 				<DialogHeader>
 					<DialogTitle>Install an extension</DialogTitle>
-					<DialogDescription>A pi extension, or a pi package that carries some. pine copies it into its own folder and pins it to one version. It never updates by itself.</DialogDescription>
+					<DialogDescription>Install a pi extension or package to add new tools and features. Pine copies it into Pine's folder, locks it to one version, and never auto-updates it.</DialogDescription>
 				</DialogHeader>
 				<FieldGroup className="select-text">
 					<Field>
@@ -2981,28 +2981,28 @@ function InstallExtensionDialog({ agent, source, close }: { agent?: string; sour
 							onKeyDown={(e) => e.key === "Enter" && edit.source.trim() && !found && void look()}
 						/>
 						<FieldDescription>
-							From npm (<code>npm:name</code> or <code>npm:name@1.2.3</code>), from git (<code>git:github.com/owner/repo</code>), or the path of a file or folder on the computer pine runs on.
+							Paste an npm package (<code>npm:name</code> or <code>npm:name@1.2.3</code>), a git link (<code>git:github.com/owner/repo</code>), or a local file or folder path on the computer running Pine.
 						</FieldDescription>
 					</Field>
 					{agent ? null : <ForField id={`${field}-for`} items={whom(s.agents)} value={edit.agent} onChange={(a) => setEdit({ ...edit, agent: a })} />}
 					{found ? (
 						<>
 							<ItemGroup data-find="extension-found">
-								<SettingsItem title={<>{found.name}{found.version ? <Badge variant="secondary">{found.version}</Badge> : null}</>} description={found.description ?? "It says nothing about itself."} />
+								<SettingsItem title={<>{found.name}{found.version ? <Badge variant="secondary">{found.version}</Badge> : null}</>} description={found.description ?? "No description provided."} />
 								<SettingsItem title="From" description={cameFrom(found)} />
 							</ItemGroup>
 							{found.kind === "local" ? null : (
 								<Field orientation="horizontal">
 									<FieldContent className="min-w-0">
 										<FieldLabel htmlFor={`${field}-scripts`}>Run its install scripts</FieldLabel>
-										<FieldDescription>Some packages build something while they are installed. That runs a program of theirs right away. Leave it off unless the package says it needs it.</FieldDescription>
+										<FieldDescription>Some packages run their own setup code during install to compile or build files. Leave this off unless the package specifically says it needs it.</FieldDescription>
 									</FieldContent>
 									<Switch id={`${field}-scripts`} checked={edit.scripts} onCheckedChange={(scripts) => setEdit({ ...edit, scripts })} />
 								</Field>
 							)}
 							<Alert>
 								<TriangleAlertIcon />
-								<AlertDescription>An extension is a program. It runs inside pine with your rights, outside the sandbox, in every conversation of {edit.agent || "all agents"}. Install only what you trust.</AlertDescription>
+								<AlertDescription>Extensions are real programs. They run inside Pine with your full computer permissions (outside the sandbox) in every chat for {edit.agent || "all agents"}. Only install extensions you trust.</AlertDescription>
 							</Alert>
 						</>
 					) : null}
@@ -3056,22 +3056,22 @@ function ExtensionDialog({ x, close }: { x: Extension; close: () => void }) {
 			<DialogContent showCloseButton={false} className="sm:max-w-2xl">
 				<DialogHeader>
 					<DialogTitle>{x.name}</DialogTitle>
-					<DialogDescription>{x.description ?? "This extension says nothing about itself."}</DialogDescription>
+					<DialogDescription>{x.description ?? "No description provided."}</DialogDescription>
 				</DialogHeader>
 				<ScrollArea className="-mx-4 flex max-h-[65vh] min-h-0 min-w-0 flex-col wrap-break-word *:data-[slot=scroll-area-viewport]:scroll-fade">
 					<ScrollContent>
 						<FieldGroup className="px-4 select-text">
 							{x.problem ? <Alert variant="destructive"><TriangleAlertIcon /><AlertDescription>{x.problem}</AlertDescription></Alert> : null}
 							<ItemGroup>
-								<SettingsItem title="Version" description={x.version ?? "not said"} />
+								<SettingsItem title="Version" description={x.version ?? "Not specified"} />
 								<SettingsItem title="For" description={x.agent ?? "all agents"} />
 								<SettingsItem title="From" description={cameFrom(x)} />
 								{x.kind === "npm" || x.kind === "git" ? <SettingsItem title="Source" description={<code>{x.source}</code>} /> : null}
 								<SettingsItem title="Brings" description={brings(x)} />
 								{x.unused.length ? <SettingsItem title="Not used by pine" description={x.unused.join(", ")} /> : null}
 							</ItemGroup>
-							{x.managed ? null : <FieldDescription>You placed this one yourself, in {x.path}. pine loads it and leaves it alone: take it out there.</FieldDescription>}
-							{next === null ? <FieldDescription>This is the newest version.</FieldDescription> : null}
+							{x.managed ? null : <FieldDescription>You added this file manually in {x.path}. Pine loads it as-is. To remove or change it, edit that folder directly.</FieldDescription>}
+							{next === null ? <FieldDescription>You're already on the latest version.</FieldDescription> : null}
 						</FieldGroup>
 					</ScrollContent>
 				</ScrollArea>
@@ -3101,12 +3101,12 @@ function ExtensionList({ agent }: { agent?: string }) {
 		<Section
 			title={agent ? "Extensions" : "For all agents"}
 			data-find={agent ? "agent-extensions" : undefined}
-			about={agent ? `Extensions only ${agent} loads.` : "Loaded for all agents."}
+			about={agent ? `Extensions loaded only for ${agent}.` : "Extensions loaded for every agent."}
 			flush
 			actions={<Button variant="outline" size="sm" onClick={() => openThing({ kind: "extension", agent })}><PlusIcon data-icon="inline-start" />Install extension</Button>}
 		>
 			{compactEmpty ? null : (
-				<Listed load={all} list={list} bars={agent ? 1 : 3} empty={<NoneYet agent={agent} icon={BlocksIcon} title="No extensions">Install one here, or ask the main agent (“install the extension npm:name”).</NoneYet>}>
+				<Listed load={all} list={list} bars={agent ? 1 : 3} empty={<NoneYet agent={agent} icon={BlocksIcon} title="No extensions">Click Install extension here, or ask the main agent (for example, “install the extension npm:name”).</NoneYet>}>
 					{(x) => (
 						<SettingsItem
 							key={`${x.agent ?? ""}:${x.source}`}
@@ -3137,7 +3137,7 @@ function FromPi() {
 	const list = pi.data?.filter((x) => !x.installed);
 	if (!list?.length) return null;
 	return (
-		<Section title="In pi" data-find="extensions-pi" about="Extensions that pi has on this computer. Install one to copy it into pine." flush>
+		<Section title="In pi" data-find="extensions-pi" about="Extensions found in pi on this computer. Click Install to copy one into Pine." flush>
 			<ItemGroup className={FLUSH_LIST}>
 				{list.map((x, idx) => (
 					<Fragment key={x.source}>
@@ -3159,9 +3159,9 @@ function Extensions() {
 	useModel(LISTS);
 	const all = useLoad(() => api.extensions(), [LISTS.v]);
 	return (
-		<Page title="Extensions" lead="Programs that give agents more tools or change what they are told: pi extensions and the pi packages that carry them. An extension runs inside pine with your rights, outside the sandbox.">
+		<Page title="Extensions" lead="Add-on programs (pi extensions and packages) that give your agents new tools or customize how they work. Extensions run inside Pine with your full computer permissions, outside the sandbox.">
 			<ExtensionList />
-			<AgentsOwn own={ownBy(all.data, (x) => x.agent, (x) => x.name)} find="extensions" about="Extensions that only one agent loads. They are listed on that agent's page." />
+			<AgentsOwn own={ownBy(all.data, (x) => x.agent, (x) => x.name)} find="extensions" about="Extensions loaded for just one agent. Click an agent to open its page." />
 			<FromPi />
 		</Page>
 	);
@@ -3287,7 +3287,7 @@ function NewSource({ types, agent, made }: { types: SourceType[]; agent?: string
 							{plan.owner ? (
 								<Alert>
 									<TriangleAlertIcon />
-									<AlertDescription>Reports from this source count as messages from you, so the agent it wakes can use all tools.</AlertDescription>
+									<AlertDescription>Events from this source are trusted like messages you typed yourself, so the agent can use all of its tools.</AlertDescription>
 								</Alert>
 							) : null}
 							<FieldGroup>
@@ -3297,14 +3297,14 @@ function NewSource({ types, agent, made }: { types: SourceType[]; agent?: string
 										<Field key={n.name}>
 											<FieldLabel htmlFor={`${field}-need-${n.name}`}>{at > 0 ? n.label.slice(0, at) : n.name}</FieldLabel>
 											<Input id={`${field}-need-${n.name}`} className="font-mono" type="password" autoComplete="off" value={values[n.name] ?? ""} onChange={(e) => setValues({ ...values, [n.name]: e.target.value })} />
-											<FieldDescription>{`${at > 0 ? n.label.slice(at + 2) : ""} It is saved in pine's .env file. No agent sees it.`.trim()}</FieldDescription>
+											<FieldDescription>{`${at > 0 ? n.label.slice(at + 2) : ""} Saved in Pine's .env file, where no agent can read it.`.trim()}</FieldDescription>
 										</Field>
 									);
 								})}
 								<Field>
 									<FieldLabel htmlFor={`${field}-note`}>Wake an agent right away</FieldLabel>
 									<Input id={`${field}-note`} placeholder="for example: file the scan and tell me what it is" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
-									<FieldDescription>{`What should happen when the source reports something. With a note, ${f.agent || "all agents"} listen${f.agent ? "s" : ""} from the start. Without one, nobody listens yet.`}</FieldDescription>
+									<FieldDescription>{`Tell the agent what to do when something arrives. If you fill this in, ${f.agent || "all agents"} will start listening right away. Leave it blank if you want to connect listeners later.`}</FieldDescription>
 								</Field>
 							</FieldGroup>
 						</>
@@ -3313,7 +3313,7 @@ function NewSource({ types, agent, made }: { types: SourceType[]; agent?: string
 							<Field>
 								<FieldLabel htmlFor={`${field}-name`}>Name</FieldLabel>
 								<Input id={`${field}-name`} autoFocus className="font-mono" placeholder="scans" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value.toLowerCase() })} />
-								<FieldDescription>Lowercase letters, digits, - and _.</FieldDescription>
+								<FieldDescription>Lowercase letters, numbers, dashes (-), and underscores (_) only.</FieldDescription>
 							</Field>
 							{agent ? null : <ForField id={`${field}-for`} items={forItems} value={f.agent} onChange={(v) => setF({ ...f, agent: v })} />}
 							<Field className="col-span-full">
@@ -3332,12 +3332,12 @@ function NewSource({ types, agent, made }: { types: SourceType[]; agent?: string
 								<Field orientation="horizontal" className="col-span-full">
 									<FieldContent>
 										<FieldLabel htmlFor={`${field}-own`}>It counts as me</FieldLabel>
-										<FieldDescription>Only for a device or folder that nobody else can write to. Reports from it are then trusted like a message from you.</FieldDescription>
+										<FieldDescription>Only turn this on for a folder or device that nobody else can touch. Pine will trust its events just like messages you sent yourself.</FieldDescription>
 									</FieldContent>
 									<Switch id={`${field}-own`} checked={f.own} onCheckedChange={(own) => setF({ ...f, own })} />
 								</Field>
 							) : null}
-							{type ? <FieldDescription className="col-span-full">The next step asks for any password or token the source needs.</FieldDescription> : null}
+							{type ? <FieldDescription className="col-span-full">On the next screen, Pine will ask for any password or token this source needs.</FieldDescription> : null}
 						</FieldGroup>
 					)}
 				</ScrollContent>
@@ -3381,7 +3381,7 @@ function Sources({ agent }: { agent?: string }) {
 			title="Sources"
 			tocTitle={agent ? undefined : "For all agents"}
 			data-find={agent ? "agent-sources" : "sources"}
-			about={agent ? `Sources that wake ${agent} when something happens.` : "Report when something happens in a folder, web page, chat or device."}
+			about={agent ? `Connections that wake ${agent} up when something happens.` : "Watch folders, web pages, chats, emails, or devices and let your agents know when something happens."}
 			flush
 			actions={<>
 				{agent && shared.length ? (
@@ -3401,7 +3401,7 @@ function Sources({ agent }: { agent?: string }) {
 			</>}
 		>
 			{compactEmpty ? null : (
-				<Listed load={sources} list={list} bars={agent ? 1 : 3} empty={<NoneYet agent={agent} icon={ZapIcon} title="No sources for all agents">Add one, or ask an agent: “watch ~/Scans”, “tell me when the price drops”.</NoneYet>}>
+				<Listed load={sources} list={list} bars={agent ? 1 : 3} empty={<NoneYet agent={agent} icon={ZapIcon} title="No sources for all agents">Add a source here, or ask an agent things like “watch ~/Scans” or “tell me when the price drops”.</NoneYet>}>
 					{(x) => {
 						const all = x.subscribers.includes("all agents");
 						// On an agent's page only its own subscriptions can be ended; "all agents" is ended on the Events page.
@@ -3444,12 +3444,12 @@ function Sources({ agent }: { agent?: string }) {
 }
 
 const WHEN: Record<"cron" | "every" | "at" | "in" | "start", { label: string; name: string; hint: string; example: string }> = {
-	cron: { label: "At set times", name: "Times", example: "0 7 * * 1-5", hint: "minute hour day month weekday: 0 7 * * 1-5 is weekdays at seven, 30 18 * * * every evening at half past six" },
-	every: { label: "Every", name: "Interval", example: "6h", hint: "An interval of at least a minute: 30m, 6h, 1d" },
-	at: { label: "Once, at", name: "Moment", example: "2026-12-24 17:00", hint: "A local time, once" },
-	in: { label: "Once, in", name: "From now", example: "20m", hint: "Once, after this long: 20m, 2h" },
+	cron: { label: "At set times", name: "Times", example: "0 7 * * 1-5", hint: "Cron format (minute hour day month weekday): 0 7 * * 1-5 runs weekdays at 7:00 AM; 30 18 * * * runs every day at 6:30 PM." },
+	every: { label: "Every", name: "Interval", example: "6h", hint: "How often to repeat (at least 1 minute), like 30m, 6h, or 1d." },
+	at: { label: "Once, at", name: "Moment", example: "2026-12-24 17:00", hint: "Runs one time at this date and time in your local timezone." },
+	in: { label: "Once, in", name: "From now", example: "20m", hint: "Runs one time after waiting this long, like 20m or 2h." },
 	// (No time to fill in: the choice says it all.)
-	start: { label: "When pine starts", name: "", example: "", hint: "Each time pine has started, for example after the computer was restarted. Not now: the first time is the next start." },
+	start: { label: "When pine starts", name: "", example: "", hint: "Runs every time Pine starts up (like after a computer restart). It won't run right now; the first run happens on the next start." },
 };
 
 /** The options or levels as the form takes them: one on each line; an option as "name: when it applies". */
@@ -3468,18 +3468,18 @@ function decideChoices(type: keyof typeof DECIDE_ANSWERS, text: string): { optio
 // What a route does when its event arrives: one of five, and the form shows the fields of that one only.
 // `takes` is what of the form goes to POST /routes for it (checkRoute in src/admin.ts).
 const ROUTE_DOES = {
-	wake: { label: "Wake an agent", about: "The agent gets the event as a task, in the conversation you name.", takes: ["agent", "session", "prompt"] },
-	set: { label: "Set shared state", about: "Writes a value that agents and other routes can read (state.<key>). No agent is woken.", takes: ["set"] },
-	publish: { label: "Publish an event", about: "Sends a new event to another route, a listening agent, or a source that sends (out/source/<name>).", takes: ["publish_topic", "publish_payload"] },
-	ask: { label: "Ask a model", about: "Makes one call to a model, without tools or history. The answer is published as a new event, in payload.text.", takes: ["call_prompt", "call_system", "call_model", "publish_topic"] },
-	decide: { label: "Make a decision", about: "Asks a question about the event and gets a value instead of text: how likely a yes is, which option fits, or which level applies. The answer is published as a new event, in payload.answers.", takes: ["publish_topic"] },
+	wake: { label: "Wake an agent", about: "Sends the event to an agent as a task in the chat you pick.", takes: ["agent", "session", "prompt"] },
+	set: { label: "Set shared state", about: "Saves a value to shared state (state.<key>) that agents and other rules can read, without waking any agent.", takes: ["set"] },
+	publish: { label: "Publish an event", about: "Creates a new event for another route, a listening agent, or an outgoing source like out/source/<name>.", takes: ["publish_topic", "publish_payload"] },
+	ask: { label: "Ask a model", about: "Asks an AI model a single quick question (no tools or chat history) and publishes its reply as a new event in payload.text.", takes: ["call_prompt", "call_system", "call_model", "publish_topic"] },
+	decide: { label: "Make a decision", about: "Uses a fast decision model to score or sort the event (yes/no chance, best choice, or rating level) and publishes the result in payload.answers.", takes: ["publish_topic"] },
 } as const;
 
 // How often a route fires: every event, at most once per pause with what came meanwhile (throttle), or a burst at its end (debounce).
 const ROUTE_PACE = {
 	every: { label: "Each event", time: "", about: "" },
-	throttle: { label: "Limit how often", time: "At most one per", about: "The first event is handled right away. Any that come in the next stretch wait, and are handled together when it is over. Useful for an alarm that repeats." },
-	debounce: { label: "Wait for a burst to end", time: "Once quiet for", about: "Waits until no event has arrived for this long, then handles the whole burst at once. Useful for a camera that uploads five pictures." },
+	throttle: { label: "Limit how often", time: "At most one per", about: "Handles the first event right away, then collects any repeats during the wait time and handles them together when the timer ends. Great for noisy alarms." },
+	debounce: { label: "Wait for a burst to end", time: "Once quiet for", about: "Waits until events stop arriving for this long, then handles the whole batch together. Great for a camera that uploads five photos in a row." },
 } as const;
 
 /**
@@ -3513,7 +3513,7 @@ export function ScheduleForm({ schedule: was, agent, made }: { schedule?: Schedu
 		<>
 			<DialogHeader>
 				<DialogTitle>{was ? was.name : "New schedule"}</DialogTitle>
-				<DialogDescription>At the time you set, or when pine starts, an agent gets the task as if you had sent it.</DialogDescription>
+				<DialogDescription>At the time you pick (or whenever Pine starts), the agent gets this task just as if you typed it yourself.</DialogDescription>
 			</DialogHeader>
 			<ScrollArea className="-mx-4 flex max-h-[50vh] min-w-0 wrap-break-word min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 				<ScrollContent>
@@ -3542,12 +3542,12 @@ export function ScheduleForm({ schedule: was, agent, made }: { schedule?: Schedu
 								<Field>
 									<FieldLabel htmlFor={`${field}-for`}>Wake</FieldLabel>
 									<Choose id={`${field}-for`} items={forItems} value={f.agent} onChange={(agent) => setF({ ...f, agent })} disabled={fixed} />
-									{fixed ? null : <FieldDescription>{f.agent ? `The schedule appears on ${f.agent}'s page.` : "All agents get the task, which is rarely what you want. For most schedules, pick one agent."}</FieldDescription>}
+									{fixed ? null : <FieldDescription>{f.agent ? `This schedule will show up on ${f.agent}'s page.` : "Every agent gets this task, which is rarely what you want. Pick a single agent for most schedules."}</FieldDescription>}
 								</Field>
 								<Field>
 									<FieldLabel htmlFor={`${field}-task`}>Task</FieldLabel>
 									<Textarea id={`${field}-task`} className="min-h-14 max-h-44" placeholder="Look at my calendar for today and tell me what is coming." value={f.task} onChange={(e) => setF({ ...f, task: e.target.value })} />
-									<FieldDescription>The agent reads only this, so say everything it needs.</FieldDescription>
+									<FieldDescription>Write out everything the agent needs to know. This is the only prompt it gets when the schedule runs.</FieldDescription>
 								</Field>
 							</FieldGroup>
 						</FieldSet>
@@ -3555,7 +3555,7 @@ export function ScheduleForm({ schedule: was, agent, made }: { schedule?: Schedu
 						<Field>
 							<FieldLabel htmlFor={`${field}-name`}>Name</FieldLabel>
 							<Input id={`${field}-name`} className="font-mono" placeholder="morning" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value.toLowerCase() })} />
-							<FieldDescription>Lowercase letters, digits, - and _.</FieldDescription>
+							<FieldDescription>Lowercase letters, numbers, dashes (-), and underscores (_) only.</FieldDescription>
 						</Field>
 					</FieldGroup>
 				</ScrollContent>
@@ -3583,12 +3583,12 @@ export function Schedules({ agent }: { agent?: string }) {
 			title="Schedules"
 			tocTitle={agent ? undefined : "For all agents"}
 			data-find={agent ? "agent-schedules" : "schedules"}
-			about={agent ? `Tasks ${agent} gets at set times.` : "Tasks that all agents run at set times. Per-agent schedules live on that agent's page."}
+			about={agent ? `Tasks ${agent} runs automatically on a timer or when Pine starts.` : "Scheduled tasks sent to every agent at once. Schedules for a single agent live on that agent's page."}
 			flush
 			actions={<Button variant="outline" size="sm" data-action="new-schedule" onClick={() => openThing({ kind: "schedule", agent })}><PlusIcon data-icon="inline-start" />New schedule</Button>}
 		>
 			{compactEmpty ? null : (
-				<Listed load={list} list={mine} bars={agent ? 1 : 3} empty={<NoneYet agent={agent} icon={ClockIcon} title="No schedules for all agents">Schedules for a single agent are on that agent's page.</NoneYet>}>
+				<Listed load={list} list={mine} bars={agent ? 1 : 3} empty={<NoneYet agent={agent} icon={ClockIcon} title="No schedules for all agents">Most schedules belong to one agent. You'll find those on that agent's page.</NoneYet>}>
 					{(x) => (
 						<SettingsItem
 							key={`${x.scope}:${x.name}`}
@@ -3692,7 +3692,7 @@ export function RouteForm({ route: was, agent, made, does: first = "wake" }: { r
 		<>
 			<DialogHeader>
 				<DialogTitle>{was ? was.name : "New route"}</DialogTitle>
-				<DialogDescription>When an event arrives, one thing happens.{was?.of ? ` ${was.of} made this route for itself. It listens only to ${was.of}'s own sources and state.` : ""}</DialogDescription>
+				<DialogDescription>Automatically do something whenever a matching event arrives.{was?.of ? ` ${was.of} created this route for itself, so it only watches ${was.of}'s own sources and state.` : ""}</DialogDescription>
 			</DialogHeader>
 			<ScrollArea className="-mx-4 flex max-h-[50vh] min-w-0 wrap-break-word min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 				<ScrollContent>
@@ -3703,12 +3703,12 @@ export function RouteForm({ route: was, agent, made, does: first = "wake" }: { r
 								<Field>
 									<FieldLabel htmlFor={`${field}-on`}>An event arrives on</FieldLabel>
 									<Input id={`${field}-on`} className="font-mono" placeholder="source/door/message" value={f.on} onChange={(e) => setF({ ...f, on: e.target.value })} />
-									<FieldDescription>The event's topic, as shown in the event log. Separate several with commas. + matches one part (cam/+/motion), and # matches everything below (source/door/#).</FieldDescription>
+									<FieldDescription>The event topic from the Event log (separate multiple topics with commas). Use + as a wildcard for one level (cam/+/motion) and # for everything underneath (source/door/#).</FieldDescription>
 								</Field>
 								<Field>
 									<FieldLabel htmlFor={`${field}-when`}>Only if</FieldLabel>
 									<Input id={`${field}-when`} className="font-mono" placeholder={'{"payload.value.open": true}'} value={f.when} onChange={(e) => setF({ ...f, when: e.target.value })} />
-									<FieldDescription>{'Optional, as JSON: a value, or a condition such as {"payload.value.temperature": {"gt": 30}}.'}</FieldDescription>
+									<FieldDescription>{'Optional JSON filter to match only certain events, like {"payload.value.temperature": {"gt": 30}} for temperatures above 30.'}</FieldDescription>
 								</Field>
 								<Field>
 									<FieldLabel htmlFor={`${field}-pace`}>How often</FieldLabel>
@@ -3741,31 +3741,31 @@ export function RouteForm({ route: was, agent, made, does: first = "wake" }: { r
 										<Field>
 											<FieldLabel htmlFor={`${field}-session`}>In the conversation</FieldLabel>
 											<Input id={`${field}-session`} className="font-mono" placeholder="main" value={f.session} onChange={(e) => setF({ ...f, session: e.target.value })} />
-											<FieldDescription>Leave empty for the agent's main conversation, enter “new” for a fresh one per event, or enter any name you like.</FieldDescription>
+											<FieldDescription>Leave blank to use the agent's main chat, type “new” to start a fresh chat for every event, or type any chat name you want.</FieldDescription>
 										</Field>
 										<Field>
 											<FieldLabel htmlFor={`${field}-prompt`}>Telling it</FieldLabel>
 											<Textarea id={`${field}-prompt`} className="min-h-14 max-h-44" placeholder="The front door opened at {{time}}." value={f.prompt} onChange={(e) => setF({ ...f, prompt: e.target.value })} />
-											<FieldDescription>{"Optional. Without it, the agent gets the event itself. {{payload.field}} stands for a value from the event, and {{time}} for when it arrived."}</FieldDescription>
+											<FieldDescription>{"Optional message for the agent. Leave it blank to send the raw event. Use {{payload.field}} to insert a value from the event, or {{time}} for when it happened."}</FieldDescription>
 										</Field>
 									</>
 								) : f.does === "set" ? (
 									<Field>
 										<FieldLabel htmlFor={`${field}-set`}>Shared state</FieldLabel>
 										<Input id={`${field}-set`} className="font-mono" placeholder={'{"house/mode": "{{payload.value}}"}'} value={f.set} onChange={(e) => setF({ ...f, set: e.target.value })} />
-										<FieldDescription>{"JSON with each key and the value to set. {{payload.field}} stands for a value from the event, and null deletes the key."}</FieldDescription>
+										<FieldDescription>{"JSON listing each key and value to save. Use {{payload.field}} to insert data from the event, or set a key to null to delete it."}</FieldDescription>
 									</Field>
 								) : f.does === "publish" ? (
 									<>
 										<Field>
 											<FieldLabel htmlFor={`${field}-topic`}>Topic</FieldLabel>
 											<Input id={`${field}-topic`} className="font-mono" placeholder="house/door" value={f.publish_topic} onChange={(e) => setF({ ...f, publish_topic: e.target.value })} />
-											<FieldDescription>A topic you choose. out/source/&lt;name&gt; sends through that source.</FieldDescription>
+											<FieldDescription>Pick any topic name you like. Using out/source/&lt;name&gt; sends the message out through that source.</FieldDescription>
 										</Field>
 										<Field>
 											<FieldLabel htmlFor={`${field}-payload`}>Payload</FieldLabel>
 											<Input id={`${field}-payload`} className="font-mono" placeholder={'{"open": "{{payload.value.open}}"}'} value={f.publish_payload} onChange={(e) => setF({ ...f, publish_payload: e.target.value })} />
-											<FieldDescription>Optional, JSON or text. Without it the event's own payload is passed on.</FieldDescription>
+											<FieldDescription>Optional JSON or plain text. Leave it blank to pass along the original event's data as-is.</FieldDescription>
 										</Field>
 									</>
 								) : f.does === "decide" ? (
@@ -3773,7 +3773,7 @@ export function RouteForm({ route: was, agent, made, does: first = "wake" }: { r
 										<Field>
 											<FieldLabel htmlFor={`${field}-decide-question`}>The question</FieldLabel>
 											<Textarea id={`${field}-decide-question`} className="min-h-14 max-h-44" placeholder="Does this need an answer today?" value={f.decide_question} onChange={(e) => setF({ ...f, decide_question: e.target.value })} />
-											<FieldDescription>{"A question about the event, in your own words. The text is fixed, so {{…}} is not filled in here. Choose below which part of the event the model looks at."}</FieldDescription>
+											<FieldDescription>{"Ask a question about the event in plain English. Keep it fixed text ({{…}} placeholders aren't filled in here). Pick which event data to look at in the box below."}</FieldDescription>
 										</Field>
 										<Field>
 											<FieldLabel htmlFor={`${field}-decide-type`}>Answered with</FieldLabel>
@@ -3784,30 +3784,30 @@ export function RouteForm({ route: was, agent, made, does: first = "wake" }: { r
 											<Field>
 												<FieldLabel htmlFor={`${field}-decide-choices`}>{f.decide_type === "choice" ? "Options" : "Levels"}</FieldLabel>
 												<Textarea id={`${field}-decide-choices`} className="min-h-20 max-h-44 font-mono" placeholder={f.decide_type === "choice" ? "invoice: A bill to pay\nnewsletter: Sent to many, nothing to do\nother: Anything else" : "Can wait\nThis week\nToday"} value={f.decide_choices} onChange={(e) => setF({ ...f, decide_choices: e.target.value })} />
-												<FieldDescription>{f.decide_type === "choice" ? "One per line, at least two. Write a short name, then a colon and when the option applies." : "One per line, lowest first, two to ten."}</FieldDescription>
+												<FieldDescription>{f.decide_type === "choice" ? "Put one option per line (at least two). Write a short label, a colon, and when to pick it." : "Put one level per line, from lowest to highest (between 2 and 10 levels)."}</FieldDescription>
 											</Field>
 										)}
 										<Field>
 											<FieldLabel htmlFor={`${field}-decide-data`}>Looking at</FieldLabel>
 											<Input id={`${field}-decide-data`} className="font-mono" placeholder="{{payload.subject}} {{payload.text}}" value={f.decide_data} onChange={(e) => setF({ ...f, decide_data: e.target.value })} />
-											<FieldDescription>{"Optional. The part of the event to judge. Without it, the whole event is judged."}</FieldDescription>
+											<FieldDescription>{"Optional. Pick which part of the event the model should look at. Leave blank to send the whole event."}</FieldDescription>
 										</Field>
 										<Field>
 											<FieldLabel htmlFor={`${field}-decide-by`}>Decided by</FieldLabel>
 											{decisions.data || decisions.error ? (
 												<Choose id={`${field}-decide-by`} items={decideItems} value={f.decide_by} onChange={(by) => setF({ ...f, decide_by: by })} placeholder={decideItems.length ? "Choose a decision model…" : "No decision model yet"} disabled={!decideItems.length} />
 											) : <SelectPending id={`${field}-decide-by`} />}
-											<FieldDescription>{decider ? `The event's contents are sent to ${decider.where}.` : decideItems.length ? "A decision model answers in a fraction of a second." : "Add one first, under Models: Decision models."}</FieldDescription>
+											<FieldDescription>{decider ? `Event data will be sent to ${decider.where}.` : decideItems.length ? "A decision model answers in a split second." : "Add a decision model first under Models > Decision models."}</FieldDescription>
 										</Field>
 										<Field>
 											<FieldLabel htmlFor={`${field}-decide-name`}>Call the answer</FieldLabel>
 											<Input id={`${field}-decide-name`} className="font-mono" placeholder="answer" value={f.decide_name} onChange={(e) => setF({ ...f, decide_name: e.target.value.replace(/[^A-Za-z0-9_-]/g, "") })} />
-											<FieldDescription>A short name you choose, such as urgent. Filters read the answer by this name.</FieldDescription>
+											<FieldDescription>Pick a short name like urgent. Other rules will check the answer using this name.</FieldDescription>
 										</Field>
 										<Field>
 											<FieldLabel htmlFor={`${field}-decide-answer`}>Publish the answer as</FieldLabel>
 											<Input id={`${field}-decide-answer`} className="font-mono" placeholder="mail/judged" value={f.publish_topic} onChange={(e) => setF({ ...f, publish_topic: e.target.value })} />
-											<FieldDescription>A topic you choose. A second route on that topic can wake an agent, with “Only if” set on the answer: {`{"payload.answers.${decideName}.${DECIDE_ANSWERS[f.decide_type].field}": ${DECIDE_ANSWERS[f.decide_type].filter}}`}. The original event is in payload.of.</FieldDescription>
+											<FieldDescription>Pick a topic name to publish the result on. Another route can watch that topic and wake an agent using “Only if” set to {`{"payload.answers.${decideName}.${DECIDE_ANSWERS[f.decide_type].field}": ${DECIDE_ANSWERS[f.decide_type].filter}}`}. The original event is saved in payload.of.</FieldDescription>
 										</Field>
 									</>
 								) : (
@@ -3815,12 +3815,12 @@ export function RouteForm({ route: was, agent, made, does: first = "wake" }: { r
 										<Field>
 											<FieldLabel htmlFor={`${field}-call`}>Asking it</FieldLabel>
 											<Textarea id={`${field}-call`} className="min-h-14 max-h-44" placeholder="Is this message urgent? Answer YES or NO. {{payload.text}}" value={f.call_prompt} onChange={(e) => setF({ ...f, call_prompt: e.target.value })} />
-											<FieldDescription>{"{{payload.field}} stands for a value from the event. A picture in the event is sent along if the model accepts pictures."}</FieldDescription>
+											<FieldDescription>{"Use {{payload.field}} to insert values from the event. If the event includes an image and the model can see images, Pine sends it along too."}</FieldDescription>
 										</Field>
 										<Field>
 											<FieldLabel htmlFor={`${field}-system`}>Instructions</FieldLabel>
 											<Input id={`${field}-system`} placeholder="Answer in one line." value={f.call_system} onChange={(e) => setF({ ...f, call_system: e.target.value })} />
-											<FieldDescription>Optional. The system prompt for the call.</FieldDescription>
+											<FieldDescription>Optional extra instructions telling the model how to answer.</FieldDescription>
 										</Field>
 										<Field>
 											<FieldLabel htmlFor={`${field}-model`}>Model</FieldLabel>
@@ -3831,7 +3831,7 @@ export function RouteForm({ route: was, agent, made, does: first = "wake" }: { r
 										<Field>
 											<FieldLabel htmlFor={`${field}-answer`}>Publish the answer as</FieldLabel>
 											<Input id={`${field}-answer`} className="font-mono" placeholder="mail/urgent" value={f.publish_topic} onChange={(e) => setF({ ...f, publish_topic: e.target.value })} />
-											<FieldDescription>A topic you choose. A second route on that topic can wake an agent, with “Only if” set on the answer: {'{"payload.text": {"regex": "^YES"}}'}.</FieldDescription>
+											<FieldDescription>Pick a topic name for the reply. Another route can watch that topic and wake an agent using “Only if” set to {'{"payload.text": {"regex": "^YES"}}'}.</FieldDescription>
 										</Field>
 									</>
 								)}
@@ -3841,7 +3841,7 @@ export function RouteForm({ route: was, agent, made, does: first = "wake" }: { r
 						<Field>
 							<FieldLabel htmlFor={`${field}-name`}>Name</FieldLabel>
 							<Input id={`${field}-name`} className="font-mono" placeholder="front-door" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value.toLowerCase() })} />
-							<FieldDescription>Lowercase letters, digits, - and _.</FieldDescription>
+							<FieldDescription>Lowercase letters, numbers, dashes (-), and underscores (_) only.</FieldDescription>
 						</Field>
 					</FieldGroup>
 				</ScrollContent>
@@ -3866,7 +3866,7 @@ function RouteAsIs({ route: r, made }: { route: Route; made: () => void }) {
 		<>
 			<DialogHeader>
 				<DialogTitle>{r.name}</DialogTitle>
-				<DialogDescription>This route does more than the form can show. To change it, ask the main agent.</DialogDescription>
+				<DialogDescription>This route has advanced options that don't fit in this form. Ask your main agent if you want to edit it.</DialogDescription>
 			</DialogHeader>
 			<ScrollArea className="-mx-4 flex max-h-[50vh] min-w-0 wrap-break-word min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 				<ScrollContent className="flex flex-col gap-3 px-4 select-text">
@@ -3899,12 +3899,12 @@ export function Routes({ agent }: { agent?: string }) {
 			title="Routes"
 			tocTitle={agent ? undefined : "For all agents"}
 			data-find={agent ? "agent-routes" : "routes"}
-			about={agent ? `Rules that wake ${agent} or act for it when an event arrives.` : "Event rules that act immediately, often without waking an agent. Most setups need none."}
+			about={agent ? `Automatic rules that react to events for ${agent}.` : "Automatic rules that react to events right away, often without even waking an agent. Most setups don't need any."}
 			flush
 			actions={<Button variant="outline" size="sm" data-action="new-route" onClick={() => openThing({ kind: "route", agent })}><PlusIcon data-icon="inline-start" />New route</Button>}
 		>
 			{compactEmpty ? null : (
-				<Listed load={list} list={mine} bars={agent ? 1 : 3} empty={<NoneYet agent={agent} icon={GitBranchIcon} title="No routes">You don’t need any to start.</NoneYet>}>
+				<Listed load={list} list={mine} bars={agent ? 1 : 3} empty={<NoneYet agent={agent} icon={GitBranchIcon} title="No routes">You don't need any routes to get started. Sources and schedules work fine on their own.</NoneYet>}>
 					{(r) => {
 						const said = routeSaid(r);
 						return (
@@ -3991,7 +3991,7 @@ function EventsPage() {
 		})
 		.filter(([, what]) => what);
 	return (
-		<Page title="Events" lead="Sources, schedules and routes that wake your agents automatically." actions={<Button variant="outline" onClick={() => void store.openEvents()}><AudioLinesIcon data-icon="inline-start" />Event log</Button>}>
+		<Page title="Events" lead="Connections, timers, and automatic rules that let your agents react on their own." actions={<Button variant="outline" onClick={() => void store.openEvents()}><AudioLinesIcon data-icon="inline-start" />Event log</Button>}>
 			<PageTabs
 				value={tab}
 				onChange={setTab}
@@ -4011,7 +4011,7 @@ function EventsPage() {
 					<Routes />
 				</PageTabPanel>
 			</PageTabs>
-			<AgentsOwn own={own} find="sources" about="Sources, schedules and routes belonging to a single agent." />
+			<AgentsOwn own={own} find="sources" about="Sources, schedules, and routes set up for just one agent. Click an agent to open its page." />
 		</Page>
 	);
 }
@@ -4041,7 +4041,7 @@ function SharedInstructions() {
 		files.reload();
 	};
 	return (
-		<Section data-find="shared-instructions" title="Instructions for all agents" about="Shared AGENTS.md, TOOLS.md and USER.md read by every agent with each message.">
+		<Section data-find="shared-instructions" title="Instructions for all agents" about="Shared files (AGENTS.md, TOOLS.md, and USER.md) that every agent reads so they all know your preferences and setup.">
 			{files.data ? (
 				<FileTabs files={files.data.map((f) => ({ key: f.name, label: f.name, about: f.about }))} value={name} onChange={setName}>
 					{(key) => (
@@ -4090,7 +4090,7 @@ export function ThemePicker() {
 			<Field orientation="responsive" data-setting="theme">
 				<FieldContent className="min-w-0">
 					<FieldLabel htmlFor={id}>Theme</FieldLabel>
-					<FieldDescription className="wrap-anywhere">To add a VS Code color theme, put the theme's .json file into {folder}. Your choice is saved in pine, so all Pine apps that use this pine show it.</FieldDescription>
+					<FieldDescription className="wrap-anywhere">Want to add a custom VS Code color theme? Drop its .json file into {folder}. Your pick is saved in Pine, so every app connected to this Pine uses the same theme.</FieldDescription>
 				</FieldContent>
 				<Control>
 					{s.themesRead ? <Select items={items} value={s.theme} onValueChange={(v) => v && v !== s.theme && void s.setTheme(v)} disabled={!usable.length}>
@@ -4154,7 +4154,7 @@ function DeviceKey() {
 		<Card size="sm" data-slot="device-key">
 			<CardHeader>
 				<CardTitle>This device's key</CardTitle>
-				<CardDescription>On each machine, add it as a line to ~/.ssh/authorized_keys for the user you sign in as.</CardDescription>
+				<CardDescription>Paste this public SSH key as a new line in ~/.ssh/authorized_keys on each computer you want to connect to.</CardDescription>
 			</CardHeader>
 			<CardContent>
 				<code className="block truncate text-xs select-text" title={key.key}>{key.key}</code>
@@ -4254,7 +4254,7 @@ export function MachineList() {
 		return <Badge variant={s.connected ? "default" : "outline"} data-state={s.connected ? "in-use" : "not-answering"}>{s.connected ? "in use" : "not answering"}</Badge>;
 	};
 	/** What a row says of its machine when nothing is wrong: a paired computer by its name (its id says nothing), user@host as written. */
-	const about = (h: string) => (isPaired(h) ? <>The pine of the Pine app on {s.nameOf(h)}, paired with this {s.device}.</> : <>The pine on <Breakable host={h} />, over SSH.</>);
+	const about = (h: string) => (isPaired(h) ? <>Paired with the Pine app on {s.nameOf(h)}.</> : <>Pine running on <Breakable host={h} /> over SSH.</>);
 	const row = (h: string | undefined) => (
 		<SettingsItem
 			key={h ?? ""}
@@ -4271,7 +4271,7 @@ export function MachineList() {
 					{status(h)}
 					{h && s.otherWindowsOn(h) > 0 ? <Badge variant="outline" data-slot="in-another-window">in another window</Badge> : null}
 				</>}
-			description={state.host === h && state.status === "error" ? state.message : h?.startsWith("wsl:") ? `The pine in ${h.slice(4)}, a WSL Linux distribution on this computer, where pine has a sandbox.` : h ? about(h) : "The pine on this computer: one already running, or one this app starts."}
+			description={state.host === h && state.status === "error" ? state.message : h?.startsWith("wsl:") ? `Pine inside ${h.slice(4)} (a Windows Subsystem for Linux environment on this PC), which gives agents a full sandbox.` : h ? about(h) : "Pine running right on this computer, either one you already started or one this app starts for you."}
 			actions={<>
 				{key && key.host === h ? <Button size="sm" data-slot="trust-host-key" onClick={() => void s.trustHostKey(key)}>Trust this key</Button> : null}
 				{h?.startsWith("wsl:") && state.host === h && state.status === "error" && /is not installed in/.test(state.message ?? "") && bridge.wslInstall ? (
@@ -4303,7 +4303,7 @@ export function MachineList() {
 				<Alert data-slot="wsl-installed">
 					<InfoIcon />
 					<AlertDescription>
-						<p>pine is installed in {installed.distro}, with a home. The sandbox needs bubblewrap there, and installing it takes the password of your user in {installed.distro}. Run this once in a Windows terminal and answer the prompt.</p>
+						<p>Pine is now installed in {installed.distro}. To turn on the sandbox (locked-down mode), it needs a tool called bubblewrap, which asks for your {installed.distro} password. Run this command once in Windows Terminal and follow the prompt:</p>
 						<p className="font-mono text-xs select-text">{installed.sandbox}</p>
 					</AlertDescription>
 				</Alert>
@@ -4311,7 +4311,7 @@ export function MachineList() {
 			{wsl.length ? (
 				<FieldSet data-slot="wsl-distros">
 					<FieldLegend>WSL on this computer</FieldLegend>
-					<FieldDescription>A WSL Linux distribution runs pine with a sandbox, which pine on Windows itself does not have yet.</FieldDescription>
+					<FieldDescription>Running Pine inside WSL (Windows Subsystem for Linux) gives your agents a sandbox (locked-down mode), which Windows doesn't support directly yet.</FieldDescription>
 					<ItemGroup>
 						{wsl.map((d) => (
 							<Item key={d} variant="outline" data-environment={`wsl:${d}`}>
@@ -4344,7 +4344,7 @@ export function MachineList() {
 									<InputGroupButton data-action="add" disabled={!host.trim()} onClick={() => void add()}><PlusIcon data-icon="inline-start" />Add</InputGroupButton>
 								</InputGroupAddon>
 							</InputGroup>
-							<FieldDescription>{s.local ? "Write it as you would after ssh: host, user@host, or a name from ~/.ssh/config. The app connects when you pick the machine." : "Write it as you would after ssh: user@host, or user@host:port. The app connects when you pick the machine."}</FieldDescription>
+							<FieldDescription>{s.local ? "Type the same address you'd use with ssh, like host, user@host, or a nickname from ~/.ssh/config. Pine connects once you pick it." : "Type the same address you'd use with ssh, like user@host or user@host:port. Pine connects once you pick it."}</FieldDescription>
 							{refused ? <FieldError>{refused}</FieldError> : null}
 						</Field>
 						{error ? <Failed error={error} /> : null}
@@ -4403,11 +4403,11 @@ function PairHowTo() {
 				// The button and what it does, as one stock Field: the button as wide as the column, its line under it.
 				<Field data-slot="open-app">
 					<Button data-slot="open-pine-here" onClick={() => void store.attempt(() => bridge.openApp!())}><ExternalLinkIcon data-icon="inline-start" />Open Pine on this computer</Button>
-					<FieldDescription>If Pine is running on this computer with Browser access on, it starts a pairing and sends the link to this browser.</FieldDescription>
+					<FieldDescription>If the Pine app is open on this computer with Browser access turned on, this starts pairing and sends the link straight to your browser.</FieldDescription>
 					{/* A preview of the web client: the app pairs here only with Test services on, which the page cannot know. */}
 					{isTestServiceHost(s.serviceHost) ? (
 						<FieldDescription data-slot="open-app-preview">
-							Turn on Test services in Pine first.
+							Turn on Test services in Pine's Browser access settings first.
 						</FieldDescription>
 					) : null}
 				</Field>
@@ -4441,25 +4441,25 @@ function Environments() {
 	const pairing = s.machinesShown.view === "pair";
 	const needs = s.local
 		? [
-				<>The machine needs pine, set up there with <span className="font-mono">pine init</span>.</>,
-				<>SSH has to sign you in without a password, using a key in ssh-agent or Tailscale SSH. Connect once from a terminal (<span className="font-mono">ssh</span> and the machine's name) so that SSH knows the machine.</>,
-				<>pine there stays closed to the network. The app runs pine over SSH and forwards a port on this computer to it.</>,
-				<>Switching shows the other pine without stopping either one, and working agents keep going. A pine that the app started on a machine stops when the app quits.</>,
-				<>With another machine's pine, a conversation's folder is a path on that machine. The terminal and the Run buttons are not available, because they run on this computer.</>,
+				<>The other computer needs Pine installed and set up with <span className="font-mono">pine init</span>.</>,
+				<>SSH must let you sign in without typing a password, using an SSH key in ssh-agent or Tailscale SSH. Connect once from a terminal (<span className="font-mono">ssh</span> and the computer's name) first so your computer trusts it.</>,
+				<>Pine on that computer stays private and never opens a public port. This app connects over SSH and forwards a private local link to it.</>,
+				<>Switching environments leaves both running, so active agents keep working. Any remote Pine started by this app stops when you quit the app.</>,
+				<>When using a remote computer, project folders point to files on that computer. The built-in terminal and Run buttons are turned off since they only run on this computer.</>,
 			]
 		: [
-				<>The machine needs pine, set up there with <span className="font-mono">pine init</span>.</>,
-				<>Add this device's key as a line to <span className="font-mono">~/.ssh/authorized_keys</span> for the user you sign in as.</>,
-				<>The first time, the app shows the machine's host key fingerprint. Compare it with what the machine shows, then trust it.</>,
+				<>The remote computer needs Pine installed and set up with <span className="font-mono">pine init</span>.</>,
+				<>Add this device's SSH key as a new line in <span className="font-mono">~/.ssh/authorized_keys</span> for the user you sign in as.</>,
+				<>The first time you connect, Pine shows the computer's fingerprint (a unique ID). Check that it matches the computer, then tap Trust.</>,
 			];
 	return (
-		<Page title="Environments" back={s.machinesShown.back ? { label: "Back to pairing", onClick: () => s.showMachines("pair") } : undefined} lead={s.local ? "Where this app's pine runs: on this computer, or on another machine over SSH. Switch between them at the bottom of the sidebar." : pairing ? `This ${s.device} uses the Pine app's pine on a paired computer. Switch between computers at the bottom of the sidebar.` : "This app uses pine on a machine over SSH. Switch between machines at the bottom of the sidebar."}>
+		<Page title="Environments" back={s.machinesShown.back ? { label: "Back to pairing", onClick: () => s.showMachines("pair") } : undefined} lead={s.local ? "Choose which computer runs Pine: this one, or another machine over SSH. You can switch anytime at the bottom of the sidebar." : pairing ? `This ${s.device} connects to Pine running on a paired computer. Switch between paired computers at the bottom of the sidebar.` : "Connect this app to Pine running on another computer over SSH. Switch between machines at the bottom of the sidebar."}>
 			<MachineList />
 			{/* In the pairing view, the list's how-to is all there is to say. */}
 			{!pairing ? (
 				<Disclosure
 					title="Machine requirements"
-					about="What a remote machine needs before connecting over SSH."
+					about="What needs to be set up on a remote computer before you connect over SSH."
 					data-find="machine-needs"
 					openWhen={matchesFind(s.settingsFind?.find, ["machine-needs"])}
 				>
@@ -4474,10 +4474,10 @@ function Environments() {
 
 /** What Settings > General says of a newer app, by where its update stands (`Store.updatePhase`). */
 const UPDATE_TEXT: Record<UpdatePhase["phase"], (u: UpdatePhase) => string> = {
-	waiting: () => "The new app is downloaded, and Pine will restart to update once no conversation is working. Cancel the wait to restart or quit whenever you like. Your pine home stays as it is.",
-	ready: () => "The new app is downloaded. Restart to update, or the update is installed the next time you quit Pine. Your pine home stays as it is.",
-	downloading: () => "The new app is downloading.",
-	link: (u) => `${u.reason ? `${u.reason} ` : ""}The new app is ${newApp().what} on the release page on GitHub: ${newApp().how}. Your pine home stays as it is.`,
+	waiting: () => "The new version is downloaded. Pine will restart to install it as soon as your agents finish what they're doing. Cancel the wait to restart or quit on your own time. Your Pine data stays safe.",
+	ready: () => "The new version is ready to install. Restart now, or it'll install automatically next time you quit Pine. Your Pine data stays safe.",
+	downloading: () => "Downloading the new version of Pine…",
+	link: (u) => `${u.reason ? `${u.reason} ` : ""}You can get the new version (${newApp().what}) on GitHub: ${newApp().how}. Your Pine data stays safe.`,
 };
 
 /**
@@ -4518,10 +4518,10 @@ function OwnBrowser() {
 				</FieldTitle>
 				<FieldDescription>
 					{b.connected
-						? "Agents can work in your browser, in a tab group of their own, with your logins. Ask an agent to use your browser, or choose it for every conversation with the Browser setting above. Drag a tab into an agent's group to hand it over, and out again to take it back."
+						? "Agents can browse inside your own browser in a separate tab group, using the sites you're already signed into. Ask an agent to use your browser, or make it the default above. Drag any tab into the agent's group to share it, and drag it back out to take it back."
 						: b.set
-							? `${names.length ? `pine is connected to ${names.join(", ")}.` : "pine found no Chrome, Brave or Edge on this computer yet."} One step is left: add the Pine extension to the browser. ${b.store ? "Get it from the store." : "Open chrome://extensions there, turn on Developer mode, and drag the extension's folder onto that page."} If the browser was running already, restart it once.`
-							: "Agents browse in a browser of pine's own. They can also work in your Chrome, Brave or Edge: in a tab group of their own, with your logins, for sites that refuse pine's browser or need you signed in."}
+							? `${names.length ? `Pine is linked to ${names.join(", ")}.` : "Pine hasn't spotted Chrome, Brave, or Edge on this computer yet."} One last step: install the Pine extension in your browser. ${b.store ? "Grab it from the extension store." : "Open chrome://extensions, turn on Developer mode, and drag the extension folder onto the page."} If your browser was already open, restart it once.`
+							: "Normally, agents use Pine's own built-in browser. Connect Chrome, Brave, or Edge if you want them to work in a separate tab group inside your browser. That's handy for sites that need your logins or block automated browsers."}
 				</FieldDescription>
 				{waiting && !b.store ? <FieldDescription><span className="block font-mono wrap-anywhere">{tilde(b.folder)}</span></FieldDescription> : null}
 			</FieldContent>
@@ -4578,7 +4578,7 @@ function Found({ query, list, pick, back }: { query: string; list: Entry[]; pick
 		all[Math.min(all.length - 1, e.key === "ArrowDown" ? at + 1 : at - 1)]?.focus();
 	};
 	return (
-		<Page title={`“${query.trim()}”`} lead={list.length ? `${plural(list.length, "place")} in Settings. Pick one to go there.` : undefined}>
+		<Page title={`“${query.trim()}”`} lead={list.length ? `${plural(list.length, "match")} in Settings. Click one to jump straight there.` : undefined}>
 			{list.length ? (
 				<Section flush>
 					<ItemGroup data-slot="settings-results" className={FLUSH_LIST} onKeyDown={move}>
@@ -4601,7 +4601,7 @@ function Found({ query, list, pick, back }: { query: string; list: Entry[]; pick
 				</Section>
 			) : (
 				<Section>
-					<NoneYet icon={SearchIcon} title="No matches in Settings">Try another word, or fewer words. You can also ask the main agent, which knows all the settings.</NoneYet>
+					<NoneYet icon={SearchIcon} title="No matches in Settings">Try a different word or fewer words. You can also ask your main agent. It knows every setting in Pine.</NoneYet>
 				</Section>
 			)}
 		</Page>

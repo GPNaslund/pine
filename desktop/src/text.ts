@@ -218,25 +218,25 @@ export function narrow<T extends { label: string; about?: string; words?: string
 }
 
 export const MODES: Array<{ value: string; label: string; about: string }> = [
-	{ value: "auto", label: "Auto", about: "Works without asking and without a sandbox, with access to your whole account and the network. Still asks before critical actions." },
-	{ value: "safe", label: "Safe", about: "Works without asking inside a sandbox, limited to the agent's own folders with no network. Asks before reaching anything outside." },
-	{ value: "plan", label: "Plan", about: "Read-only: looks, reads and asks, but changes nothing. The answer is a plan. Lasts until pine restarts." },
-	{ value: "manual", label: "Manual", about: "Works in a sandbox and waits for your go-ahead before each command, edit and message." },
-	{ value: "bypass", label: "Bypass", about: "No sandbox and no questions. Nothing is checked. Lasts until pine restarts." },
+	{ value: "auto", label: "Auto", about: "Works freely with your files, apps, and the internet, with no sandbox (locked-down area). Still asks before risky actions." },
+	{ value: "safe", label: "Safe", about: "Works inside a sandbox (a locked-down area with only the agent's own folders and no internet). Asks you before touching anything outside." },
+	{ value: "plan", label: "Plan", about: "Read-only. The agent can look around and write a plan, but it can't change files or send anything. Resets when Pine restarts." },
+	{ value: "manual", label: "Manual", about: "Works in a sandbox (a locked-down area) and asks for your OK before every command, file change, or message." },
+	{ value: "bypass", label: "Bypass", about: "No sandbox and no approval prompts. The agent can use your whole computer and acts without asking first. Resets when Pine restarts." },
 ];
 
 export const SUBAGENT_WAITS: Array<{ value: "agent" | "always" | "never"; label: string; about: string }> = [
-	{ value: "agent", label: "Agent decides", about: "The agent decides for each task whether it waits for its sub-agents or goes on meanwhile." },
-	{ value: "always", label: "Always wait", about: "The agent always waits for its sub-agents' answers." },
-	{ value: "never", label: "Never wait", about: "The agent goes on at once, and its sub-agents' answers come later as one message. Where that cannot be, it waits." },
+	{ value: "agent", label: "Agent decides", about: "The agent picks for each job whether to wait for its helper sub-agents or keep working while they run." },
+	{ value: "always", label: "Always wait", about: "The agent always pauses until its helper sub-agents finish and send back their answers." },
+	{ value: "never", label: "Never wait", about: "The agent keeps going right away, and the sub-agents' answers arrive together in one message later. If a task has to wait for them, it still waits." },
 ];
 
 export const REASONING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /** Where a conversation goes when you send a message (an agent's `scroll`), the default first. */
 export const SCROLLS: Array<{ value: "follow" | "top"; label: string; about: string }> = [
-	{ value: "top", label: "Message to the top", about: "Your message moves to the top of the window, and the answer is written below it." },
-	{ value: "follow", label: "Follow the answer", about: "Your message is added at the end, and the conversation follows the answer as it is written." },
+	{ value: "top", label: "Message to the top", about: "Scrolls your message to the top of the conversation so the agent's reply appears right underneath it." },
+	{ value: "follow", label: "Follow the answer", about: "Adds your message at the bottom and keeps scrolling down as the agent writes its reply." },
 ];
 
 /**

@@ -7,20 +7,20 @@ export type CleanupKey = "conversationDays" | "runDays" | "scratchDays" | "cache
 
 /** How a workspace is tidied, as the page offers it. */
 export const TIDY: Array<{ value: Tidy; label: string; about: string }> = [
-	{ value: "auto", label: "Automatic", about: "No confirmation needed. Only files the agent marked as no longer needed, and that haven't been used for a while, move to the trash." },
-	{ value: "ask", label: "Ask me", about: "You confirm each list of files. If you aren't around to answer, nothing is removed." },
-	{ value: "off", label: "Off", about: "Files in this workspace are never removed." },
+	{ value: "auto", label: "Automatic", about: "Cleans up without asking you first. Only files the agent says it no longer needs, and hasn't touched in a while, move to the trash." },
+	{ value: "ask", label: "Ask me", about: "Shows you the list of files and waits for your OK first. If you aren't around to answer, nothing gets removed." },
+	{ value: "off", label: "Off", about: "Turns off workspace tidying. Pine won't clean up files in this workspace." },
 ];
 
 /** An agent's own numbers, in the order the page lists them. `zero` says what 0 does. */
 export const CLEANUP_FIELDS: Array<{ key: CleanupKey; label: string; about: string; zero: string }> = [
-	{ key: "conversationDays", label: "Delete unused conversations after (days)", about: "Counted from the last message. Main, pinned, grouped and scheduled conversations are always kept, and so are open tabs and conversations subscribed to a source.", zero: "Set to 0 to keep them forever." },
-	{ key: "runDays", label: "Keep sub-agent history for (days)", about: "The step-by-step record of sub-agents and delegated tasks. Their final answers stay in the conversation.", zero: "Set to 0 to keep it as long as the conversation." },
-	{ key: "scratchDays", label: "Delete temp files after (days)", about: "Counted from when a file in the agent's temp folder last changed. Output of a background command that is still running is kept.", zero: "Set to 0 to keep them forever." },
-	{ key: "cacheMb", label: "Cache size limit (MB)", about: "Downloads from npm, pip and similar tools, which can be fetched again. Past the limit, the oldest caches are deleted first.", zero: "Set to 0 for no limit." },
-	{ key: "idleDays", label: "Unused for at least (days)", about: "With automatic tidying, a file is removed only after going this long without being changed, opened or mentioned by the agent.", zero: "Set to 0 to skip the wait." },
-	{ key: "trashDays", label: "Empty trash after (days)", about: "Tidied files wait this long in the agent's trash folder, and can be restored until then.", zero: "Set to 0 to delete them immediately." },
-	{ key: "receivedDays", label: "Delete received files after (days)", about: "Files the agent's event sources receive, such as email attachments and pictures sent on Telegram.", zero: "Set to 0 to keep them forever." },
+	{ key: "conversationDays", label: "Delete unused conversations after (days)", about: "Counts from the last message in a conversation. Your main conversation, open tabs, and any conversations that are pinned, in a group, on a schedule, or watching a source are always kept.", zero: "Set to 0 to keep them forever." },
+	{ key: "runDays", label: "Keep sub-agent history for (days)", about: "How long to keep the step-by-step logs of helper tasks (sub-agents and handed-off work). Their final answers always stay in the conversation.", zero: "Set to 0 to keep these logs as long as the conversation exists." },
+	{ key: "scratchDays", label: "Delete temp files after (days)", about: "Deletes files in the agent's temporary folder this many days after they were last changed. Output from a background command that's still running is never deleted.", zero: "Set to 0 to keep temp files forever." },
+	{ key: "cacheMb", label: "Cache size limit (MB)", about: "Max space for saved downloads (the cache from tools like npm or pip that can be downloaded again). Once it goes over this limit, the oldest saved downloads are deleted first.", zero: "Set to 0 for no limit." },
+	{ key: "idleDays", label: "Unused for at least (days)", about: "When automatic tidying is on, a file must go this many days without being changed, opened, or mentioned by the agent before it can move to the trash.", zero: "Set to 0 to skip the wait." },
+	{ key: "trashDays", label: "Empty trash after (days)", about: "Files moved to the agent's trash wait this many days before being deleted for good. You can still bring them back until then.", zero: "Set to 0 to delete them right away." },
+	{ key: "receivedDays", label: "Delete received files after (days)", about: "Deletes files that arrived through the agent's connected sources, like email attachments or photos sent on Telegram, after this many days.", zero: "Set to 0 to keep them forever." },
 ];
 
 /** The most each takes, as pine checks it. */
