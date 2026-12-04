@@ -123,6 +123,7 @@ export type SubagentWait = "agent" | "always" | "never";
 export interface Conversation {
 	session: string;
 	name?: string;
+	topic?: string;
 	tasks: number;
 	last: number;
 	pinned: boolean;
@@ -576,6 +577,8 @@ export interface AcpProgram {
 	users: string[];
 	/** The command that signs it in, in a terminal. */
 	login: string;
+	/** Set when the last check said it needs a sign-in before answering. */
+	signIn?: string;
 	/** The usage limit of the account it is signed in with, as it last reported it, until it resets. */
 	limit?: AcpLimit;
 }
@@ -604,9 +607,9 @@ export interface AcpPrograms {
 	signIn?: Record<string, AcpSignIn>;
 }
 
-/** A sign-in to a program that pine runs: the page to open (https), whether it waits for a code, how it ended. */
+/** A sign-in to a program that pine runs: the page to open (https), whether it waits for a code, or a terminal command, how it ended. */
 export interface AcpSignIn {
-	step: "starting" | "waiting" | "done" | "failed";
+	step: "starting" | "waiting" | "terminal" | "done" | "failed";
 	method?: string;
 	url?: string;
 	asks?: boolean;
@@ -646,6 +649,8 @@ export interface AcpAnswer {
 	/** Set when it answered but needs a sign-in first: what it said. */
 	signIn?: string;
 	login: string;
+	/** The model the agents run on from now on: pine chose it, since the one before could not answer. */
+	chosen?: string;
 }
 
 export interface LoginState {

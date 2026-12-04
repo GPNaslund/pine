@@ -6,7 +6,7 @@
 import os from "node:os";
 import path from "node:path";
 import { reaches, verbs } from "./access.ts";
-import { isInside, ownFileOf, realish, type Roots, tilde } from "./security.ts";
+import { isGitRunPath, isInside, isInstructionPath, isOwnFile, ownFileOf, realish, type Roots, tilde } from "./security.ts";
 
 /**
  * look:     only reads. Never asked about.
@@ -38,15 +38,17 @@ const PROTECTED_HOME = [
 	"Documents/PowerShell", "Documents/WindowsPowerShell", "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
 ];
 /** Parts of a path that mean the same anywhere: a repository's hooks and configuration run programs for whoever uses git there. */
-const PROTECTED_ANYWHERE = /(^|\/)\.git\/(hooks(\/|$)|config$)|(^|\/)\.husky(\/|$)/;
+const PROTECTED_ANYWHERE = /(^|\/)\.git\/(modules\/.+\/)?(hooks(\/|$)|config$)|(^|\/)\.husky(\/|$)/;
+const PROTECTED_ANYWHERE_ICASE = /(^|\/)\.git\/(modules\/.+\/)?(hooks(\/|$)|config$)|(^|\/)\.husky(\/|$)/i;
 /** The same names as they appear in a command line. */
 const PROTECTED_IN_COMMAND = /(^|[\s"'=/~])(\.(zshrc|zshenv|zprofile|bashrc|bash_profile|profile|netrc|npmrc|pypirc|gitconfig)\b|\.ssh\/|\.gnupg\/|\.aws\/|\.kube\/|LaunchAgents\/|\.git\/hooks\/|\.git\/config\b|authorized_keys\b)/;
 
 /** Whether a file is one of the protected ones. */
 export function isProtectedPath(p: string): boolean {
 	const home = realish(os.homedir());
-	// (A path of Windows says the same with its own separator.)
-	if (PROTECTED_ANYWHERE.test(p.replace(/\\/g, "/"))) return true;
+	// (A path of Windows says the same with its own separator; macOS and Windows ignore case by default.)
+	const normalized = p.replace(/\\/g, "/");
+	if ((process.platform === "darwin" || process.platform === "win32" ? PROTECTED_ANYWHERE_ICASE : PROTECTED_ANYWHERE).test(normalized)) return true;
 	return PROTECTED_HOME.some((rel) => isInside(path.join(home, rel), p));
 }
 
@@ -191,6 +193,8 @@ export interface ActionContext {
 	sends: boolean;
 	/** For the send tool: whether the source it names reaches the owner and nobody else (`toOwner` of its type). */
 	toOwner?: boolean;
+	/** Whether this conversation has handled outside content. */
+	tainted?: boolean;
 	/** Whether an address is one the agent can read anyway. */
 	reachable(url: unknown): boolean;
 	/** For a shell without a sandbox: why a command is critical because of what it names (pine's own program files), or undefined. */
@@ -236,16 +240,19 @@ export function classify(tool: string, input: any, ctx: ActionContext): Action {
 		if (readOnlyCommand(command)) return { cls: "look" };
 		return { cls: ctx.shellReaches ? "reach" : "local" };
 	}
-	if (tool === "write" || tool === "edit") {
+	if (tool === "write" || tool === "edit" || tool === "download") {
 		const given = typeof input?.path === "string" && input.path ? input.path : ".";
-		if (ownFileOf(ctx.roots, given, ctx.cwd)) return { cls: "own", note: "the agent's own memory, instructions or skills" };
+		if (tool !== "download" && ownFileOf(ctx.roots, given, ctx.cwd)) return { cls: "own", note: "the agent's own memory, instructions or skills" };
 		const target = tilde(given);
 		const p = realish(path.isAbsolute(target) ? target : path.join(ctx.cwd, target));
 		if (isProtectedPath(p)) return { cls: "critical", note: "a file that makes other programs run or holds the keys to the account" };
+		const watched = [ctx.roots.workspace, ...(ctx.roots.folder ? [ctx.roots.folder] : [])];
+		if (watched.some((r) => isGitRunPath(r, p))) return { cls: "critical", note: "a repository's hooks or configuration, which make git run programs" };
+		if (ctx.tainted && (watched.some((r) => isInstructionPath(r, p)) || isOwnFile(ctx.roots, p))) return { cls: "critical", note: "changes agent instructions, which another agent or later run will read" };
+		if (tool === "download") return { cls: ctx.reachable(input?.url) ? "local" : "reach" };
 		const mine = [ctx.roots.workspace, ctx.roots.sandboxHome, ...(ctx.roots.folder ? [ctx.roots.folder] : [])];
 		return { cls: mine.some((r) => isInside(r, p)) ? "local" : "reach" };
 	}
-	if (tool === "download") return { cls: ctx.reachable(input?.url) ? "local" : "reach" };
 	// What another agent hands back can carry its files into this conversation, and one that read
 	// outside content could send them on: after outside content every delegation is put to the owner.
 	if (tool === "delegate") return { cls: "send", note: "hands a task to another agent, whose answer can bring that agent's files back" };

@@ -110,8 +110,27 @@ Found on Google Antigravity 1.5.2 (`agy_acp_server.par`):
 - It announces a call of one of pine's tools (`pine_bash`) that may never reach the bridge (a call beside the one
   that ended the step). `toolDone` takes a title that names one of pine's tools for pine's, not one of its own.
 
+Found on OpenCode 2.2.5 / 2.4.4 (`opencode acp`):
+
+- OpenCode v2 defaults to allowing every built-in tool (`read`, `edit`, `shell`, `webfetch`, `websearch`, …) and
+  wrapping client-supplied MCP servers in Code Mode (`execute`). Passing `OPENCODE_CONFIG_CONTENT` when starting
+  the ACP server (`OPENCODE_PLAIN_ENV` in `src/acp.ts`, not during `login`) with `permissions` denying `*` (which
+  also turns Code Mode off) and allowing `pine_*` turns its own tools off and exposes pine's bridge tools directly,
+  without modifying the owner's `opencode.json`.
+- OpenCode attaches client-supplied `mcpServers` to the session's `cwd` directory rather than to the session itself,
+  replacing any existing server with the same name (`pine`) in that directory. `sessionCwd()` gives each conversation
+  a deterministic folder of its own under `<home>/acp/opencode/home/cwds/` (`PER_SESSION_CWD`), so concurrent
+  conversations and sub-agents never overwrite each other's bridge and `session/resume` passes the same `cwd`
+  OpenCode requires. Empty folders whose sessions are no longer in `sessions.json` or active are removed by `pruneCwds`.
+- Its `opencode-login` terminal auth method (`opencode acp --login`) runs an interactive provider picker that refuses
+  to run without a TTY. `OFFERED.opencode.terminalLogin` makes `AcpSignIns.start` answer `step: "terminal"` at once
+  (and any other program that exits complaining about needing an interactive terminal transitions to `step: "terminal"`),
+  so Settings shows `pine acp login opencode` to run in a terminal.
+- Its `model` option values include a slash (`provider/model`, e.g. `anthropic/claude-sonnet-5-5`), which `resolveModel`
+  splits on the first `/` (`acp-opencode/<provider>/<model>`).
+
 ## Not done yet
 
-- Turning the own tools off for programs other than Claude Agent and Antigravity (Gemini CLI, Codex): there
+- Turning the own tools off for programs other than Claude Agent, Antigravity and OpenCode (Gemini CLI, Codex): there
   they are refused (no capability, every permission refused) and held by the sandbox.
 - `uvx` packages.

@@ -264,6 +264,60 @@ export function Sidebar() {
 	const older = s.service.status === "ready" && s.service.olderThan ? s.service : undefined;
 	const { isMobile, setOpenMobile } = useSidebar();
 	const { Body } = LENS_VIEW[s.lens];
+	const sideScroll = useRef<HTMLDivElement>(null);
+	const sideRestored = useRef(false);
+	useEffect(() => {
+		const root = sideScroll.current;
+		const view = root?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
+		if (!view) return;
+		let interacted = false;
+		const markInteracted = () => {
+			interacted = true;
+			sideRestored.current = true;
+		};
+		const tryRestore = () => {
+			if (sideRestored.current || interacted) return;
+			const want = store.scrollOf("sidebar");
+			if (want <= 0) {
+				if (store.opened) sideRestored.current = true;
+				return;
+			}
+			const max = view.scrollHeight - view.clientHeight;
+			if (max >= want) {
+				view.scrollTop = want;
+				sideRestored.current = true;
+			} else if (max > 0) {
+				view.scrollTop = max;
+			}
+		};
+		const onScroll = () => {
+			if (!sideRestored.current && !interacted) return;
+			store.setScroll("sidebar", view.scrollTop);
+		};
+		tryRestore();
+		const target = view.firstElementChild;
+		const ro = typeof ResizeObserver !== "undefined" && target ? new ResizeObserver(tryRestore) : undefined;
+		if (ro && target) ro.observe(target);
+		const giveUp = setTimeout(() => {
+			tryRestore();
+			sideRestored.current = true;
+			ro?.disconnect();
+		}, 1500);
+		view.addEventListener("scroll", onScroll, { passive: true });
+		view.addEventListener("wheel", markInteracted, { passive: true });
+		view.addEventListener("pointerdown", markInteracted, { passive: true });
+		view.addEventListener("touchstart", markInteracted, { passive: true });
+		view.addEventListener("keydown", markInteracted, { passive: true });
+		return () => {
+			clearTimeout(giveUp);
+			ro?.disconnect();
+			view.removeEventListener("scroll", onScroll);
+			view.removeEventListener("wheel", markInteracted);
+			view.removeEventListener("pointerdown", markInteracted);
+			view.removeEventListener("touchstart", markInteracted);
+			view.removeEventListener("keydown", markInteracted);
+		};
+	}, [s.opened, s.agents.length, s.conversations.size]);
 	// shadcn's stock Sidebar. In a wide window it is fixed in its place (the panel around it sets its width),
 	// its background left to the window behind it, which is the system's material on a Mac, and where nothing
 	// is to click it moves the window, like the bar along the top. In a narrow one it is stock's own sheet over
@@ -289,7 +343,7 @@ export function Sidebar() {
 			<SidebarHeader className="pt-0">
 				<LensHeader />
 			</SidebarHeader>
-			<SidebarContent>
+			<SidebarContent ref={sideScroll}>
 				<ScrollArea className="flex min-h-0 min-w-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade *:data-[slot=scroll-area-scrollbar]:pointer-events-none *:data-[slot=scroll-area-scrollbar]:opacity-0 *:data-[slot=scroll-area-scrollbar]:transition-opacity *:data-[slot=scroll-area-scrollbar]:data-hovering:pointer-events-auto *:data-[slot=scroll-area-scrollbar]:data-hovering:opacity-100 *:data-[slot=scroll-area-scrollbar]:data-scrolling:pointer-events-auto *:data-[slot=scroll-area-scrollbar]:data-scrolling:opacity-100">
 					<ScrollContent><Body /></ScrollContent>
 				</ScrollArea>
@@ -501,7 +555,7 @@ function PaneLabel({ which }: { which: Beside }) {
 	const s = useModel(store);
 	const tab = s.codeTab;
 	if (which === "view") return <>View{s.view ? ` · ${s.view}` : null}</>;
-	return <>Side panel{tab ? <> · {tab.session === "main" ? tab.agent : <>{tab.agent} · <Title agent={tab.agent} session={tab.session} /></>}</> : null}</>;
+	return <>Side panel{tab ? <> · {!s.hasTitle(tab.agent, tab.session) ? tab.agent : <>{tab.agent} · <Title agent={tab.agent} session={tab.session} /></>}</> : null}</>;
 }
 
 /**
@@ -520,7 +574,7 @@ function TabFace({ item }: { item: string }) {
 				{!tab ? (pane === "code" ? <PanelRightIcon /> : <RadarIcon />) : s.waits(tab) ? <StatusMark standing="waits" data-waiting="" /> : tab.busy ? <StatusMark standing="working" /> : tab.unread ? <StatusMark standing="unread" /> : tab.kind === "events" ? <AudioLinesIcon /> : tab.kind === "settings" ? <SettingsIcon /> : tab.kind === "manual" ? <BookOpenIcon /> : tab.kind === "files" ? <FolderTreeIcon /> : tab.kind === "task" ? <ListIcon /> : <AgentAvatar agent={{ id: tab.agent, color: s.agent(tab.agent)?.color, initials: s.agent(tab.agent)?.initials, main: s.agent(tab.agent)?.main }} size="sm" className="data-[size=sm]:size-5" />}
 			</span>
 			<span data-slot="tab-name" className="flex-1 truncate">
-				{pane ? <PaneLabel which={pane} /> : tab!.kind === "events" ? "Events" : tab!.kind === "settings" ? "Settings" : tab!.kind === "manual" ? "Manual" : tab!.kind === "files" ? "Files" : tab!.kind === "task" ? <>{tab!.agent} #{tab!.task}</> : tab!.session === "main" ? tab!.agent : <>{tab!.agent} · <Title agent={tab!.agent} session={tab!.session} /></>}
+				{pane ? <PaneLabel which={pane} /> : tab!.kind === "events" ? "Events" : tab!.kind === "settings" ? "Settings" : tab!.kind === "manual" ? "Manual" : tab!.kind === "files" ? "Files" : tab!.kind === "task" ? <>{tab!.agent} #{tab!.task}</> : !s.hasTitle(tab!.agent, tab!.session) ? tab!.agent : <>{tab!.agent} · <Title agent={tab!.agent} session={tab!.session} /></>}
 			</span>
 		</>
 	);
@@ -544,7 +598,7 @@ function DockTab({ item, row, index, end }: { item: string; row: string[]; index
 	const drop = over || (end ? "after" : false);
 	const on = tab ? s.active === tab : false;
 	const front = !s.sheets && holder?.front === item;
-	const kept = tab?.kind === "chat" && (tab.session === "main" || s.pins.has(tab.key));
+	const kept = tab?.kind === "chat" && s.pins.has(tab.key);
 	// The tab brought to the front is scrolled into view when there are more tabs than the row shows.
 	const ref = useRef<HTMLButtonElement>(null);
 	useEffect(() => {
@@ -566,7 +620,7 @@ function DockTab({ item, row, index, end }: { item: string; row: string[]; index
 	// The stock tab, drawn as a div: it holds a button of its own (close), which a button cannot.
 	return (
 		<TabMenu
-			pin={tab?.kind !== "chat" ? undefined : tab.session === "main" ? "main" : kept ? "unpin" : "pin"}
+			pin={tab?.kind !== "chat" ? undefined : kept ? "unpin" : "pin"}
 			moveToWindow={tab?.kind === "chat" && typeof bridge.newWindow === "function"}
 			others={Boolean(tab) && s.siblings(tab).length > 1}
 			right={Boolean(tab) && index < row.length - 1}
@@ -585,7 +639,7 @@ function DockTab({ item, row, index, end }: { item: string; row: string[]; index
 					data-agent={tab?.kind === "chat" ? tab.agent : undefined}
 					data-session={tab?.kind === "chat" ? tab.session : undefined}
 					data-kind={tab?.kind}
-					data-pinned={(kept && tab?.session !== "main") || undefined}
+					data-pinned={kept || undefined}
 					data-focus={on || undefined}
 					data-drop={drop || undefined}
 					className={cn("group/tab max-w-55 min-w-28 flex-initial justify-start gap-2 px-1 [-webkit-app-region:no-drag]", drop && "before:absolute before:inset-y-1 before:w-1 before:rounded-full before:bg-primary", drop && (drop === "after" ? "before:-right-1" : "before:-left-1"))}
@@ -616,10 +670,10 @@ function DockTab({ item, row, index, end }: { item: string; row: string[]; index
 					}}
 					onClick={() => s.front(item)}
 					onAuxClick={(e) => e.button === 1 && close()}
-					title={tab ? (tab.kind === "chat" ? `${tab.agent} · ${tab.session}${tab.folder ? ` · ${tab.folder}` : ""}` : tab.kind === "task" ? `task #${tab.task}` : tab.kind) : pane === "code" ? "Side panel: files, changes, output, terminal and browser for the most recent conversation" : "View: all of pine at a glance"}
+					title={tab ? (tab.kind === "chat" ? `${tab.agent} · ${s.titleOf(tab.agent, tab.session)}${tab.folder ? ` · ${tab.folder}` : ""}` : tab.kind === "task" ? `task #${tab.task}` : tab.kind) : pane === "code" ? "Side panel: files, changes, output, terminal and browser for the most recent conversation" : "View: all of pine at a glance"}
 				>
 					<TabFace item={item} />
-					{kept && tab?.session !== "main" ? <StarIcon className="text-warn" /> : null}
+					{kept ? <StarIcon className="text-warn" /> : null}
 					{/* No stop of its own: a row of tabs is one stop, and ⌘W closes the tab in front. */}
 					<Button variant="ghost" size="icon-xs" tabIndex={-1} data-action="close" aria-label={pane ? `Close the ${pane === "code" ? "side panel" : "view"}` : "Close this tab"} className={cn("size-5", !on && !front && "opacity-0 group-hover/tab:opacity-100")} onClick={(e) => (e.stopPropagation(), close())}><XIcon className="size-3" /></Button>
 				</TabsTrigger>
@@ -684,7 +738,7 @@ function tabLabel(item: string): string {
 	if (tab.kind === "files") return "Files";
 	if (tab.kind === "settings") return "Settings";
 	if (tab.kind === "task") return `${tab.agent} #${tab.task}`;
-	return tab.session === "main" ? tab.agent : `${tab.agent} · ${s.titleOf(tab.agent, tab.session)}`;
+	return !s.hasTitle(tab.agent, tab.session) ? tab.agent : `${tab.agent} · ${s.titleOf(tab.agent, tab.session)}`;
 }
 
 /**
@@ -1331,7 +1385,7 @@ export function App() {
 	}, []);
 	const ready = s.service.status === "ready" && s.agents.length > 0 && s.opened;
 	const tab = s.active;
-	const tabLabel = !ready || !tab ? undefined : tab.kind === "events" ? "Events" : tab.kind === "settings" ? "Settings" : tab.kind === "manual" ? "Manual" : tab.kind === "files" ? "Files" : tab.kind === "task" ? `${tab.agent} #${tab.task}` : tab.session === "main" ? tab.agent : `${tab.agent} · ${s.titleKnown(tab.agent, tab.session) ? s.titleOf(tab.agent, tab.session) : tab.session}`;
+	const tabLabel = !ready || !tab ? undefined : tab.kind === "events" ? "Events" : tab.kind === "settings" ? "Settings" : tab.kind === "manual" ? "Manual" : tab.kind === "files" ? "Files" : tab.kind === "task" ? `${tab.agent} #${tab.task}` : !s.hasTitle(tab.agent, tab.session) ? tab.agent : `${tab.agent} · ${s.titleKnown(tab.agent, tab.session) ? s.titleOf(tab.agent, tab.session) : tab.session}`;
 	const windowTitle = [tabLabel, s.remote, "Pine"].filter(Boolean).join(" — ");
 	useEffect(() => {
 		document.title = windowTitle;

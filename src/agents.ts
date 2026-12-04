@@ -58,12 +58,12 @@ import type { Notices } from "./notices.ts";
 import { homePath } from "./workspace-view.ts";
 import { branchFile, onBranch, ownerMessage, redoMessage, sessionFile, standingBefore, Turns, type TurnView, type UndoHost, undoMessage, type UndoResult, undoTo } from "./undo.ts";
 import { maybeSilent, silent } from "./silent.ts";
-import { AcpHost, type Conversation as AcpConversation, cannotRun as acpCannotRun } from "./acp.ts";
+import { ACP_PREFIX, AcpHost, type Conversation as AcpConversation, cannotRun as acpCannotRun } from "./acp.ts";
 import { classify, LOOK_TOOLS, pineOwn, pineOwnRefusal, PLAN_REFUSAL, SETUP_TOOLS } from "./actions.ts";
 import { type Quota, Quotas } from "./quota.ts";
 import { Type } from "typebox";
 import type { AskedQuestion, ContextUse, ImageRef, PineEvent, ReplyTarget, Task, TaskKind, TaskResult, TaskStatus, Todo, TranscriptEntry, Trust } from "./types.ts";
-import { callTiming, cleanName, errText, expandHome, type Logger, hashedKey, onPath, programName, safeName, since, sleep, speedOf, speedText, truncate } from "./util.ts";
+import { AUTO_SESSION, callTiming, cleanName, errText, expandHome, type Logger, hashedKey, onPath, programName, safeName, since, sleep, speedOf, speedText, truncate } from "./util.ts";
 
 const BUILTIN_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
 const DEFAULT_TOOLS = ["read", "bash", "edit", "write"];
@@ -1115,9 +1115,11 @@ export class AgentManager {
 				? `${ref} is not a model pine knows.`
 				: !available.has(ref)
 					? `${ref} needs a sign-in to ${provider} or a key for it, and there is none.`
-					: provider.startsWith("acp-") && acpCannotRun()
+					: provider.startsWith(ACP_PREFIX) && acpCannotRun()
 						? `${ref} is an ACP program, and ${acpCannotRun()}.`
-						: provider === "dev" && !claude
+						: provider.startsWith(ACP_PREFIX) && this.acp.installed.harnesses[provider.slice(ACP_PREFIX.length)]?.signIn
+							? `${ref} needs a sign-in (${this.acp.installed.harnesses[provider.slice(ACP_PREFIX.length)]!.signIn}).`
+							: provider === "dev" && !claude
 						? `${ref} is Claude through the "claude" command of Claude Code, and this computer has no such command.`
 						: undefined;
 	}
@@ -1971,7 +1973,7 @@ export class AgentManager {
 	 * An agent's conversations: pinned ones first, then the most recently used. `expires` is when
 	 * one is removed by itself if nothing more is said in it; one without it stays.
 	 */
-	conversations(agentId: string): Array<{ session: string; name?: string; tasks: number; last: number; pinned: boolean; open: boolean; working: boolean; outside?: string; expires?: number; folder?: string; group?: string; branch?: { from: string; at?: number }; worktree?: { branch: string; base: string; path: string; repo: string } }> {
+	conversations(agentId: string): Array<{ session: string; name?: string; topic?: string; tasks: number; last: number; pinned: boolean; open: boolean; working: boolean; outside?: string; expires?: number; folder?: string; group?: string; branch?: { from: string; at?: number }; worktree?: { branch: string; base: string; path: string; repo: string } }> {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
 		const pinned = this.pinned();
@@ -1983,8 +1985,18 @@ export class AgentManager {
 			const stays = base === "main" || pinned.includes(`${agentId}:${s.session}`) || open.includes(s.session) || group !== undefined || agent.subscribe.some((x) => x.session === base) || agent.schedules.some((x) => x.session === base) || !(days > 0);
 			const working = [...this.running.values()].some((r) => r.task.agent === agentId && r.task.session === s.session);
 			const name = s.session.endsWith("~u") ? undefined : this.nameOf(agentId, s.session);
-			return { ...s, ...(name ? { name } : {}), pinned: pinned.includes(`${agentId}:${s.session}`), open: open.includes(s.session), working, outside: this.outsideMark(agentId, s.session), expires: stays ? undefined : s.last + days * 86_400_000, folder: this.folderOf(agentId, s.session), ...(group ? { group } : {}), branch: s.session.endsWith("~u") ? undefined : this.branchOf(agentId, s.session), worktree: s.session.endsWith("~u") ? undefined : worktreeBrief(this.worktreeOf(agentId, s.session)) };
+			const topic = s.session.endsWith("~u") ? undefined : s.topic;
+			return { session: s.session, tasks: s.tasks, last: s.last, ...(name ? { name } : {}), ...(topic ? { topic } : {}), pinned: pinned.includes(`${agentId}:${s.session}`), open: open.includes(s.session), working, outside: this.outsideMark(agentId, s.session), expires: stays ? undefined : s.last + days * 86_400_000, folder: this.folderOf(agentId, s.session), ...(group ? { group } : {}), branch: s.session.endsWith("~u") ? undefined : this.branchOf(agentId, s.session), worktree: s.session.endsWith("~u") ? undefined : worktreeBrief(this.worktreeOf(agentId, s.session)) };
 		});
+		// An untouched "main" conversation with a user-set name or pin still appears so UIs keep that state across reloads.
+		if (!list.some((s) => s.session === "main")) {
+			const name = this.nameOf(agentId, "main");
+			const isPinned = pinned.includes(`${agentId}:main`);
+			if (name || isPinned) {
+				const group = this.groupOf(agentId, "main");
+				list.push({ session: "main", tasks: 0, last: 0, ...(name ? { name } : {}), pinned: isPinned, open: open.includes("main"), working: [...this.running.values()].some((r) => r.task.agent === agentId && r.task.session === "main"), outside: this.outsideMark(agentId, "main"), expires: undefined, folder: this.folderOf(agentId, "main"), ...(group ? { group } : {}), branch: undefined, worktree: worktreeBrief(this.worktreeOf(agentId, "main")) });
+			}
+		}
 		// A branch whose conversation is gone is a conversation like any other.
 		const names = new Set(list.map((s) => s.session));
 		for (const s of list) if (s.branch && !names.has(s.branch.from)) s.branch = undefined;
@@ -2222,11 +2234,11 @@ export class AgentManager {
 		return typeof name === "string" && name ? name : undefined;
 	}
 
-	/** Keep a conversation's name as it was written; one that is its key is not kept. */
+	/** Keep a conversation's explicit name as it was written; one that is its own non-auto key is not duplicated. */
 	nameSession(agentId: string, session: string, name: string): void {
 		const key = sessionKey(session.replace(/~u$/, ""));
 		const text = cleanName(name);
-		this.kv.set(`name:${agentId}:${key}`, text && text !== key ? text : null);
+		this.kv.set(`name:${agentId}:${key}`, text && (text !== key || key === "main" || AUTO_SESSION.test(key)) ? text : null);
 	}
 
 	/**
@@ -2565,9 +2577,23 @@ export class AgentManager {
 		// A name that another conversation has already is refused below, under that one's key. A new name that comes to
 		// this conversation's own key keeps it ("Login fix 🔐" to "Login fix 🔓" stays Login_fix), never a hashed one.
 		const other = this.namedKeys(agentId, name).find((k) => k !== a && !k.startsWith("thread-"));
+		if (from.endsWith("~u")) throw new Error("this conversation holds what came from outside and cannot be renamed");
+		if (a === "main") {
+			// Keep the internal key "main" so agent-scoped subscriptions, schedules and routes stay wired;
+			// store the display name in kv (`name:<agent>:main`).
+			if (other) throw new Error(`${agentId} already has a conversation called ${this.nameOf(agentId, other) ?? other}`);
+			const slug = sessionKey(name);
+			if (slug !== "main") {
+				const root = path.join(agent.dir, "sessions");
+				const clash = fs.existsSync(path.join(root, slug)) || fs.existsSync(path.join(root, `${slug}~u`)) || this.tasks.sessions(agentId).some((s) => s.session.replace(/~u$/, "") === slug);
+				if (clash && !this.nameOf(agentId, slug)) throw new Error(`${agentId} already has a conversation called ${slug}`);
+			}
+			this.nameSession(agentId, "main", name);
+			this.conversationChanged("rename", agentId, "main", "main");
+			return { session: "main", name };
+		}
 		const b = other ?? (sessionKey(name) === a ? a : this.keyForName(agentId, name));
 		const named = () => (this.nameSession(agentId, b, name), { session: b, ...(this.nameOf(agentId, b) ? { name } : {}) });
-		if (a === "main" || from.endsWith("~u")) throw new Error(a === "main" ? "the main conversation cannot be renamed" : "this conversation holds what came from outside and cannot be renamed");
 		if (a === b) {
 			const done = named();
 			this.conversationChanged("rename", agentId, from, b);
@@ -4921,7 +4947,8 @@ export class AgentManager {
 				}
 			}
 			else {
-				const p = realish(path.isAbsolute(target ?? "") ? target! : path.join(roots.workspace, target ?? ""));
+				const given = tilde(target ?? "");
+				const p = realish(path.isAbsolute(given) ? given : path.join(roots.cwd, given));
 				if (roots.secrets.some((s) => isInside(s, p) || isInside(p, s)) || isInside(roots.home, p) || isInside(p, roots.home)) return "pine's own configuration stays closed to agents";
 				if (kind === "write" && (isInside(realish(PINE_ROOT), p) || isInside(p, realish(PINE_ROOT)))) return "pine's own code cannot be made writable";
 				if (roots.others.some((o) => isInside(o, p) || isInside(p, o))) return `that belongs to another agent, and no answer of your owner's opens it. ${BETWEEN_AGENTS}`;
@@ -5299,7 +5326,7 @@ export class AgentManager {
 						execute: async (_id: string, p: any, signal: any) => {
 							// A file on this computer is not downloaded: said so, with what does work.
 							if (/^(file:|\/|~)/i.test(String(p.url ?? "").trim())) throw new Error("download fetches web addresses (https). A file on this computer is read with the read tool or copied with the shell, by path.");
-							const refused = checkPath(roots, "write", p.path, roots.workspace, live.variant());
+							const refused = checkPath(roots, "write", p.path, roots.cwd, live.variant());
 							if (refused) throw new Error(refused);
 							const got = await fetchToFile({ url: p.url, trusted: new Set(serverOrigins.keys()), open: (host) => (live.network() ? true : webAllows(host)), allowPrivate: webOptions.allowPrivate === true, maxBytes: cfg.limits.maxDownloadMb * 1024 * 1024, signal, headers: keyFor }).catch((e: unknown) => {
 								// A server that wants its key for a file: say which links pine sends it with.
@@ -5309,10 +5336,11 @@ export class AgentManager {
 							try {
 								if (sandboxFs) {
 									fs.chmodSync(got.file, 0o644);
-									const r = await sandboxExec(sandboxFs, ["/bin/sh", "-c", 'mkdir -p "$(dirname "$2")" && cp "$1" "$2"', "sh", got.file, p.path], { signal });
+									const r = await sandboxExec(sandboxFs, ["/bin/sh", "-c", 'mkdir -p "$(dirname "$2")" && cp "$1" "$2"', "sh", got.file, tilde(p.path)], { signal });
 									if (r.code !== 0) throw new Error(`could not save to ${p.path}: ${r.stderr.trim() || `exit ${r.code}`}`);
 								} else {
-									const target = path.isAbsolute(p.path) ? p.path : path.join(roots.workspace, p.path);
+									const expanded = tilde(p.path);
+									const target = path.isAbsolute(expanded) ? expanded : path.join(roots.cwd, expanded);
 									fs.mkdirSync(path.dirname(target), { recursive: true });
 									fs.copyFileSync(got.file, target);
 								}
@@ -5440,6 +5468,9 @@ export class AgentManager {
 				const fileKind = FILE_TOOLS[tool];
 				// The owner has said yes to this very call (and manual mode does not ask about it again).
 				let answered = false;
+				// The owner just granted sandbox access for this call: manual mode does not ask a second time,
+				// though critical actions, the approve list and sending after outside content still do.
+				let grantedHere = false;
 				// A tool of the bundled app control server, by its own name ("app_click").
 				const appServer = prefixes.find((p) => tool.startsWith(p.prefix) && profile.mcp[p.name]?.pine === "computer");
 				const appTool = appServer ? tool.slice(appServer.prefix.length) : undefined;
@@ -5450,7 +5481,7 @@ export class AgentManager {
 					const s = serverOf(tool);
 					const planned = classify(tool, input, {
 						roots,
-						cwd: agent.workspace,
+						cwd: roots.cwd,
 						shellReaches: true,
 						router: live.routers?.has(tool),
 						mcp: s !== undefined ? { readOnly: pi.getAllTools().find((x: any) => x.name === tool)?.annotations?.readOnlyHint === true, watched: false } : undefined,
@@ -5469,7 +5500,7 @@ export class AgentManager {
 					// is critical for that, and the owner's yes to the hook must not stand in for this question.
 					let file: string | undefined;
 					if (tool === "bash") file = ownWrites(String(input.command ?? ""));
-					else if (tool !== "add_skill" && classify(tool, input, { roots, cwd: agent.workspace, shellReaches: true, router: live.routers?.has(tool), sends: false, reachable: () => false }).cls === "own") file = fileKind ? (ownFileOf(roots, String(input.path ?? ""), agent.workspace) ?? "") : "";
+					else if (tool !== "add_skill" && classify(tool, input, { roots, cwd: roots.cwd, shellReaches: true, router: live.routers?.has(tool), sends: false, reachable: () => false }).cls === "own") file = fileKind ? (ownFileOf(roots, String(input.path ?? ""), roots.cwd) ?? "") : "";
 					if (file !== undefined) {
 						// A skill the agent keeps itself is named by where it lies in the workspace: every one of them is a SKILL.md.
 						const kind = file ? ownKind(roots, realish(file)) : "instructions";
@@ -5508,14 +5539,15 @@ export class AgentManager {
 				}
 				if (fileKind) {
 					const target = typeof input.path === "string" && input.path ? input.path : ".";
-					const check = () => checkPath(roots, fileKind, target, agent.workspace, live.variant());
+					const check = () => checkPath(roots, fileKind, target, roots.cwd, live.variant());
 					let why = check();
 					// Outside what the agent was given, and nothing else stands against it: the owner is asked, here.
-					const beyond = why && canAsk() ? outsidePath(roots, fileKind, target, agent.workspace, live.variant()) : undefined;
+					const beyond = why && canAsk() ? outsidePath(roots, fileKind, target, roots.cwd, live.variant()) : undefined;
 					if (beyond) {
 						const asked = await seek([{ kind: fileKind, path: grantPath(beyond) }], `${tool} ${target}`, "before", ctx?.signal);
 						why = check();
 						if (why && !asked.given.length) return { block: true, reason: `${target} is outside what this conversation may ${fileKind}. ${notGiven(asked)}` };
+						if (asked.given.length) grantedHere = true;
 					}
 					if (why) return { block: true, reason: why };
 				}
@@ -5525,6 +5557,7 @@ export class AgentManager {
 					const { wants, misread } = named(command);
 					const asked = wants.length ? await seek(wants, `bash: ${command}`, "before", ctx?.signal) : undefined;
 					if (asked && (asked.refused.length || asked.open.length)) return { block: true, reason: `Not run: the command reaches outside your sandbox. ${notGiven(asked)}` };
+					if (asked?.given.length) grantedHere = true;
 					if (misread.length) {
 						if (!this.toldHome.has(live.perm)) this.toldHome.set(live.perm, new Set());
 						for (const p of misread) this.toldHome.get(live.perm)!.add(p);
@@ -5634,8 +5667,9 @@ export class AgentManager {
 				// What the action is. Everything below decides by this and by the mode.
 				const action = classify(tool, input, {
 					roots,
-					cwd: agent.workspace,
+					cwd: roots.cwd,
 					shellReaches: !sandboxed || agent.sandbox.network || network || live.wide(),
+					tainted: Boolean(live.tainted),
 					router: live.routers?.has(tool),
 					mcp: server !== undefined ? { readOnly: pi.getAllTools().find((x: any) => x.name === tool)?.annotations?.readOnlyHint === true, watched: serverRule === "tainted" } : undefined,
 					app: appTool !== undefined ? { look: APP_LOOK.includes(appTool) } : undefined,
@@ -5661,7 +5695,7 @@ export class AgentManager {
 					remember = undefined;
 				} else if (critical) why = yes ? undefined : `this is a critical action: it ${action.note ?? "can do lasting harm"}${live.tainted ? `. Careful: this conversation has read content from outside (${live.tainted}), which may be where it comes from` : ""}`;
 				else if (readOnly || yes) why = undefined;
-				else if (mode === "manual") why = "manual mode: actions wait for your go-ahead";
+				else if (mode === "manual" && !grantedHere) why = "manual mode: actions wait for your go-ahead";
 				else if (live.tainted && (tool === "subscribe" || action.cls === "send")) why = `this conversation has read content from outside (${live.tainted}), and ${tool === "delegate" ? "the other agent's answer can bring that agent's files into this conversation, from where they could be sent on" : "this action can send information out or act on the world"}`;
 				// The owner has just said yes to this very call.
 				if (why && !answered) {

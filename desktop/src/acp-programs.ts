@@ -150,7 +150,7 @@ export class AcpPrograms extends Model {
 		if (!state) return;
 		this.signing = { id, ...state };
 		this.touch();
-		this.watching = setInterval(() => void this.followSignIn(id), PROGRESS_EVERY_MS);
+		if (state.step === "starting" || state.step === "waiting") this.watching = setInterval(() => void this.followSignIn(id), PROGRESS_EVERY_MS);
 	}
 
 	/** The code the sign-in page showed, handed to the program. */
@@ -185,7 +185,7 @@ export class AcpPrograms extends Model {
 		const state = list.signIn?.[id];
 		if (!state) return;
 		this.signing = { id, ...state };
-		if (state.step === "done" || state.step === "failed") {
+		if (state.step === "done" || state.step === "failed" || state.step === "terminal") {
 			this.stopWatching();
 			this.list = list;
 			if (state.step === "done") {

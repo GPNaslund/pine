@@ -71,12 +71,44 @@ test("a folder that a conversation already works in opens that conversation agai
 	await p.store.command(`folder:${dir}`);
 	const first = p.tab();
 	assert.ok(samePlace(first.folder, dir));
-	assert.equal(first.session, path.basename(dir), "the new conversation is named after the folder");
+	assert.match(first.session, /^s[0-9a-z]{6,10}$/, "the new conversation uses an auto-titled session key");
+	assert.equal(p.store.titleOf("main", first.session), "new conversation");
 	await p.store.openTab("main", "main");
 	assert.equal(p.tab().session, "main");
 	await p.store.command(`folder:${dir}`);
 	assert.equal(p.tab(), first, "the conversation that has the folder is in front again");
 	assert.equal((await p.api.folders("main")).length, 1);
+});
+
+test("opening a folder explicitly (open-folder or openFolder with fresh) starts a new auto-titled conversation even when the folder already has one", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const dir = project(t);
+	await p.store.openFolder(dir, "main", false, true);
+	const first = p.tab();
+	assert.match(first.session, /^s[0-9a-z]{6,10}$/);
+	// Sending the first prompt auto-titles the folder conversation immediately.
+	await p.store.submit(first, "fix the login race condition");
+	assert.equal(p.store.titleOf("main", first.session), "fix the login race condition");
+	await p.until(() => p.answers(first).length === 1 && !first.busy, "first folder reply");
+	await p.store.refreshConversations("main");
+	assert.equal(p.store.titleOf("main", first.session), "fix the login race condition");
+	// Opening the same folder again with fresh=true (as sidebar "Open a Folder with [agent]" does) starts a second conversation.
+	await p.store.openFolder(dir, "main", false, true);
+	const second = p.tab();
+	assert.notEqual(second, first);
+	assert.match(second.session, /^s[0-9a-z]{6,10}$/);
+	assert.notEqual(second.session, first.session);
+	assert.ok(samePlace(second.folder, dir));
+	// File > Open Folder / Cmd+O ("open-folder") also starts a new conversation.
+	(globalThis as any).window.pine.pickFolder = async () => dir;
+	await p.store.command("open-folder");
+	const third = p.tab();
+	assert.notEqual(third, second);
+	assert.match(third.session, /^s[0-9a-z]{6,10}$/);
+	assert.notEqual(third.session, second.session);
+	assert.ok(samePlace(third.folder, dir));
+	assert.equal((await p.api.folders("main")).length, 3);
 });
 
 test("the side panel of the conversation opens on its files, shows the part asked for, and is open again when the page is loaded anew", async (t) => {

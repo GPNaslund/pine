@@ -156,7 +156,7 @@ function SelectionBar() {
 function LensToolbar() {
 	const s = store;
 	const lens = s.lens;
-	const view = s.lensViews[lens];
+	const view = s.lensView(lens);
 	const { New, counts, state } = LENS_VIEW[lens];
 	const { empty, unfilteredEmpty } = state();
 	const atDefault = s.viewAtDefault(lens);

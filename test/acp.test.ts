@@ -454,3 +454,120 @@ test("acp: the owner installs a program from the registry, checked against its s
 	assert.ok(!h.toolsOffered(h.mock.state.requests.at(-1)).some((n: string) => /acp|harness/i.test(n)));
 	await h.close();
 });
+
+test("acp: OpenCode gets per-session folders inside its home, tool lockdown via OPENCODE_CONFIG_CONTENT, slashed model ids, and terminal sign-in", { skip }, async () => {
+	const files = {
+		"acp/acp.json": JSON.stringify({
+			harnesses: {
+				opencode: {
+					name: "OpenCode",
+					dir: path.dirname(STANDIN),
+					command: process.execPath,
+					args: [STANDIN],
+					env: { ACP_STANDIN_SLASH_MODEL: "1" },
+					models: [{ id: "anthropic/claude-sonnet-5-5", name: "Anthropic / Claude Sonnet 5.5" }],
+				},
+				ttyonly: {
+					name: "TTY Only",
+					dir: path.dirname(STANDIN),
+					command: process.execPath,
+					args: [STANDIN],
+					env: { ACP_STANDIN_TTY: "1" },
+				},
+			},
+		}),
+	};
+	const h = await harness({ pine: { http: { port: 0 } }, files, agents: { main: { agent: { model: "acp-opencode/anthropic/claude-sonnet-5-5" } } } });
+	const recOf = (id: string) => {
+		const f = path.join(h.home, "acp", id, "home", "record.jsonl");
+		return fs.existsSync(f) ? fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+	};
+	const api = async (route: string, body?: unknown) => {
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}${route}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${h.pine.token}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+		return { status: res.status, json: (await res.json()) as any };
+	};
+
+	assert.ok((await h.pine.agents.availableModels()).includes("acp-opencode/anthropic/claude-sonnet-5-5"));
+	const r1 = await h.pine.agents.run({ agent: "main", session: "s1", trust: "owner", prompt: `one ${acp([{ say: "ONE" }])}` });
+	const r2 = await h.pine.agents.run({ agent: "main", session: "s2", trust: "owner", prompt: `two ${acp([{ say: "TWO" }])}` });
+	assert.equal(r1.status, "done", r1.error ?? "");
+	assert.equal(r2.status, "done", r2.error ?? "");
+
+	const opened = recOf("opencode").filter((e) => e.kind === "new");
+	assert.equal(opened.length, 2);
+	const own = path.join(h.home, "acp", "opencode", "home");
+	assert.notEqual(opened[0].cwd, opened[1].cwd, "each conversation gets a cwd of its own so OpenCode's per-directory MCP servers never collide");
+	assert.ok(opened[0].cwd.startsWith(path.join(own, "cwds") + path.sep), opened[0].cwd);
+	assert.ok(opened[1].cwd.startsWith(path.join(own, "cwds") + path.sep), opened[1].cwd);
+	// Built-in tools and Code Mode are denied via OPENCODE_CONFIG_CONTENT, while pine_* tools are allowed.
+	const ocCfg = JSON.parse(opened[0].env.OPENCODE_CONFIG_CONTENT);
+	assert.deepEqual(ocCfg, {
+		permissions: [
+			{ action: "*", resource: "*", effect: "deny" },
+			{ action: "pine_*", resource: "*", effect: "allow" },
+		],
+	});
+	// Slashed model id reaches set_config_option intact.
+	const opt = recOf("opencode").find((e) => e.kind === "option" && e.configId === "model");
+	assert.equal(opt?.value, "anthropic/claude-sonnet-5-5");
+
+	// After a restart, session/resume passes the exact same per-session cwd.
+	await h.restart();
+	const r1b = await h.pine.agents.run({ agent: "main", session: "s1", trust: "owner", prompt: `again ${acp([{ say: "AGAIN" }])}` });
+	assert.equal(r1b.status, "done", r1b.error ?? "");
+	const resumed = recOf("opencode").find((e) => e.kind === "resume");
+	assert.equal(resumed?.cwd, opened[0].cwd, "session/resume keeps the conversation's cwd");
+
+	// OpenCode's sign-in reports step "terminal" immediately without failing on a missing TTY.
+	const ocLogin = await api("/acp/login", { id: "opencode" });
+	assert.equal(ocLogin.status, 200);
+	assert.equal(ocLogin.json.step, "terminal");
+	// Another program whose --login fails complaining about needing an interactive terminal also ends in step "terminal".
+	assert.equal((await api("/acp/login", { id: "ttyonly" })).status, 200);
+	await until(async () => (await api("/acp")).json.signIn?.ttyonly?.step === "terminal", 5000, "tty-only sign-in turns into terminal step");
+	await h.close();
+});
+
+test("acp: an ACP program needing sign-in is not settled as default until it signs in, then settles on acp-<id>/default", { skip }, async () => {
+	// Stand-in that fails session/new until signed in, and lists a model alphabetically before "default".
+	const files = {
+		"models.json": JSON.stringify({ providers: {} }),
+		"acp/acp.json": JSON.stringify({
+			harnesses: {
+				standin: {
+					name: "Stand-in",
+					dir: path.dirname(STANDIN),
+					command: process.execPath,
+					args: [STANDIN],
+					env: { ACP_STANDIN_ASK: "1", ACP_STANDIN_SLASH_MODEL: "1" },
+				},
+			},
+		}),
+	};
+	const h = await harness({ pine: { defaults: { model: undefined }, http: { port: 0 } }, files, agents: { main: {} } });
+	const api = async (route: string, body?: unknown) => {
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}${route}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${h.pine.token}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+		return { status: res.status, json: (await res.json()) as any };
+	};
+
+	// Simulate an unauthenticated ACP harness by writing signIn into acp.json and reloading.
+	const acpJson = path.join(h.home, "acp", "acp.json");
+	const data = JSON.parse(fs.readFileSync(acpJson, "utf8"));
+	data.harnesses.standin.signIn = "Authentication required";
+	fs.writeFileSync(acpJson, JSON.stringify(data));
+	await h.pine.agents.reloadModels();
+	const before = await api("/models/refresh", { provider: "acp-standin" });
+	assert.equal(before.json.chosen, undefined, "unauthenticated ACP harness must not be chosen as default");
+	assert.ok((await api("/acp")).json.installed[0].signIn, "GET /acp exposes persisted signIn");
+	assert.ok((await h.pine.agents.modelProblems()).main, "main still has no usable model");
+
+	// Signing in probes cleanly, clears signIn, and settles defaults.model on acp-standin/default (not anthropic/...).
+	assert.equal((await api("/acp/login", { id: "standin" })).status, 200);
+	await until(async () => (await api("/acp")).json.signIn?.standin?.asks === true, 5000, "sign-in asks for code");
+	assert.equal((await api("/acp/login/code", { id: "standin", code: "good" })).status, 200);
+	await until(async () => (await api("/acp")).json.signIn?.standin?.step === "done", 5000, "sign-in completes");
+	await until(() => h.pine.cfg.defaults.model === "acp-standin/default", 5000, "defaults.model settles on acp-standin/default");
+	assert.equal((await api("/acp")).json.installed[0].signIn, undefined, "signIn cleared after successful probe");
+	assert.equal((await h.pine.agents.modelProblems()).main, undefined, "main now has a working default model");
+	await h.close();
+});

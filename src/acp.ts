@@ -1,5 +1,5 @@
 // Agent Client Protocol: another vendor's agent program (Google's Antigravity, Claude Code, Gemini
-// CLI, Codex) as the model of a pine agent, signed in with the owner's own plan.
+// CLI, Codex, OpenCode) as the model of a pine agent, signed in with the owner's own plan.
 //
 // pine starts the vendor's program, unchanged, and speaks ACP with it (JSON-RPC 2.0, one message a
 // line, over its stdin and stdout). To pi it is a provider like any other (`registerProvider` with a
@@ -52,6 +52,8 @@ export interface AcpEntry {
 	toolPatienceSec?: number;
 	/** How it signs in (its `authMethods`), as it said when it was installed. */
 	auth?: Array<{ id: string; name?: string; description?: string; type?: string }>;
+	/** Set when the last probe could not open a session without a sign-in; cleared once one succeeds. */
+	signIn?: string;
 }
 
 export interface AcpFile {
@@ -521,6 +523,8 @@ export class AcpHost {
 		if (entry) {
 			entry.auth = auth;
 			if (models) entry.models = models;
+			if (signIn) entry.signIn = signIn;
+			else delete entry.signIn;
 			writeAcp(this.cfg.home, file);
 			this.file = file;
 		}
@@ -618,7 +622,7 @@ export class AcpHost {
 			let created: any;
 			let resumed: SessionNote | undefined;
 			try {
-				const open = { cwd: realish(harnessHome(this.cfg.home, id)), mcpServers: [await this.bridgeFor(proc, word)], ...this.systemPrompt(proc, context), ...PLAIN };
+				const open = { cwd: this.sessionCwd(id, pi), mcpServers: [await this.bridgeFor(proc, word)], ...this.systemPrompt(proc, context), ...PLAIN };
 				// The session it had before a restart (or before the program was stopped when idle), where the conversation is still
 				// what that session heard: the program keeps what its tools returned, which a retelling leaves out.
 				const note = readNotes(this.cfg.home, id)[pi];
@@ -958,8 +962,37 @@ export class AcpHost {
 			const tmp = `${file}.${process.pid}.tmp`;
 			fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(kept)), { mode: 0o600 });
 			fs.renameSync(tmp, file);
+			if (PER_SESSION_CWD.has(sess.harness)) this.pruneCwds(sess.harness, kept.map(([k]) => k), sess.proc);
 		} catch (e) {
 			this.log.debug(`ACP ${sess.harness}: could not note its session`, errText(e));
+		}
+	}
+
+	/**
+	 * The folder a conversation's session starts in: the program's home, or a folder of its own inside
+	 * it for programs that keep MCP servers per folder (OpenCode), so two conversations never replace
+	 * each other's bridge. Deterministic from `pi` so `session/resume` passes the same folder.
+	 */
+	private sessionCwd(id: string, pi: string): string {
+		const own = harnessHome(this.cfg.home, id);
+		if (!PER_SESSION_CWD.has(id)) return realish(own);
+		const dir = path.join(own, "cwds", cwdKey(pi));
+		fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+		return realish(dir);
+	}
+
+	/** Remove empty per-session folders that no kept note and no live session names any more. */
+	private pruneCwds(id: string, keptPi: string[], proc: Proc): void {
+		const root = path.join(harnessHome(this.cfg.home, id), "cwds");
+		if (!fs.existsSync(root)) return;
+		const keep = new Set([...keptPi.map(cwdKey), ...[...proc.sessions.values()].map((s) => cwdKey(s.pi))]);
+		for (const d of fs.readdirSync(root, { withFileTypes: true })) {
+			if (keep.has(d.name) || d.isSymbolicLink() || !d.isDirectory()) continue;
+			try {
+				fs.rmdirSync(path.join(root, d.name));
+			} catch {
+				// Non-empty or already gone: leave it alone.
+			}
 		}
 	}
 
@@ -994,7 +1027,7 @@ export class AcpHost {
 		const own = harnessHome(this.cfg.home, id);
 		fs.mkdirSync(path.join(own, "tmp"), { recursive: true, mode: 0o700 });
 		const argv = [...harnessArgv(this.cfg, id, entry), entry.command, ...(entry.args ?? [])];
-		const child = spawn(argv[0], argv.slice(1), { cwd: own, env: harnessEnv(own, entry), stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
+		const child = spawn(argv[0], argv.slice(1), { cwd: own, env: { ...harnessEnv(own, entry), ...plainEnv(id) }, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
 		const log = this.log.child(`acp:${id}`);
 		let err = "";
 		child.stderr?.setEncoding("utf8");
@@ -1300,6 +1333,33 @@ const PLAIN = {
 		},
 	},
 };
+
+/**
+ * Programs that attach client-supplied MCP servers to the session's `cwd` directory rather than to the
+ * session itself (OpenCode): each conversation gets a directory of its own inside the program's home.
+ */
+const PER_SESSION_CWD = new Set(["opencode", "opencode-v2"]);
+
+const cwdKey = (pi: string) => crypto.createHash("sha256").update(pi).digest("hex").slice(0, 24);
+
+/**
+ * Environment overrides that keep a program as a model and nothing more when it runs as an ACP server
+ * (not during sign-in). OpenCode v2 defaults to allowing all built-in tools and wrapping MCP servers in
+ * Code Mode (`execute`); denying `*` (which removes Code Mode too) and allowing `pine_*` turns its own
+ * tools off and exposes pine's bridge tools directly without touching the owner's `opencode.json`.
+ */
+const OPENCODE_PLAIN_ENV: Record<string, string> = {
+	OPENCODE_CONFIG_CONTENT: JSON.stringify({
+		permissions: [
+			{ action: "*", resource: "*", effect: "deny" },
+			{ action: "pine_*", resource: "*", effect: "allow" },
+		],
+	}),
+};
+
+function plainEnv(id: string): Record<string, string> {
+	return id === "opencode" || id === "opencode-v2" ? OPENCODE_PLAIN_ENV : {};
+}
 
 /** Seconds a call of pine's tools is held before it is answered as still running: a little less than the program waits. */
 export function patienceOf(entry: AcpEntry | undefined): number {

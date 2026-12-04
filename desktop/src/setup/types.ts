@@ -3,7 +3,7 @@
 // listed once in branches.ts. A branch holds what it is doing (a sign-in under way) and nothing
 // that has to outlive the page: what is done is read back from the daemon (`SetupFacts`).
 import type { ReactNode } from "react";
-import type { AgentInfo, ModelServer, Provider } from "../api.ts";
+import type { AcpPrograms, AgentInfo, ModelServer, Provider } from "../api.ts";
 
 /** What the steps are derived from: the daemon's state, read anew when the page is loaded and when it may have changed. */
 export interface SetupFacts {
@@ -11,6 +11,7 @@ export interface SetupFacts {
 	main: AgentInfo;
 	providers: Provider[];
 	servers: ModelServer[];
+	acp?: AcpPrograms;
 }
 
 /** A question the owner answered, for the line it folds into. */
@@ -36,6 +37,8 @@ export interface SetupBranch {
 	/** Its option on the first card. The first branch listed is the recommended one. */
 	label: string;
 	description: string;
+	/** Whether this branch can be used on this computer (omitted means always). */
+	available?(facts: SetupFacts): boolean;
 	/**
 	 * The answers that led to the model the agents run on, when it came this way, derived from the
 	 * facts: what the steps fold into after a reload. Nothing when it came another way.

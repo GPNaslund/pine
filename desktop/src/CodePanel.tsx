@@ -330,7 +330,7 @@ function Dir({ tab, dir, depth, tick, onLoad, rows }: { tab: Tab; dir: string; d
 				const open = state.open.has(full);
 				return (
 					<TreeItem key={full} value={full} label={e.name} branch={e.dir} className={TREE_ITEM} data-path={full} onDoubleClick={e.dir ? undefined : (ev: React.MouseEvent) => held(ev) || rows.pick(full)}>
-						<DirRow name={e.name} dir={e.dir} size={e.size} depth={depth} open={open} active={state.file === full} cut={rows.isCut(full)} tone={rows.tone(full, e.dir)} own={!e.dir && rows.own(full)} />
+						<DirRow name={e.name} dir={e.dir} size={e.size} depth={depth} open={open} active={store.codeFile(tab.key) === full} cut={rows.isCut(full)} tone={rows.tone(full, e.dir)} own={!e.dir && rows.own(full)} />
 						{e.dir ? <TreeGroup>{open ? <Dir tab={tab} dir={full} depth={depth + 1} tick={tick} onLoad={onLoad} rows={rows} /> : null}</TreeGroup> : null}
 					</TreeItem>
 				);
@@ -465,7 +465,7 @@ export function FileView({ source, at, file, close }: { source: FileSource; at: 
 				<MediaFile kind={kind} src={source.media(file)} name={file} fill />
 			) : shown ? (
 				<div className="flex min-h-0 flex-1 flex-col">
-					<Editor file={file} text={dirty ? draft! : (base ?? text ?? "")} readOnly={disk.data!.truncated || Boolean(locked)} onChange={setDraft} onSave={() => void save()} />
+					<Editor file={file} text={dirty ? draft! : (base ?? text ?? "")} readOnly={disk.data!.truncated || Boolean(locked)} scrollTop={store.scrollOf(`file:${at}:${file}`)} onScroll={(top) => store.setScroll(`file:${at}:${file}`, top)} onChange={setDraft} onSave={() => void save()} />
 				</div>
 			) : (
 			<ScrollArea className="flex min-h-0 min-w-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade"><ScrollContent className="flex min-h-full flex-col">
@@ -532,7 +532,8 @@ function Files({ tab, file, setFile }: { tab: Tab; file?: string; setFile: (file
 			// The folders down to a new name are opened, so that it shows.
 			for (let at = reveal ?? ""; at; at = at.includes("/") ? at.slice(0, at.lastIndexOf("/")) : "") state.open.add(at);
 			state.selected = state.selected.filter((p) => !lost(p)).map(now);
-			if (state.file) state.file = lost(state.file) ? undefined : now(state.file);
+			const cur = store.codeFile(tab.key);
+			if (cur) setFile(lost(cur) ? undefined : now(cur));
 			for (const [p, typed] of [...state.edits]) {
 				state.edits.delete(p);
 				if (!lost(p)) state.edits.set(now(p), typed);
@@ -704,11 +705,11 @@ function Running({ tab }: { tab: Tab }) {
 export function CodePanel({ tab }: { tab: Tab }) {
 	useModel(tab);
 	useModel(store);
-	const state = treeOf(tab.key);
 	const [, redraw] = useState(0);
 	const view = store.codeView;
-	const setView = (v: CodeView) => ((store.codeView = v), store.touch());
-	const setFile = (file?: string) => ((state.file = file), redraw((n) => n + 1));
+	const setView = (v: CodeView) => store.setCodeView(v);
+	const openFile = store.codeFile(tab.key);
+	const setFile = (file?: string) => (store.setCodeFile(tab.key, file), redraw((n) => n + 1));
 	const steps = tab.steps?.items.some((s) => s.status !== "done") ? tab.steps.items : undefined;
 	// The tasks of its boards that are not settled yet: what the tab's number says.
 	const unsettled = tab.boards.reduce((n, b) => n + b.counts.open + b.counts.taken + b.counts.blocked, 0);
@@ -778,7 +779,7 @@ export function CodePanel({ tab }: { tab: Tab }) {
 					<Changes tab={tab} turn={view === "turn"} openFile={(f) => (setFile(f), setView("files"))} />
 				</>
 			) : view === "files" ? (
-				<Files tab={tab} file={state.file} setFile={setFile} />
+				<Files tab={tab} file={openFile} setFile={setFile} />
 			) : view === "output" ? (
 				<Output tab={tab} />
 			) : view === "board" ? (

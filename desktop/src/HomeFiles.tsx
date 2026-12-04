@@ -26,7 +26,7 @@ import { useLoad } from "./use-load.ts";
 type HomeEntry = { name: string; dir: boolean; size: number; secret?: true };
 
 /** What the tree has read and shows: kept while the window is open, so that closing the tab and opening it again finds it as it was. */
-const home = { open: new Set<string>(), dirs: new Map<string, HomeEntry[]>(), failed: new Map<string, string>(), file: undefined as string | undefined, edits: new Map<string, { draft?: string; base?: string }>() };
+const home = { open: new Set<string>(), dirs: new Map<string, HomeEntry[]>(), failed: new Map<string, string>(), edits: new Map<string, { draft?: string; base?: string }>() };
 
 /** How wide the tree is, in pixels: where it starts, the least and the most it is dragged to, and where a browser keeps it. */
 const TREE_WIDTH = 288;
@@ -59,14 +59,14 @@ function HomeDir({ dir, depth, tick, onLoad }: { dir: string; depth: number; tic
 					<TreeItem key={full} value={full} label={e.name} branch={e.dir} className={TREE_ITEM} data-path={full} data-secret={e.secret || undefined}>
 						{e.secret && !e.dir ? (
 							// A file that holds a secret: its name and a lock where its size would be.
-							<TreeItemLabel className={rowClass(home.file === full)} style={indentOf(depth)}>
+							<TreeItemLabel className={rowClass(store.codeFile("home") === full)} style={indentOf(depth)}>
 								<span className="w-3.5 flex-none" />
 								<FileKind name={e.name} />
 								<span className="min-w-0 flex-1 truncate text-muted-foreground">{e.name}</span>
 								<LockIcon className="size-3.5 shrink-0 text-faint" aria-label="Holds secrets" />
 							</TreeItemLabel>
 						) : (
-							<DirRow name={e.name} dir={e.dir} size={e.size} depth={depth} open={open} active={home.file === full} />
+							<DirRow name={e.name} dir={e.dir} size={e.size} depth={depth} open={open} active={store.codeFile("home") === full} />
 						)}
 						{e.dir ? <TreeGroup>{open ? <HomeDir dir={full} depth={depth + 1} tick={tick} onLoad={onLoad} /> : null}</TreeGroup> : null}
 					</TreeItem>
@@ -86,7 +86,7 @@ export function HomeFiles() {
 	const redraw = () => redrawn((n) => n + 1);
 	const [tick, setTick] = useState(0);
 	const root = s.service.status === "ready" ? s.service.home : undefined;
-	const pick = (file: string) => ((home.file = file), redraw());
+	const pick = (next?: string) => (store.setCodeFile("home", next), redraw());
 	const isDir = (full: string) => {
 		const at = full.lastIndexOf("/");
 		return Boolean(home.dirs.get(at > 0 ? full.slice(0, at) : "")?.find((e) => e.name === full.slice(at + 1))?.dir);
@@ -94,7 +94,7 @@ export function HomeFiles() {
 	const toggle = (full: string) => (home.open.has(full) ? home.open.delete(full) : home.open.add(full), redraw());
 	const entries = home.dirs.get("");
 	const failed = home.failed.get("");
-	const file = home.file;
+	const file = store.codeFile("home");
 	// Whether the tab has room for the tree beside the file (42rem, Tailwind's `@2xl`): narrower, it shows one of the two.
 	const frame = useRef<HTMLDivElement>(null);
 	const [wide, setWide] = useState(true);
@@ -151,7 +151,7 @@ export function HomeFiles() {
 	const source: FileSource = { edits: home.edits, read: api.homeFile, write: api.homeWrite, media: media.home, root, tick, saved: () => store.diskChanged(), fill: true };
 	const shown = file ? (
 		<div className="flex min-h-0 min-w-0 flex-1 flex-col" data-slot="home-file" data-path={file}>
-			<FileView key={file} source={source} at="home" file={file} close={wide ? undefined : () => ((home.file = undefined), redraw())} />
+			<FileView key={file} source={source} at="home" file={file} close={wide ? undefined : () => pick(undefined)} />
 		</div>
 	) : null;
 	return (

@@ -3,7 +3,7 @@ import { expect, fn, waitFor, within } from "storybook/test";
 import { useEffect } from "react";
 import { SidebarFooter, SidebarMenu, SidebarProvider, useSidebar } from "@/components/ui/sidebar";
 import type { AgentInfo, Conversation } from "./api.ts";
-import { freshLensViews, type Lens, type LensView } from "./lenses.ts";
+import { freshLensViews, type Lens, type LensView, viewKey } from "./lenses.ts";
 import { AgentConversations, ConversationRow, Machines, Sidebar, TitleBar } from "./App.tsx";
 import { store, Tab } from "./model.ts";
 
@@ -217,7 +217,7 @@ function Side({ conversations, working = [], lens = "all", view = { scope: ["mai
 	store.folded = new Set(folded.map((key) => `section:${key}`));
 	store.scope = scope;
 	store.lens = lens;
-	store.lensViews = { ...freshLensViews(), [lens]: lensView };
+	store.lensViews = { ...freshLensViews(), [viewKey(lens, scope)]: lensView };
 	store.lensPins = new Set();
 	store.editingAgent = editing;
 	return (
@@ -246,7 +246,7 @@ export const AgentWithGroups: Story = {
 	...side,
 	render: () => (
 		<Side
-			view={{ scope: ["books"], filters: [] }}
+			view={{ scope: ["books"], group: "agent", filters: [] }}
 			conversations={{
 				main: [said("main", 2), said("release notes", 5), said("the okapi invoice", 30, { pinned: true })],
 				scout: [said("main", 1)],
@@ -355,7 +355,7 @@ export const LensAllFolded: Story = {
 	},
 };
 
-/** By folder: each folder's line with its conversations and its worktrees under it, then what works in no folder. */
+/** By folder: each folder's line with its conversations (including worktree conversations directly under it), then what works in no folder. */
 export const LensAllByFolder: Story = {
 	...side,
 	render: () => <Side conversations={MANY} view={{ scope: [], group: "folder", filters: [] }} />,
@@ -363,7 +363,7 @@ export const LensAllByFolder: Story = {
 		await waitFor(() => expect(document.querySelectorAll("[data-slot=project]")).toHaveLength(3));
 		await expect(document.querySelectorAll("[data-slot=project] [data-project-action=new]")).toHaveLength(3);
 		await expect(document.querySelector("[data-slot=lens-section][data-section=pinned]")).not.toBeNull();
-		await expect(document.querySelectorAll('[data-slot=project][data-folder="/home/me/dev/pine"] [data-slot=worktree-line]')).toHaveLength(2);
+		await expect(document.querySelectorAll('[data-slot=project][data-folder="/home/me/dev/pine"] [data-worktree]')).toHaveLength(2);
 		await expect(document.querySelector("[data-slot=lens-section][data-section=no-folder]")).not.toBeNull();
 	},
 };
@@ -447,7 +447,7 @@ export const LensAllFilteredEmpty: Story = {
 		await expect(document.querySelector("[data-slot=view-menu]")).toBeEnabled();
 		await expect(document.querySelector("[data-slot=lens-empty] [data-empty-action=all-agents]")).not.toBeNull();
 		await userEvent.click(clear);
-		await waitFor(() => expect(store.lensViews.all.filters).toEqual([]));
+		await waitFor(() => expect(store.lensView("all").filters).toEqual([]));
 	},
 };
 

@@ -16,7 +16,7 @@ import { ScrollContent } from "@/components/scroll-content";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
 import { Message, MessageContent } from "@/components/ui/message";
-import type { ModelServer, Provider } from "../api.ts";
+import type { AcpPrograms, ModelServer, Provider } from "../api.ts";
 import { api } from "../api.ts";
 import { Model, store, type Tab, useModel } from "../model.ts";
 import { BRANCHES } from "./branches.ts";
@@ -38,6 +38,7 @@ const plain = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 class Setup extends Model {
 	providers: Provider[] = [];
 	servers: ModelServer[] = [];
+	acp?: AcpPrograms;
 	/** The models that can be used now, for the card of the default model. */
 	models: string[] = [];
 	/** The branch picked on the first card, while no model answers. */
@@ -110,16 +111,22 @@ class Setup extends Model {
 	}
 
 	async refresh(): Promise<void> {
-		const [providers, servers, models] = await Promise.all([api.providers().catch(() => undefined), api.modelServers().catch(() => undefined), api.models().catch(() => undefined)]);
+		const [providers, servers, models, acp] = await Promise.all([
+			api.providers().catch(() => undefined),
+			api.modelServers().catch(() => undefined),
+			api.models().catch(() => undefined),
+			api.acp().catch(() => undefined),
+		]);
 		if (providers) this.providers = providers;
 		if (servers) this.servers = servers;
 		if (models) this.models = models;
+		if (acp) this.acp = acp;
 		this.touch();
 	}
 
 	facts(): SetupFacts | undefined {
 		const main = store.agents.find((a) => a.main);
-		return main && { main, providers: this.providers, servers: this.servers };
+		return main && { main, providers: this.providers, servers: this.servers, acp: this.acp };
 	}
 
 	said(question: string, answer: string): void {
@@ -274,6 +281,7 @@ export function SetupCard({ tab }: { tab: Tab }) {
 	const free = !tab.draft.trim();
 	let card;
 	if (problem) {
+		const offered = BRANCHES.filter((b) => !b.available || b.available(facts));
 		card = branch ? (
 			<branch.Card ctx={ctx} />
 		) : (
@@ -284,10 +292,10 @@ export function SetupCard({ tab }: { tab: Tab }) {
 				recommended
 				header="Model"
 				from="pine asks"
-				options={BRANCHES.map((b) => ({ id: b.id, label: b.label, description: b.description }))}
+				options={offered.map((b) => ({ id: b.id, label: b.label, description: b.description }))}
 				autoFocus={free}
 				onAnswer={([n]) => {
-					const b = BRANCHES[n - 1];
+					const b = offered[n - 1];
 					setup.answers = [{ question: FIRST, answer: b.label }];
 					setup.picked = b.id;
 					setup.touch();

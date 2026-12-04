@@ -680,5 +680,11 @@ export function piDefaults(): Promise<Record<string, string>> {
 export function suggestModel(usable: string[], choices: Record<string, string>, provider?: string): string | undefined {
 	const among = provider ? usable.filter((m) => m.startsWith(`${provider}/`)) : usable;
 	for (const [p, id] of Object.entries(choices)) if (among.includes(`${p}/${id}`)) return `${p}/${id}`;
-	return among[0];
+	const first = among[0];
+	// For an ACP program, prefer its own default over an arbitrary alphabetically-first model.
+	if (first?.startsWith("acp-")) {
+		const def = `${first.slice(0, first.indexOf("/"))}/default`;
+		if (among.includes(def)) return def;
+	}
+	return first;
 }

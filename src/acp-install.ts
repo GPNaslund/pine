@@ -26,11 +26,12 @@ export const REGISTRY = "https://cdn.agentclientprotocol.com/registry/v1/latest/
  * running, a little before). Another program of the registry can be installed by its id with
  * `--any`: the dialog then says that pine knows nothing of it.
  */
-export const OFFERED: Record<string, { vendor: string; toolPatienceSec: number }> = {
+export const OFFERED: Record<string, { vendor: string; toolPatienceSec: number; terminalLogin?: boolean }> = {
 	"antigravity-acp": { vendor: "Google", toolPatienceSec: 180 },
 	gemini: { vendor: "Google", toolPatienceSec: 300 },
 	"claude-acp": { vendor: "Anthropic", toolPatienceSec: 300 },
 	"codex-acp": { vendor: "OpenAI", toolPatienceSec: 300 },
+	opencode: { vendor: "Anomaly", toolPatienceSec: 300, terminalLogin: true },
 };
 
 export interface RegistryEntry {
@@ -321,7 +322,7 @@ export interface SignInIo {
 
 /** Where a sign-in started from a UI is (`GET /acp`, `signIn`): the address to open, whether it waits for a code, how it ended. */
 export interface AcpSignInState {
-	step: "starting" | "waiting" | "done" | "failed";
+	step: "starting" | "waiting" | "terminal" | "done" | "failed";
 	/** The sign-in method's name, as the program gives it. */
 	method?: string;
 	/** The first https address the program printed: the page to sign in on. Opened only by the owner's click. */
@@ -342,6 +343,14 @@ export class AcpSignIns {
 	/** Start one; an old one of that program is stopped. `after` runs when it succeeded (ask the program again). */
 	start(cfg: PineConfig, id: string, after: () => Promise<void>, method?: string): AcpSignInState {
 		this.stop(id);
+		// Some programs (OpenCode) run an interactive picker that refuses to work without a real terminal.
+		if (OFFERED[id]?.terminalLogin && readAcp(cfg.home).harnesses[id]) {
+			const run: SignInRun = { state: { step: "terminal" }, text: "", mark: 0 };
+			this.now.set(id, run);
+			run.ended = setTimeout(() => this.now.get(id) === run && this.now.delete(id), 10 * 60_000);
+			run.ended.unref();
+			return run.state;
+		}
 		const run: SignInRun = { state: { step: "starting" }, text: "", mark: 0 };
 		this.now.set(id, run);
 		const io: SignInIo = {
@@ -367,7 +376,13 @@ export class AcpSignIns {
 			.then(after)
 			.then(
 				() => (run.state = { step: "done", method: run.state.method }),
-				(e) => (run.state = { step: "failed", method: run.state.method, error: errText(e).replace(/^signing in to [^:]*failed: /, "") }),
+				(e) => {
+					if (/without an interactive terminal|interactive terminal|not a tty|requires a tty/i.test(run.text)) {
+						run.state = { step: "terminal", method: run.state.method };
+						return;
+					}
+					run.state = { step: "failed", method: run.state.method, error: errText(e).replace(/^signing in to [^:]*failed: /, "") };
+				},
 			)
 			.finally(() => {
 				run.proc = undefined;

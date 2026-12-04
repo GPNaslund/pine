@@ -71,10 +71,32 @@ export function compareBy<T>(sort: Sort, last: (x: T) => number, name: (x: T) =>
 /** An order of conversations across agents; without one, the last used first. */
 export type EntryOrder = (x: Entry, y: Entry) => number;
 
-export const freshLensViews = (): Record<Lens, LensView> => ({
+export const freshLensViews = (): Record<string, LensView> => ({
 	all: { filters: [] },
 	automations: { filters: [] },
 });
+
+/**
+ * The key a lens's view (group-by, sort, filters) is kept under: the lens alone for All agents (or several), and
+ * `<lens>:<agent>` for one agent alone, so each agent keeps its own view apart from All agents and from other agents.
+ */
+export const viewKey = (lens: Lens, scope: string[]): string => (scope.length === 1 ? `${lens}:${scope[0]}` : lens);
+
+/** The lens a view key belongs to, or undefined when the key is neither a lens nor `<lens>:<agent>`. */
+export function viewKeyLens(key: string): Lens | undefined {
+	if (isLens(key)) return key;
+	const colon = key.indexOf(":");
+	if (colon <= 0 || colon === key.length - 1) return undefined;
+	const lens = key.slice(0, colon);
+	return isLens(lens) ? lens : undefined;
+}
+
+/** The agent id a per-agent view key belongs to, or undefined for an All-agents key. */
+export function viewKeyAgent(key: string): string | undefined {
+	const colon = key.indexOf(":");
+	if (colon <= 0 || colon === key.length - 1) return undefined;
+	return isLens(key.slice(0, colon)) ? key.slice(colon + 1) : undefined;
+}
 
 // ---- scope ----------------------------------------------------------------------------------------------
 
@@ -91,8 +113,9 @@ export function agentOrder(agents: Array<{ id: string; main?: boolean }>, scope:
 
 // ---- group by -------------------------------------------------------------------------------------------
 
-/** The group-by a lens has while the owner chose none: each agent with its conversations, each kind of automation. */
-export function defaultGroupBy(lens: Lens): GroupBy {
+/** The group-by a lens has while the owner chose none: each agent with its conversations (or by folder for one agent alone), each kind of automation. */
+export function defaultGroupBy(lens: Lens, scope: string[] = []): GroupBy {
+	if (lens === "all" && scope.length === 1) return "folder";
 	return GROUP_BY[lens][0];
 }
 
@@ -101,16 +124,19 @@ const agentOffered = (lens: Lens, scope: string[]) => lens === "all" || scope.le
 
 /** The group-by a lens draws with. */
 export function groupByOf(lens: Lens, scope: string[], group?: GroupBy): GroupBy {
-	const chosen = group ?? defaultGroupBy(lens);
+	const chosen = group ?? defaultGroupBy(lens, scope);
 	return chosen === "agent" && !agentOffered(lens, scope) ? GROUP_BY[lens][0] : chosen;
 }
 
 /**
- * The modes the view menu offers, the default first. With one agent shown there are no agents to group by: the same
- * mode is then that agent's own list, in the groups it keeps its conversations in, and is called Groups.
+ * The modes the view menu offers, the default first. With one agent shown there are no agents to group by: by folder
+ * is then the default, and the agent mode is that agent's own list in the groups it keeps its conversations in, called Groups.
  */
 export function groupByOptions(lens: Lens, scope: string[]): Array<{ value: GroupBy; label: string }> {
-	return GROUP_BY[lens].filter((g) => g !== "agent" || agentOffered(lens, scope)).map((g) => ({ value: g, label: g === "agent" && lens === "all" && scope.length === 1 ? "Groups" : GROUP_BY_LABEL[g] }));
+	const single = lens === "all" && scope.length === 1;
+	const list = GROUP_BY[lens].filter((g) => g !== "agent" || agentOffered(lens, scope));
+	const ordered = single ? ["folder" as const, ...list.filter((g) => g !== "folder")] : list;
+	return ordered.map((g) => ({ value: g, label: g === "agent" && single ? "Groups" : GROUP_BY_LABEL[g] }));
 }
 
 // ---- activity -------------------------------------------------------------------------------------------
@@ -168,8 +194,8 @@ export interface Entry {
 /** A conversation among several agents' conversations: a row's value in its list, a key in a set. */
 export const conversationKey = (agent: string, session: string) => `${agent}:${session}`;
 
-/** Whether a conversation is in the Pinned section: pinned by the owner. An agent's own conversation is always kept, and stays with its agent. */
-export const isPinned = (c: Conversation) => c.pinned && c.session !== "main";
+/** Whether a conversation is in the Pinned section: pinned by the owner. */
+export const isPinned = (c: Conversation) => c.pinned;
 
 const DAY_MS = 86_400_000;
 
@@ -266,34 +292,23 @@ export interface AgentBody {
 }
 
 /**
- * An agent's body from all its conversations (the main one among them). Groups are listed even when empty, as they
- * are kept so; with `keep` (filters on) only the conversations it keeps are, and a group left empty is not. `sort` is
- * the side bar's order, for the conversations and for the groups; without it, the order the agent keeps (`grouping.order`).
+ * An agent's body from all its conversations. Groups are listed even when empty, as they are kept so; with `keep`
+ * (filters on) only the conversations it keeps are, and a group left empty is not. `sort` is the side bar's order,
+ * for the conversations and for the groups; without it, the order the agent keeps (`grouping.order`).
  */
 export function agentBody(rows: Conversation[], grouping: GroupList, titleOf: (session: string) => string, keep?: (c: Conversation) => boolean, sort: Sort = { by: grouping.order === "name" ? "name" : "last", up: grouping.order === "name" }): AgentBody {
 	const names = grouping.groups.map((g) => g.name);
-	const from = new Map(rows.map((c) => [c.session, c.branch?.from]));
-	const ownThread = (session: string) => {
-		const seen = new Set<string>();
-		for (let at: string | undefined = session; at !== undefined && !seen.has(at); at = from.get(at)) {
-			if (at === "main") return true;
-			seen.add(at);
-		}
-		return false;
-	};
 	const kept = keep ? rows.filter(keep) : rows;
-	const groupOf = (c: Conversation) => (!ownThread(c.session) && c.group && names.includes(c.group) ? c.group : undefined);
+	const groupOf = (c: Conversation) => (c.group && names.includes(c.group) ? c.group : undefined);
 	const inOrder = compareBy<Conversation>(sort, (c) => c.last, (c) => titleOf(c.session));
-	// In every list the agent's own conversation first, then what is pinned, then the order.
-	const ordered = (cs: Conversation[]) => [...cs].sort((x, y) => Number(y.session === "main") - Number(x.session === "main") || Number(y.pinned) - Number(x.pinned) || inOrder(x, y));
+	// In every list what is pinned first, then the order.
+	const ordered = (cs: Conversation[]) => [...cs].sort((x, y) => Number(y.pinned) - Number(x.pinned) || inOrder(x, y));
 	const members = (name: string) => kept.filter((c) => groupOf(c) === name);
 	const latest = (name: string) => Math.max(-1, ...members(name).map((c) => c.last));
 	const order = [...names].sort(compareBy<string>(sort, latest, (name) => name));
 	const groups = order.map((name) => ({ name, rows: threaded(ordered(members(name))) })).filter((g) => !keep || g.rows.length);
 	const loose = threaded(ordered(kept.filter((c) => !groupOf(c))));
-	const next = loose.findIndex((r, i) => i > 0 && r.depth === 0);
-	const own = loose[0]?.c.session !== "main" ? 0 : next < 0 ? loose.length : next;
-	return { head: loose.slice(0, own), groups, rest: loose.slice(own) };
+	return { head: [], groups, rest: loose };
 }
 
 export const isEmptyBody = (body: AgentBody) => !body.head.length && !body.groups.length && !body.rest.length;
@@ -347,7 +362,7 @@ export interface Project {
 
 /** Every conversation in a project: those in the repository itself and those in its worktrees. */
 export function projectEntries(project: Project): Entry[] {
-	return [...project.entries, ...project.worktrees.flatMap((w) => w.entries)];
+	return project.entries;
 }
 
 export function projects(entries: Entry[]): Project[] {
@@ -358,7 +373,7 @@ export function projects(entries: Entry[]): Project[] {
 			const members = entries.filter((e) => folderOf(e) === folder);
 			return {
 				folder,
-				entries: members.filter((e) => !e.c.worktree).sort(newestFirst),
+				entries: [...members].sort(newestFirst),
 				worktrees: worktreeGroups(members),
 				count: members.length,
 				last: newest(members),
@@ -373,8 +388,8 @@ function pinnedFirst<T>(rows: T[], key: (row: T) => string, pins: ReadonlySet<st
 }
 
 /**
- * The filters applied to a project's rows: a project stays while one of its rows passes, a worktree while one of its
- * own does. Pinned keeps every row of a pinned project or worktree.
+ * The filters applied to a project's rows: a project stays while one of its rows passes.
+ * Pinned keeps every row of a pinned project.
  */
 export function filterProjects(list: Project[], filters: readonly Filter[], standing: (e: Entry) => Standing | undefined, pins: ReadonlySet<string>): Project[] {
 	if (!filters.length) return list;
@@ -382,29 +397,29 @@ export function filterProjects(list: Project[], filters: readonly Filter[], stan
 	return list.flatMap((p) => {
 		const held = pins.has(projectKey(p.folder));
 		const entries = p.entries.filter((e) => keep(e, held));
-		const worktrees = p.worktrees.map((w) => ({ ...w, entries: w.entries.filter((e) => keep(e, held || pins.has(worktreeKey(w.path)))) })).filter((w) => w.entries.length);
-		return entries.length || worktrees.length ? [{ ...p, entries, worktrees }] : [];
+		return entries.length ? [{ ...p, entries, worktrees: worktreeGroups(entries) }] : [];
 	});
 }
 
-/** The Agents lens by folder: each project with its worktrees, then the conversations that work in no folder. */
+/** The Agents lens by folder: each project with its conversations (including worktrees), then those that work in no folder. */
 export interface FolderView {
 	projects: Project[];
 	loose: Entry[];
 }
 
 /**
- * The entries in scope by folder: projects and their worktrees, pinned ones first, with the filters applied
- * (`filterProjects`); then what works in no folder and passes the filters, the newest first.
+ * The entries in scope by folder: projects with their conversations (including worktree conversations directly under
+ * their parent repository), pinned ones first, with the filters applied (`filterProjects`); then what works in no
+ * folder and passes the filters, the newest first.
  */
 export function folderView(entries: Entry[], input: { filters: readonly Filter[]; standing: (e: Entry) => Standing | undefined; pins: ReadonlySet<string>; sort?: Sort; titleOf?: (e: Entry) => string; nameOf?: (folder: string) => string }): FolderView {
 	const { filters, standing, pins, sort = DEFAULT_SORT, titleOf = (e) => e.c.session, nameOf = (folder) => folder } = input;
-	// The side bar's order, for the folders, the worktrees in each and the conversations in each; what is pinned still comes first.
+	// The side bar's order, for the folders and the conversations in each; what is pinned still comes first.
 	const rows = compareBy<Entry>(sort, (e) => e.c.last, titleOf);
 	const folders = compareBy<Project>(sort, (p) => p.last, (p) => nameOf(p.folder));
 	const trees = compareBy<WorktreeGroup>(sort, (w) => w.last, (w) => w.branch);
 	const inOrder = filterProjects(projects(entries), filters, standing, pins)
-		.map((p) => ({ ...p, entries: [...p.entries].sort(rows), worktrees: pinnedFirst([...p.worktrees].sort(trees).map((w) => ({ ...w, entries: [...w.entries].sort(rows) })), (w) => worktreeKey(w.path), pins) }))
+		.map((p) => ({ ...p, entries: [...p.entries].sort(rows), worktrees: [...p.worktrees].sort(trees).map((w) => ({ ...w, entries: [...w.entries].sort(rows) })) }))
 		.sort(folders);
 	const loose = entries.filter((e) => !e.c.folder && !e.c.worktree && passes(filters, e.c.pinned, standing(e))).sort(rows);
 	return { projects: pinnedFirst(inOrder, (p) => projectKey(p.folder), pins), loose };

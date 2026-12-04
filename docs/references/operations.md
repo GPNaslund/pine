@@ -5,7 +5,7 @@ Every command is in [commands.md](commands.md), the HTTP API in [api.md](api.md)
 ## Requirements
 
 - macOS, Linux or Windows, with Node 24 or newer.
-- A model with tool calls: a hosted provider (`pine login`) or your own server with an
+- A model with tool calls: a hosted provider (`pine login`), an agent CLI over ACP (`pine acp add`), or your own server with an
   OpenAI-compatible chat API (`pine model add`).
 - For `safe` and `manual` mode, a sandbox: `sandbox-exec` on macOS, bubblewrap on Linux (`pine init`
   installs it), none on Windows. Without one, agents whose mode you did not choose work in `auto`,
@@ -76,13 +76,13 @@ pine login openai-codex
 
 The first asks for an API key; the other two open a browser sign-in for a Claude or ChatGPT
 subscription. Credentials go to `~/.pine/auth.json` (mode 600). `pine login <unknown>` lists every
-provider. Gemini is `google` with an API key from Google AI Studio. A plan that works only in the
-vendor's own program (a Gemini plan through Antigravity or Gemini CLI, a Claude plan through Claude
-Code) runs through that program over the Agent Client Protocol ([acp.md](acp.md)).
+provider. Gemini is `google` with an API key from Google AI Studio. A plan that works through a
+vendor's own agent CLI (Antigravity, Gemini CLI, Claude Code, Codex or OpenCode) runs over the Agent
+Client Protocol (`pine acp add <id>`, then `pine acp login <id>`: [acp.md](acp.md)).
 
-After you sign in to a subscription or add a server, agents use the first model you connect as the
-default. If the model in force cannot
-answer, pine takes the provider's usual one, at once when the daemon runs (`pine login` says which). To choose, set `defaults.model` in `pine.json` (`"opencode-go/deepseek-v4.1-flash"`) or use
+After you sign in to a subscription, set up an ACP program, or add a server, agents use the first
+model you connect as the default. If the model in force cannot
+answer, pine takes the provider's usual one (or `acp-<id>/default` for an ACP program), at once when the daemon runs (`pine login` and `pine acp` say which). To choose, set `defaults.model` in `pine.json` (`"opencode-go/deepseek-v4.1-flash"`) or use
 `/model`.
 
 ### With a model server of your own

@@ -37,7 +37,7 @@ export const COMMANDS: Command[] = [
 			if (!t) return;
 			if (args.trim()) return store.openTab(t.agent, args.trim());
 			const list = await api.sessions(t.agent).catch(() => []);
-			const session = await store.pick({ title: `Conversations with ${t.agent}`, items: list.map((s) => ({ value: s.session, label: `${s.pinned || s.session === "main" ? "★ " : ""}${s.session}`, about: `${plural(s.tasks, "message")} · ${ago(s.last)}${s.folder ? ` · ${s.folder}` : ""}` })), current: t.session, placeholder: "Search conversations" });
+			const session = await store.pick({ title: `Conversations with ${t.agent}`, items: list.map((s) => ({ value: s.session, label: `${s.pinned ? "★ " : ""}${store.titleOf(t.agent, s.session)}`, about: `${plural(s.tasks, "message")} · ${ago(s.last)}${s.folder ? ` · ${s.folder}` : ""}` })), current: t.session, placeholder: "Search conversations" });
 			if (session) await store.openTab(t.agent, session);
 		},
 	},

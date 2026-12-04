@@ -158,8 +158,8 @@ export function received(cfg: PineConfig, roots: Roots, dirs: string[]): string[
  * open:       no sandbox: the whole user account ("auto" and "bypass", in a conversation of the
  *             owner's). pine's home and pine's own code stay closed, by the checks in this file
  *             and in actions.ts, not by the operating system.
- * open-restricted: the same reach, in a conversation that has read outside content. The file
- *             tools do not write what is read into the agent's prompt.
+ * open-restricted: the same reach, in a conversation that has read outside content. Writing
+ *             agent instruction files or git hooks and configuration asks the owner through the gate.
  */
 export type SandboxVariant = "normal" | "restricted" | "open" | "open-restricted";
 export const isOpen = (v: SandboxVariant | boolean): v is "open" | "open-restricted" => v === "open" || v === "open-restricted";
@@ -204,7 +204,6 @@ export function checkPath(roots: Roots, kind: "read" | "write", given: string, c
 		if (roots.others.some((o) => isInside(o, p))) return `${target} is in another agent's workspace, which is closed to you. ${BETWEEN_AGENTS} What that agent is told is read with the agents tool (id) and changed with update_agent (instructions, soul), by the main agent`;
 		if (isInside(roots.home, p) && !(kind === "read" ? roots.ownedRead : roots.ownedWrite).some((r) => isInside(r, p))) return `${target} is part of pine's own configuration, which stays closed in every mode`;
 		if (kind === "write" && isInside(PINE_CODE, p)) return `${target} is part of pine's own code, which agents cannot change`;
-		if (kind === "write" && restricted) return ownRules(roots, target, p);
 		return undefined;
 	}
 	if (roots.others.some((o) => isInside(o, p))) return `${target} belongs to another agent, whose workspace is closed to you. ${BETWEEN_AGENTS}`;

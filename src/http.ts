@@ -199,7 +199,7 @@ export class HttpServer {
 				// Agent Client Protocol: the programs installed, and what the registry offers (read only when asked).
 				if (url.pathname === "/acp") {
 					const running = new Set(this.manager.acp.running());
-					const installed = Object.entries(readAcp(this.cfg.home).harnesses).map(([id, e]) => ({ id, name: e.name, version: e.version, models: modelsOf(e).map((m) => `acp-${id}/${m.id}`), auth: (e.auth ?? []).map((m) => m.name ?? m.id), running: running.has(id), users: acpUsers(this.cfg, id), login: `pine acp login ${id}`, ...this.acpLimit(id) }));
+					const installed = Object.entries(readAcp(this.cfg.home).harnesses).map(([id, e]) => ({ id, name: e.name, version: e.version, models: modelsOf(e).map((m) => `acp-${id}/${m.id}`), auth: (e.auth ?? []).map((m) => m.name ?? m.id), running: running.has(id), users: acpUsers(this.cfg, id), login: `pine acp login ${id}`, ...(e.signIn ? { signIn: e.signIn } : {}), ...this.acpLimit(id) }));
 					return send(200, { installed, offered: Object.keys(ACP_OFFERED), ...(this.acpBusy.size ? { progress: Object.fromEntries(this.acpBusy) } : {}), signIn: this.acpSignIns.all(), ...(acpCannot() ? { cannot: acpCannot() } : {}) });
 				}
 				if (url.pathname === "/acp/available") return send(200, await acpAvailable(this.cfg.home, q.get("any") === "1"));
@@ -388,8 +388,9 @@ export class HttpServer {
 					// What runs of it was started before the sign-in: it is asked again, anew.
 					await this.manager.acp.drop(id);
 					await this.manager.reloadModels();
-					await this.manager.acp.probe(id).catch(() => undefined);
+					const probe = await this.manager.acp.probe(id).catch(() => undefined);
 					await this.manager.reloadModels();
+					if (probe && !probe.signIn) await settleModel(this.cfg, this.manager, this.log, `acp-${id}`);
 				};
 				return send(200, this.acpSignIns.start(this.cfg, id, after, typeof body.method === "string" ? body.method : undefined));
 			}
@@ -414,7 +415,8 @@ export class HttpServer {
 					await this.manager.reloadModels();
 					const probe = await this.manager.acp.probe(id).catch((e) => ({ models: [], auth: [], signIn: errText(e) }));
 					await this.manager.reloadModels();
-					return send(200, { name: entry.name, version: entry.version, ...probe, login: `pine acp login ${id}` });
+					const chosen = !probe.signIn ? await settleModel(this.cfg, this.manager, this.log, `acp-${id}`) : undefined;
+					return send(200, { name: entry.name, version: entry.version, ...probe, login: `pine acp login ${id}`, ...(chosen ? { chosen } : {}) });
 				} catch (e) {
 					throw new HttpError(400, errText(e));
 				} finally {

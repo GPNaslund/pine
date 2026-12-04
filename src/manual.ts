@@ -35,7 +35,7 @@ export interface Part {
 /** Words that say the same thing in pine. Each line is one group; a word of a group finds the others, at half weight. */
 const SYNONYMS: string[][] = [
 	// Another vendor's agent program as the model (docs/references/acp.md): what somebody says who has not read "ACP".
-	["acp", "antigravity", "agy", "harness", "harnesses", "vendor"],
+	["acp", "antigravity", "agy", "opencode", "harness", "harnesses", "vendor"],
 	["lens", "grouping", "perspective"],
 	// What pine removes by itself, and what takes room: what somebody says who has not read "cleanup".
 	["cleanup", "clean", "tidy", "garbage", "junk", "waste", "leftover", "purge", "prune", "sweep", "retention", "expire", "clutter", "delete", "deleting"],

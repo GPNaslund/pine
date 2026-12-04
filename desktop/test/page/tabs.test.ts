@@ -62,7 +62,7 @@ test("pending-approval tab protection: bulk close preserves it, single close han
 	assert.deepEqual(p.store.tabs, []);
 });
 
-test("tabs preserve drafts on close, persist pins and open tabs across reload, and refuse pinning main", async (t) => {
+test("tabs preserve drafts on close and persist pins (including main) and open tabs across reload", async (t) => {
 	let p = await openPage({ agents: { main: {}, scout: {} } });
 	t.after(() => p.close());
 	const main = p.tab();
@@ -77,16 +77,17 @@ test("tabs preserve drafts on close, persist pins and open tabs across reload, a
 	const reopened = p.tab();
 	assert.equal(reopened.draft, "unsent draft");
 
-	// Non-main conversation can be pinned and unpinned; main cannot.
-	const pinned = async () => ((await p.call("GET", "/agents/main/sessions")) as Array<{ session: string; pinned: boolean }>).find((c) => c.session === reopened.session)?.pinned;
+	// Conversations, including main, can be pinned and unpinned.
+	const pinned = async (session: string) => ((await p.call("GET", "/agents/main/sessions")) as Array<{ session: string; pinned: boolean }>).find((c) => c.session === session)?.pinned;
 	await p.store.pin(reopened, true);
-	assert.equal(await pinned(), true);
+	assert.equal(await pinned(reopened.session), true);
 	await p.store.command("pin");
-	assert.equal(await pinned(), false);
+	assert.equal(await pinned(reopened.session), false);
 	await p.store.pin(main, true);
-	assert.ok(!p.store.pins.has(main.key));
+	assert.ok(p.store.pins.has(main.key));
+	assert.equal(await pinned("main"), true);
 
-	// Open tabs and active selection persist across reload.
+	// Open tabs, active selection, and main pin persist across reload.
 	await p.store.openTab("scout", "main");
 	p.store.activate(reopened);
 	const keys = p.store.tabs.map((x) => x.key);
@@ -94,6 +95,7 @@ test("tabs preserve drafts on close, persist pins and open tabs across reload, a
 	p = await p.reload();
 	assert.deepEqual(p.store.tabs.map((x) => x.key), keys);
 	assert.equal(p.tab().key, reopened.key);
+	await p.until(() => p.store.pins.has("main:main"), "main pin persisted across reload");
 	await p.until(() => p.tab().loaded, "active tab loaded after reload");
 	assert.deepEqual(p.answers(), ["kept answer"]);
 });
@@ -129,4 +131,68 @@ test("sub-agent work opens in a read-only task tab and missing tasks fail cleanl
 	await p.store.openTask(987_654);
 	assert.equal(p.store.active, tab);
 	assert.ok(!p.store.tabs.some((x) => x.kind === "task"));
+});
+
+test("desktop window layout persists split groups, non-chat tabs, active tab, code panel state, and scroll positions across reload", async (t) => {
+	let p = await openPage({ agents: { main: {}, scout: {} }, desktopLayout: true });
+	t.after(() => p.close());
+	const dock = await p.load<typeof import("../../src/dock.ts")>("dock.ts");
+
+	// Open another chat tab plus non-chat tabs and arrange them in a split with the code panel.
+	await p.store.openTab("scout", "main");
+	p.store.openFiles();
+	const filesTab = p.tab();
+	await p.store.openEvents();
+	p.store.openManual();
+	p.store.openSettings("agents", "scout");
+	const settingsTab = p.tab();
+
+	// Split the files tab into a second group to the right of the main group, and open the code panel on terminal.
+	const mainGroup = dock.groupHolding(p.store.dock, settingsTab.item)!;
+	p.store.splitGroup(filesTab.item, mainGroup.id, "right");
+	p.store.open("code");
+	p.store.setCodeView("terminal");
+	p.store.setCodeFile("scout:main", "src/index.ts");
+	p.store.setCodeFile("home", "AGENTS.md");
+	p.store.activate(settingsTab);
+
+	// Record scroll positions (debounced into windowLayout).
+	p.store.setScroll("sidebar", 180);
+	p.store.setScroll("chat:scout:main", 420);
+	p.store.setScroll("file:scout:main:src/index.ts", 95);
+	await p.until(() => p.windowLayout()?.scroll?.["chat:scout:main"] === 420, "debounced scroll persisted");
+
+	const beforeGroups = dock.groupsOf(p.store.dock).length;
+	assert.ok(beforeGroups >= 2);
+	assert.equal(p.windowLayout()?.activeItem, "settings");
+	assert.equal(p.windowLayout()?.codeView, "terminal");
+	assert.deepEqual(p.windowLayout()?.settings, { section: "agents", agent: "scout" });
+
+	// Reload and confirm the full desktop layout restores faithfully.
+	p = await p.reload();
+	const dockAfter = await p.load<typeof import("../../src/dock.ts")>("dock.ts");
+	assert.equal(dockAfter.groupsOf(p.store.dock).length, beforeGroups);
+	assert.equal(p.tab().kind, "settings");
+	assert.equal(p.store.section, "agents");
+	assert.equal(p.store.settingsAgent, "scout");
+	assert.ok(p.store.tabs.some((x) => x.kind === "files"));
+	assert.ok(p.store.tabs.some((x) => x.kind === "events"));
+	assert.ok(p.store.tabs.some((x) => x.kind === "manual"));
+	assert.ok(p.store.tabs.some((x) => x.kind === "chat" && x.key === "scout:main"));
+	assert.equal(p.store.isOpen("code"), true);
+	assert.equal(p.store.codeView, "terminal");
+	assert.equal(p.store.codeFile("scout:main"), "src/index.ts");
+	assert.equal(p.store.codeFile("home"), "AGENTS.md");
+	assert.equal(p.store.scrollOf("sidebar"), 180);
+	assert.equal(p.store.scrollOf("chat:scout:main"), 420);
+	assert.equal(p.store.scrollOf("file:scout:main:src/index.ts"), 95);
+
+	// Renaming an agent migrates its saved open file, scroll positions, and settingsAgent.
+	assert.equal(await p.store.renameAgent("scout", "watcher"), true);
+	assert.equal(p.store.settingsAgent, "watcher");
+	assert.equal(p.store.codeFile("scout:main"), undefined);
+	assert.equal(p.store.codeFile("watcher:main"), "src/index.ts");
+	assert.equal(p.store.scrollOf("chat:scout:main"), 0);
+	assert.equal(p.store.scrollOf("chat:watcher:main"), 420);
+	assert.equal(p.store.scrollOf("file:watcher:main:src/index.ts"), 95);
 });

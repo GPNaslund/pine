@@ -23,7 +23,7 @@ import { shellKeeps, Terminals } from "./terminal.ts";
 import { makeUpdater } from "./updater.ts";
 import { ahead, DOWNLOADS, LATEST, lookForUpdate, type Update } from "./updates.ts";
 import { cleanLook, type Look } from "../src/theme.ts";
-import { cascadeBounds, chromeOf, cleanBounds, cleanChromeLayout, cleanNewWindowOptions, cleanTabDrag, cleanTabDragEnd, cleanWindowLayout, cleanWindows, insideRect, MAX_WINDOWS, tearOffBounds, type ChromeLayout, type TabDrag, type NewWindowOptions, type WindowBounds, type WindowDraft, type WindowLayout, type WindowSnapshot, type WindowTabRef } from "./window-layout.ts";
+import { cascadeBounds, chromeOf, cleanBounds, cleanChromeLayout, cleanNewWindowOptions, cleanTabDrag, cleanTabDragEnd, cleanWindowLayout, cleanWindows, fitBounds, insideRect, MAX_WINDOWS, tearOffBounds, type ChromeLayout, type TabDrag, type NewWindowOptions, type WindowBounds, type WindowDraft, type WindowLayout, type WindowSnapshot, type WindowTabRef } from "./window-layout.ts";
 
 // `pine` in a terminal, from an AppImage (command.ts): the link in the PATH leads to the AppImage
 // itself, whose folder under /tmp is another one at every start, and its runtime says by which name
@@ -307,21 +307,60 @@ function broadcastPrefs(): void {
 	broadcast("pine:prefs-changed", publicPrefs());
 }
 
+let boundsSaveTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearBoundsSaveTimer(): void {
+	if (!boundsSaveTimer) return;
+	clearTimeout(boundsSaveTimer);
+	boundsSaveTimer = undefined;
+}
+
+function scheduleSaveWindows(): void {
+	if (quitting) return;
+	clearBoundsSaveTimer();
+	boundsSaveTimer = setTimeout(() => {
+		boundsSaveTimer = undefined;
+		if (!quitting) savePrefs();
+	}, 400);
+}
+
+/** Captures a window's normal rectangle plus maximized/fullScreen flags without overwriting its unmaximized size. */
+function captureBounds(w: ManagedWindow): void {
+	if (w.win.isDestroyed() || w.win.isMinimized()) return;
+	const fullScreen = w.win.isFullScreen();
+	const maximized = !fullScreen && w.win.isMaximized();
+	const rect = fullScreen || maximized ? w.win.getNormalBounds() : w.win.getBounds();
+	const base = rect.width > 300 && rect.height > 200 ? rect : w.bounds;
+	if (!base) return;
+	w.bounds = {
+		...(base.x !== undefined ? { x: Math.round(base.x) } : {}),
+		...(base.y !== undefined ? { y: Math.round(base.y) } : {}),
+		width: Math.round(base.width),
+		height: Math.round(base.height),
+		...(maximized ? { maximized: true } : {}),
+		...(fullScreen ? { fullScreen: true } : {}),
+	};
+}
+
+function snapshotWindow(w: ManagedWindow): WindowSnapshot {
+	return {
+		...(w.bounds ? { bounds: w.bounds } : {}),
+		...(w.host ? { host: w.host } : {}),
+		...(w.layout
+			? { layout: w.layout }
+			: w.chromeLayout
+				? { layout: { ...(w.host ? { host: w.host } : {}), tabs: [], active: 0, ...(w.noTab ? { noTab: true } : {}), code: false, ...w.chromeLayout } }
+				: {}),
+	};
+}
+
 function snapshotOpenWindows(): WindowSnapshot[] {
-	return [...windows.values()]
-		.filter((w) => !w.win.isDestroyed())
-		.map((w) => ({
-			...(w.bounds ? { bounds: w.bounds } : {}),
-			...(w.host ? { host: w.host } : {}),
-			...(w.layout
-				? { layout: w.layout }
-				: w.chromeLayout
-					? { layout: { ...(w.host ? { host: w.host } : {}), tabs: [], active: 0, ...(w.noTab ? { noTab: true } : {}), code: false, ...w.chromeLayout } }
-					: {}),
-		}));
+	return [...windows.values()].filter((w) => !w.win.isDestroyed()).map(snapshotWindow);
 }
 
 function persistOpenWindows(): void {
+	clearBoundsSaveTimer();
+	for (const w of windows.values()) captureBounds(w);
 	prefs.windows = snapshotOpenWindows();
 	savePrefs();
 }
@@ -844,11 +883,21 @@ function createWindow(opts: CreateWindowOptions = {}): ManagedWindow {
 	const id = `w${nextWindowId++}`;
 	let b = opts.bounds;
 	if (!b && opts.cascadeFrom && !opts.cascadeFrom.win.isDestroyed()) {
-		const anchor = opts.cascadeFrom.win.getBounds();
+		const anchor = opts.cascadeFrom.win.isFullScreen() || opts.cascadeFrom.win.isMaximized()
+			? opts.cascadeFrom.win.getNormalBounds()
+			: opts.cascadeFrom.win.getBounds();
 		const display = screen.getDisplayMatching(anchor);
 		b = cascadeBounds(anchor, display.workArea);
 	}
 	if (!b) b = prefs.bounds;
+	if (b) {
+		const displays = screen.getAllDisplays().map((d) => d.workArea);
+		const primary = screen.getPrimaryDisplay()?.workArea;
+		const workAreas = primary ? [primary, ...displays.filter((wa) => wa !== primary)] : displays;
+		b = fitBounds(b, workAreas);
+	}
+	const wantMax = b?.maximized === true;
+	const wantFull = b?.fullScreen === true;
 	const win = new BrowserWindow({
 		width: b?.width ?? 1280,
 		height: b?.height ?? 820,
@@ -893,7 +942,7 @@ function createWindow(opts: CreateWindowOptions = {}): ManagedWindow {
 		host: opts.host,
 		state: { status: "starting", host: opts.host },
 		round: 0,
-		bounds: win.getBounds(),
+		bounds: { ...win.getBounds(), ...(wantMax ? { maximized: true } : {}), ...(wantFull ? { fullScreen: true } : {}) },
 		layout: opts.layout,
 		chromeLayout: opts.chromeLayout ?? (opts.layout ? chromeOf(opts.layout) : prefs.layout),
 		noTab: opts.noTab,
@@ -910,7 +959,12 @@ function createWindow(opts: CreateWindowOptions = {}): ManagedWindow {
 	windows.set(id, w);
 	byContents.set(wcId, w);
 
-	win.once("ready-to-show", () => void (HEADLESS || win.isDestroyed() || win.show()));
+	win.once("ready-to-show", () => {
+		if (HEADLESS || win.isDestroyed()) return;
+		if (wantMax && !wantFull) win.maximize();
+		win.show();
+		if (wantFull) win.setFullScreen(true);
+	});
 	win.webContents.setWindowOpenHandler(({ url }) => (openOutside(url), { action: "deny" }));
 	win.webContents.on("will-navigate", (e, url) => {
 		// The page stays the page. (Reloading it during development is the one navigation there is.)
@@ -928,22 +982,39 @@ function createWindow(opts: CreateWindowOptions = {}): ManagedWindow {
 	// Chromium keeps a page's zoom when it is loaded again: the controls fit the bar at that zoom.
 	if (!isMac) win.webContents.on("did-finish-load", () => refreshWindowBackground(w));
 	const keep = () => {
-		if (win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return;
-		w.bounds = win.getBounds();
-		if (!quitting) prefs.windows = snapshotOpenWindows();
+		if (win.isDestroyed() || win.isMinimized()) return;
+		captureBounds(w);
+		if (!quitting) {
+			prefs.windows = snapshotOpenWindows();
+			scheduleSaveWindows();
+		}
 	};
 	win.on("resize", keep);
 	win.on("move", keep);
+	win.on("maximize", keep);
+	win.on("unmaximize", keep);
+	win.on("enter-full-screen", keep);
+	win.on("leave-full-screen", keep);
 	win.on("close", () => {
 		browsers.detach(win);
 		if (!quitting) {
+			captureBounds(w);
 			if (!w.host || prefs.hosts.includes(w.host)) prefs.use = w.host;
 			if (w.bounds) prefs.bounds = w.bounds;
 			if (w.layout) prefs.layout = chromeOf(w.layout);
 			else if (w.chromeLayout) prefs.layout = w.chromeLayout;
+			const wasLast = windows.size === 1 && windows.has(w.id);
+			const lastSnap = wasLast ? snapshotWindow(w) : undefined;
 			windows.delete(w.id);
 			byContents.delete(wcId);
-			persistOpenWindows();
+			if (lastSnap) {
+				// Keep the last closed window's full snapshot (bounds, tabs, dock, scroll) for the next activate or app launch.
+				clearBoundsSaveTimer();
+				prefs.windows = [lastSnap];
+				savePrefs();
+			} else {
+				persistOpenWindows();
+			}
 			pruneStreams();
 			broadcastOpenHosts();
 			refreshBadges();
@@ -1002,9 +1073,30 @@ function openNewWindow(options?: NewWindowOptions, caller?: ManagedWindow, bound
 	return created;
 }
 
+/** Reopens every saved window snapshot from `prefs.windows`, or opens one window seeded from chrome prefs and `/ui/tabs`. */
+function reopenSavedWindows(): ManagedWindow {
+	const savedWindows = prefs.windows ?? [];
+	if (savedWindows.length > 0) {
+		let last!: ManagedWindow;
+		for (const snap of savedWindows) {
+			last = createWindow({
+				host: snap.host,
+				bounds: snap.bounds,
+				layout: snap.layout,
+			});
+		}
+		return last;
+	}
+	return createWindow({
+		host: prefs.use,
+		bounds: prefs.bounds,
+		chromeLayout: prefs.layout,
+	});
+}
+
 function showWindow(target?: ManagedWindow): ManagedWindow {
 	const w = target && !target.win.isDestroyed() ? target : focusedWindow();
-	if (!w) return createWindow({ host: prefs.use, bounds: prefs.bounds, chromeLayout: prefs.layout });
+	if (!w) return reopenSavedWindows();
 	if (!HEADLESS) {
 		if (w.win.isMinimized()) w.win.restore();
 		w.win.show();
@@ -1021,6 +1113,10 @@ function show(): ManagedWindow {
 function ensureLocalWindow(): ManagedWindow {
 	const existing = primaryWindowForHost(undefined);
 	if (existing) return showWindow(existing);
+	if (windows.size === 0) {
+		const savedLocal = (prefs.windows ?? []).find((snap) => !snap.host);
+		if (savedLocal) return showWindow(createWindow({ host: undefined, bounds: savedLocal.bounds, layout: savedLocal.layout }));
+	}
 	const w = createWindow({ host: undefined, cascadeFrom: focusedWindow(), chromeLayout: prefs.layout });
 	return showWindow(w);
 }
@@ -1900,23 +1996,8 @@ else {
 			}
 		}
 		buildMenu();
-		// Restore every saved window from the previous quit; otherwise open one window seeded from /ui/tabs.
-		const savedWindows = prefs.windows ?? [];
-		if (savedWindows.length > 0) {
-			for (const snap of savedWindows) {
-				createWindow({
-					host: snap.host,
-					bounds: snap.bounds,
-					layout: snap.layout,
-				});
-			}
-		} else {
-			createWindow({
-				host: prefs.use,
-				bounds: prefs.bounds,
-				chromeLayout: prefs.layout,
-			});
-		}
+		// Restore every saved window from the previous quit or last close; otherwise open one window seeded from /ui/tabs.
+		reopenSavedWindows();
 		appStarted = true;
 		for (const dir of startupFolders.splice(0)) openFolder(dir);
 		// Off a Mac a folder the app was started with comes as an argument of this first start, not as an event.
@@ -1924,7 +2005,7 @@ else {
 		if (dir) openFolder(dir);
 		void firstCommand();
 		app.on("activate", () => {
-			if (windows.size === 0) createWindow({ host: prefs.use, bounds: prefs.bounds, chromeLayout: prefs.layout });
+			if (windows.size === 0) reopenSavedWindows();
 			else show();
 		});
 	});
@@ -1935,7 +2016,10 @@ else {
 	app.on("before-quit", (e) => {
 		if (quitting) return;
 		// Snapshot all currently open windows before setting quitting=true and before Electron closes them.
-		persistOpenWindows();
+		// If all windows were already closed (macOS ⌘W then ⌘Q, or Windows/Linux closing the last window),
+		// keep the last closed window's snapshot preserved by win.on("close").
+		clearBoundsSaveTimer();
+		if (windows.size > 0) persistOpenWindows();
 		quitting = true;
 		updater?.quitting();
 		terminals.closeAll();

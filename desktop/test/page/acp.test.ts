@@ -122,3 +122,53 @@ test("signing in from Settings: the page to open, the code pasted back, a notice
 	const { api } = await p.load<typeof import("../../src/api.ts")>("api.ts");
 	assert.deepEqual((await api.acp()).signIn, {});
 });
+
+test("a program that needs an interactive terminal to sign in (OpenCode) settles immediately in the terminal step", { skip }, async (t) => {
+	const files = { "acp/acp.json": JSON.stringify({ harnesses: { opencode: { name: "OpenCode", dir: path.dirname(STANDIN), command: process.execPath, args: [STANDIN] } } }) };
+	const p = await openPage({ files, agents: { main: {} } });
+	t.after(() => p.close());
+	const { AcpPrograms } = await p.load<typeof import("../../src/acp-programs.ts")>("acp-programs.ts");
+	const acp = new AcpPrograms();
+	await acp.load();
+
+	await acp.signIn("opencode");
+	assert.equal(acp.signing?.id, "opencode");
+	assert.equal(acp.signing?.step, "terminal");
+	await acp.cancelSignIn();
+	assert.equal(acp.signing, undefined);
+});
+
+test("on a home with no model, signing in to an ACP program settles the default model and brings agents online", { skip }, async (t) => {
+	const files = {
+		"models.json": JSON.stringify({ providers: {} }),
+		"acp/acp.json": JSON.stringify({
+			harnesses: {
+				standin: {
+					name: "Stand-in",
+					dir: path.dirname(STANDIN),
+					command: process.execPath,
+					args: [STANDIN],
+					env: { ACP_STANDIN_ASK: "1" },
+					signIn: "Authentication required",
+				},
+			},
+		}),
+	};
+	const p = await openPage({ files, agents: { main: {} }, pine: { defaults: { model: undefined } } });
+	t.after(() => p.close());
+	assert.equal(p.store.hasModel, false);
+	await p.until(() => p.store.active && p.store.isSetup(p.store.active), "Onboarding opens in front");
+
+	const { AcpPrograms } = await p.load<typeof import("../../src/acp-programs.ts")>("acp-programs.ts");
+	const acp = new AcpPrograms();
+	await acp.load();
+	assert.equal(acp.list!.installed[0].signIn, "Authentication required");
+
+	await acp.signIn("standin");
+	await p.until(() => acp.signing?.asks, "the sign-in asks for its code");
+	assert.equal(await acp.sendCode("good"), true);
+	await p.until(() => !acp.signing, "the sign-in ends");
+	await p.until(() => p.store.hasModel, "Onboarding hears that a model answers now");
+	assert.equal(p.store.agents.find((a) => a.main)!.model, "acp-standin/default");
+	assert.ok(p.store.isSetup(p.tab()), "Onboarding stays in front for the default-model step");
+});

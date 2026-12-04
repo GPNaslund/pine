@@ -95,8 +95,9 @@ nor keeps what you type: paste the key into the field.
 
 | Step | What it asks |
 |---|---|
-| How should your agents run? | **A subscription** (recommended: Claude, ChatGPT or GitHub Copilot), **An API key**, or **A model on this computer** |
+| How should your agents run? | **A subscription** (recommended: Claude, ChatGPT or GitHub Copilot), **An agent CLI (ACP)** (Antigravity, Gemini CLI, Claude Code, Codex or OpenCode, where the computer has a sandbox), **An API key**, or **A model on this computer** |
 | Which subscription? | Claude, ChatGPT or GitHub Copilot. **Back** returns |
+| Which program? | An agent CLI from the ACP Registry (read only once you pick this step). Installing asks you to confirm first, then signs in in your browser, with a pasted code, or with a terminal command where the program needs a TTY ([acp.md](acp.md)) |
 | Which server? | Servers found on this computer's usual ports (llama.cpp, Ollama, LM Studio, **Pinecone**), or **Another address**; a key or context size where needed ([setup.md](setup.md), "A model server on this computer") |
 | The sign-in | The provider's page opens in your browser (**Open the sign-in page again**), with a code and **Copy** when there is one. **Cancel** goes back. Nothing typed reaches a model |
 | Which provider? | Anthropic, OpenAI, Google Gemini, OpenRouter, xAI, or **Another…** (a search of every provider) |
@@ -166,17 +167,18 @@ Drag the right edge to resize.
 
 **Lenses.** The lens bar picks what the side bar lists. A window starts in `Agents` and keeps its
 lens. The agents shown in the picker hold in both. The agents shown, each lens's grouping and
-filters, and the order are kept with the window: after a restart the side bar is as you left it.
+filters, and the order are kept with the window (separately for All agents and for each single
+agent): after a restart the side bar is as you left it.
 
 | Lens | What it shows | Group by | Show only | Its toolbar starts |
 |---|---|---|---|---|
-| `Agents` | The agents shown, with their conversations | Agent (the default), Folder, Time, None | `Unread` (needs you, failed or a new answer), `Working`, `Pinned` | New conversation, or one in a folder you choose: with the one agent shown, else from a menu of the agents |
+| `Agents` | The agents shown, with their conversations | Agent (the default; Folder with one agent shown), Folder, Time, None | `Unread` (needs you, failed or a new answer), `Working`, `Pinned` | New conversation, or one in a folder you choose: with the one agent shown, else from a menu of the agents |
 | `Automations` | Sources, schedules and routes with whom each wakes, when a source last reported and when a schedule runs next; a click opens it. Recently woke, always last: the conversations they wake, the newest first | `Kind`: Sources, Schedules, Routes (the default). `Agent`: All agents first, then a source under each agent it wakes, a route under its agent or else main (not offered with one agent shown). `None` | `With errors`: sources that fail | New automation: a source or a schedule (both also for All agents), or a route, each a submenu of the agents shown |
 
 | Agents, grouped by | The list |
 |---|---|
 | Agent | A line per agent, and under it its own conversation, its groups, then the rest. An agent with only its own conversation is one line, which opens it. One agent shown alone has none (the picker is its line), and the menu calls this Groups |
-| Folder | A line per folder, like an agent's, with the conversations that work in it, a repository's worktrees under it (a click on one offers to merge, update or discard it), then No folder. The filter Pinned keeps all of a pinned folder or worktree |
+| Folder | A line per folder, like an agent's, with the conversations that work in it (including conversations in worktrees of that repository, marked with a branch icon), then No folder (without the heading when there are no folders). The filter Pinned keeps all of a pinned folder |
 | Time | Today, Yesterday, This week, Earlier, then Not used yet: conversations nothing was said in, such as a new agent's own |
 | None | One list, the newest first |
 
@@ -191,13 +193,13 @@ stay with the window.
 | On a line | What it does |
 |---|---|
 | The plus | A new conversation there: with that agent, in that group, in that folder |
-| The folder button, the branch button | A conversation with that agent in a folder you choose; one in a new worktree of that folder. On a worktree's line, the merge button: merge, update or discard it |
+| The folder button, the branch button | A conversation with that agent in a folder you choose; a fresh conversation in a new worktree of that folder (no name dialog — auto-titled from your first message, with Worktree… in its menu and header to merge, update or discard it) |
 | More (⋯) or a right click, on an agent | The agent's menu: New Conversation, Open a Folder…, New Group…, Rename…, Avatar…, Agent Settings…, Remove… (not the main agent). Also on its row in the agent picker, and on the picker while it shows that agent alone |
-| More (⋯) or a right click, on a folder | New Conversation, New Worktree…, Rename… (a name of your own in the side bar; the folder keeps its name), Pin or Unpin: pinned, it goes first and has a star. A worktree is pinned the same way |
+| More (⋯) or a right click, on a folder | New Conversation, New Worktree, Rename… (a name of your own in the side bar; the folder keeps its name), Pin or Unpin: pinned, it goes first and has a star |
 
 More (⋯) on any line or row opens the same menu as right-clicking it. Each conversation row
-displays its status mark (or a house for the agent's main conversation, a star when pinned, or a
-branch icon for a branch or worktree), its name, when it was last used (`now`, `5 min`, `3 h`,
+displays its status mark (or a star when pinned, a branch icon for a branch or worktree, or a
+conversation icon), its name, when it was last used (`now`, `5 min`, `3 h`,
 `2 d`, `Nov 12`, or blank if unused), and its agent's avatar (hidden when filtering to one agent or
 grouping by Agent). Hovering swaps the trailing slot for the More button.
 
@@ -225,21 +227,23 @@ fit show, followed by `+N`, which opens the picker. When nothing's going on, the
 The marks of a run that ended are kept while the window is open; reloading it clears them.
 
 A conversation's right click: Open, Pin, Rename, Branch, Move to Group and Move to Agent (submenus),
-Select, Open in New Window, Remove (Start over for an agent's own). Agents made or removed elsewhere (by the main agent, `pine agent add`, the terminal UI) show up or
+Select, Open in New Window, Remove (for an agent's initial `main` conversation, Start over is also
+offered; removing a non-main agent's `main` conversation asks to remove the agent itself). Agents
+made or removed elsewhere (by the main agent, `pine agent add`, the terminal UI) show up or
 go within seconds.
 
 **Groups of conversations** ([agents.md](agents.md#groups-of-conversations)) show in Agents
-grouped by Agent; New Group… is in the agent's menu. An agent's main conversation and its branches
-don't belong to any group and stay at the top. Without a mouse, use Move to Group or
-`Move conversation to group` in the palette (`/group`). A group's Remove Group… asks first, then
-removes the group and all its conversations for good.
+grouped by Agent; New Group… is in the agent's menu. Any conversation, including `main`, can be
+moved into a group. Without a mouse, use Move to Group or `Move conversation to group` in the
+palette (`/group`). A group's Remove Group… asks first, then removes the group and its
+conversations for good (leaving `main` under the agent).
 
 **Several at once.** `⌘`-click a conversation to select it or take it out; click one, then
 `⇧`-click another, to select all between, as in an editor's file list. The toolbar's place then
 says how many, with Pin, Remove and `✕` (`esc`). The right click of a selected row is for all of
 them: Pin, Move to Group, Move to Agent, and Remove, which asks once and removes them all; what is
-for one conversation is greyed out. An agent's own conversation among them is started over, not
-removed: an agent always has one.
+for one conversation is greyed out. When multiple conversations are selected, `main` conversations
+are skipped so agents are never removed in bulk.
 
 **Dragging.** Drag a conversation, the selection, or a group by its line (which moves its
 conversations with it) onto a group of the same agent, onto the agent's line to remove them from
@@ -344,7 +348,7 @@ Each window has its own tabs, groups, side bar and machine.
 | Drag a tab out | Pull a conversation's tab outside every Pine window, and it opens in its own new window there, as in a web browser |
 | Drag a tab to another window | Onto its tabs, or onto a window with none. Only between windows on the same pine |
 | Close a tab or window | `⌘W` closes the tab, or the window when it has none; `⇧⌘W` closes the window |
-| Quit and reopen | `⌘Q` keeps and restores every window. With all closed, reopening opens one on the last machine |
+| Quit and reopen | Both `⌘Q` and closing the last window keep and restore window position and size (including maximized/full-screen), open tabs (conversations, Settings, Files, Events, and Manual), split groups, active tab, side panel view and open file, and scroll positions |
 | Notifications and badges | Open the window that holds the conversation. The badge counts what waits on every machine |
 
 ### Finding a conversation
@@ -740,7 +744,7 @@ the form (like a command or multiple actions) open read-only.
 |---|---|---|
 | General | **This app**: theme, updates, notifications. **pine**: version, started or attached, sandbox, Show log, Restart, Keep pine running after the app quits, the `pine` command, the web tools' browser, your own browser ([mcp.md](mcp.md), "Your own browser"), the home folder. **Worth a look**: what `pine check` says. **Defaults for agents**, **Limits**, **Security**: starting model, reasoning and mode, whether agents wait for their sub-agents (**Wait for sub-agents**: Agent decides, Always wait, Never wait; `defaults.subagentWait`), time limits, how many agents work at once, what pine asks. **Cleanup**: what pine deletes by itself and after how long, how workspaces are tidied and how often ([cleanup.md](cleanup.md)). **Conversations**: how a turn's tool calls show while an agent works (`ui.toolCalls`: `compact`, `standard`, `extended`; [tui.md](tui.md), "The tool calls of a turn"). Hover a name for its key. Model-server tuning goes into `pine.json` by hand ([setup.md](setup.md), "pine's settings") | `set_setting`; `pine check`; `pine browser-install` |
 | Agents | Every agent and **New agent**. An agent's page edits its avatar (color, and initials in place of its first letter), name, model and reasoning, "When you send a message", **Wait for sub-agents** (`subagents.wait`: **Use the global setting** with what Settings > General has now, or Agent decides, Always wait, Never wait; not shown for an agent without sub-agents), instructions (`AGENTS.md`, `SOUL.md`, `TOOLS.md`; `MEMORY.md`, and your rules when there are some, shown), permissions (mode, shell network, built-in tools, delegates, and for every agent but the main one **Events its routes can react to**: the `listen` list of [events.md](events.md)), folders outside the workspace (read only or read and write), **Cleanup** (workspace tidying: automatic, ask me or off; its own values where they differ from General > Cleanup; folders cleared by age; protected files and folders); lists its own skills (with **Add skill folder** for a folder of its workspace whose skills it edits itself, and each such folder with **Remove**), MCP servers, sources (and the sources for all agents it listens to, with **Listen to**), schedules and routes (its own, and those that wake it); opens its conversations; and removes it. **Instructions for all agents**: `AGENTS.md`, `TOOLS.md`, `USER.md` of pine's home | `create_agent`, `update_agent`, `rename_agent`, `remove_agent`; `pine agent …` |
-| Models | What is missing and why, **Default model** (`defaults.model`), subscriptions and API keys (sign in by browser or key, sign out), your model servers with how many agents may use each model at once (`limits.models`, else `limits.maxConcurrentRuns`) and **Connect a server**, **Agent Client Protocol** (install Antigravity, Gemini CLI, Claude Code or Codex from the ACP Registry, **Sign in** (the program's own sign-in, a code pasted back where its page shows one), **Ask for models again**, remove: [acp.md](acp.md)), and **Decision models** for routes' typed questions ([events.md](events.md), "Typed questions") | `add_model_server`, `add_model`, `configure_model`, `remove_model`, `add_decision_model`; `pine model …`, `pine login`, `pine logout`, `pine acp …` |
+| Models | What is missing and why, **Default model** (`defaults.model`), subscriptions and API keys (sign in by browser or key, sign out), your model servers with how many agents may use each model at once (`limits.models`, else `limits.maxConcurrentRuns`) and **Connect a server**, **Agent Client Protocol** (install Antigravity, Gemini CLI, Claude Code, Codex or OpenCode from the ACP Registry, **Sign in** (the program's own sign-in, a code pasted back where its page shows one, or the terminal command where it needs an interactive terminal), **Ask for models again**, remove: [acp.md](acp.md)), and **Decision models** for routes' typed questions ([events.md](events.md), "Typed questions") | `add_model_server`, `add_model`, `configure_model`, `remove_model`, `add_decision_model`; `pine model …`, `pine login`, `pine logout`, `pine acp …` |
 | MCP servers | **Web search**: the engine agents search with when they name none (`defaults.search`), and an API key for Brave and for Keenable (**API key**, **Remove key**; pine tries a key with one search before it keeps it). Servers for all agents, whether each connects. **Add server**: an https address or a program on this computer, for all agents or one; browser sign-in for remote ones | `sign_in brave`, `set_setting`, `add_mcp_server`; `pine login brave`, `pine mcp …` |
 | Skills | Skills for all agents: open one to read, change or remove it; add one for all or one agent. One in a folder your configuration names, or in an agent's skill folder, is read only here | `add_skill`, `remove_skill`; `pine skills` |
 | Extensions | Extensions for all agents, with their versions: open one to see where it came from and what it brings, check for an update, or remove it. **Install extension** takes an npm or git source or a path, looks it up, and installs what it showed you, for all agents or one. **In pi** lists what pi has that pine does not ([extensions.md](extensions.md)) | `extensions`, `add_extension`, `update_extension`, `remove_extension`; `pine extensions` |

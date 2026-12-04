@@ -1,5 +1,5 @@
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
-import { EllipsisIcon, GitBranchIcon, HouseIcon, type LucideIcon, MessageSquareIcon, StarIcon } from "lucide-react";
+import { EllipsisIcon, GitBranchIcon, type LucideIcon, MessageSquareIcon, StarIcon } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "cn";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -118,18 +118,20 @@ async function selectionPicked(picked: string | undefined | null): Promise<void>
 /** What a conversation's right click offers. */
 export function conversationItems(c: Conv, movable: boolean, agent?: string): MenuEntry[] {
 	const main = c.session === "main";
+	const canRemoveAgent = Boolean(agent && !store.agent(agent)?.main);
 	return [
 		{ id: "open", label: "Open" },
 		...(typeof bridge.newWindow === "function" ? [{ id: "open-in-new-window", label: "Open in New Window" }] : []),
 		...(c.tasks ? [{ id: "branch", label: "Branch" }] : []),
 		...(c.tasks && c.folder ? [{ id: "branch-worktree", label: "Branch into a Worktree" }] : []),
 		...(c.worktree ? [{ id: "worktree", label: "Worktree…" }] : []),
-		...(main ? [] : [{ id: "pin", label: c.pinned ? "Unpin" : "Pin" }, { id: "rename", label: "Rename…" }]),
+		{ id: "pin", label: c.pinned ? "Unpin" : "Pin" },
+		{ id: "rename", label: "Rename…" },
 		...(movable && agent ? [{ id: "move", label: "Move to Group", items: groupEntries(agent, c.group) }] : []),
 		...(!main && agent && !c.session.endsWith("~u") && otherAgents(agent).length ? [{ id: "to-agent", label: "Move to Agent", items: otherAgents(agent) }] : []),
 		{ id: "select", label: "Select" },
 		{ id: "sep", label: "", separator: true },
-		main ? { id: "reset", label: "Start over…" } : { id: "remove", label: "Remove…", danger: true },
+		...(main ? [{ id: "reset", label: "Start over…" }, ...(canRemoveAgent ? [{ id: "remove", label: "Remove…", danger: true }] : [])] : [{ id: "remove", label: "Remove…", danger: true }]),
 	];
 }
 
@@ -148,12 +150,16 @@ export async function conversationPicked(agent: string, c: Conv, picked: string 
 	if (picked === "pin") await s.pin({ agent, session: c.session }, !c.pinned);
 	if (picked === "select") s.toggleSelected(agent, c.session);
 	if (picked === "rename") {
-		const to = await s.pick({ title: `Rename ${c.session}`, items: [], free: true, placeholder: "New name" });
+		const to = await s.pick({ title: `Rename ${s.titleOf(agent, c.session)}`, items: [], free: true, placeholder: "New name" });
 		if (to?.trim()) await s.rename(agent, c.session, to.trim());
 	}
 	if (picked === "remove") {
-		const sure = await s.pick({ title: `Remove the conversation ${c.session} with ${agent}?`, items: [{ value: "yes", label: "Remove permanently", about: "This deletes the messages, the permissions you gave the agent here, the conversation's subscriptions, and anything set up only for this conversation.", tone: "bad" }, { value: "no", label: "Cancel" }] });
-		if (sure === "yes") await s.removeConversation(agent, c.session);
+		if (c.session === "main") {
+			await s.removeAgent(agent, { fromMainSession: true });
+		} else {
+			const sure = await s.pick({ title: `Remove the conversation ${s.titleOf(agent, c.session)} with ${agent}?`, items: [{ value: "yes", label: "Remove permanently", about: "This deletes the messages, the permissions you gave the agent here, the conversation's subscriptions, and anything set up only for this conversation.", tone: "bad" }, { value: "no", label: "Cancel" }] });
+			if (sure === "yes") await s.removeConversation(agent, c.session);
+		}
 	}
 	if (picked === "reset") {
 		await s.openTab(agent, c.session);
@@ -202,11 +208,9 @@ export function ConversationRow(props: ConversationRowProps) {
 
 function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }: { agent: string; c: Conv; depth?: number; inset?: number; wide?: boolean; showAgent?: boolean }) {
 	const s = store;
-	// A conversation is moved with its branches: a branch shown under its original is not moved by itself. The agent's
-	// own conversation stays at the top of the list, in no group.
-	const movable = depth === 0 && c.session !== "main" && !c.session.endsWith("~u");
+	// A conversation is moved with its branches: a branch shown under its original is not moved by itself.
+	const movable = depth === 0 && !c.session.endsWith("~u");
 	const tab = s.tabs.find((t) => t.kind === "chat" && t.agent === agent && t.session === c.session);
-	const main = c.session === "main";
 	const { setOpenMobile } = useSidebar();
 	const key = conversationKey(agent, c.session);
 	const picked = s.selected.has(key);
@@ -219,7 +223,7 @@ function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }
 	// A click with ⌘ (Ctrl elsewhere) adds the row to the selection or takes it out, one with Shift selects up to it;
 	// neither opens it. Caught on the way down, before the list takes the click for a pick.
 	const selects = (e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; target: EventTarget }) => s.selectable(c.session) && (held(e) || e.shiftKey) && !(e.target as Element).closest?.("[data-action=more]");
-	const kept = main ? "the agent's main conversation, always kept" : c.pinned ? "pinned" : c.group ? `kept in the group ${c.group}` : c.open ? "open in a tab" : c.expires ? `removed ${until(c.expires)}` : "kept";
+	const kept = c.pinned ? "pinned" : c.group ? `kept in the group ${c.group}` : c.open ? "open in a tab" : c.expires ? `removed ${until(c.expires)}` : "kept";
 	const standing = s.standing(agent, [c.session]);
 	const on = Boolean(tab && tab === s.active);
 	const time = c.tasks ? shortAgo(c.last) : undefined;
@@ -249,9 +253,9 @@ function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }
 			onDragEnd={endDrag}
 		>
 			{/* The badge is drawn over the button, so the button keeps its room (stock pr-8 fits an action or avatar alone; the same selector as stock, so a wider pad takes the place of its pr-8). */}
-			<SidebarMenuButton isActive={on} data-agent={agent} data-session={c.session} data-pinned={c.pinned || undefined} data-picked={picked || undefined} onClick={() => (setOpenMobile(false), s.clearSelection({ agent, session: c.session }))} className={cn(indent(depth + inset, wide), pad, "data-[picked]:bg-select")} render={<ListboxItem value={conversationKey(agent, c.session)} label={s.titleOf(agent, c.session)} title={`${agent} · ${c.session} · ${kept}${c.branch ? ` · a branch of ${c.branch.from}` : ""}${c.worktree ? ` · in the worktree ${c.worktree.branch} of ${c.worktree.repo}` : c.folder ? ` · works in ${c.folder}` : ""}`} />}>
+			<SidebarMenuButton isActive={on} data-agent={agent} data-session={c.session} data-pinned={c.pinned || undefined} data-picked={picked || undefined} onClick={() => (setOpenMobile(false), s.clearSelection({ agent, session: c.session }))} className={cn(indent(depth + inset, wide), pad, "data-[picked]:bg-select")} render={<ListboxItem value={conversationKey(agent, c.session)} label={s.titleOf(agent, c.session)} title={`${agent} · ${s.titleOf(agent, c.session)} · ${kept}${c.branch ? ` · a branch of ${c.branch.from}` : ""}${c.worktree ? ` · in the worktree ${c.worktree.branch} of ${c.worktree.repo}` : c.folder ? ` · works in ${c.folder}` : ""}`} />}>
 				{/* Directly under a wide line, the icon stands in a slot of that line's icon. */}
-				<span className={slot(wide && depth + inset === 0)}>{standing ? <StatusMark standing={standing} /> : main ? <HouseIcon className="text-faint" /> : c.pinned ? <StarIcon className="text-faint" /> : depth || c.worktree ? <GitBranchIcon className="text-faint" /> : <MessageSquareIcon className="text-faint" />}</span>
+				<span className={slot(wide && depth + inset === 0)}>{standing ? <StatusMark standing={standing} /> : c.pinned ? <StarIcon className="text-faint" /> : depth || c.worktree ? <GitBranchIcon className="text-faint" /> : <MessageSquareIcon className="text-faint" />}</span>
 				<span className="min-w-0 flex-1 truncate"><Title agent={agent} session={c.session} /></span>
 			</SidebarMenuButton>
 			{/* The avatar stands last, aligned on the More button's own 20px slot (`right-1` + `pr-0.5` = 6px inset, the same center as a 16px icon inside `SidebarMenuAction`); with the pointer or the keyboard on the row, More takes the last place. */}
@@ -264,7 +268,7 @@ function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }
 			{/* The row's menu as a button: a stop of its own after the row (Tab from the list), shown with the pointer or the keyboard on the row; its keys are not the list's. */}
 			<HoverTooltip>
 				<TooltipTrigger render={<SidebarMenuAction showOnHover data-action="more" aria-haspopup="menu" aria-label={`More for ${s.titleOf(agent, c.session)}`} onKeyDown={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { const at = e.currentTarget.getBoundingClientRect(); void menu({ x: at.left, y: at.bottom }); }} />}><EllipsisIcon /></TooltipTrigger>
-				<TooltipContent>{main ? "Open, branch, start over" : "Pin, rename, branch, remove and more"}</TooltipContent>
+				<TooltipContent>Pin, rename, branch, remove and more</TooltipContent>
 			</HoverTooltip>
 		</SidebarMenuItem>
 	);

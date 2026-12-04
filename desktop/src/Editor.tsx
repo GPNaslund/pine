@@ -81,18 +81,21 @@ function language(file: string): Extension {
 }
 
 /** A text editor. `text` is what is on disk; what is typed is told with `onChange`, and ⌘S asks to save. */
-export function Editor({ file, text, readOnly, onChange, onSave }: { file: string; text: string; readOnly?: boolean; onChange?: (text: string) => void; onSave?: () => void }) {
+export function Editor({ file, text, readOnly, scrollTop, onScroll, onChange, onSave }: { file: string; text: string; readOnly?: boolean; scrollTop?: number; onScroll?: (top: number) => void; onChange?: (text: string) => void; onSave?: () => void }) {
 	const host = useRef<HTMLDivElement>(null);
 	const view = useRef<EditorView>(undefined);
 	const lock = useRef(new Compartment());
-	const live = useRef({ onChange, onSave });
-	live.current = { onChange, onSave };
+	const live = useRef({ onChange, onSave, onScroll });
+	live.current = { onChange, onSave, onScroll };
 	// The line break the file uses, which what is typed keeps (line-breaks.ts); and whether the text in the editor
 	// is being replaced by the one it was handed, which is no edit of the owner's and is not told as one.
 	const lineBreak = useRef<string>("\n");
 	const loading = useRef(false);
+	const pendingScroll = useRef<number>(0);
+	const restoringScroll = useRef(false);
 	useEffect(() => {
 		lineBreak.current = lineBreakOf(text) ?? "\n";
+		pendingScroll.current = scrollTop && scrollTop > 0 ? scrollTop : 0;
 		const v = new EditorView({
 			parent: host.current!,
 			state: EditorState.create({
@@ -118,7 +121,28 @@ export function Editor({ file, text, readOnly, onChange, onSave }: { file: strin
 			}),
 		});
 		view.current = v;
-		return () => v.destroy();
+		const onDomScroll = () => {
+			if (restoringScroll.current) return;
+			pendingScroll.current = 0;
+			live.current.onScroll?.(Math.round(v.scrollDOM.scrollTop));
+		};
+		v.scrollDOM.addEventListener("scroll", onDomScroll, { passive: true });
+		let frame = 0;
+		if (pendingScroll.current > 0) {
+			const want = pendingScroll.current;
+			restoringScroll.current = true;
+			v.scrollDOM.scrollTop = want;
+			frame = requestAnimationFrame(() => {
+				if (pendingScroll.current > 0) v.scrollDOM.scrollTop = pendingScroll.current;
+				restoringScroll.current = false;
+				if (v.scrollDOM.scrollHeight > v.scrollDOM.clientHeight) pendingScroll.current = 0;
+			});
+		}
+		return () => {
+			cancelAnimationFrame(frame);
+			v.scrollDOM.removeEventListener("scroll", onDomScroll);
+			v.destroy();
+		};
 		// A new file is a new editor; what it shows of the old one is replaced below.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [file]);
@@ -132,6 +156,17 @@ export function Editor({ file, text, readOnly, onChange, onSave }: { file: strin
 			v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } });
 		} finally {
 			loading.current = false;
+		}
+		if (pendingScroll.current > 0) {
+			const want = pendingScroll.current;
+			restoringScroll.current = true;
+			requestAnimationFrame(() => {
+				if (view.current === v && pendingScroll.current > 0) {
+					v.scrollDOM.scrollTop = want;
+					pendingScroll.current = 0;
+				}
+				restoringScroll.current = false;
+			});
 		}
 	}, [text]);
 	useEffect(() => {

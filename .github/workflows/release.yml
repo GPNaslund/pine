@@ -1028,121 +1028,122 @@ jobs:
   # Play signs what it hands out with its own app signing key (Play App Signing). A release from main
   # goes to the production track (or the track the variable PLAY_TRACK names), a preview from next
   # to the internal track. Nothing waits for it: a failed upload holds back neither npm nor the other apps.
-  play:
-    needs: release
-    # After every release and every preview, or by hand for a release there already is. A bundle
-    # whose versionCode Play has already is not uploaded again.
-    if: always() && !inputs.signing_trial && (github.event_name == 'workflow_dispatch' || needs.release.outputs.version != '') && (!inputs.apps || contains(format(',{0},', inputs.apps), ',play,'))
-    concurrency:
-      group: play-${{ github.ref_name }}
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    environment: play
-    env:
-      VERSION: ${{ inputs.version || needs.release.outputs.version }}
-      CHANNEL: ${{ github.event_name == 'workflow_dispatch' && 'latest' || needs.release.outputs.channel }}
-    steps:
-      - id: key
-        # Only whether each secret is there: their values go to the steps that use them alone.
-        env:
-          HAS_ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE != '' }}
-          HAS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
-          HAS_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
-          HAS_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
-          HAS_PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT != '' }}
-        run: |
-          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-next\.[0-9]+)?$'; then
-            echo "::error::\"$VERSION\" is not the version of a release (like 0.38.0) or of a preview (like 0.38.0-next.4)."
-            exit 1
-          fi
-          missing=""
-          for name in ANDROID_KEYSTORE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD PLAY_SERVICE_ACCOUNT; do
-            if [ "$(printenv "HAS_$name")" != "true" ]; then missing="$missing $name"; fi
-          done
-          if [ "$(echo $missing | wc -w)" -eq 5 ]; then
-            echo "::notice::The Android app was not uploaded to Google Play: the environment \"play\" has no upload key and no service account yet (see the top of release.yml)."
-            echo "Nothing was uploaded to Google Play: the environment \"play\" has no upload key (ANDROID_KEYSTORE and the three others) and no service account key (PLAY_SERVICE_ACCOUNT)." >> "$GITHUB_STEP_SUMMARY"
-            echo "build=false" >> "$GITHUB_OUTPUT"
-          elif [ "$missing" = " PLAY_SERVICE_ACCOUNT" ]; then
-            # The upload key alone: the bundle is built and kept with the run, for Play's first
-            # upload, which Play takes only by hand in Play Console.
-            echo "::notice::The App Bundle is built and kept with this run, but not uploaded: the environment \"play\" has no service account key (PLAY_SERVICE_ACCOUNT) yet."
-            echo "build=true" >> "$GITHUB_OUTPUT"
-            echo "upload=false" >> "$GITHUB_OUTPUT"
-          elif [ -n "$missing" ]; then
-            echo "::error::The Android app cannot be signed and uploaded to Google Play: these secrets are missing in the environment \"play\":$missing"
-            exit 1
-          else
-            echo "build=true" >> "$GITHUB_OUTPUT"
-            echo "upload=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.key.outputs.build == 'true'
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          # By hand: the release's own commit, whose subject is the release's "What's new".
-          ref: ${{ inputs.version && format('v{0}', inputs.version) || github.sha }}
-          persist-credentials: false
-      - if: steps.key.outputs.build == 'true'
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - if: steps.key.outputs.build == 'true'
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 21 # Capacitor's Android code is built for Java 21
-      - if: steps.key.outputs.build == 'true'
-        run: npm ci && npm ci --prefix desktop && npm ci --prefix mobile
-      - if: steps.key.outputs.build == 'true'
-        name: Check and test the mobile package
-        run: npm run check --prefix mobile && npm test --prefix mobile
-      - if: steps.key.outputs.build == 'true'
-        name: The NDK that strips the bundle's native libraries
-        # As in the job android: without the NDK variables.gradle names, a library would be packed
-        # with its debug symbols.
-        run: |
-          ndk="$(sed -n "s/^ *ndkVersion = '\(.*\)'/\1/p" mobile/android/variables.gradle)"
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" > /dev/null
-      - if: steps.key.outputs.build == 'true'
-        name: Build the page and a signed App Bundle
-        # Signed with the upload key; its versionCode is the Play versionCode of the version (the
-        # iOS build number), so that every preview and every release is a number of its own on Play.
-        run: |
-          printf '%s' "$ANDROID_KEYSTORE" | base64 -d > "$RUNNER_TEMP/upload.jks"
-          PINE_VERSION_CODE="$(node mobile/scripts/version-code.ts --play "$VERSION")"
-          export PINE_VERSION_CODE
-          npm run aab:release --prefix mobile
-          cp mobile/android/app/build/outputs/bundle/release/app-release.aab "Pine-$VERSION.aab"
-        env:
-          PINE_VERSION: ${{ env.VERSION }}
-          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
-          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/upload.jks
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      - if: steps.key.outputs.build == 'true'
-        name: Signed with the upload key
-        # An App Bundle carries a JAR signature: the certificate in it must be pine's release key.
-        run: |
-          keytool -printcert -jarfile "Pine-$VERSION.aab" | tee "$RUNNER_TEMP/aab-cert"
-          if ! grep -Fq '7E:B3:9B:29:D0:39:58:42:E7:E5:76:C4:A0:40:93:1B:89:AB:EC:CA:D6:0E:4D:2C:90:8B:5F:D1:71:40:A5:EC' "$RUNNER_TEMP/aab-cert"; then
-            echo "::error::The App Bundle is not signed with pine's release key, the upload key Play knows: check the secrets of the environment \"play\" against those of \"release\"."
-            exit 1
-          fi
-      - if: steps.key.outputs.build == 'true'
-        # For the first upload by hand, and to look at what was uploaded. Not attached to the release:
-        # a phone installs an APK, never a bundle.
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Pine-${{ env.VERSION }}.aab
-          path: Pine-${{ env.VERSION }}.aab
-          retention-days: 30
-      - if: steps.key.outputs.upload == 'true'
-        name: Upload to Google Play
-        run: node mobile/scripts/play.ts --aab "Pine-$VERSION.aab" --version "$VERSION" --channel "$CHANNEL" --notes "$(git log -1 --format=%s)"
-        env:
-          PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT }}
-          PLAY_TRACK: ${{ vars.PLAY_TRACK }}
-      - if: always()
-        run: rm -f "$RUNNER_TEMP/upload.jks"
+  # Disabled until Google Play is registered.
+  # play:
+  #   needs: release
+  #   # After every release and every preview, or by hand for a release there already is. A bundle
+  #   # whose versionCode Play has already is not uploaded again.
+  #   if: always() && !inputs.signing_trial && (github.event_name == 'workflow_dispatch' || needs.release.outputs.version != '') && (!inputs.apps || contains(format(',{0},', inputs.apps), ',play,'))
+  #   concurrency:
+  #     group: play-${{ github.ref_name }}
+  #     cancel-in-progress: false
+  #   runs-on: ubuntu-latest
+  #   environment: play
+  #   env:
+  #     VERSION: ${{ inputs.version || needs.release.outputs.version }}
+  #     CHANNEL: ${{ github.event_name == 'workflow_dispatch' && 'latest' || needs.release.outputs.channel }}
+  #   steps:
+  #     - id: key
+  #       # Only whether each secret is there: their values go to the steps that use them alone.
+  #       env:
+  #         HAS_ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE != '' }}
+  #         HAS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+  #         HAS_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+  #         HAS_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+  #         HAS_PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT != '' }}
+  #       run: |
+  #         if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-next\.[0-9]+)?$'; then
+  #           echo "::error::\"$VERSION\" is not the version of a release (like 0.38.0) or of a preview (like 0.38.0-next.4)."
+  #           exit 1
+  #         fi
+  #         missing=""
+  #         for name in ANDROID_KEYSTORE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD PLAY_SERVICE_ACCOUNT; do
+  #           if [ "$(printenv "HAS_$name")" != "true" ]; then missing="$missing $name"; fi
+  #         done
+  #         if [ "$(echo $missing | wc -w)" -eq 5 ]; then
+  #           echo "::notice::The Android app was not uploaded to Google Play: the environment \"play\" has no upload key and no service account yet (see the top of release.yml)."
+  #           echo "Nothing was uploaded to Google Play: the environment \"play\" has no upload key (ANDROID_KEYSTORE and the three others) and no service account key (PLAY_SERVICE_ACCOUNT)." >> "$GITHUB_STEP_SUMMARY"
+  #           echo "build=false" >> "$GITHUB_OUTPUT"
+  #         elif [ "$missing" = " PLAY_SERVICE_ACCOUNT" ]; then
+  #           # The upload key alone: the bundle is built and kept with the run, for Play's first
+  #           # upload, which Play takes only by hand in Play Console.
+  #           echo "::notice::The App Bundle is built and kept with this run, but not uploaded: the environment \"play\" has no service account key (PLAY_SERVICE_ACCOUNT) yet."
+  #           echo "build=true" >> "$GITHUB_OUTPUT"
+  #           echo "upload=false" >> "$GITHUB_OUTPUT"
+  #         elif [ -n "$missing" ]; then
+  #           echo "::error::The Android app cannot be signed and uploaded to Google Play: these secrets are missing in the environment \"play\":$missing"
+  #           exit 1
+  #         else
+  #           echo "build=true" >> "$GITHUB_OUTPUT"
+  #           echo "upload=true" >> "$GITHUB_OUTPUT"
+  #         fi
+  #     - if: steps.key.outputs.build == 'true'
+  #       uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+  #       with:
+  #         # By hand: the release's own commit, whose subject is the release's "What's new".
+  #         ref: ${{ inputs.version && format('v{0}', inputs.version) || github.sha }}
+  #         persist-credentials: false
+  #     - if: steps.key.outputs.build == 'true'
+  #       uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+  #       with:
+  #         node-version: 24
+  #         package-manager-cache: false
+  #     - if: steps.key.outputs.build == 'true'
+  #       uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+  #       with:
+  #         distribution: temurin
+  #         java-version: 21 # Capacitor's Android code is built for Java 21
+  #     - if: steps.key.outputs.build == 'true'
+  #       run: npm ci && npm ci --prefix desktop && npm ci --prefix mobile
+  #     - if: steps.key.outputs.build == 'true'
+  #       name: Check and test the mobile package
+  #       run: npm run check --prefix mobile && npm test --prefix mobile
+  #     - if: steps.key.outputs.build == 'true'
+  #       name: The NDK that strips the bundle's native libraries
+  #       # As in the job android: without the NDK variables.gradle names, a library would be packed
+  #       # with its debug symbols.
+  #       run: |
+  #         ndk="$(sed -n "s/^ *ndkVersion = '\(.*\)'/\1/p" mobile/android/variables.gradle)"
+  #         yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" > /dev/null
+  #     - if: steps.key.outputs.build == 'true'
+  #       name: Build the page and a signed App Bundle
+  #       # Signed with the upload key; its versionCode is the Play versionCode of the version (the
+  #       # iOS build number), so that every preview and every release is a number of its own on Play.
+  #       run: |
+  #         printf '%s' "$ANDROID_KEYSTORE" | base64 -d > "$RUNNER_TEMP/upload.jks"
+  #         PINE_VERSION_CODE="$(node mobile/scripts/version-code.ts --play "$VERSION")"
+  #         export PINE_VERSION_CODE
+  #         npm run aab:release --prefix mobile
+  #         cp mobile/android/app/build/outputs/bundle/release/app-release.aab "Pine-$VERSION.aab"
+  #       env:
+  #         PINE_VERSION: ${{ env.VERSION }}
+  #         ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+  #         ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/upload.jks
+  #         ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+  #         ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+  #         ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+  #     - if: steps.key.outputs.build == 'true'
+  #       name: Signed with the upload key
+  #       # An App Bundle carries a JAR signature: the certificate in it must be pine's release key.
+  #       run: |
+  #         keytool -printcert -jarfile "Pine-$VERSION.aab" | tee "$RUNNER_TEMP/aab-cert"
+  #         if ! grep -Fq '7E:B3:9B:29:D0:39:58:42:E7:E5:76:C4:A0:40:93:1B:89:AB:EC:CA:D6:0E:4D:2C:90:8B:5F:D1:71:40:A5:EC' "$RUNNER_TEMP/aab-cert"; then
+  #           echo "::error::The App Bundle is not signed with pine's release key, the upload key Play knows: check the secrets of the environment \"play\" against those of \"release\"."
+  #           exit 1
+  #         fi
+  #     - if: steps.key.outputs.build == 'true'
+  #       # For the first upload by hand, and to look at what was uploaded. Not attached to the release:
+  #       # a phone installs an APK, never a bundle.
+  #       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  #       with:
+  #         name: Pine-${{ env.VERSION }}.aab
+  #         path: Pine-${{ env.VERSION }}.aab
+  #         retention-days: 30
+  #     - if: steps.key.outputs.upload == 'true'
+  #       name: Upload to Google Play
+  #       run: node mobile/scripts/play.ts --aab "Pine-$VERSION.aab" --version "$VERSION" --channel "$CHANNEL" --notes "$(git log -1 --format=%s)"
+  #       env:
+  #         PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT }}
+  #         PLAY_TRACK: ${{ vars.PLAY_TRACK }}
+  #     - if: always()
+  #       run: rm -f "$RUNNER_TEMP/upload.jks"

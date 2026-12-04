@@ -39,9 +39,16 @@ test("conversation create, empty-close cleanup, rename, cross-UI sync, and remov
 	await p.until(async () => (await kept(p, "main")).includes(tab.session) && !(await kept(p, "main")).includes(original), "daemon reflects renamed session");
 
 	const mainTab = p.store.tabs.find((x) => x.key === "main:main")!;
-	await p.store.askRename(mainTab);
-	assert.equal(p.store.picker, undefined);
+	// main auto-titles on first prompt and can be renamed while keeping internal session key "main".
+	assert.equal(p.store.hasTitle("main", "main"), false);
+	await p.store.submit(mainTab, say("MAIN_TOPIC", "main reply"));
+	assert.equal(p.store.hasTitle("main", "main"), true);
+	await p.until(() => p.answers(mainTab).length === 1 && !mainTab.busy, "main reply before rename");
+	const renameMain = p.store.askRename(mainTab);
+	(await picker(p)).done("Command Center");
+	await renameMain;
 	assert.equal(mainTab.session, "main");
+	assert.equal(p.store.titleOf("main", "main"), "Command Center");
 
 	// External rename, pin, and remove via control API propagate to open tabs.
 	await p.call("POST", "/agents/main/rename", { session: tab.session, to: "kept" });
@@ -59,6 +66,16 @@ test("conversation create, empty-close cleanup, rename, cross-UI sync, and remov
 	await p.store.removeConversation("scout", toRemove.session);
 	assert.ok(!p.store.tabs.includes(toRemove));
 	assert.ok(!(await kept(p, "scout")).includes(toRemove.session));
+
+	// Selecting a non-main agent's main conversation and removing it prompts to remove the agent itself.
+	await p.store.openTab("scout", "main");
+	p.store.toggleSelected("scout", "main");
+	const removeScoutMain = p.store.removeSelected();
+	const askAgent = await picker(p);
+	assert.match(askAgent.title, /Remove scout's main conversation and the agent scout/);
+	askAgent.done("erase");
+	await removeScoutMain;
+	assert.equal(p.store.agent("scout"), undefined);
 });
 
 test("agent refresh, rename, and remove propagate to tabs, scope, and disk; main cannot be removed", async (t) => {
@@ -109,4 +126,73 @@ test("agent refresh, rename, and remove propagate to tabs, scope, and disk; main
 	assert.equal(p.store.picker, undefined);
 	await assert.rejects(p.call("POST", "/agents/main/erase", { agent: "main", keepFiles: false }));
 	assert.ok(p.store.agent("main"));
+});
+
+test("all-agents and each single agent keep their own group-by, filters, and sort across switches, reload, rename, and remove", async (t) => {
+	let p = await openPage({ agents: { main: {}, dev: {}, scout: {} } });
+	t.after(() => p.close());
+
+	assert.equal(p.store.groupBy("all"), "agent");
+	assert.equal(p.store.viewAtDefault("all"), true);
+
+	// Set All agents to Time + Unread + Name ascending.
+	p.store.setGroupBy("time", "all");
+	p.store.toggleLensFilter("unread", "all");
+	p.store.setSort({ by: "name", up: true });
+	assert.equal(p.store.groupBy("all"), "time");
+	assert.deepEqual(p.store.lensView("all").filters, ["unread"]);
+	assert.deepEqual(p.store.sort(), { by: "name", up: true });
+
+	// Narrowing to dev starts at dev's own defaults (Folder, no filters, Last used descending).
+	p.store.setScope(["dev"]);
+	assert.equal(p.store.groupBy("all"), "folder");
+	assert.deepEqual(p.store.lensView("all").filters, []);
+	assert.deepEqual(p.store.sort(), { by: "last", up: false });
+	assert.equal(p.store.viewAtDefault("all"), true);
+
+	// Customize dev (Working filter) and scout (Groups + Pinned) independently.
+	p.store.toggleLensFilter("working", "all");
+	p.store.setScope(["scout"]);
+	assert.equal(p.store.groupBy("all"), "folder");
+	assert.deepEqual(p.store.lensView("all").filters, []);
+	p.store.setGroupBy("agent", "all");
+	p.store.toggleLensFilter("pinned", "all");
+	assert.equal(p.store.viewAtDefault("all"), false);
+
+	// Switching back retains each view separately.
+	p.store.setScope(["dev"]);
+	assert.equal(p.store.groupBy("all"), "folder");
+	assert.deepEqual(p.store.lensView("all").filters, ["working"]);
+	p.store.setScope([]);
+	assert.equal(p.store.groupBy("all"), "time");
+	assert.deepEqual(p.store.lensView("all").filters, ["unread"]);
+	assert.deepEqual(p.store.sort(), { by: "name", up: true });
+
+	// Reload persists All agents and each single agent's view.
+	p = await p.reload();
+	assert.equal(p.store.groupBy("all"), "time");
+	assert.deepEqual(p.store.lensView("all").filters, ["unread"]);
+	assert.deepEqual(p.store.sort(), { by: "name", up: true });
+	p.store.setScope(["dev"]);
+	assert.equal(p.store.groupBy("all"), "folder");
+	assert.deepEqual(p.store.lensView("all").filters, ["working"]);
+	p.store.setScope(["scout"]);
+	assert.equal(p.store.groupBy("all"), "agent");
+	assert.deepEqual(p.store.lensView("all").filters, ["pinned"]);
+
+	// Resetting scout only resets scout, leaving dev and All agents untouched.
+	p.store.resetView("all");
+	assert.equal(p.store.groupBy("all"), "folder");
+	assert.equal(p.store.viewAtDefault("all"), true);
+	p.store.setScope(["dev"]);
+	assert.deepEqual(p.store.lensView("all").filters, ["working"]);
+
+	// Renaming dev carries its saved view to the new name; removing drops it.
+	assert.equal(await p.store.renameAgent("dev", "coder"), true);
+	assert.deepEqual(p.store.lensView("all").filters, ["working"]);
+	assert.equal(p.store.lensViews["all:dev"], undefined);
+	const erase = p.store.removeAgent("coder");
+	(await picker(p)).done("erase");
+	assert.equal(await erase, true);
+	assert.equal(p.store.lensViews["all:coder"], undefined);
 });

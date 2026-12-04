@@ -561,8 +561,19 @@ test("conversations stay until they are removed or unused for too long; pinned, 
 	assert.deepEqual(users(h.mock.state.requests.at(-1)), ["the code word is OKAPI", "and now"]);
 	assert.deepEqual(names(), ["ears", "keep", "main", "old", "tabbed", "tax_2026"]);
 	assert.equal(h.pine.tasks.list({ agent: "main", session: "tax_2026" }).length, 2);
-	await assert.rejects(h.pine.agents.renameSession("main", "main", "x"), /cannot be renamed/);
+	// main can be renamed (display name changes while internal key stays "main") and still checks collisions.
+	assert.deepEqual(await h.pine.agents.renameSession("main", "main", "Daily Ops"), { session: "main", name: "Daily Ops" });
+	assert.equal(h.pine.agents.conversations("main").find((x) => x.session === "main")?.name, "Daily Ops");
+	assert.equal(h.pine.agents.conversations("main").find((x) => x.session === "main")?.topic, "hello");
+	await assert.rejects(h.pine.agents.renameSession("main", "main", "keep"), /already has a conversation called keep/);
 	await assert.rejects(h.pine.agents.renameSession("main", "old", "keep"), /already has a conversation called keep/);
+
+	// Reset clears the first-prompt topic while keeping the explicit display name.
+	await h.pine.agents.resetSession("main", "main");
+	assert.equal(h.pine.agents.conversations("main").find((x) => x.session === "main")?.topic, undefined);
+	assert.equal(h.pine.agents.conversations("main").find((x) => x.session === "main")?.name, "Daily Ops");
+	await say("main", "fresh start topic");
+	assert.equal(h.pine.agents.conversations("main").find((x) => x.session === "main")?.topic, "fresh start topic");
 
 	// Nothing said for eight days. One is pinned, one is open in a tab, one listens to a source.
 	h.pine.agents.pinSession("main", "keep", true);

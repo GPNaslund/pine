@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { PineEvent, PublishOptions, Task, TaskStatus } from "./types.ts";
-import { errText, topicMatches, type Logger } from "./util.ts";
+import { errText, promptTopic, topicMatches, type Logger } from "./util.ts";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS events (
@@ -288,9 +288,33 @@ export class TaskStore {
 		return row?.at ?? undefined;
 	}
 
-	/** Named sessions of an agent that have had tasks, most recently used first. */
-	sessions(agent: string): Array<{ session: string; tasks: number; last: number }> {
-		return (this.db.prepare("SELECT session, COUNT(*) AS tasks, MAX(created) AS last FROM tasks WHERE agent = ? AND session NOT LIKE '\\_t%' ESCAPE '\\' GROUP BY session ORDER BY last DESC").all(agent) as any[]).map((r) => ({ session: r.session, tasks: r.tasks, last: r.last }));
+	/** Named sessions of an agent that have had tasks, most recently used first, with each session's first owner prompt as `topic`. */
+	sessions(agent: string): Array<{ session: string; tasks: number; last: number; topic?: string }> {
+		const topics = new Map<string, string>();
+		const firsts = this.db
+			.prepare(
+				"SELECT t.session, t.prompt, t.meta FROM tasks t JOIN (SELECT session, MIN(id) AS first_id FROM tasks WHERE agent = ? AND session NOT LIKE '\\_t%' ESCAPE '\\' AND kind = 'prompt' AND depth = 0 AND COALESCE(json_extract(meta, '$.compact'), 0) != 1 GROUP BY session) f ON t.id = f.first_id",
+			)
+			.all(agent) as Array<{ session: string; prompt: string; meta: string | null }>;
+		for (const r of firsts) {
+			let meta: { body?: unknown; quotes?: unknown[] } | undefined;
+			try {
+				meta = r.meta ? JSON.parse(r.meta) : undefined;
+			} catch {}
+			const raw = Array.isArray(meta?.quotes) && meta.quotes.length
+				? typeof meta.body === "string" && meta.body.trim()
+					? meta.body
+					: r.prompt
+				: typeof meta?.body === "string"
+					? meta.body
+					: r.prompt;
+			const topic = promptTopic(raw);
+			if (topic) topics.set(r.session, topic);
+		}
+		return (this.db.prepare("SELECT session, COUNT(*) AS tasks, MAX(created) AS last FROM tasks WHERE agent = ? AND session NOT LIKE '\\_t%' ESCAPE '\\' GROUP BY session ORDER BY last DESC").all(agent) as any[]).map((r) => {
+			const topic = topics.get(r.session);
+			return { session: r.session, tasks: r.tasks, last: r.last, ...(topic ? { topic } : {}) };
+		});
 	}
 
 	/** Delete everything said in these conversations of an agent, with all the work they started. */

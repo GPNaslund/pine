@@ -359,9 +359,11 @@ test("tui: /worktree moves a conversation into one, the bar names its branch, an
 
 	// Where the worktree stands is asked of pine and of git; of the screen, that the bar names its branch and that
 	// the menu offers what the test then takes (its first entry, with enter).
-	const branch = async () => (await client.worktree("main", "try")).worktree?.branch;
 	const bar = () => app.screen().at(-1)!;
 	await app.openFolder(dir, "try");
+	await until(() => app.state().tabs.length === 2 && app.state().front === 1 && /^s[0-9a-z]{6,10}$/.test(app.state().tabs[1].session), 4000, "the worktree conversation tab");
+	const session = app.state().tabs[1].session;
+	const branch = async () => (await client.worktree("main", session)).worktree?.branch;
 	await until(async () => (await branch()) === "pine/try", 6000, "the worktree to be made");
 	await until(() => bar().includes("pine/try"), 6000, `the bar to name the branch: ${bar()}`);
 	await send(mockMsg([{ tools: [bash(`echo MERGED > a.txt && ${agentGit} commit -qam work`)] }, { text: "committed" }]));

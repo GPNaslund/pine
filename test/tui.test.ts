@@ -441,3 +441,32 @@ test("tui: remote (--ssh) mode passes remote folders verbatim, rejects local dro
 	assert.equal(await mcp.login("tools", (text) => (said += text)), 1);
 	assert.match(said, /ssh me@far pine mcp login tools/);
 });
+
+test("tui: main auto-titles, pins, renames, and removing a non-main agent's main prompts to erase the agent", async (tc) => {
+	const ui = await open({ agents: { main: {}, scout: {} } }, [110, 30]);
+	tc.after(() => ui.close());
+	await ui.ready();
+
+	// Before anything is said, main's tab label is just the agent id, unpinned.
+	assert.ok(!ui.app.screen()[0].includes("★"));
+	ui.send("audit the release pipeline");
+	await until(() => ui.app.screen()[0].includes("main·audit the releas"), 4000, "main tab auto-titled");
+
+	// main can be pinned and renamed like any other conversation.
+	ui.send("/pin");
+	await until(() => ui.app.screen()[0].includes("★"), 4000, "main tab pinned");
+	ui.send("/rename Release Ops");
+	await until(() => ui.app.screen()[0].includes("main·Release Ops"), 4000, "main tab renamed");
+	assert.equal(ui.app.state().tabs[0].session, "main");
+
+	// On a non-main agent, pressing ctrl+x on main in /sessions opens the agent-removal warning picker.
+	ui.send("/agent scout");
+	await until(() => ui.app.state().tabs.some((x) => x.agent === "scout"), 4000, "scout tab open");
+	ui.send("/sessions");
+	await until(() => ui.app.state().dialog === "conversations", 4000, "sessions list open");
+	ui.term.type(["\x18"]); // ctrl+x on selected main row
+	await until(() => ui.app.state().dialog === "menu", 4000, "erase agent warning picker");
+	await ui.sees("Remove scout's main conversation and the agent scout?");
+	ui.term.type([KEY.enter]); // choose "Remove the agent and everything it owns"
+	await until(() => !ui.h.pine.cfg.agents.scout, 6000, "scout agent removed");
+});
