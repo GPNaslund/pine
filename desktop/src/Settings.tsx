@@ -15,14 +15,14 @@ import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemSeparator, ItemTitle } from "@/components/ui/item";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Sidebar as SidebarRoot, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem, SidebarProvider } from "@/components/ui/sidebar";
+import { Sidebar as SidebarRoot, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem, SidebarProvider } from "@/components/ui/sidebar";
 import { Pulse } from "@/components/pulse";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "cn";
-import { Activity, type ComponentProps, Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Activity, type ComponentProps, Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AcpAnswer, type AcpAvailable, type AcpProgram, type AgentDetail, api, type Decisions, type Extension, type ExtensionProposal, type ModelServer, type Provider, type Route, type Schedule, type Setting, type Skill, type SourceInfo, type SourceType, type Storage as StorageReport, type WebSearch } from "./api.ts";
 import { bridge } from "./bridge.ts";
 import { AgentFiles, changedFiles, FilesSkeleton, FileTabs, UnsavedBar } from "./AgentFiles.tsx";
@@ -53,7 +53,7 @@ import { AgentAvatar } from "@/components/agent-avatar";
 import { ModelNotice } from "@/components/model-notice";
 import { AgentAvatarPicker, AgentNameInput } from "@/components/agent-identity";
 import { BrowserAccess } from "./BrowserAccess.tsx";
-import { Control, CONTROL, Disclosure, LIST, Page, PageTabPanel, PageTabs, Section, SettingsRows, Wrapped } from "./settings-parts.tsx";
+import { Control, CONTROL, Disclosure, FLUSH_LIST, LIST, Page, PageTabPanel, PageTabs, Section, SettingsRows, Wrapped } from "./settings-parts.tsx";
 import { subscriber } from "./lenses.ts";
 import { changed, DECIDE_ANSWERS, goTo, LISTS, OPENED, openThing, routeOf, routeSaid, span, wakes } from "./things.ts";
 import { type Entry, entries, GENERAL_DEFAULT_KEYS, LABELS, type Lists, NAV_GROUPS, search, TIMEOUT_KEYS } from "./settings-index.ts";
@@ -232,8 +232,8 @@ function RemoveButton({ what, onRemove, size = "sm", className }: { what: string
 function AgentsOwn({ own, find, about }: { own: Array<[string, string, string?]>; find: string; about: string }) {
 	if (!own.length) return null;
 	return (
-		<Section title="Agents’ own" data-find={`own-${find}`} about={about} contentClassName="p-0">
-			<ItemGroup className="gap-0">
+		<Section title="Agents’ own" data-find={`own-${find}`} about={about} flush>
+			<ItemGroup className={FLUSH_LIST}>
 				{own.map(([agent, what, part], i) => (
 					<Fragment key={agent}>
 						{i > 0 ? <ItemSeparator className="my-0" /> : null}
@@ -325,7 +325,7 @@ export function SettingsItem(props: SettingsItemProps) {
 		const { skeleton: _, title: _t, description: _d, media: _m, actions: _a, children: _c, variant = "outline", className, ...rest } = props;
 		const flush = variant === "default";
 		return (
-			<Item data-slot="settings-item-skeleton" variant={variant} size="sm" className={cn(flush && "rounded-none border-0 px-0 py-3 first:pt-0 last:pb-0", className)} {...rest}>
+			<Item data-slot="settings-item-skeleton" variant={variant} size="sm" className={cn(flush && "rounded-none border-0 px-4 py-3.5", className)} {...rest}>
 				<ItemContent className="min-w-0 gap-2">
 					<Skeleton className="h-4 w-32" />
 					<Skeleton className="h-3.5 w-3/4" />
@@ -345,8 +345,8 @@ export function SettingsItem(props: SettingsItemProps) {
 			size="sm"
 			render={render}
 			className={cn(
-				flush && (interactive ? "-mx-2 w-auto cursor-pointer rounded-lg border-0 px-2 py-2.5 hover:bg-muted/50" : "rounded-none border-0 px-0 py-3 first:pt-0 last:pb-0"),
-				!flush && interactive && "cursor-pointer hover:bg-muted/50",
+				flush && "rounded-none border-0 px-4 py-3.5 text-left",
+				interactive && "cursor-pointer hover:bg-muted/50",
 				className,
 			)}
 			{...rest}
@@ -389,8 +389,8 @@ function Failed({ error }: { error: string }) {
  * Nothing to list: compact empty state inside a card (or a quiet single line on an agent's page).
  */
 function NoneYet({ agent, icon: Icon, title, children }: { agent?: string; icon: LucideIcon; title: string; children: ReactNode }) {
-	if (agent) return <FieldDescription>None yet.</FieldDescription>;
-	return <Empty className="border-0 py-6"><EmptyHeader><EmptyMedia variant="icon"><Icon /></EmptyMedia><EmptyTitle>{title}</EmptyTitle><EmptyDescription>{children}</EmptyDescription></EmptyHeader></Empty>;
+	if (agent) return <div className="px-4 py-3"><FieldDescription>None yet.</FieldDescription></div>;
+	return <Empty className="border-0 px-4 py-8"><EmptyHeader><EmptyMedia variant="icon"><Icon /></EmptyMedia><EmptyTitle>{title}</EmptyTitle><EmptyDescription>{children}</EmptyDescription></EmptyHeader></Empty>;
 }
 
 /**
@@ -400,9 +400,9 @@ function NoneYet({ agent, icon: Icon, title, children }: { agent?: string; icon:
 function Listed<T>({ load, list, empty, bars = 3, children }: { load: { error?: string }; list: T[] | undefined; empty: ReactNode; bars?: number; children: (x: T) => ReactNode }) {
 	if (list && !list.length) return <>{empty}</>;
 	if (!list) {
-		if (load.error) return <Failed error={load.error} />;
+		if (load.error) return <div className="p-4"><Failed error={load.error} /></div>;
 		return (
-			<ItemGroup className="gap-0">
+			<ItemGroup className={FLUSH_LIST}>
 				{Array.from({ length: bars }, (_, i) => (
 					<Fragment key={i}>
 						{i > 0 ? <ItemSeparator className="my-0" /> : null}
@@ -413,7 +413,7 @@ function Listed<T>({ load, list, empty, bars = 3, children }: { load: { error?: 
 		);
 	}
 	return (
-		<ItemGroup className="gap-0">
+		<ItemGroup className={FLUSH_LIST}>
 			{list.map((item, i) => (
 				<Fragment key={i}>
 					{i > 0 ? <ItemSeparator className="my-0" /> : null}
@@ -427,7 +427,7 @@ function Listed<T>({ load, list, empty, bars = 3, children }: { load: { error?: 
 /** A Settings list on its first load: a few flush skeleton rows in place of its items. */
 function SettingsItemsSkeleton({ count = 3 }: { count?: number }) {
 	return (
-		<ItemGroup className="gap-0">
+		<ItemGroup className={FLUSH_LIST}>
 			{Array.from({ length: count }, (_, i) => (
 				<Fragment key={i}>
 					{i > 0 ? <ItemSeparator className="my-0" /> : null}
@@ -856,6 +856,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 	const [cleaning, setCleaning] = useState<Record<string, string>>({});
 	const [busy, setBusy] = useState(false);
 	const field = useId();
+	const [tab, setTab] = useSettingsTab(`agent:${id}`, "overview", ["overview", "instructions", "permissions", "capabilities", "cleanup"], s.settingsFind?.tab);
 	const d = detail.data;
 	useEffect(() => (setChange({}), setTexts({}), setListening(undefined), setCleaning({})), [id, d]);
 	if (!d)
@@ -949,7 +950,6 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 			<Choose row id={fieldId} items={items} value={value} onChange={onChange} />
 		</Control>
 	);
-	const [tab, setTab] = useSettingsTab(`agent:${id}`, "overview", ["overview", "instructions", "permissions", "capabilities", "cleanup"], s.settingsFind?.tab);
 	const overviewDirty = "model" in change || "thinking" in change || "mode" in change || "scroll" in change || "subagentWait" in change;
 	const instructionsDirty = dirtyFiles.length > 0;
 	const permissionsDirty = "network" in change || "tools" in change || "delegates" in change || "listen" in change || "read" in change || "write" in change || "forget" in change;
@@ -1106,7 +1106,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 						title="Folders outside the workspace"
 						data-find="agent-folders"
 						about="Other folders the agent may use in safe and manual mode. In auto and bypass mode the agent can reach all your files anyway."
-						contentClassName={folders.length ? "p-0" : undefined}
+						flush={folders.length > 0}
 						actions={
 							<DropdownMenu>
 								<DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
@@ -1124,7 +1124,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 						}
 					>
 						{folders.length ? (
-							<ItemGroup>
+							<ItemGroup className={FLUSH_LIST}>
 								{folders.map(({ p, write, added }, idx) => {
 									const dropped = forget.includes(p);
 									const action = added ? "Leave it out" : dropped ? "Keep it" : "Take it away";
@@ -1306,8 +1306,8 @@ function Agents() {
 				]}
 			>
 				<PageTabPanel value="list">
-					<Section contentClassName="p-0">
-						<ItemGroup>
+					<Section title="Your agents" flush>
+						<ItemGroup className={FLUSH_LIST}>
 							{s.agents.map((a, idx) => (
 								<Fragment key={a.id}>
 									{idx > 0 ? <ItemSeparator className="my-0" /> : null}
@@ -1430,10 +1430,10 @@ function StoragePage() {
 						title="Agents"
 						data-find="storage-agents"
 						about={st ? `${sizeText(st.total)} in total. Review workspaces has the main agent go through each agent's files with that agent.` : undefined}
-						contentClassName={st || !storage.error ? "p-0" : undefined}
+						flush={Boolean(st || !storage.error)}
 					>
 						{st ? (
-							<ItemGroup>
+							<ItemGroup className={FLUSH_LIST}>
 								{/* The largest first: that is what the page is opened for. */}
 								{[...st.agents].sort((x, y) => total(y) - total(x)).map((a, idx) => {
 									const can = CLEARABLE.filter((c) => a[c.field] > 0);
@@ -1476,9 +1476,9 @@ function StoragePage() {
 							<SettingsItemsSkeleton count={Math.max(1, s.agents.length)} />
 						)}
 					</Section>
-					<Section title="pine itself" data-find="storage-pine" contentClassName={st || !storage.error ? "p-0" : undefined}>
+					<Section title="pine itself" data-find="storage-pine" flush={Boolean(st || !storage.error)}>
 						{st ? (
-							<ItemGroup>
+							<ItemGroup className={FLUSH_LIST}>
 								{own.map(([title, bytes, about], idx) => (
 									<Fragment key={title}>
 										{idx > 0 ? <ItemSeparator className="my-0" /> : null}
@@ -1491,8 +1491,8 @@ function StoragePage() {
 						)}
 					</Section>
 					{st?.orphans.length ? (
-						<Section title="Abandoned worktrees" data-find="storage-worktrees" about="Their conversation was deleted while they still had unmerged work. Fold commits the work to the branch and deletes the folder; Discard deletes both." contentClassName="p-0">
-							<ItemGroup>
+						<Section title="Abandoned worktrees" data-find="storage-worktrees" about="Their conversation was deleted while they still had unmerged work. Fold commits the work to the branch and deletes the folder; Discard deletes both." flush>
+							<ItemGroup className={FLUSH_LIST}>
 								{st.orphans.map((o, idx) => (
 									<Fragment key={o.path}>
 										{idx > 0 ? <ItemSeparator className="my-0" /> : null}
@@ -1773,9 +1773,10 @@ function ModelServerCard({ server: x, inUse, fallback, reload }: { server: Model
 	const numbers = (own?: number) => [...new Set([...RUNS, ...(own ? [own] : [])])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: `${n} at a time` }));
 	const set = (v: string, model: string) => void store.attempt(() => api.limitModel(x.name, model, v === "default" ? null : Number(v))).then((r) => r && reload());
 	return (
-		<ItemGroup data-find={`model-server:${x.name}`} data-server={x.name} className="overflow-hidden rounded-lg border">
+		<ItemGroup data-find={`model-server:${x.name}`} data-server={x.name} className={cn(FLUSH_LIST, "overflow-hidden rounded-lg border")}>
 			<SettingsItem
 				variant="muted"
+				className="rounded-none border-0 px-4 py-3"
 				media={<ServerIcon />}
 				mediaVariant="icon"
 				title={x.name}
@@ -1869,7 +1870,7 @@ function Models() {
 			>
 				<PageTabPanel value="providers">
 					{!fallbackSeen ? (
-						<Section title="Default model" contentClassName="p-0">
+						<Section title="Default model" flush>
 							<SettingsItemsSkeleton count={1} />
 						</Section>
 					) : anyModel ? (
@@ -1890,7 +1891,7 @@ function Models() {
 						title="Subscriptions and API keys"
 						about="Hosted providers you sign in to with an account or API key."
 						data-find="providers"
-						contentClassName="p-0"
+						flush
 						footer={providers.data && !q && more > 0 ? <p className="text-xs text-muted-foreground">{plural(more, "more provider")} available with an API key or account. Search above to find one.</p> : undefined}
 					>
 						<div className="border-b px-4 py-3">
@@ -1915,6 +1916,7 @@ function Models() {
 						title="Models on your own computer"
 						data-find="model-servers"
 						about="Run LM Studio, Ollama or llama.cpp locally, then connect it here and set concurrency limits per model."
+						flush={!servers.data && !servers.error}
 						actions={
 							<Dialog actionsRef={connecting}>
 								<DialogTrigger render={<Button variant="outline" size="sm" />}><PlusIcon data-icon="inline-start" />Connect a server</DialogTrigger>
@@ -2192,17 +2194,19 @@ function AcpSection() {
 			title="Agent Client Protocol"
 			data-find="acp"
 			about="Use a coding agent you already pay for, such as Google Antigravity, Gemini CLI, Claude Code or Codex, as the model of a pine agent."
-			contentClassName={cannot ? undefined : "p-0"}
+			flush
 			actions={acp.list && !cannot ? (
 				<Button variant="outline" size="sm" data-action="acp-available" onClick={() => (setInstalling(true), void acp.look())}><PlusIcon data-icon="inline-start" />Install a program…</Button>
 			) : null}
 		>
 			{cannot ? (
-				<Alert data-acp-cannot="">
-					<TriangleAlertIcon />
-					<AlertTitle>These programs cannot run here</AlertTitle>
-					<AlertDescription>The reason: {cannot}.</AlertDescription>
-				</Alert>
+				<div className={cn("p-4", acp.list?.installed?.length && "border-b")}>
+					<Alert data-acp-cannot="">
+						<TriangleAlertIcon />
+						<AlertTitle>These programs cannot run here</AlertTitle>
+						<AlertDescription>The reason: {cannot}.</AlertDescription>
+					</Alert>
+				</div>
 			) : null}
 			<Listed load={acp} list={acp.list?.installed} bars={1} empty={cannot ? null : <NoneYet icon={BotIcon} title="No program installed">Install one, then sign in to it with your account.</NoneYet>}>
 				{(p) => <AcpProgramRow key={p.id} p={p} acp={acp} />}
@@ -2222,7 +2226,7 @@ function DecisionModels({ servers }: { servers: string[] }) {
 			title="Decision models"
 			data-find="decision-models"
 			about="Fast models that answer a route's typed questions (probability, choice, or level) in a fraction of a second. Agents do not run on these models."
-			contentClassName={list.error ? undefined : "p-0"}
+			flush={!list.error}
 			actions={
 				<Dialog actionsRef={adding}>
 					<DialogTrigger render={<Button variant="outline" size="sm" data-action="new-decision" disabled={!list.data} />}><PlusIcon data-icon="inline-start" />Add a decision model</DialogTrigger>
@@ -2231,7 +2235,7 @@ function DecisionModels({ servers }: { servers: string[] }) {
 			}
 		>
 			{list.data ? (
-				<ItemGroup className="gap-0">
+				<ItemGroup className={FLUSH_LIST}>
 					{list.data.models.map((d, idx) => (
 						<Fragment key={d.name}>
 							{idx > 0 ? <ItemSeparator className="my-0" /> : null}
@@ -2510,7 +2514,7 @@ function McpList({ agent }: { agent?: string }) {
 			title={agent ? "MCP servers" : "MCP servers"}
 			data-find={agent ? "agent-mcp" : "mcp-servers"}
 			about={agent ? `Tools only ${agent} gets.` : "Servers available to all agents."}
-			contentClassName={servers.error || (!list?.length && !servers.loading) ? undefined : "p-0"}
+			flush
 			actions={
 				<Dialog actionsRef={adding}>
 					<DialogTrigger render={<Button variant="outline" size="sm" data-action="new-server" />}><PlusIcon data-icon="inline-start" />Add server</DialogTrigger>
@@ -2574,12 +2578,12 @@ function WebSearchSection() {
 	const setting = settings.data?.find((x) => x.key === "defaults.search");
 	const reload = () => (state.reload(), settings.reload());
 	return (
-		<Section title="Web search" data-find="web-search" about="Default search engine and optional API keys for Brave and Keenable." contentClassName="p-0">
+		<Section title="Web search" data-find="web-search" about="Default search engine and optional API keys for Brave and Keenable." flush>
 			<div className="border-b px-4 py-4">
 				<FieldGroup>{setting ? <SettingRow s={setting} reload={reload} /> : settings.error ? <Failed error={settings.error} /> : <FieldSkeleton />}</FieldGroup>
 			</div>
 			{state.data ? (
-				<ItemGroup className="gap-0">
+				<ItemGroup className={FLUSH_LIST}>
 					{SEARCH_KEYS.map((k, idx) => (
 						<Fragment key={k.engine}>
 							{idx > 0 ? <ItemSeparator className="my-0" /> : null}
@@ -2856,7 +2860,7 @@ function SkillList({ agent, workspace }: { agent?: string; workspace?: string })
 			title={agent ? "Skills" : "For all agents"}
 			data-find={agent ? "agent-skills" : undefined}
 			about={agent ? `Skills only ${agent} uses.` : "Available to all agents."}
-			contentClassName={skills.error || (!list?.length && !mine.length && !skills.loading) ? undefined : "p-0"}
+			flush
 			actions={<>
 					{agent ? <Button variant="outline" size="sm" data-action="new-skill-folder" onClick={() => setAdding(true)}><FolderIcon data-icon="inline-start" />Add skill folder</Button> : null}
 					<Button variant="outline" size="sm" data-action="new-skill" onClick={() => openThing({ kind: "skill", agent })}><PlusIcon data-icon="inline-start" />New skill</Button>
@@ -2866,7 +2870,7 @@ function SkillList({ agent, workspace }: { agent?: string; workspace?: string })
 			{compactEmpty ? null : (
 				<>
 					{mine.length ? (
-						<ItemGroup className={cn("gap-0", list?.length && "border-b")}>
+						<ItemGroup className={cn(FLUSH_LIST, list?.length && "border-b")}>
 							{mine.map((f, idx) => (
 								<Fragment key={f.dir}>
 									{idx > 0 ? <ItemSeparator className="my-0" /> : null}
@@ -3098,7 +3102,7 @@ function ExtensionList({ agent }: { agent?: string }) {
 			title={agent ? "Extensions" : "For all agents"}
 			data-find={agent ? "agent-extensions" : undefined}
 			about={agent ? `Extensions only ${agent} loads.` : "Loaded for all agents."}
-			contentClassName={all.error || (!list?.length && !all.loading) ? undefined : "p-0"}
+			flush
 			actions={<Button variant="outline" size="sm" onClick={() => openThing({ kind: "extension", agent })}><PlusIcon data-icon="inline-start" />Install extension</Button>}
 		>
 			{compactEmpty ? null : (
@@ -3133,8 +3137,8 @@ function FromPi() {
 	const list = pi.data?.filter((x) => !x.installed);
 	if (!list?.length) return null;
 	return (
-		<Section title="In pi" data-find="extensions-pi" about="Extensions that pi has on this computer. Install one to copy it into pine." contentClassName="p-0">
-			<ItemGroup className="gap-0">
+		<Section title="In pi" data-find="extensions-pi" about="Extensions that pi has on this computer. Install one to copy it into pine." flush>
+			<ItemGroup className={FLUSH_LIST}>
 				{list.map((x, idx) => (
 					<Fragment key={x.source}>
 						{idx > 0 ? <ItemSeparator className="my-0" /> : null}
@@ -3375,9 +3379,10 @@ function Sources({ agent }: { agent?: string }) {
 	return (
 		<Section
 			title="Sources"
+			tocTitle={agent ? undefined : "For all agents"}
 			data-find={agent ? "agent-sources" : "sources"}
 			about={agent ? `Sources that wake ${agent} when something happens.` : "Report when something happens in a folder, web page, chat or device."}
-			contentClassName={sources.error || (!list?.length && !sources.loading) ? undefined : "p-0"}
+			flush
 			actions={<>
 				{agent && shared.length ? (
 					<DropdownMenu>
@@ -3576,9 +3581,10 @@ export function Schedules({ agent }: { agent?: string }) {
 	return (
 		<Section
 			title="Schedules"
+			tocTitle={agent ? undefined : "For all agents"}
 			data-find={agent ? "agent-schedules" : "schedules"}
 			about={agent ? `Tasks ${agent} gets at set times.` : "Tasks that all agents run at set times. Per-agent schedules live on that agent's page."}
-			contentClassName={list.error || (!mine?.length && !list.loading) ? undefined : "p-0"}
+			flush
 			actions={<Button variant="outline" size="sm" data-action="new-schedule" onClick={() => openThing({ kind: "schedule", agent })}><PlusIcon data-icon="inline-start" />New schedule</Button>}
 		>
 			{compactEmpty ? null : (
@@ -3891,9 +3897,10 @@ export function Routes({ agent }: { agent?: string }) {
 	return (
 		<Section
 			title="Routes"
+			tocTitle={agent ? undefined : "For all agents"}
 			data-find={agent ? "agent-routes" : "routes"}
 			about={agent ? `Rules that wake ${agent} or act for it when an event arrives.` : "Event rules that act immediately, often without waking an agent. Most setups need none."}
-			contentClassName={list.error || (!mine?.length && !list.loading) ? undefined : "p-0"}
+			flush
 			actions={<Button variant="outline" size="sm" data-action="new-route" onClick={() => openThing({ kind: "route", agent })}><PlusIcon data-icon="inline-start" />New route</Button>}
 		>
 			{compactEmpty ? null : (
@@ -4291,7 +4298,7 @@ export function MachineList() {
 	const wsl = distros.filter((d) => !s.prefs.hosts.includes(`wsl:${d}`));
 	return (
 		<>
-			{rows.length ? <ItemGroup>{rows.map(row)}</ItemGroup> : null}
+			{rows.length ? <div data-toc-title={shown.view === "pair" ? "Paired computers" : "Machines"} className="scroll-mt-6"><ItemGroup>{rows.map(row)}</ItemGroup></div> : null}
 			{installed ? (
 				<Alert data-slot="wsl-installed">
 					<InfoIcon />
@@ -4573,8 +4580,8 @@ function Found({ query, list, pick, back }: { query: string; list: Entry[]; pick
 	return (
 		<Page title={`“${query.trim()}”`} lead={list.length ? `${plural(list.length, "place")} in Settings. Pick one to go there.` : undefined}>
 			{list.length ? (
-				<Section contentClassName="p-0">
-					<ItemGroup data-slot="settings-results" className="gap-0" onKeyDown={move}>
+				<Section flush>
+					<ItemGroup data-slot="settings-results" className={FLUSH_LIST} onKeyDown={move}>
 						{list.slice(0, 60).map((e, idx) => (
 							<Fragment key={e.id}>
 								{idx > 0 ? <ItemSeparator className="my-0" /> : null}
@@ -4649,6 +4656,13 @@ interface TocEntry {
 	el: HTMLElement;
 }
 
+interface TocTab {
+	id: string;
+	label: string;
+	active: boolean;
+	el: HTMLElement;
+}
+
 export function Settings() {
 	const s = useModel(store);
 	useModel(SECTION_TABS);
@@ -4684,6 +4698,7 @@ export function Settings() {
 	const activeField = () => (wideField.current?.offsetParent ? wideField.current : narrowField.current);
 	const root = useRef<HTMLDivElement>(null);
 	const [toc, setToc] = useState<TocEntry[]>([]);
+	const [tocTabs, setTocTabs] = useState<TocTab[]>([]);
 	const [activeToc, setActiveToc] = useState<string>();
 
 	// ⌘F (the menu's Find) looks in Settings while they are in front.
@@ -4715,11 +4730,13 @@ export function Settings() {
 		};
 	}, [want, searching, section, s.settingsAgent]);
 
-	// Keep the right-hand "On this page" TOC synced with visible cards/disclosures and scroll position.
+	// Keep the right-hand "On this page" TOC synced with the active page's tabs, visible cards/disclosures, and scroll position.
+	// Runs in useLayoutEffect so switching sections updates before paint with zero stale-frame flicker.
 	const activeTabKey = section === "agents" && s.settingsAgent ? SECTION_TABS.get(`agent:${s.settingsAgent}`, "overview") : SECTION_TABS.get(section, "");
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (searching) {
 			setToc([]);
+			setTocTabs([]);
 			setActiveToc(undefined);
 			return;
 		}
@@ -4748,8 +4765,19 @@ export function Settings() {
 
 		const scan = () => {
 			scanFrame = 0;
+			const tabs = [...host.querySelectorAll<HTMLElement>("[data-settings-tab]")]
+				.filter((el) => !el.closest("[hidden]"))
+				.map((el) => ({
+					id: el.dataset.settingsTab ?? "",
+					label: el.dataset.tocTabLabel || el.textContent?.trim() || "",
+					active: el.getAttribute("aria-selected") === "true" || el.hasAttribute("data-active"),
+					el,
+				}))
+				.filter((t) => t.id && t.label);
+			setTocTabs(tabs);
+
 			const nodes = [...host.querySelectorAll<HTMLElement>("[data-toc-title]")].filter(
-				(el) => el.dataset.tocTitle && !el.closest("[hidden]"),
+				(el) => el.dataset.tocTitle && !el.closest("[hidden]") && !el.closest('[data-state="inactive"]'),
 			);
 			const seen = new Map<string, number>();
 			latest = nodes.map((el) => {
@@ -4767,7 +4795,7 @@ export function Settings() {
 
 		scan();
 		const observer = new MutationObserver(scheduleScan);
-		observer.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "data-toc-title", "data-state"] });
+		observer.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "data-toc-title", "data-state", "data-active", "aria-selected"] });
 		viewport.addEventListener("scroll", scheduleScroll, { passive: true });
 		return () => {
 			observer.disconnect();
@@ -4971,33 +4999,76 @@ export function Settings() {
 							);
 						})}
 
-						{/* Right column: "On this page" outline where there is room beside the content (@5xl/settings), matching Manual.tsx. */}
-						{!searching && toc.length > 1 ? (
+						{/* Right column: "On this page" outline always stays mounted beside the content (@5xl/settings), matching Manual.tsx. */}
+						{!searching ? (
 							<nav aria-label="On this page" data-slot="settings-toc" className="hidden w-52 flex-none flex-col border-l @5xl/settings:flex">
 								<ScrollArea className="flex min-h-0 min-w-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 									<ScrollContent>
 										<SidebarGroup className="pt-6">
 											<SidebarGroupLabel>On this page</SidebarGroupLabel>
 											<SidebarGroupContent>
-												<ul className="flex flex-col gap-0.5">
-													{toc.map((item) => (
-														<li key={item.key}>
-															<button
-																type="button"
-																data-toc-item={item.key}
-																aria-current={activeToc === item.key ? "location" : undefined}
-																title={item.title}
-																onClick={() => jumpToToc(item)}
-																className={cn(
-																	"flex w-full items-center rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-																	activeToc === item.key ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "text-muted-foreground",
-																)}
-															>
-																<span className="truncate">{item.title}</span>
-															</button>
-														</li>
-													))}
-												</ul>
+												{tocTabs.length > 0 ? (
+													<SidebarMenu>
+														{tocTabs.map((t) => {
+															const showSubs = t.active && toc.length > 0 && !(toc.length === 1 && toc[0].title.toLowerCase() === t.label.toLowerCase());
+															return (
+																<SidebarMenuItem key={t.id}>
+																	<SidebarMenuButton
+																		size="sm"
+																		data-toc-tab={t.id}
+																		isActive={t.active && !showSubs}
+																		title={t.label}
+																		onClick={() => t.el.click()}
+																	>
+																		<span className="truncate">{t.label}</span>
+																	</SidebarMenuButton>
+																	{showSubs ? (
+																		<SidebarMenuSub>
+																			{toc.map((item) => (
+																				<SidebarMenuSubItem key={item.key}>
+																					<SidebarMenuSubButton
+																						render={<button type="button" />}
+																						size="sm"
+																						data-toc-item={item.key}
+																						isActive={activeToc === item.key}
+																						title={item.title}
+																						onClick={() => jumpToToc(item)}
+																					>
+																						<span className="truncate">{item.title}</span>
+																					</SidebarMenuSubButton>
+																				</SidebarMenuSubItem>
+																			))}
+																		</SidebarMenuSub>
+																	) : null}
+																</SidebarMenuItem>
+															);
+														})}
+													</SidebarMenu>
+												) : toc.length > 0 ? (
+													<SidebarMenu>
+														{toc.map((item) => (
+															<SidebarMenuItem key={item.key}>
+																<SidebarMenuButton
+																	size="sm"
+																	data-toc-item={item.key}
+																	isActive={activeToc === item.key}
+																	title={item.title}
+																	onClick={() => jumpToToc(item)}
+																>
+																	<span className="truncate">{item.title}</span>
+																</SidebarMenuButton>
+															</SidebarMenuItem>
+														))}
+													</SidebarMenu>
+												) : (
+													<SidebarMenu>
+														{Array.from({ length: 3 }, (_, i) => (
+															<SidebarMenuItem key={i}>
+																<SidebarMenuSkeleton />
+															</SidebarMenuItem>
+														))}
+													</SidebarMenu>
+												)}
 											</SidebarGroupContent>
 										</SidebarGroup>
 									</ScrollContent>

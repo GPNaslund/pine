@@ -23,7 +23,7 @@ import { useAccessState } from "./access-state.ts";
 import { type AccessChange, type AccessDevice, type AccessState, bridge } from "./bridge.ts";
 import { computerWord } from "./machines.ts";
 import { store, useModel } from "./model.ts";
-import { Disclosure, Section, SettingsRows } from "./settings-parts.tsx";
+import { Disclosure, FLUSH_LIST, Section, SettingsRows } from "./settings-parts.tsx";
 import { ago, errText } from "./text.ts";
 
 /** What the section does: each a call of the bridge in the app, a stand-in in a story. */
@@ -158,15 +158,15 @@ export function BrowserAccessView({ state, now, platform, actions }: { state: Ac
 			<Section
 				title="Devices"
 				data-find="access-devices"
-				contentClassName={state.devices.length ? "p-0" : undefined}
+				flush={state.devices.length > 0}
 				actions={<Button variant="outline" size="sm" data-action="add-device" disabled={state.status === "off"} onClick={actions.add}><PlusIcon data-icon="inline-start" />Add a device</Button>}
 			>
 				{state.devices.length ? (
-					<ItemGroup className="gap-0">
+					<ItemGroup className={FLUSH_LIST}>
 						{state.devices.map((d, idx) => (
 							<Fragment key={d.id}>
 								{idx > 0 ? <ItemSeparator className="my-0" /> : null}
-								<Item variant="default" size="sm" className="rounded-none px-4 py-3" data-slot="access-device" data-device={d.id} data-connected={d.connected ? (d.connected.path ?? "yes") : "no"}>
+								<Item variant="default" size="sm" className="rounded-none border-0 px-4 py-3.5" data-slot="access-device" data-device={d.id} data-connected={d.connected ? (d.connected.path ?? "yes") : "no"}>
 									<ItemMedia variant="icon"><LaptopIcon /></ItemMedia>
 									<ItemContent className="min-w-0">
 										{/* `flex` again after `line-clamp-none`, which sets `display: block`: the badge keeps its gap, and goes under a long name. */}

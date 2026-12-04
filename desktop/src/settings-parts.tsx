@@ -62,6 +62,7 @@ export function Section({
 	about,
 	actions,
 	footer,
+	flush = false,
 	children,
 	className,
 	contentClassName,
@@ -72,6 +73,8 @@ export function Section({
 	about?: ReactNode;
 	actions?: ReactNode;
 	footer?: ReactNode;
+	/** Edge-to-edge divided list body: removes Card's internal gap and bottom padding so items sit flush under CardHeader's divider and align at 16px via px-4 on each row. */
+	flush?: boolean;
 	children?: ReactNode;
 	contentClassName?: string;
 } & Omit<ComponentProps<typeof Card>, "title" | "about">) {
@@ -79,7 +82,15 @@ export function Section({
 	const hasBody = children !== undefined && children !== null && children !== false;
 	const label = tocTitle ?? (typeof title === "string" ? title : undefined);
 	return (
-		<Card data-toc-title={label} className={cn("min-w-0 scroll-mt-6", className)} {...rest}>
+		<Card
+			data-toc-title={label}
+			className={cn(
+				"min-w-0 scroll-mt-6",
+				flush && hasBody && (hasHeader ? "gap-0 pb-0" : "gap-0 py-0"),
+				className,
+			)}
+			{...rest}
+		>
 			{hasHeader ? (
 				<CardHeader className={cn(hasBody && "border-b")}>
 					{title ? <CardTitle>{title}</CardTitle> : null}
@@ -87,7 +98,7 @@ export function Section({
 					{actions ? <CardAction className="flex items-center gap-2">{actions}</CardAction> : null}
 				</CardHeader>
 			) : null}
-			{hasBody ? <CardContent className={contentClassName}>{children}</CardContent> : null}
+			{hasBody ? <CardContent className={cn(flush && "px-0", contentClassName)}>{children}</CardContent> : null}
 			{footer ? <CardFooter>{footer}</CardFooter> : null}
 		</Card>
 	);
@@ -196,10 +207,10 @@ export interface PageTab {
 export function PageTabs({ tabs, value, onChange, children }: { tabs: PageTab[]; value: string; onChange: (id: string) => void; children: ReactNode }) {
 	return (
 		<Tabs value={value} onValueChange={(v) => v && onChange(v)} className="gap-5">
-			<div className="border-b">
-				<TabsList variant="line" className="max-w-full justify-start gap-2 overflow-x-auto pb-1">
+			<div className="overflow-x-auto border-b">
+				<TabsList variant="line" className="h-9 justify-start gap-2 px-0 pb-1.5">
 					{tabs.map((t) => (
-						<TabsTrigger key={t.id} value={t.id} data-settings-tab={t.id} className="flex-none px-2">
+						<TabsTrigger key={t.id} value={t.id} data-settings-tab={t.id} data-toc-tab-label={t.label} className="flex-none px-2">
 							{t.label}
 							{t.count !== undefined && t.count > 0 ? <Badge variant="secondary" className="h-4 px-1.5 text-xs tabular-nums">{t.count}</Badge> : null}
 							{t.dirty ? <span aria-label="unsaved changes" className="size-1.5 rounded-full bg-primary" /> : null}
@@ -212,7 +223,12 @@ export function PageTabs({ tabs, value, onChange, children }: { tabs: PageTab[];
 	);
 }
 
-export { TabsContent as PageTabPanel };
+/** Zero-gap ItemGroup modifier for flush divided lists inside Cards (overrides stock ItemGroup's has-data-[size=sm]:gap-2.5). */
+export const FLUSH_LIST = "gap-0 has-data-[size=sm]:gap-0 has-data-[size=xs]:gap-0";
+
+export function PageTabPanel({ className, ...props }: ComponentProps<typeof TabsContent>) {
+	return <TabsContent className={cn("flex flex-col gap-5 [&[hidden]]:hidden", className)} {...props} />;
+}
 
 /** The width of a control in a row: one column for all of them, the whole row where it is narrow. */
 export const CONTROL = "w-full @md/field-group:w-52";
