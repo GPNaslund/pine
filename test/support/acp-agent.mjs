@@ -38,6 +38,10 @@ import path from "node:path";
 // that page shows, and takes only "good".
 if (process.argv.includes("--login")) {
 	const home = process.env.HOME ?? ".";
+	if (process.env.ACP_STANDIN_TTY === "1") {
+		process.stdout.write("Pass an integration ID or name when running without an interactive terminal\n");
+		process.exit(1);
+	}
 	if (process.env.ACP_STANDIN_ASK === "1") {
 		process.stdout.write("Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://sign-in.example/oauth?state=abc\nPaste code here if prompted > ");
 		let typed = "";
@@ -221,15 +225,17 @@ async function handle(msg) {
 					record({ kind: "early", ok: false, error: e.message });
 				}
 			}
-			record({ kind: "new", session: id, cwd: p.cwd, mcpServers: p.mcpServers, systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null, env: { HOME: process.env.HOME } });
-			return { sessionId: id, configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "fast", options: [{ value: "fast", name: "Fast" }, { value: "smart", name: "Smart" }] }] };
+			record({ kind: "new", session: id, cwd: p.cwd, mcpServers: p.mcpServers, systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null, env: { HOME: process.env.HOME, ...(process.env.OPENCODE_CONFIG_CONTENT ? { OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT } : {}) } });
+			const extra = process.env.ACP_STANDIN_SLASH_MODEL === "1" ? [{ value: "anthropic/claude-sonnet-5-5", name: "Anthropic / Claude Sonnet 5.5" }] : [];
+			return { sessionId: id, configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "fast", options: [{ value: "fast", name: "Fast" }, { value: "smart", name: "Smart" }, ...extra] }] };
 		}
 		case "session/resume": {
 			// What it knows of a session is in its HOME: one it never opened is refused.
 			if (!fs.existsSync(path.join(process.env.HOME ?? ".", "sessions", `${p.sessionId}.json`))) throw Object.assign(new Error(`Resource not found: ${p.sessionId}`), { code: -32002 });
 			sessions.set(p.sessionId, { id: p.sessionId, mcpServers: p.mcpServers ?? [], cancelled: false });
-			record({ kind: "resume", session: p.sessionId, mcpServers: p.mcpServers, systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null });
-			return { configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "fast", options: [{ value: "fast", name: "Fast" }, { value: "smart", name: "Smart" }] }] };
+			record({ kind: "resume", session: p.sessionId, cwd: p.cwd, mcpServers: p.mcpServers, systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null });
+			const extra = process.env.ACP_STANDIN_SLASH_MODEL === "1" ? [{ value: "anthropic/claude-sonnet-5-5", name: "Anthropic / Claude Sonnet 5.5" }] : [];
+			return { configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "fast", options: [{ value: "fast", name: "Fast" }, { value: "smart", name: "Smart" }, ...extra] }] };
 		}
 		case "session/set_config_option":
 			record({ kind: "option", session: p.sessionId, configId: p.configId, value: p.value });

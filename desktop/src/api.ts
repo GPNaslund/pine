@@ -604,9 +604,9 @@ export interface AcpPrograms {
 	signIn?: Record<string, AcpSignIn>;
 }
 
-/** A sign-in to a program that pine runs: the page to open (https), whether it waits for a code, how it ended. */
+/** A sign-in to a program that pine runs: the page to open (https), whether it waits for a code, or a terminal command, how it ended. */
 export interface AcpSignIn {
-	step: "starting" | "waiting" | "done" | "failed";
+	step: "starting" | "waiting" | "terminal" | "done" | "failed";
 	method?: string;
 	url?: string;
 	asks?: boolean;

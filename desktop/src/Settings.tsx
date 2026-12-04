@@ -1572,11 +1572,14 @@ function AcpAnswerNote({ answer, acp, id }: { answer: AcpAnswer; acp: AcpProgram
  */
 function AcpSignInDialog({ acp }: { acp: AcpPrograms }) {
 	useModel(acp);
+	const st = useModel(store);
 	const [code, setCode] = useState("");
 	const field = useId();
 	const s = acp.signing;
 	if (!s) return null;
-	const name = acp.list?.installed.find((p) => p.id === s.id)?.name ?? s.id;
+	const prog = acp.list?.installed.find((p) => p.id === s.id);
+	const name = prog?.name ?? s.id;
+	const cmd = prog?.login ?? `pine acp login ${s.id}`;
 	const send = async () => {
 		if (await acp.sendCode(code)) setCode("");
 	};
@@ -1586,11 +1589,26 @@ function AcpSignInDialog({ acp }: { acp: AcpPrograms }) {
 			<DialogContent showCloseButton={false} className="sm:max-w-lg" data-acp-sign-in={s.id}>
 				<DialogHeader>
 					<DialogTitle>Sign in to {name}</DialogTitle>
-					<DialogDescription>Sign in with your account in your browser. The sign-in stays with {name}, in pine's home.</DialogDescription>
+					<DialogDescription>
+						{s.step === "terminal"
+							? `${name} signs in interactively in a terminal. Run this command ${wherePineRuns(st)}, then ask for models again.`
+							: `Sign in with your account in your browser. The sign-in stays with ${name}, in pine's home.`}
+					</DialogDescription>
 				</DialogHeader>
 				<FieldGroup className="select-text">
+					{s.step === "terminal" ? (
+						<CodeBlock size="sm">
+							<CodeBlockHeader>
+								<CodeBlockTitle>Terminal</CodeBlockTitle>
+								<CodeBlockActions>
+									<CodeBlockCopyButton value={cmd} />
+								</CodeBlockActions>
+							</CodeBlockHeader>
+							<CodeBlockContent wrap>{cmd}</CodeBlockContent>
+						</CodeBlock>
+					) : null}
 					{s.step === "failed" ? <Failed error={`The sign-in did not work: ${s.error ?? "it ended"}`} /> : null}
-					{s.step !== "failed" && s.url ? (
+					{s.step !== "failed" && s.step !== "terminal" && s.url ? (
 						<ItemGroup>
 							<SettingsItem title="Open the sign-in page" description={<span className="font-mono wrap-anywhere">{host}</span>} actions={<Button variant={s.asks ? "outline" : "default"} size="sm" data-action="open-sign-in" onClick={() => void bridge.open(s.url!)}><ExternalLinkIcon data-icon="inline-start" />Open</Button>} />
 						</ItemGroup>
@@ -1606,13 +1624,14 @@ function AcpSignInDialog({ acp }: { acp: AcpPrograms }) {
 							</InputGroup>
 							<FieldDescription>When you have signed in, the page shows a code. Paste it here.</FieldDescription>
 						</Field>
-					) : s.step !== "failed" ? (
+					) : s.step !== "failed" && s.step !== "terminal" ? (
 						<div className="flex items-center gap-2 text-muted-foreground"><Pulse label="Loading" /> {s.url ? "Waiting for you to sign in in the browser…" : "Starting…"}</div>
 					) : null}
 				</FieldGroup>
 				<DialogFooter>
+					{s.step === "terminal" ? <Button onClick={() => void acp.cancelSignIn().then(() => acp.refresh(s.id))}>Ask for models again</Button> : null}
 					{s.step === "failed" ? <Button variant="outline" onClick={() => void acp.signIn(s.id)}>Try again</Button> : null}
-					<Button variant="outline" onClick={() => void acp.cancelSignIn()}>{s.step === "failed" ? "Close" : "Cancel"}</Button>
+					<Button variant="outline" onClick={() => void acp.cancelSignIn()}>{s.step === "failed" || s.step === "terminal" ? "Close" : "Cancel"}</Button>
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>
@@ -1708,7 +1727,7 @@ function AcpInstallDialog({ acp, close }: { acp: AcpPrograms; close: () => void 
 
 /**
  * Settings › Models › Agent Client Protocol: another company's agent program (Antigravity, Gemini CLI, Claude
- * Code, Codex) used as the model of a pine agent, signed in with the owner's own plan. What can be installed
+ * Code, Codex, OpenCode) used as the model of a pine agent, signed in with the owner's own plan. What can be installed
  * is read from the registry on the web, so only when the owner asks.
  */
 function AcpSection() {

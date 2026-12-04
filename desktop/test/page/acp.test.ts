@@ -122,3 +122,18 @@ test("signing in from Settings: the page to open, the code pasted back, a notice
 	const { api } = await p.load<typeof import("../../src/api.ts")>("api.ts");
 	assert.deepEqual((await api.acp()).signIn, {});
 });
+
+test("a program that needs an interactive terminal to sign in (OpenCode) settles immediately in the terminal step", { skip }, async (t) => {
+	const files = { "acp/acp.json": JSON.stringify({ harnesses: { opencode: { name: "OpenCode", dir: path.dirname(STANDIN), command: process.execPath, args: [STANDIN] } } }) };
+	const p = await openPage({ files, agents: { main: {} } });
+	t.after(() => p.close());
+	const { AcpPrograms } = await p.load<typeof import("../../src/acp-programs.ts")>("acp-programs.ts");
+	const acp = new AcpPrograms();
+	await acp.load();
+
+	await acp.signIn("opencode");
+	assert.equal(acp.signing?.id, "opencode");
+	assert.equal(acp.signing?.step, "terminal");
+	await acp.cancelSignIn();
+	assert.equal(acp.signing, undefined);
+});

@@ -1,4 +1,4 @@
-# Agent Client Protocol: Antigravity, Gemini CLI, Claude Code or Codex as an agent's model
+# Agent Client Protocol: Antigravity, Gemini CLI, Claude Code, Codex or OpenCode as an agent's model
 
 Some plans can be used only through the vendor's own program. Google's AI Pro and Ultra plans work
 outside Google's apps only through Antigravity; Gemini CLI takes no plan, only a paid Gemini API key.
@@ -18,6 +18,7 @@ anything from the vendor: the program is the vendor's own, signed in as you.
 | Gemini CLI (a Gemini API key, not an AI Pro or Ultra plan) | `gemini` | Google |
 | Claude Agent (Claude Code through its ACP adapter) | `claude-acp` | Anthropic |
 | Codex | `codex-acp` | OpenAI |
+| OpenCode | `opencode` | Anomaly |
 
 The list comes from the ACP Registry (`cdn.agentclientprotocol.com`), which pine reads only when you
 ask for it. `pine acp available --any` shows every program the registry lists; pine knows nothing
@@ -34,7 +35,9 @@ more of those, and `pine acp add <id> --any` installs one anyway.
    `pine acp login antigravity-acp` in a terminal. Either runs the program's own sign-in, in the
    program's sandbox. In the app you open the sign-in page from the dialog, and where the page shows a
    code at the end you paste it into the dialog; in a terminal the program opens your browser or prints
-   an address, and asks for the code there. What it keeps stays in the program's own home, `~/.pine/acp/<id>/home`, also for a
+   an address, and asks for the code there. Programs whose sign-in is an interactive terminal picker
+   (OpenCode) show the `pine acp login <id>` command to run in a terminal, after which **Ask for models
+   again** reads the models it now has. What it keeps stays in the program's own home, `~/.pine/acp/<id>/home`, also for a
    program that would keep it in the macOS Keychain elsewhere (Claude Code): the sandbox has no
    Keychain, so it keeps it in a file there. pine never reads it.
 3. Choose a model: the program's models are `acp-<id>/<model>`, and `acp-<id>/default` leaves the
@@ -69,7 +72,7 @@ server of its own: the same tools the agent has on any model. Each call goes thr
 model's would: the sandbox, the approvals, the outside-content mark, plan mode. A no from you
 reaches the program as the tool's answer.
 
-- **Its own tools are off.** Where the program lets pine say so (Claude Agent, Antigravity), a session is opened as
+- **Its own tools are off.** Where the program lets pine say so (Claude Agent, Antigravity, OpenCode), a session is opened as
   a model and nothing more: without the program's own tools, and without what the account it is
   signed in with brings (its settings, its connectors and MCP servers, its skills and instructions), so
   it sees pine's prompt and pine's tools alone. Every program is offered no file system and no
