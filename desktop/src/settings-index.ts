@@ -101,6 +101,7 @@ export const PLACES: Static[] = [
 	{ id: "machine-needs", section: "environments", title: "Machine requirements", words: "ssh key authorized_keys setup", find: at("machine-needs") },
 
 	{ id: "storage-agents", section: "storage", title: "What each agent takes", about: "Conversations, workspace, temp files, caches and trash, per agent.", words: "disk space size room full cache trash temp clear tidy clean", find: at("storage-agents") },
+	{ id: "storage-trash", section: "storage", title: "Trash", about: "Inspect files tidied out of agents' workspaces, put them back, or delete them permanently.", words: "trash bin restore put back delete empty file viewer preview", find: at("storage-trash") },
 	{ id: "storage-pine", section: "storage", title: "What pine itself takes", words: "database log events pictures undo disk space size", find: at("storage-pine") },
 	{ id: "access-computer", section: "access", title: "Browser access on this computer", about: "Reach this computer's pine from a browser or a phone.", words: "remote phone mobile web pair qr", find: at("access-computer"), when: (s) => s.access },
 	{ id: "access-devices", section: "access", title: "Paired devices", words: "phone browser pair qr code remove", find: at("access-devices"), when: (s) => s.access },

@@ -339,7 +339,7 @@ export interface Cleanup {
 	scratchDays: number;
 	/** The most megabytes the caches in the agent's private home may hold (npm, pip, a browser's): the ones written longest ago go first. */
 	cacheMb: number;
-	/** How many days a file that was tidied out of the agent's workspace waits in the workspace's trash before it is deleted. 0: it is deleted at once. */
+	/** How many days a file that was tidied out of the agent's workspace waits in pine's trash before it is deleted. 0: it is deleted at once. */
 	trashDays: number;
 	/**
 	 * How a file of the agent's workspace is tidied away when the main agent proposes it (`clean_workspace`).
@@ -359,17 +359,19 @@ export const CLEANUP_KEYS = ["conversationDays", "runDays", "scratchDays", "cach
 export const CLEANUP_DEFAULTS: Cleanup = { conversationDays: 7, runDays: 7, scratchDays: 7, cacheMb: 1024, trashDays: 7, tidy: "auto", idleDays: 14, receivedDays: 7 };
 /** What is pine's own to say, for all agents at once. */
 const CLEANUP_OWN = ["eventDays", "logMb", "worktreeDays", "reviewDays"] as const;
-/** The folder in a workspace where tidied files wait (`Cleanup.trashDays`). */
-export const TRASH = ".trash";
+/** The folder in pine's home where tidied workspace files wait (`Cleanup.trashDays`), under `<agent>/...`. */
+export const TRASH_DIR = "trash";
+export const trashDir = (home: string, agentId?: string) => (agentId ? path.join(home, TRASH_DIR, agentId) : path.join(home, TRASH_DIR));
+export const trashMetaFile = (cfg: Pick<PineConfig, "dataDir">) => path.join(cfg.dataDir, "trash.json");
 
 /**
  * A folder of a workspace as `cleanup.folders` names it: a path from the top of the workspace, with
- * forward slashes, that cannot lead out of it. Undefined for anything else, the top itself and the trash.
+ * forward slashes, that cannot lead out of it. Undefined for anything else and the top itself.
  */
 export function sweepFolder(name: unknown): string | undefined {
 	if (typeof name !== "string" || name.length > 200 || name.includes("\0") || name.includes("\\") || path.isAbsolute(name)) return undefined;
 	const parts = name.split("/").filter((p) => p !== "");
-	if (!parts.length || parts.some((p) => p === "." || p === "..") || parts[0] === TRASH) return undefined;
+	if (!parts.length || parts.some((p) => p === "." || p === "..")) return undefined;
 	return parts.join("/");
 }
 

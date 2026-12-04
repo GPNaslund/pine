@@ -1024,7 +1024,7 @@ async function main(): Promise<void> {
 					num("media") && `${num("media")} tool pictures`,
 					t.logRolled && "log rolled",
 				].filter(Boolean);
-				return out(`Tidied: ${num("conversations")} conversations, what ${num("runs")} sub-agent runs did, ${num("scratch")} temp files, ${mb(num("caches"))} of caches, ${num("folders")} files in swept workspace folders, ${num("trash")} batches of trash, ${num("worktrees")} worktrees${extra.length ? `, ${extra.join(", ")}` : ""}.`);
+				return out(`Tidied: ${num("conversations")} conversations, what ${num("runs")} sub-agent runs did, ${num("scratch")} temp files, ${mb(num("caches"))} of caches, ${num("folders")} files in swept workspace folders, ${num("trash")} trashed items, ${num("worktrees")} worktrees${extra.length ? `, ${extra.join(", ")}` : ""}.`);
 			}
 			if (sub === "clear") {
 				const what = rest[2] === "temp" ? "scratch" : rest[2];

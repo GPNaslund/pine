@@ -513,8 +513,8 @@ agent's word that "it agreed" is never taken for it). Each of your conversations
 said so too: pine notes which conversation spoke, and one that used the file and has not spoken
 holds it. The main agent named it (`clean_workspace`,
 which refuses a name that is not there, the agent's own files, its skill folders and what the
-agent keeps). And nothing wrote or used it for `cleanup.idleDays`. What goes waits in the
-workspace's trash for `cleanup.trashDays`.
+agent keeps). And nothing wrote or used it for `cleanup.idleDays`. What goes waits in pine's
+trash (`~/.pine/trash/<agent>`) for `cleanup.trashDays` before permanent deletion.
 
 Outside content cannot widen that. `workspace_files` shows the main agent names, sizes and ages,
 reads no file, and marks its conversation, since a name can come from a page or a mail. When pine

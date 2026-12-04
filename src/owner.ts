@@ -324,6 +324,8 @@ export class OwnerApi {
 		}
 		// What pine's home holds, by what it is, with what is removed by itself for each agent (src/cleanup.ts).
 		if (at === "storage") return this.manager.storage();
+		// What waits in pine's trash (~/.pine/trash/<agent>/...), newest first.
+		if (at === "storage/trash") return this.manager.listTrash();
 		if (parts[0] === "agents" && parts[2] === "detail" && parts.length === 3) {
 			const a = this.agent(parts[1]);
 			// What pine once put into a file nobody wrote in is shown as what it is: an empty file.
@@ -411,7 +413,7 @@ export class OwnerApi {
 	/** A POST request. Undefined: not one of these. `long` is called by a request that takes as long as a person does. */
 	async post(parts: string[], body: any, long: () => void = () => {}): Promise<unknown | undefined> {
 		const at = parts.join("/");
-		const mine = ["settings", "storage/tidy", "storage/clear", "storage/review", "worktrees/remove", "shared", "home/write", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login", "search/key", "search/key/remove"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
+		const mine = ["settings", "storage/tidy", "storage/clear", "storage/review", "storage/trash/restore", "storage/trash/delete", "storage/trash/empty", "worktrees/remove", "shared", "home/write", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login", "search/key", "search/key/remove"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
 		if (!mine) return undefined;
 		try {
 			return await this.change(at, parts, body ?? {}, long);
@@ -454,6 +456,37 @@ export class OwnerApi {
 			long();
 			try {
 				return { freed: await manager.clearStorage(agent.id, body.what) };
+			} catch (e) {
+				throw new Refusal(409, errText(e));
+			}
+		}
+		// Put one trashed item back into its agent's workspace at its original path.
+		if (at === "storage/trash/restore") {
+			const agent = this.agent(body.agent);
+			if (typeof body.path !== "string" || !body.path) throw new Refusal(400, "path required: the item inside the agent's trash folder");
+			long();
+			try {
+				return await manager.restoreTrash(agent.id, body.path);
+			} catch (e) {
+				throw new Refusal(409, errText(e));
+			}
+		}
+		// Permanently delete one item from pine's trash.
+		if (at === "storage/trash/delete") {
+			if (typeof body.agent !== "string" || !body.agent || typeof body.path !== "string" || !body.path) throw new Refusal(400, "agent and path required");
+			long();
+			try {
+				return await manager.deleteTrash(body.agent, body.path);
+			} catch (e) {
+				throw new Refusal(409, errText(e));
+			}
+		}
+		// Permanently empty pine's trash (all agents, or one agent if given).
+		if (at === "storage/trash/empty") {
+			const agent = str(body.agent);
+			long();
+			try {
+				return await manager.emptyTrash(agent);
 			} catch (e) {
 				throw new Refusal(409, errText(e));
 			}

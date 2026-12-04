@@ -9,7 +9,8 @@ import path from "node:path";
 import { AGENT_TOOLS } from "./agent-admin.ts";
 import { askProblem, type AskQuestions } from "./ask.ts";
 import { whereIs } from "./decisions.ts";
-import { listenProblem, ownListens, type AgentConfig, CLEANUP_KEYS, cleanupOf, isProtected, sweepFolder, TIDY, type Tidy, delegatesText, isColor, isInitials, isScroll, loadConfig, mainAgentId, MAX_MODEL_RUNS, MODEL_KEY, modelLimit, type Mode, MODES, PINE_ROOT, SERVER_KEY, type PineConfig, RESERVED_TOPICS, type RouteConfig, SUBAGENT_WAITS, type SubagentWait, TOOL_CALLS, unsandboxed } from "./config.ts";
+import { removeTrashAgent, renameTrashAgent } from "./cleanup.ts";
+import { listenProblem, ownListens, type AgentConfig, CLEANUP_KEYS, cleanupOf, isProtected, sweepFolder, TIDY, type Tidy, delegatesText, isColor, isInitials, isScroll, loadConfig, mainAgentId, MAX_MODEL_RUNS, MODEL_KEY, modelLimit, type Mode, MODES, PINE_ROOT, SERVER_KEY, type PineConfig, RESERVED_TOPICS, type RouteConfig, SUBAGENT_WAITS, type SubagentWait, TOOL_CALLS, trashDir, trashMetaFile, unsandboxed } from "./config.ts";
 import { renameEnv, secretName, unsetEnv } from "./env-file.ts";
 import { DEFAULT_THEME, listThemes } from "./themes.ts";
 import { listViews, viewInForce } from "./views.ts";
@@ -249,7 +250,7 @@ export function checkAgentChange(cfg: PineConfig, agent: AgentConfig, change: Ag
 				const next: Record<string, number> = {};
 				for (const [name, days] of Object.entries(value)) {
 					const folder = sweepFolder(name);
-					if (!folder) throw new Error(`"${name}" is not a folder of the workspace. Name it from the top of the workspace, for example "audio" or "out/sound"; the whole workspace and its trash cannot be swept`);
+					if (!folder) throw new Error(`"${name}" is not a folder of the workspace. Name it from the top of the workspace, for example "audio" or "out/sound"; the whole workspace cannot be swept`);
 					if (!(typeof days === "number" && Number.isInteger(days) && days > 0 && days <= 3650)) throw new Error(`the folder "${name}" needs a whole number of days from 1 to 3650`);
 					const full = path.join(realish(agent.workspace), folder);
 					if (skillFolders(cfg, agent).some((sk) => sk === full || isInside(sk, full) || isInside(full, sk))) throw new Error(`"${name}" holds skills of the agent's: what lies there is read as instructions and is not swept by age`);
@@ -468,6 +469,7 @@ export function eraseAgent(cfg: PineConfig, store: { kv: Kv; tasks: TaskStore; b
 	fs.renameSync(agent.dir, aside);
 	delete cfg.agents[id];
 	fs.rmSync(path.join(cfg.home, "sandbox", id), { recursive: true, force: true });
+	removeTrashAgent(trashDir(cfg.home), id, trashMetaFile(cfg));
 	let problem: string | undefined;
 	try {
 		loadConfig(cfg.home);
@@ -624,6 +626,7 @@ export function renameAgent(cfg: PineConfig, store: { kv: Kv; tasks: TaskStore; 
 	}
 	const kept = path.join(cfg.dataDir, "sources");
 	for (const name of fs.existsSync(kept) ? fs.readdirSync(kept) : []) if (name.endsWith(`@${from}`)) fs.renameSync(path.join(kept, name), path.join(kept, `${name.slice(0, -from.length)}${to}`));
+	renameTrashAgent(trashDir(cfg.home), from, to, trashMetaFile(cfg));
 	const snapshots = path.join(cfg.dataDir, "snapshots");
 	for (const name of fs.existsSync(snapshots) ? fs.readdirSync(snapshots) : []) {
 		let root = "";
@@ -1068,7 +1071,7 @@ export const SETTINGS: Record<string, Setting> = {
 	"cleanup.runDays": { title: CLEANUP_TITLES.runDays, about: "Days to keep the step-by-step record of a sub-agent or a delegated task after it finishes. The final answer stays in the conversation regardless. 0 keeps the record as long as the conversation. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.runDays }, now: (c) => String(c.cleanup.runDays), live: true },
 	"cleanup.scratchDays": { title: CLEANUP_TITLES.scratchDays, about: "Days before a file in an agent's temp folder is deleted, counted from when it last changed. Output of a background command that is still running is kept. 0 keeps temp files forever. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.scratchDays }, now: (c) => String(c.cleanup.scratchDays), live: true },
 	"cleanup.cacheMb": { title: CLEANUP_TITLES.cacheMb, about: "Megabytes of downloaded caches (npm, pip and similar) an agent may keep. Past the limit, the oldest caches are deleted first, and programs download them again when needed. 0 means no limit. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.cacheMb }, now: (c) => String(c.cleanup.cacheMb), live: true },
-	"cleanup.trashDays": { title: CLEANUP_TITLES.trashDays, about: "Days that files tidied out of a workspace wait in the trash folder there before they are deleted. Until then they can be restored. 0 deletes them immediately. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.trashDays }, now: (c) => String(c.cleanup.trashDays), live: true },
+	"cleanup.trashDays": { title: CLEANUP_TITLES.trashDays, about: "Days that files tidied out of a workspace wait in pine's trash (~/.pine/trash/<agent>) before they are deleted permanently. Until then they can be put back in Settings > Storage. 0 deletes them immediately. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.trashDays }, now: (c) => String(c.cleanup.trashDays), live: true },
 	"cleanup.tidy": {
 		title: "Workspace tidying",
 		about: "How files are removed from an agent's workspace. Each agent can override this.\nauto: no confirmation. Only files the agent marked as no longer needed, and that nothing has used for a while, move to the trash.\nask: each list of files needs confirmation.\noff: workspace files are never removed.",

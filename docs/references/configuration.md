@@ -32,6 +32,7 @@ Everything pine needs is in its home folder: `~/.pine`, or `$PINE_HOME`, or `--h
   themes/              color themes of the Pine app (ui.theme)
   views/               views of the Pine app's panel (ui.view, views.md)
   removed/             folders of agents removed with keep_files
+  trash/<id>/          workspace files tidied out of each agent, waiting for cleanup.trashDays
   sandbox/             each agent's private home and sandbox profiles
   data/                event log, tasks, media, control token, files of sources, undo states
                        (written by pine; closed to agents)

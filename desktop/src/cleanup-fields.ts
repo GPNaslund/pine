@@ -19,7 +19,7 @@ export const CLEANUP_FIELDS: Array<{ key: CleanupKey; label: string; about: stri
 	{ key: "scratchDays", label: "Delete temp files after (days)", about: "Counted from when a file in the agent's temp folder last changed. Output of a background command that is still running is kept.", zero: "Set to 0 to keep them forever." },
 	{ key: "cacheMb", label: "Cache size limit (MB)", about: "Downloads from npm, pip and similar tools, which can be fetched again. Past the limit, the oldest caches are deleted first.", zero: "Set to 0 for no limit." },
 	{ key: "idleDays", label: "Unused for at least (days)", about: "With automatic tidying, a file is removed only after going this long without being changed, opened or mentioned by the agent.", zero: "Set to 0 to skip the wait." },
-	{ key: "trashDays", label: "Empty trash after (days)", about: "Tidied files wait this long in the agent's trash folder, and can be restored until then.", zero: "Set to 0 to delete them immediately." },
+	{ key: "trashDays", label: "Empty trash after (days)", about: "Tidied files wait this long in pine's trash (~/.pine/trash/<agent>) and can be put back in Settings > Storage until then.", zero: "Set to 0 to delete them immediately." },
 	{ key: "receivedDays", label: "Delete received files after (days)", about: "Files the agent's event sources receive, such as email attachments and pictures sent on Telegram.", zero: "Set to 0 to keep them forever." },
 ];
 
@@ -33,13 +33,13 @@ export type Cleanup = NonNullable<AgentDetail["cleanup"]>;
  * `value` is what goes into the change (undefined: nothing to change, it is as it was); `invalid` says
  * the text is no number the field takes.
  */
-/** Matches pine's `sweepFolder` rule: relative workspace path, forward slashes, no `.`, `..`, `\`, `.trash`, or > 200 chars. */
+/** Matches pine's `sweepFolder` rule: relative workspace path, forward slashes, no `.`, `..`, `\`, or > 200 chars. */
 function validWorkspacePath(raw: string): string | undefined {
 	if (!raw || raw.includes("\\") || raw.includes("\0")) return undefined;
 	const clean = raw.trim().replace(/^\/+|\/+$/g, "");
 	if (!clean || clean.length > 200) return undefined;
 	const parts = clean.split("/");
-	if (parts[0] === ".trash" || parts.some((p) => !p || p === "." || p === "..")) return undefined;
+	if (parts.some((p) => !p || p === "." || p === "..")) return undefined;
 	return clean;
 }
 
@@ -96,7 +96,7 @@ export function tidySummary(done: Record<string, number | boolean>): string | un
 		num("scratch") && `${num("scratch")} temp file${num("scratch") === 1 ? "" : "s"}`,
 		num("caches") && `${sizeText(num("caches"))} of caches`,
 		num("folders") && `${num("folders")} swept file${num("folders") === 1 ? "" : "s"}`,
-		num("trash") && `${num("trash")} trash batch${num("trash") === 1 ? "" : "es"}`,
+		num("trash") && `${num("trash")} trashed item${num("trash") === 1 ? "" : "s"}`,
 		num("sources") && `${num("sources")} received file${num("sources") === 1 ? "" : "s"}`,
 		num("worktrees") && `${num("worktrees")} worktree${num("worktrees") === 1 ? "" : "s"}`,
 		num("events") && `${num("events")} old event${num("events") === 1 ? "" : "s"}`,

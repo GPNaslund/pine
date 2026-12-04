@@ -19,7 +19,7 @@ test("cleanup fields: folders and their days are read as they are typed, and wri
 	assert.deepEqual(readFolders("audio: 2, out/sound = 14"), { audio: 2, "out/sound": 14 });
 	assert.deepEqual(readFolders("/audio/: 2"), { audio: 2 });
 	assert.deepEqual(readFolders(""), {});
-	for (const bad of ["audio", "audio: 0", "audio: 1.5", "audio: 4000", "audio: two", "../x: 2", ": 3", "a//b: 1", ".trash: 2", ".trash/sub: 2", "a\\b: 2", `${"a".repeat(201)}: 2`]) {
+	for (const bad of ["audio", "audio: 0", "audio: 1.5", "audio: 4000", "audio: two", "../x: 2", ": 3", "a//b: 1", "a\\b: 2", `${"a".repeat(201)}: 2`]) {
 		assert.equal(readFolders(bad), undefined, bad);
 	}
 	assert.equal(foldersText({ audio: 2, "out/sound": 14 }), "audio: 2, out/sound: 14");
@@ -30,7 +30,7 @@ test("cleanup fields: folders and their days are read as they are typed, and wri
 	assert.deepEqual(protectChange("projects, /contacts.csv/, projects", []), { value: ["projects", "contacts.csv"] });
 	assert.deepEqual(protectChange("projects", ["projects"]), {}, "as it was");
 	assert.deepEqual(protectChange("", ["projects"]), { value: [] });
-	for (const bad of ["../x", ".trash", ".trash/a", "a\\b", "a//b", "a".repeat(201)]) assert.deepEqual(protectChange(bad, []), { invalid: true }, bad);
+	for (const bad of ["../x", "a\\b", "a//b", "a".repeat(201)]) assert.deepEqual(protectChange(bad, []), { invalid: true }, bad);
 });
 
 test("cleanup fields: a size is said in the unit a person would use", () => {
@@ -41,7 +41,7 @@ test("cleanup fields: tidySummary describes every kind of cleaned item and retur
 	assert.equal(tidySummary({}), undefined);
 	const full = tidySummary({ conversations: 2, runs: 1, scratch: 3, caches: 10 * 1024 * 1024, folders: 4, trash: 1, sources: 5, worktrees: 1, events: 12, media: 2, logRolled: true });
 	assert.ok(full);
-	for (const piece of ["2 conversations", "1 sub-agent record", "3 temp files", "10 MB of caches", "4 swept files", "1 trash batch", "5 received files", "1 worktree", "12 old events", "2 tool pictures", "rolled log"]) {
+	for (const piece of ["2 conversations", "1 sub-agent record", "3 temp files", "10 MB of caches", "4 swept files", "1 trashed item", "5 received files", "1 worktree", "12 old events", "2 tool pictures", "rolled log"]) {
 		assert.ok(full.includes(piece), `missing "${piece}" in: ${full}`);
 	}
 });

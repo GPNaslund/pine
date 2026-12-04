@@ -57,6 +57,7 @@ import { changed, DECIDE_ANSWERS, goTo, LISTS, OPENED, openThing, routeOf, route
 import { type Entry, entries, GROUPS, LABELS, type Lists, search } from "./settings-index.ts";
 import { providerAbout, providerName, providerWords, SUBSCRIPTIONS } from "./providers.ts";
 import { CLEANUP_FIELDS, type CleanupKey, foldersChange, foldersText, numberChange, protectChange, sizeText, TIDY, tidySummary } from "./cleanup-fields.ts";
+import { TrashSection } from "./TrashSection.tsx";
 import { NearbyComputers, PairLinkField } from "./Pairing.tsx";
 
 const SECTIONS: Array<{ id: string; label: string; icon: LucideIcon }> = (
@@ -1004,28 +1005,34 @@ function Agents() {
 const CLEARABLE = [
 	{ what: "caches", label: "Caches", field: "caches", about: "Downloads that can be fetched again. The agent downloads what it needs next time." },
 	{ what: "scratch", label: "Temp files", field: "scratch", about: "All files in the agent's temp folder, except output of background commands that are still running." },
-	{ what: "trash", label: "Trash", field: "trash", about: "Files tidied out of the agent's workspace. They will be deleted permanently and can't be restored." },
+	{ what: "trash", label: "Trash", field: "trash", about: "Files tidied out of the agent's workspace into ~/.pine/trash/<agent>. They will be deleted permanently and can't be put back." },
 ] as const;
 
 /**
- * What pine keeps on disk and how much room it takes, per agent and for pine itself, and the worktrees no
- * conversation works in any more. What goes by itself is set elsewhere (General > Cleanup, an agent's page); here
- * the owner looks, has pine tidy now, and empties a place that holds nothing an agent relies on.
+ * What pine keeps on disk and how much room it takes, per agent and for pine itself, what waits in
+ * pine's trash, and the worktrees no conversation works in any more. What goes by itself is set
+ * elsewhere (General > Cleanup, an agent's page); here the owner looks, inspects or restores trashed
+ * files, has pine tidy now, and empties a place that holds nothing an agent relies on.
  */
 function StoragePage() {
 	const s = useModel(store);
 	const storage = useLoad(() => api.storage());
+	const trash = useLoad(() => api.trash());
 	const [busy, setBusy] = useState(false);
 	const [clearing, setClearing] = useState<{ agent: string; what: (typeof CLEARABLE)[number] }>();
 	const [discarding, setDiscarding] = useState<StorageReport["orphans"][number]>();
 	const st = storage.data;
+	const reloadAll = () => {
+		storage.reload();
+		trash.reload();
+	};
 	const tidy = async () => {
 		setBusy(true);
 		const done = await store.attempt(() => api.tidy());
 		setBusy(false);
 		if (!done) return;
 		store.flash(tidySummary(done) ?? "Nothing to clean up.", "good", 4000);
-		storage.reload();
+		reloadAll();
 	};
 	const review = async () => {
 		setBusy(true);
@@ -1037,7 +1044,7 @@ function StoragePage() {
 		if (!clearing) return;
 		const done = await store.attempt(() => api.clearStorage(clearing.agent, clearing.what.what));
 		if (done) store.flash(`Cleared ${sizeText(done.freed)}.`, "good", 3500);
-		storage.reload();
+		reloadAll();
 	};
 	const settle = async (o: StorageReport["orphans"][number], how: "fold" | "discard") => {
 		const done = await store.attempt(() => api.removeOrphan(o.path, how));
@@ -1103,6 +1110,8 @@ function StoragePage() {
 					<SettingsItemsSkeleton count={Math.max(1, s.agents.length)} />
 				)}
 			</Section>
+			<FieldSeparator />
+			<TrashSection data={trash.data} error={trash.error} onChanged={reloadAll} />
 			<FieldSeparator />
 			<Section title="pine itself" data-find="storage-pine">
 				{st ? (

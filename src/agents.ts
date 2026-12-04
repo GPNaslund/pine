@@ -19,7 +19,7 @@ import {
 import { mcpNamespace } from "@earendil-works/pi-mcp";
 import { dropConversationSkills, renameConversationSkills, allUnreadSkills, skillDirs, unreadSkills, unreadText } from "./skills.ts";
 import { loadedFor } from "./extensions.ts";
-import { holdsProtected, isProtected, type AgentConfig, loadConfig, agentSkillsDir, conversationsDir, delegateTargets, effectiveMcp, type Level, mainAgentId, type McpServerConfig, mcpTaints, type Mode, MODES, ownText, PINE_ROOT, type PineConfig, purposeOf, sharedFiles, stricter, toPiMcp, unsandboxed, WORKSPACE_FILES, type Cleanup, cleanupOf, TRASH } from "./config.ts";
+import { holdsProtected, isProtected, type AgentConfig, loadConfig, agentSkillsDir, conversationsDir, delegateTargets, effectiveMcp, type Level, mainAgentId, type McpServerConfig, mcpTaints, type Mode, MODES, ownText, PINE_ROOT, type PineConfig, purposeOf, sharedFiles, stricter, toPiMcp, unsandboxed, WORKSPACE_FILES, type Cleanup, cleanupOf, TRASH_DIR, trashDir, trashMetaFile } from "./config.ts";
 import { Limiter, type Slot } from "./limiter.ts";
 import { modelRuntime } from "./models.ts";
 import { families, NOT_A_SUBAGENTS, SUBAGENT_CANNOT_ASK, serverTool } from "./catalogue.ts";
@@ -53,7 +53,7 @@ import { INTRODUCE, introducedKey } from "./hatch.ts";
 import { BACKGROUND_HELP, BACKGROUND_NOT_HERE, BACKGROUND_PARAM, backgroundRefused, endedLabel, endedNotice, endedReport, startedText, tailOf, terminalNotice, terminalReport, type TerminalRun, TIMEOUT_HINT } from "./background.ts";
 import { Snapshots } from "./snapshots.ts";
 import * as worktrees from "./worktrees.ts";
-import { caches, capCaches, clearCaches, emptyTrash, listWorkspace, nameIn, removeAll, removeOld, scanMinutes, scanned, type Size, sizeOf, sizeText, toTrash, type WorkspaceEntry } from "./cleanup.ts";
+import { caches, capCaches, clearCaches, deleteFromTrash, emptyAllTrash, emptyTrash, listTrash, listWorkspace, nameIn, removeAll, removeOld, restoreFromTrash, scanMinutes, scanned, type Size, sizeOf, sizeText, toTrash, type TrashEntry, type WorkspaceEntry } from "./cleanup.ts";
 import type { Notices } from "./notices.ts";
 import { homePath } from "./workspace-view.ts";
 import { branchFile, onBranch, onBranchEntries, ownerMessage, redoMessage, sessionFile, standingBefore, Turns, type TurnView, type UndoHost, undoMessage, type UndoResult, undoTo } from "./undo.ts";
@@ -2995,7 +2995,7 @@ export class AgentManager {
 	/**
 	 * What an agent left in the folders that are its own to write: old files of its temp folder, its
 	 * caches above their cap, old files of the workspace folders the owner named for it, and what
-	 * has waited long enough in its workspace's trash. Not while it is working: a cache or a temp
+	 * has waited long enough in pine's trash. Not while it is working: a cache or a temp
 	 * file may be in use.
 	 */
 	async tidyAgent(agent: AgentConfig, except?: number): Promise<{ scratch: number; caches: number; folders: number; trash: number }> {
@@ -3016,14 +3016,14 @@ export class AgentManager {
 			// What the agent protected stays, also in a folder that is emptied by age.
 			out.folders += await removeOld(workspace, dir, days, rules.protect.map((p) => path.join(workspace, p)));
 		}
-		out.trash = await emptyTrash(workspace, rules.trashDays);
+		out.trash = await emptyTrash(trashDir(this.cfg.home), agent.id, rules.trashDays, trashMetaFile(this.cfg));
 		return out;
 	}
 
 	/**
 	 * Everything the cleanup settings say goes for one agent, now instead of at the next tidying: its
 	 * conversations that have reached their time, what its sub-agents did, old temp files, caches above the
-	 * cap, the folders emptied by age and what has waited long enough in its trash. `except`: the run that
+	 * cap, the folders emptied by age and what has waited long enough in pine's trash. `except`: the run that
 	 * asks for it, which does not count as the agent working.
 	 */
 	async tidyNow(agentId: string, except?: number): Promise<{ conversations: number; runs: number; scratch: number; caches: number; folders: number; trash: number; sources: number }> {
@@ -3034,7 +3034,7 @@ export class AgentManager {
 		const runs = this.tidyRuns(agent);
 		const a = await this.tidyAgent(agent, except);
 		const sources = this.sources?.pruneReceived(agentId) ?? 0;
-		this.log.info(`cleaned up for ${agentId} now: ${conversations} conversations, ${runs} sub-agent records, ${a.scratch} temp files, ${sizeText(a.caches)} of caches, ${a.folders} files in folders emptied by age, ${a.trash} batches of trash${sources ? `, ${sources} received files` : ""}`);
+		this.log.info(`cleaned up for ${agentId} now: ${conversations} conversations, ${runs} sub-agent records, ${a.scratch} temp files, ${sizeText(a.caches)} of caches, ${a.folders} files in folders emptied by age, ${a.trash} trashed item${a.trash === 1 ? "" : "s"}${sources ? `, ${sources} received files` : ""}`);
 		return { conversations, runs, ...a, sources };
 	}
 
@@ -3221,9 +3221,8 @@ export class AgentManager {
 			const runs = await of(tasksDir);
 			const conversations = (await sizeOf(sessions, (f) => f === tasksDir)).bytes;
 			const workspace = realish(agent.workspace);
-			const trashDir = path.join(workspace, TRASH);
-			const trash = await of(trashDir);
-			const workspaceBytes = (await sizeOf(workspace, (f) => f === trashDir)).bytes;
+			const trash = await of(trashDir(this.cfg.home, agent.id));
+			const workspaceBytes = (await sizeOf(workspace)).bytes;
 			const cacheList = await caches(home);
 			const kept = cacheList.reduce((n, c) => n + c.bytes, 0);
 			const cachePaths = new Set(cacheList.map((c) => c.path));
@@ -3252,8 +3251,8 @@ export class AgentManager {
 
 	/**
 	 * Empty one of the places of an agent that hold nothing it relies on, by the owner's own hand
-	 * (the storage page's Clear, `pine storage clear`): its caches, its temp folder, or its
-	 * workspace's trash. Returns the bytes that went.
+	 * (the storage page's Clear, `pine storage clear`): its caches, its temp folder, or its folder
+	 * in pine's trash. Returns the bytes that went.
 	 */
 	async clearStorage(agentId: string, what: "caches" | "scratch" | "trash"): Promise<number> {
 		const agent = this.cfg.agents[agentId];
@@ -3262,9 +3261,10 @@ export class AgentManager {
 		const home = path.join(this.cfg.home, "sandbox", agentId);
 		if (what === "caches") return clearCaches(home);
 		if (what === "trash") {
-			const before = (await sizeOf(path.join(realish(agent.workspace), TRASH))).bytes;
-			await emptyTrash(agent.workspace, 0);
-			return before;
+			const dir = trashDir(this.cfg.home, agentId);
+			const before = (await sizeOf(dir)).bytes;
+			await emptyTrash(trashDir(this.cfg.home), agentId, 0, trashMetaFile(this.cfg));
+			return Math.max(0, before - (await sizeOf(dir)).bytes);
 		}
 		if (what !== "scratch") throw new Error('what: "caches", "scratch" or "trash"');
 		const tmp = path.join(home, "tmp");
@@ -3282,11 +3282,63 @@ export class AgentManager {
 		return Math.max(0, before - (await sizeOf(tmp)).bytes);
 	}
 
+	/** Every trashed file and folder across all agents, newest first. */
+	async listTrash(): Promise<{ items: TrashEntry[]; total: number; root: string }> {
+		const root = trashDir(this.cfg.home);
+		const agents = Object.values(this.cfg.agents).map((a) => ({ id: a.id, trashDays: cleanupOf(this.cfg, a).trashDays }));
+		const items = await listTrash(root, agents, trashMetaFile(this.cfg));
+		const total = items.reduce((n, i) => n + i.bytes, 0);
+		return { items, total, root };
+	}
+
+	/**
+	 * Put one trashed file or folder back into its agent's workspace at its original path, and mark it
+	 * kept so the next automatic tidying does not immediately take it away again.
+	 */
+	async restoreTrash(agentId: string, rel: string): Promise<{ restored: string }> {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		if (this.workingNow(agentId)) throw new Error(`${agentId} is working right now; put it back when it is done`);
+		const done = await restoreFromTrash(trashDir(this.cfg.home), agentId, rel, agent.workspace, trashMetaFile(this.cfg));
+		const v = this.verdict(agent);
+		delete v.released[done.restored];
+		v.kept[done.restored] = Date.now();
+		this.kv.set(`verdict:${agentId}`, v);
+		this.log.info(`put ${done.restored} back into ${agentId}'s workspace from pine's trash`);
+		return done;
+	}
+
+	/** Permanently delete one item from pine's trash. */
+	async deleteTrash(agentId: string, rel: string): Promise<{ freed: number }> {
+		if (!agentId || /[/\\]/.test(agentId) || agentId === "." || agentId === "..") throw new Error("not a valid agent id");
+		const done = await deleteFromTrash(trashDir(this.cfg.home), agentId, rel, trashMetaFile(this.cfg));
+		this.log.info(`deleted ${agentId}/${rel} permanently from pine's trash (${sizeText(done.freed)})`);
+		return done;
+	}
+
+	/** Permanently empty pine's trash — either for one agent or across every agent. */
+	async emptyTrash(agentId?: string): Promise<{ freed: number; removed: number }> {
+		const root = trashDir(this.cfg.home);
+		const meta = trashMetaFile(this.cfg);
+		if (agentId) {
+			if (/[/\\]/.test(agentId) || agentId === "." || agentId === "..") throw new Error("not a valid agent id");
+			const dir = trashDir(this.cfg.home, agentId);
+			const before = (await sizeOf(dir)).bytes;
+			const removed = await emptyTrash(root, agentId, 0, meta);
+			const freed = Math.max(0, before - (await sizeOf(dir)).bytes);
+			this.log.info(`emptied pine's trash for ${agentId} (${removed} item${removed === 1 ? "" : "s"}, ${sizeText(freed)})`);
+			return { freed, removed };
+		}
+		const done = await emptyAllTrash(root, meta);
+		this.log.info(`emptied pine's trash (${done.removed} item${done.removed === 1 ? "" : "s"}, ${sizeText(done.freed)})`);
+		return done;
+	}
+
 	// ---- a workspace's review --------------------------------------------------------------------
 	// What an agent keeps in its workspace, only the agent and its owner know. So no rule removes it:
 	// the main agent looks at what is there (names, sizes, ages, and what pine itself knows about
 	// each: `workspaceFiles`), asks the agent what it still needs (`delegate`), and proposes what can
-	// go (`cleanWorkspace`), which the owner confirms. The files then wait in the workspace's trash.
+	// go (`cleanWorkspace`), which the owner confirms. The files then wait in pine's trash.
 
 	/** Why a file of a workspace stays whatever is asked, or undefined: the agent's own files and its skill folders. */
 	private ownIn(agent: AgentConfig): (full: string) => string | undefined {
@@ -3392,7 +3444,6 @@ export class AgentManager {
 				}
 				for (const item of items) {
 					const full = path.join(dir, item.name);
-					if (dir === workspace && item.name === TRASH) continue;
 					anyEntry = true;
 					const rel = path.relative(workspace, full).split(path.sep).join("/");
 					if (own(full) || isProtected(rules.protect, rel) || sweptFolders.some((f) => f === rel || rel.startsWith(`${f}/`))) continue;
@@ -3533,9 +3584,7 @@ export class AgentManager {
 		const rel = (p: unknown): string | undefined => {
 			try {
 				const full = nameIn(workspace, typeof p === "string" ? p.replace(/\/+$/, "") : p);
-				const r = path.relative(workspace, full).split(path.sep).join("/");
-				if (r.split("/")[0] === TRASH) throw new Error("it is in the trash already");
-				return r;
+				return path.relative(workspace, full).split(path.sep).join("/");
 			} catch (e) {
 				out.refused.push(`${String(p)} (${errText(e)})`);
 				return undefined;
@@ -3668,13 +3717,13 @@ export class AgentManager {
 			entries.push({ ...e, noted: k.noted, used: k.used, ...(k.last ? { last: k.last } : {}), ...(waits.length ? { waits } : {}), ...(swept ? { swept } : {}), ...(said.kept ? { keeps: true } : {}), ...(said.released ? { released: said.released.at } : {}), ...(holds ? { holds } : {}) });
 			await new Promise((r) => setImmediate(r));
 		}
-		return { entries, total: listed.total, trash: await sizeOf(path.join(workspace, TRASH)), rules };
+		return { entries, total: listed.total, trash: await sizeOf(trashDir(this.cfg.home, agent.id)), rules };
 	}
 
 	/**
 	 * What a tidying of an agent's workspace would take away, checked and nothing done. Every name has
 	 * to be there (a name nobody has is refused, so that a list written from memory does not pass),
-	 * none of them the agent's own files or in its skill folders, none in the trash, none that the agent
+	 * none of them the agent's own files or in its skill folders, none that the agent
 	 * said it relies on.
 	 *
 	 * How it goes on is the owner's setting for that agent (`cleanup.tidy`). "ask": the owner confirms
@@ -3713,8 +3762,7 @@ export class AgentManager {
 			const shielded = isProtected(rules.protect, rel);
 			// A folder that holds something protected or kept goes only file by file, which the automatic tidying does.
 			const inside = holdsProtected(rules.protect, rel);
-			if (rel.split("/")[0] === TRASH) kept.push(`${String(p)} (it is in the trash already and goes by itself)`);
-			else if (own(full)) kept.push(`${String(p)} (${own(full)})`);
+			if (own(full)) kept.push(`${String(p)} (${own(full)})`);
 			else if (shielded) kept.push(`${String(p)} (protected: "${shielded}" is never removed)`);
 			else if (inside && (o.now || o.ask || rules.tidy !== "auto")) kept.push(`${String(p)} (it holds "${inside}", which is protected: name what in it can go instead)`);
 			else if (said.kept && !o.now) kept.push(`${String(p)} (${agentId} said it relies on ${said.kept === rel ? "it" : said.kept})`);
@@ -3825,7 +3873,7 @@ export class AgentManager {
 		return { agent, targets, left, auto, now: false, bytes: targets.reduce((n, t) => n + t.bytes, 0), trashDays: rules.trashDays, idleDays: rules.idleDays };
 	}
 
-	/** Do what `planClean` checked: into the workspace's trash, or deleted at once where the trash keeps nothing. Returns where they are now. */
+	/** Do what `planClean` checked: into pine's trash, or deleted at once where the trash keeps nothing. Returns where they are now. */
 	async cleanWorkspace(plan: CleanPlan): Promise<{ trash?: string }> {
 		if (!plan.targets.length) return {};
 		const workspace = realish(plan.agent.workspace);
@@ -3834,8 +3882,9 @@ export class AgentManager {
 		const how = plan.now ? "by the agent itself, asked to clean up" : plan.auto ? "without a question, as its cleanup setting says" : "after the owner's yes";
 		let trash: string | undefined;
 		if (plan.trashDays > 0) {
-			trash = await toTrash(workspace, targets);
-			this.log.info(`${targets.length} file${targets.length === 1 ? "" : "s"} or folders of ${plan.agent.id}'s workspace were moved to its trash (${trash}), ${sizeText(plan.bytes)}, ${how}`);
+			await toTrash(trashDir(this.cfg.home), plan.agent.id, workspace, targets, { metaFile: trashMetaFile(this.cfg) });
+			trash = `${TRASH_DIR}/${plan.agent.id}`;
+			this.log.info(`${targets.length} file${targets.length === 1 ? "" : "s"} or folders of ${plan.agent.id}'s workspace were moved to pine's trash (${trash}), ${sizeText(plan.bytes)}, ${how}`);
 		} else {
 			await removeAll(workspace, targets);
 			this.log.info(`${targets.length} file${targets.length === 1 ? "" : "s"} or folders of ${plan.agent.id}'s workspace were deleted, ${sizeText(plan.bytes)}, ${how}`);

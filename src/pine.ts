@@ -181,7 +181,7 @@ export async function startPine(opts: { home?: string; config?: PineConfig; log?
 			t.scratch && `${t.scratch} old temp file${t.scratch === 1 ? "" : "s"}`,
 			t.caches && `${Math.round(t.caches / 1024 / 1024)} MB of caches`,
 			t.folders && `${t.folders} old file${t.folders === 1 ? "" : "s"} in swept workspace folders`,
-			t.trash && `${t.trash} batch${t.trash === 1 ? "" : "es"} of trash`,
+			t.trash && `${t.trash} trashed item${t.trash === 1 ? "" : "s"}`,
 			t.sources && `${t.sources} received file${t.sources === 1 ? "" : "s"}`,
 			t.worktrees && `${t.worktrees} worktree${t.worktrees === 1 ? "" : "s"} no conversation worked in`,
 			events && `${events} old event${events === 1 ? "" : "s"}`,
