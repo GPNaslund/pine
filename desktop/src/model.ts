@@ -632,6 +632,8 @@ export class Store extends Model {
 	focus?: string;
 	/** The conversation the side panel showed last: it follows the conversation in front, and stays when a tab that is none comes to the front. */
 	private chatLast?: Tab;
+	/** Tabs in the order they were last brought to the front, the most recent last. */
+	private recentTabs: Tab[] = [];
 	/** In a narrow window, which pane lies over the tab as a sheet, if one does: a matter of the moment, never kept. */
 	sheet?: Beside;
 	/** A tab is being dragged over this window (one of its own, or one of another window's): the app's own browser page,
@@ -909,6 +911,7 @@ export class Store extends Model {
 		else this.flash(`Removed the agent ${id}.${gone.kept ? ` The agent's folder is kept at ${tilde(gone.kept)}.` : ""}`, "good");
 		this.agents = await this.askAgents().catch(() => this.agents);
 		this.tabs = this.tabs.filter((t) => t.agent !== id || t.kind === "events");
+		this.recentTabs = this.recentTabs.filter((t) => this.tabs.includes(t));
 		if (this.active?.agent === id) this.active = this.tabs[0];
 		if (this.settingsAgent === id) this.settingsAgent = undefined;
 		for (const key of [...this.codeFiles.keys()]) if (key.startsWith(`${id}:`)) this.codeFiles.delete(key);
@@ -1289,6 +1292,7 @@ export class Store extends Model {
 		this.opened = false;
 		this.agents = [];
 		this.tabs = [];
+		this.recentTabs = [];
 		this.active = undefined;
 		this.dock = dock.group();
 		this.focus = undefined;
@@ -1463,6 +1467,7 @@ export class Store extends Model {
 		// the daemon's to give back, so it is kept as a closed tab keeps it (`shut`), and `openTab` takes it up again.
 		for (const tab of this.tabs) if (tab.kind === "chat" && (tab.drafted || tab.stashes.length)) this.drafts.set(tab.key, { draft: tab.draft, attachments: tab.attachments, quotes: tab.quotes, stashes: tab.stashes });
 		this.tabs = [];
+		this.recentTabs = [];
 		this.active = undefined;
 		this.dock = dock.group();
 		this.focus = undefined;
@@ -2649,12 +2654,16 @@ export class Store extends Model {
 
 	// ---- tabs --------------------------------------------------------------------------------------
 
-	activate(tab: Tab | undefined): void {
+	activate(tab: Tab | undefined, options?: { reveal?: boolean }): void {
 		if (!tab) return;
 		this.active = tab;
+		const seen = this.recentTabs.indexOf(tab);
+		if (seen >= 0) this.recentTabs.splice(seen, 1);
+		this.recentTabs.push(tab);
 		tab.unread = false;
-		// The side bar follows the tab in front, unless the side bar itself brought it there (its row is where the owner is).
-		if (tab.kind === "chat" && this.opened && !this.fromSidebar) this.revealConversation(tab.agent, tab.session);
+		// The side bar follows the tab in front, unless the side bar itself brought it there (its row is where the owner is)
+		// or closing/removing a tab had to fall back outside the current agent scope.
+		if (tab.kind === "chat" && this.opened && !this.fromSidebar && options?.reveal !== false) this.revealConversation(tab.agent, tab.session);
 		if (tab.kind === "chat") ((this.chatLast = tab), this.ended.delete(`${tab.agent}:${tab.session}`));
 		this.placeNoModelNotice(tab);
 		this.place(tab);
@@ -3588,12 +3597,47 @@ export class Store extends Model {
 		);
 	}
 
+	/** Whether a tab belongs to the agents currently shown in the side bar's scope. */
+	private inCurrentSpace(tab: Tab): boolean {
+		return (tab.kind === "chat" || tab.kind === "task") && inScope(this.scope, tab.agent);
+	}
+
+	/**
+	 * The tab to bring to the front after the active tab closed or was removed. While the side bar is narrowed to one
+	 * or more agents (`scope`), stay inside that space: pick the tab most recently active in it, else another open tab
+	 * in it (preferring the same group). When no open tab belongs to the space, fall back to the neighbour/front tab
+	 * without changing the side bar's scope (`reveal: false`).
+	 */
+	private nextAfterClose(holder: dock.Group | undefined): { tab?: Tab; reveal: boolean } {
+		const same = holder ? dock.findGroup(this.dock, holder.id) : undefined;
+		const fronts = dock.groupsOf(this.dock).map((g) => this.tabOf(g.front)).filter((t): t is Tab => Boolean(t));
+		const sameFront = this.tabOf(same?.front);
+		if (this.scope.length) {
+			for (let i = this.recentTabs.length - 1; i >= 0; i--) {
+				const t = this.recentTabs[i];
+				if (this.tabs.includes(t) && this.inCurrentSpace(t)) return { tab: t, reveal: true };
+			}
+			const inSpace = (t: Tab | undefined): t is Tab => Boolean(t && this.inCurrentSpace(t));
+			const nextInSpace =
+				(inSpace(sameFront) ? sameFront : undefined) ??
+				same?.items.map((i) => this.tabOf(i)).find(inSpace) ??
+				fronts.find(inSpace) ??
+				this.tabs.find(inSpace);
+			if (nextInSpace) return { tab: nextInSpace, reveal: true };
+			const fallback = sameFront ?? same?.items.map((i) => this.tabOf(i)).find(Boolean) ?? fronts[0] ?? this.tabs[0];
+			return { tab: fallback, reveal: false };
+		}
+		const next = sameFront ?? same?.items.map((i) => this.tabOf(i)).find(Boolean) ?? fronts[0] ?? this.tabs[0];
+		return { tab: next, reveal: true };
+	}
+
 	private shut(tabs: Tab[], front?: Tab, options?: { detach?: boolean }): void {
 		if (!tabs.length) return;
 		const detach = options?.detach === true;
 		const before = this.tabs;
 		const holder = this.active && tabs.includes(this.active) ? dock.groupHolding(this.dock, this.active.item) : undefined;
 		this.tabs = before.filter((t) => !tabs.includes(t));
+		this.recentTabs = this.recentTabs.filter((t) => this.tabs.includes(t));
 		for (const tab of tabs) this.dock = dock.remove(this.dock, tab.item);
 		for (const tab of tabs) {
 			if (tab.kind !== "chat") continue;
@@ -3612,11 +3656,8 @@ export class Store extends Model {
 		}
 		if (front && this.tabs.includes(front) && this.active !== front) this.activate(front);
 		else if (this.active && tabs.includes(this.active)) {
-			// The tab beside it in its group (the one to its left, else to its right), else the tab in front of another group, else any.
-			const same = holder ? dock.findGroup(this.dock, holder.id) : undefined;
-			const fronts = dock.groupsOf(this.dock).map((g) => this.tabOf(g.front)).filter((t): t is Tab => Boolean(t));
-			const next = this.tabOf(same?.front) ?? same?.items.map((i) => this.tabOf(i)).find(Boolean) ?? fronts[0] ?? this.tabs[0];
-			if (next) this.activate(next);
+			const { tab: next, reveal } = this.nextAfterClose(holder);
+			if (next) this.activate(next, { reveal });
 			else ((this.active = undefined), this.saveTabs(), this.touch(), this.badge());
 		} else {
 			this.saveTabs();
@@ -4344,14 +4385,24 @@ export class Store extends Model {
 		this.ended.delete(`${agent}:${session}`);
 		const showing = this.tabs.filter((t) => t.kind === "chat" && t.agent === agent && t.session === session);
 		if (!showing.length) return;
+		const holder = this.active && showing.includes(this.active) ? dock.groupHolding(this.dock, this.active.item) : undefined;
 		this.tabs = this.tabs.filter((t) => !showing.includes(t));
-		this.drafts.delete(`${agent}:${session}`);
-		if (this.active && showing.includes(this.active)) {
-			if (this.tabs[0]) this.activate(this.tabs[0]);
-			else this.active = undefined;
+		this.recentTabs = this.recentTabs.filter((t) => this.tabs.includes(t));
+		for (const tab of showing) {
+			this.dock = dock.remove(this.dock, tab.item);
+			tab.approvals.clear();
 		}
-		this.saveTabs();
-		this.touch();
+		this.drafts.delete(`${agent}:${session}`);
+		void bridge.termClose(`${agent}:${session}`).catch(() => {});
+		if (this.active && showing.includes(this.active)) {
+			const { tab: next, reveal } = this.nextAfterClose(holder);
+			if (next) this.activate(next, { reveal });
+			else ((this.active = undefined), this.saveTabs(), this.touch(), this.badge());
+		} else {
+			this.saveTabs();
+			this.touch();
+			this.badge();
+		}
 	}
 
 	async copyAnswer(tab: Tab): Promise<void> {

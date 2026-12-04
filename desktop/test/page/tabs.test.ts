@@ -1,6 +1,9 @@
 // Core tab contracts without a window: pending-approval close protection, draft/pin persistence,
 // and read-only sub-agent task tabs (test/support/page.ts).
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { mockMsg } from "../../../test/support/harness.ts";
 import type { Tab } from "../../src/model.ts";
@@ -195,4 +198,57 @@ test("desktop window layout persists split groups, non-chat tabs, active tab, co
 	assert.equal(p.store.scrollOf("chat:scout:main"), 0);
 	assert.equal(p.store.scrollOf("chat:watcher:main"), 420);
 	assert.equal(p.store.scrollOf("file:watcher:main:src/index.ts"), 95);
+});
+
+test("removing or closing a conversation stays in the current agent scope and returns to the last active tab in that space", async (t) => {
+	const p = await openPage({ agents: { main: {}, models: {}, dev: {} } });
+	t.after(() => p.close());
+	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-page-tabs-")));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+
+	// Open a models tab first (so another agent's tab sits at the front of the bar), then work in dev's space.
+	await p.store.openTab("models", "main");
+	const modelsMain = p.tab();
+	p.store.closeTab(p.store.tabs.find((x) => x.key === "main:main")!);
+	p.store.setScope(["dev"]);
+
+	await p.store.newConversation("dev");
+	const devFirst = p.tab();
+	await p.store.submit(devFirst, say("FIRST", "one"));
+	await p.until(() => p.answers(devFirst).length === 1 && !devFirst.busy, "first dev reply");
+
+	await p.store.newConversation("dev");
+	const devSecond = p.tab();
+	await p.store.submit(devSecond, say("SECOND", "two"));
+	await p.until(() => p.answers(devSecond).length === 1 && !devSecond.busy, "second dev reply");
+
+	// Switch back to devFirst so it is the most recently active tab in dev's space, then open a folder with dev.
+	p.store.activate(devFirst);
+	assert.deepEqual(p.store.scope, ["dev"]);
+	await p.store.openFolder(dir, "dev", false, true);
+	const devFolder = p.tab();
+	assert.equal(devFolder.agent, "dev");
+	assert.deepEqual(p.store.scope, ["dev"]);
+
+	// Removing the folder conversation keeps dev's scope and returns to devFirst (last active in dev's space), not models:main.
+	await p.store.removeConversation("dev", devFolder.session);
+	assert.deepEqual(p.store.scope, ["dev"]);
+	assert.equal(p.store.active, devFirst);
+
+	// Closing a tab in dev's space skips an adjacent tab of another agent and returns to the last active tab in dev's space.
+	await p.store.openTab("models", "extra", false);
+	p.store.activate(devFirst);
+	p.store.activate(devSecond);
+	p.store.closeTab(devSecond);
+	assert.deepEqual(p.store.scope, ["dev"]);
+	assert.equal(p.store.active, devFirst);
+
+	// Removing the last open tab in dev's space falls back to a remaining tab without ripping the sidebar out of dev's scope.
+	await p.store.removeConversation("dev", devFirst.session);
+	assert.deepEqual(p.store.scope, ["dev"]);
+	assert.ok(p.store.active && p.store.active.agent === "models");
+
+	// Explicitly activating another agent's tab still follows it in the sidebar.
+	p.store.activate(modelsMain);
+	assert.deepEqual(p.store.scope, ["models"]);
 });
