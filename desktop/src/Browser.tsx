@@ -296,7 +296,7 @@ export function BrowserView({ tab }: { tab: Tab }) {
 							ref={canvas}
 							tabIndex={0}
 							data-drawn={drawn || undefined}
-							className={cn("block h-auto w-full cursor-default bg-white ring-ring/50 ring-inset outline-none focus-visible:ring-3", !drawn && "invisible")}
+							className={cn("block h-auto w-full cursor-default bg-white ring-ring ring-inset outline-none focus-visible:ring-1", !drawn && "invisible")}
 							title={front?.title}
 							onMouseDown={(e) => {
 								e.currentTarget.focus();

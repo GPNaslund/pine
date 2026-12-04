@@ -163,15 +163,15 @@ function SelectionBar() {
 				<span data-slot="selection-count" className="min-w-0 flex-1 truncate px-2 font-medium">{`${entries.length} selected`}</span>
 				<HoverTooltip>
 					<TooltipTrigger render={<SidebarMenuButton data-selection-action="pin" className="w-8 flex-none" aria-label={unpin ? "Unpin the selected conversations" : "Pin the selected conversations"} onClick={() => void s.pinSelected()} />}>{unpin ? <StarOffIcon /> : <StarIcon />}</TooltipTrigger>
-					<TooltipContent>{unpin ? "Unpin them" : "Pin them"}</TooltipContent>
+					<TooltipContent side="bottom">{unpin ? "Unpin them" : "Pin them"}</TooltipContent>
 				</HoverTooltip>
 				<HoverTooltip>
 					<TooltipTrigger render={<SidebarMenuButton data-selection-action="remove" className="w-8 flex-none" aria-label="Remove the selected conversations permanently" onClick={() => void s.removeSelected()} />}><Trash2Icon /></TooltipTrigger>
-					<TooltipContent>Remove them permanently…</TooltipContent>
+					<TooltipContent side="bottom">Remove them permanently…</TooltipContent>
 				</HoverTooltip>
 				<HoverTooltip>
 					<TooltipTrigger render={<SidebarMenuButton data-selection-action="clear" className="w-8 flex-none" aria-label="Clear the selection" onClick={() => s.clearSelection()} />}><XIcon /></TooltipTrigger>
-					<TooltipContent>Clear the selection<Kbd>esc</Kbd></TooltipContent>
+					<TooltipContent side="bottom">Clear the selection<Kbd>esc</Kbd></TooltipContent>
 				</HoverTooltip>
 			</SidebarMenuItem>
 		</SidebarMenu>

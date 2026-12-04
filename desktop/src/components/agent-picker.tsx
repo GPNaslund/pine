@@ -60,7 +60,7 @@ export function AgentPicker({ agents, scope, standing, onPick, onToggle, onMenu,
 					<Shown picked={picked} />
 					<ChevronsUpDownIcon className="text-muted-foreground" />
 				</TooltipTrigger>
-				<TooltipContent>{tip}</TooltipContent>
+				<TooltipContent side="bottom">{tip}</TooltipContent>
 			</HoverTooltip>
 			<PopoverContent align="start" className="w-(--anchor-width) min-w-56 p-0" initialFocus={find} finalFocus={returnFocus} data-agent-menu="">
 				<Command onKeyDown={toggleSelected}>

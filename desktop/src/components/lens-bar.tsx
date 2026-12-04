@@ -26,7 +26,7 @@ export function LensBar({ lens, onChange }: { lens: Lens; onChange: (lens: Lens)
 							<TooltipTrigger render={<TabsTrigger value={l} data-lens={l} aria-label={LENS_LABEL[l]} className="min-w-7 px-0" onClick={() => l === lens && onChange(l)} />}>
 								<Icon />
 							</TooltipTrigger>
-							<TooltipContent>{`${LENS_LABEL[l]}: ${LENS_ABOUT[l]}`}</TooltipContent>
+							<TooltipContent side="bottom">{`${LENS_LABEL[l]}: ${LENS_ABOUT[l]}`}</TooltipContent>
 						</HoverTooltip>
 					);
 				})}

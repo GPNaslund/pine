@@ -72,7 +72,7 @@ export function Events({ tab }: { tab: Tab }) {
 								shown.map((e, i) => (
 									<MessageScrollerItem key={`${e.id}:${e.ts}:${i}`} className="[contain-intrinsic-size:auto_1.5rem]">
 										<Collapsible open={open === i} onOpenChange={(now) => setOpen(now ? i : undefined)}>
-											<CollapsibleTrigger className="flex w-full items-center gap-3 px-4 py-0.5 text-start whitespace-nowrap outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset data-panel-open:bg-accent">
+											<CollapsibleTrigger className="flex w-full items-center gap-3 px-4 py-0.5 text-start whitespace-nowrap outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset data-panel-open:bg-accent">
 												<span className="flex-none text-faint">{new Date(e.ts).toLocaleTimeString("sv-SE")}</span>
 												<Badge variant={e.trust === "owner" ? "default" : "outline"} className="w-14">{e.trust === "owner" ? "owner" : "other"}</Badge>
 												<span className="flex-none font-semibold">{e.topic}</span>

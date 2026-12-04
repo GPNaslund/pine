@@ -127,7 +127,7 @@ export function BoardList({ view, actions }: { view: BoardView; actions: BoardAc
 									</ItemMedia>
 									{/* The task's text opens the rest of it, by a click or the keyboard. A task that waits for the owner stays open. */}
 									<Collapsible open={shown} onOpenChange={() => t.state !== "blocked" && toggle(t.id)} render={<ItemContent />}>
-										<CollapsibleTrigger nativeButton={false} render={<ItemTitle className="w-full cursor-default rounded-sm text-left outline-none select-text focus-visible:ring-3 focus-visible:ring-ring/50" />}>
+										<CollapsibleTrigger nativeButton={false} render={<ItemTitle className="w-full cursor-default rounded-sm text-left outline-none select-text focus-visible:ring-1 focus-visible:ring-ring" />}>
 											<span className={shown ? "whitespace-pre-wrap" : "line-clamp-2"}>
 												<span className="text-faint">#{t.id}</span> {t.text}
 											</span>

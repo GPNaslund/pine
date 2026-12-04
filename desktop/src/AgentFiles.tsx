@@ -87,7 +87,7 @@ export function FilesSkeleton() {
  */
 export function UnsavedBar({ busy, invalid, discard, save, children }: { busy: boolean; invalid?: boolean; discard: () => void; save: () => void; children: ReactNode }) {
 	return (
-		<Item variant="outline" size="sm" data-unsaved="" className="sticky bottom-4 z-10 bg-background shadow-lg">
+		<Item variant="outline" size="sm" data-unsaved="" className="sticky bottom-4 z-20 bg-popover shadow-lg">
 			<ItemContent>
 				<ItemTitle>{children}</ItemTitle>
 			</ItemContent>

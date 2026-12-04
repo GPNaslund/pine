@@ -33,7 +33,7 @@ export function rowClass(on?: boolean) {
 	// The focus is drawn as stock controls draw it: a ring, inside the row so that the next row does not cover it.
 	// A selected row (several can be, in the tree and the lists of files) is drawn as the open one. The tree marks one with an
 	// empty data-selected, which the stock `data-selected:` ("true") does not match.
-	return cn("flex h-6 flex-none items-center gap-2 px-2.5 text-sm whitespace-nowrap ring-ring/50 outline-none ring-inset focus-visible:ring-3 aria-selected:bg-accent [&[data-selected]]:bg-accent [[data-slot=tree-item]:focus-visible>&]:ring-3", on ? "bg-accent font-medium" : "hover:bg-accent");
+	return cn("flex h-6 flex-none items-center gap-2 px-2.5 text-sm whitespace-nowrap ring-ring outline-none ring-inset focus-visible:ring-1 aria-selected:bg-accent [&[data-selected]]:bg-accent [[data-slot=tree-item]:focus-visible>&]:ring-1", on ? "bg-accent font-medium" : "hover:bg-accent");
 }
 
 /** A value no line has: the list starts with no line chosen, until useNamedLine chooses one. */

@@ -181,7 +181,7 @@ function Call({ tool, subject, status, ms, depth = 0, output, error, images }: {
  */
 function Child({ part }: { part: Extract<Part, { p: "child" }> }) {
 	return (
-		<button type="button" data-part="child" className="rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50" style={part.depth > 1 ? { paddingLeft: `calc(var(--spacing) * ${(part.depth - 1) * 3.5})` } : undefined} onClick={() => void store.openTask(part.task)}>
+		<button type="button" data-part="child" className="rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring" style={part.depth > 1 ? { paddingLeft: `calc(var(--spacing) * ${(part.depth - 1) * 3.5})` } : undefined} onClick={() => void store.openTask(part.task)}>
 			<TraceLine status={traceStatus(part.status)}>
 				<TraceIcon>
 					<StatusIcon status={part.status} />
@@ -1006,40 +1006,43 @@ function FindBar({ root, close, initial }: { root: () => HTMLElement | null; clo
 	}, [at, count]);
 	const step = (by: number) => count && setAt((at + by + count) % count);
 	return (
-		// Placed over the top right corner of the conversation, under its head.
-		<InputGroup data-find="conversation" data-count={query ? count : undefined} className="absolute top-11.5 right-5.5 z-5 w-auto bg-card shadow-md">
-			<InputGroupAddon>
-				<SearchIcon />
-			</InputGroupAddon>
-			<InputGroupInput
-				autoFocus
-				className="w-55"
-				data-field="find"
-				aria-label="Find in this conversation"
-				placeholder="Find in this conversation"
-				value={query}
-				onChange={(e) => setQuery(e.target.value)}
-				onKeyDown={(e) => {
-					if (e.key === "Escape") close();
-					if (e.key === "Enter") step(e.shiftKey ? 1 : -1);
-				}}
-			/>
-			<InputGroupAddon align="inline-end">
-				{query ? <InputGroupText>{count ? `${at + 1} of ${count}` : "nothing"}</InputGroupText> : null}
-				<HoverTooltip>
-					<TooltipTrigger render={<InputGroupButton size="icon-xs" onClick={() => step(-1)} aria-label="Earlier" />}><ChevronUpIcon /></TooltipTrigger>
-					<TooltipContent>Earlier<Kbd>{shortcut("↩")}</Kbd></TooltipContent>
-				</HoverTooltip>
-				<HoverTooltip>
-					<TooltipTrigger render={<InputGroupButton size="icon-xs" onClick={() => step(1)} aria-label="Later" />}><ChevronDownIcon /></TooltipTrigger>
-					<TooltipContent>Later<Kbd>{shortcut("⇧↩")}</Kbd></TooltipContent>
-				</HoverTooltip>
-				<HoverTooltip>
-					<TooltipTrigger render={<InputGroupButton size="icon-xs" onClick={close} aria-label="Close" />}><XIcon /></TooltipTrigger>
-					<TooltipContent>Close<Kbd>esc</Kbd></TooltipContent>
-				</HoverTooltip>
-			</InputGroupAddon>
-		</InputGroup>
+		// Placed over the top right corner of the conversation, under its head, on a solid popover surface
+		// (InputGroup's own `dark:bg-input/30` and `--card` under window translucency would let text bleed through).
+		<div className="absolute top-11.5 right-5.5 z-30 rounded-lg bg-popover shadow-md">
+			<InputGroup data-find="conversation" data-count={query ? count : undefined} className="w-auto has-[[data-slot=input-group-control]:focus-visible]:border-input has-[[data-slot=input-group-control]:focus-visible]:ring-0">
+				<InputGroupAddon>
+					<SearchIcon />
+				</InputGroupAddon>
+				<InputGroupInput
+					autoFocus
+					className="w-55"
+					data-field="find"
+					aria-label="Find in this conversation"
+					placeholder="Find in this conversation"
+					value={query}
+					onChange={(e) => setQuery(e.target.value)}
+					onKeyDown={(e) => {
+						if (e.key === "Escape") close();
+						if (e.key === "Enter") step(e.shiftKey ? 1 : -1);
+					}}
+				/>
+				<InputGroupAddon align="inline-end">
+					{query ? <InputGroupText>{count ? `${at + 1} of ${count}` : "nothing"}</InputGroupText> : null}
+					<HoverTooltip>
+						<TooltipTrigger render={<InputGroupButton size="icon-xs" onClick={() => step(-1)} aria-label="Earlier" />}><ChevronUpIcon /></TooltipTrigger>
+						<TooltipContent>Earlier<Kbd>{shortcut("↩")}</Kbd></TooltipContent>
+					</HoverTooltip>
+					<HoverTooltip>
+						<TooltipTrigger render={<InputGroupButton size="icon-xs" onClick={() => step(1)} aria-label="Later" />}><ChevronDownIcon /></TooltipTrigger>
+						<TooltipContent>Later<Kbd>{shortcut("⇧↩")}</Kbd></TooltipContent>
+					</HoverTooltip>
+					<HoverTooltip>
+						<TooltipTrigger render={<InputGroupButton size="icon-xs" onClick={close} aria-label="Close" />}><XIcon /></TooltipTrigger>
+						<TooltipContent>Close<Kbd>esc</Kbd></TooltipContent>
+					</HoverTooltip>
+				</InputGroupAddon>
+			</InputGroup>
+		</div>
 	);
 }
 
@@ -1229,12 +1232,12 @@ function ConvHead({ tab }: { tab: Tab }) {
 	const where = chat && tab.worktree ? (
 		<HoverTooltip>
 			<TooltipTrigger render={<Button variant="ghost" size="xs" className="min-w-0 shrink" data-worktree={tab.worktree.branch} onClick={() => void store.worktreeMenu(tab)} />}><GitBranchIcon data-icon="inline-start" /><span className="truncate">{tab.worktree.branch}</span></TooltipTrigger>
-			<TooltipContent>Works in the worktree {tab.worktree.branch} of {tab.worktree.base}{tab.folder ? `, at ${tab.folder}` : ""}: merge it, update it or discard it</TooltipContent>
+			<TooltipContent side="bottom">Works in the worktree {tab.worktree.branch} of {tab.worktree.base}{tab.folder ? `, at ${tab.folder}` : ""}: merge it, update it or discard it</TooltipContent>
 		</HoverTooltip>
 	) : chat && tab.folder ? (
 		<HoverTooltip>
 			<TooltipTrigger render={<Button variant="ghost" size="xs" className="min-w-0 shrink" data-folder={tab.folder} onClick={() => void store.pickFolder(tab)} />}><FolderIcon data-icon="inline-start" /><span className="truncate">{tilde(tab.folder)}</span></TooltipTrigger>
-			<TooltipContent>Works in {tab.folder}</TooltipContent>
+			<TooltipContent side="bottom">Works in {tab.folder}</TooltipContent>
 		</HoverTooltip>
 	) : null;
 	return (

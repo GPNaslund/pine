@@ -185,7 +185,7 @@ function linkHandlers(url: string, where: Where | undefined) {
 		},
 	};
 }
-const FOCUS = "rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50";
+const FOCUS = "rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 async function linkMenu(url: string, where: Where | undefined): Promise<void> {
 	const local = localAddress(url);

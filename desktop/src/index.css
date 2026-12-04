@@ -243,6 +243,11 @@ html:not(.dark)[data-translucent="true"] [data-slot="switch-thumb"] {
 	background-color: var(--bg);
 }
 
+/* Keep floating scroll-to-bottom buttons opaque over scrolling text when --background is thinned. */
+html[data-translucent="true"] [data-slot="message-scroller-button"] {
+	background-color: var(--popover);
+}
+
 @layer base {
 	* {
 		@apply border-border outline-ring/50;
@@ -352,4 +357,52 @@ html:not(.dark)[data-translucent="true"] [data-slot="switch-thumb"] {
 	opacity: 1;
 	pointer-events: auto;
 	transition: opacity 100ms ease 0ms;
+}
+
+/* No thick 3px translucent glow halos on focus: bordered controls already show keyboard focus with
+   a crisp 1px `border-ring`, and borderless controls get a crisp 1px `--ring` line instead of a
+   3px halo. Outside any layer so it wins over stock shadcn utilities in `components/ui/`. */
+:is(
+	[data-slot="button"],
+	[data-slot="input"],
+	[data-slot="textarea"],
+	[data-slot="select-trigger"],
+	[data-slot="tabs-trigger"],
+	[data-slot="checkbox"],
+	[data-slot="switch"],
+	[data-slot="badge"],
+	[data-slot="item"],
+	[data-slot="toast"],
+	[data-slot="bubble-content"],
+	[data-slot="questionnaire-input"],
+	[data-slot="slider-thumb"]
+):focus-visible,
+[data-slot="slider-thumb"]:hover,
+[data-slot="slider-thumb"]:active,
+[data-slot="input-otp-slot"][data-active="true"],
+[data-slot="combobox-chips"]:focus-within,
+:is(
+	[data-slot="input-group"],
+	[data-slot="questionnaire-choice"],
+	[data-slot="code-block"],
+	[data-slot="field-label"]
+):has(:focus-visible) {
+	--tw-ring-shadow: 0 0 #0000;
+}
+[data-slot="tabs-trigger"]:focus-visible {
+	outline-style: none;
+}
+:is(
+	[data-slot="toggle"],
+	[data-slot="sidebar-menu-button"],
+	[data-slot="sidebar-menu-action"],
+	[data-slot="sidebar-group-label"],
+	[data-slot="sidebar-group-action"],
+	[data-slot="sidebar-menu-sub-button"],
+	[data-slot="scroll-area-viewport"],
+	[data-slot="trace-collapsible-trigger"],
+	[data-slot="trace"] > :has(> [data-slot="trace-line"])
+):focus-visible {
+	--tw-ring-shadow: var(--tw-ring-inset, ) 0 0 0 1px var(--ring);
+	outline-style: none;
 }

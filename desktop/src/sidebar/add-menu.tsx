@@ -46,7 +46,7 @@ export function StartWith({ render, label, tooltip, onPick, children }: { render
 		return (
 			<HoverTooltip>
 				<TooltipTrigger render={cloneElement(render, { onClick: () => onPick(one.id) })}>{children}</TooltipTrigger>
-				<TooltipContent>{tooltip(one.id)}</TooltipContent>
+				<TooltipContent side="bottom">{tooltip(one.id)}</TooltipContent>
 			</HoverTooltip>
 		);
 	}
@@ -54,7 +54,7 @@ export function StartWith({ render, label, tooltip, onPick, children }: { render
 		<DropdownMenu>
 			<HoverTooltip>
 				<TooltipTrigger render={<DropdownMenuTrigger render={render} />}>{children}</TooltipTrigger>
-				<TooltipContent>{tooltip()}</TooltipContent>
+				<TooltipContent side="bottom">{tooltip()}</TooltipContent>
 			</HoverTooltip>
 			<DropdownMenuContent align="end" className="w-fit min-w-48">
 				<DropdownMenuGroup>
@@ -74,7 +74,7 @@ export function AddMenu({ label, children }: { label: string; children: ReactNod
 				<TooltipTrigger render={<DropdownMenuTrigger render={<SidebarMenuButton data-actions="lens" className="w-8 flex-none" aria-label={label} />} />}>
 					<PlusIcon />
 				</TooltipTrigger>
-				<TooltipContent>{label}</TooltipContent>
+				<TooltipContent side="bottom">{label}</TooltipContent>
 			</HoverTooltip>
 			<DropdownMenuContent align="end" className="w-fit min-w-56">
 				<DropdownMenuGroup>{children}</DropdownMenuGroup>

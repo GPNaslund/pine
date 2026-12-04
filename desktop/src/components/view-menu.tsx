@@ -40,7 +40,7 @@ export function ViewMenu<G extends string, S extends string, F extends string>({
 					<ListFilterIcon />
 					{active.length ? <span className="tabular-nums">{active.length}</span> : null}
 				</TooltipTrigger>
-				<TooltipContent>Group, sort and filter</TooltipContent>
+				<TooltipContent side="bottom">Group, sort and filter</TooltipContent>
 			</HoverTooltip>
 			<DropdownMenuContent align="end" className="w-fit min-w-56">
 				<DropdownMenuGroup>

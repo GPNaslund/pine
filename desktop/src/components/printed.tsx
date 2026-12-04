@@ -33,7 +33,7 @@ function PrintedSkeleton({ className }: { className?: string }) {
 }
 
 /** The stock block's focus ring, for the scroller that holds its content when it is capped. */
-const SCROLLER_FOCUS = "has-[[data-slot=message-scroller-viewport]:focus-visible]:border-ring has-[[data-slot=message-scroller-viewport]:focus-visible]:ring-3 has-[[data-slot=message-scroller-viewport]:focus-visible]:ring-ring/50";
+const SCROLLER_FOCUS = "has-[[data-slot=message-scroller-viewport]:focus-visible]:border-ring";
 
 function PrintedText({ text, failed = false, sm = false, capped = sm, className, contentClassName }: { text: string; failed?: boolean; sm?: boolean; capped?: boolean; className?: string; contentClassName?: string }) {
 	const lines = useHighlightedCode(text, "ansi");
