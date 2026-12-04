@@ -1701,10 +1701,10 @@ export class Store extends Model {
 		this.setScope(toggledIn(this.scope, agent));
 	}
 
-	/** The owner's group-by for a lens: it sticks, whatever the scope becomes. */
+	/** The owner's group-by for a lens: it sticks, whatever the scope becomes (picking the current scope's default returns it to default). */
 	setGroupBy(group: GroupBy, lens: Lens = this.lens): void {
 		if (!(GROUP_BY[lens] as readonly GroupBy[]).includes(group)) return;
-		this.patchLens(lens, { group });
+		this.patchLens(lens, { group: group === defaultGroupBy(lens, this.scope) ? undefined : group });
 	}
 
 	/** The order of the Agents lens's list: one for every grouping, the last used first until the owner chooses. */
@@ -1726,7 +1726,7 @@ export class Store extends Model {
 	viewAtDefault(lens: Lens = this.lens): boolean {
 		const view = this.lensViews[lens];
 		const sort = view.sort ?? DEFAULT_SORT;
-		return this.groupBy(lens) === defaultGroupBy(lens) && view.filters.length === 0 && sort.by === DEFAULT_SORT.by && sort.up === DEFAULT_SORT.up;
+		return this.groupBy(lens) === defaultGroupBy(lens, this.scope) && view.filters.length === 0 && sort.by === DEFAULT_SORT.by && sort.up === DEFAULT_SORT.up;
 	}
 
 	/** The side bar's order for conversations across agents, by when each was last used or by its title. */
@@ -4458,7 +4458,7 @@ export class Store extends Model {
 				return this.newInWorktree();
 			case "open-folder": {
 				const dir = await this.chooseFolder("Open a folder for a conversation");
-				return dir ? this.openFolder(dir) : undefined;
+				return dir ? this.openFolder(dir, undefined, false, true) : undefined;
 			}
 			case "close":
 				return tab ? this.closeTab(tab) : void bridge.closeWindow?.();

@@ -422,7 +422,8 @@ These are invariants. A change that breaks one needs a test that shows why it is
    Without a sandbox (`live.variant()` is `open` or `open-restricted`, and the session's
    `jail` is an empty prefix) the same tools run as they are. pine's home and pine's code stay
    closed all the same, by `checkPath` and `pineOwn` (rule 1); after outside content the file
-   tools refuse what is read as instructions, and nothing looks at the shell (rule 5).
+   tools ask the owner as a critical action before writing what is read as instructions or a
+   repository's hooks and configuration, and nothing looks at ordinary shell commands (rule 5).
    App control (`mcp/computer.ts`) is the same reach by another road: it acts in the owner's
    apps, outside any sandbox. So it follows the modes without a sandbox and adds nothing to
    them: `computerSession()` gives the server only to an agent in `auto` or `bypass` mode, in

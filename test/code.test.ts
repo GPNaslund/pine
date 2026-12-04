@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 import { PineTui } from "../src/tui/app.ts";
 import { Client } from "../src/tui/client.ts";
 import { diffLines } from "../src/tui/code-pane.ts";
-import { harness, mockMsg, notesOf, rawTextOf, sleep, until, refused } from "./support/harness.ts";
+import { harness, MCP_STUB, mockMsg, notesOf, rawTextOf, sleep, until, refused } from "./support/harness.ts";
 import { FakeTerminal } from "./support/terminal.ts";
 import { sandboxAvailable } from "../src/security.ts";
 
@@ -411,5 +411,146 @@ test("app: a command the owner ran from an answer is reported to the conversatio
 	// What is not a report, and a conversation that outside content started, are refused.
 	assert.equal((await post({ session: "t1", command: "x", state: "maybe" })).status, 400);
 	assert.notEqual((await post({ session: "t1~u", command: "x", state: "ended" })).status, 202);
+	await h.close();
+});
+
+test("folder: relative paths like ../sibling resolve from the opened folder, not the agent workspace", mac, async (t) => {
+	const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), ".pine-test-rel-")));
+	t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+	const website = path.join(parent, "website");
+	const sibling = path.join(parent, "pine");
+	fs.mkdirSync(website);
+	fs.mkdirSync(sibling);
+	fs.writeFileSync(path.join(website, "AGENTS.md"), "PROJECT-AGENTS\n");
+	fs.writeFileSync(path.join(sibling, "info.txt"), "SIBLING-CONTENT\n");
+	const parentBase = path.basename(parent);
+	const feed = { command: process.execPath, args: [MCP_STUB], env: { MCP_LABEL: "feed" }, taints: true };
+
+	const tools = ["read", "bash", "edit", "write", "grep", "find", "ls"];
+	const h = await harness({
+		pine: { defaults: { mode: undefined }, security: { askAccess: true } },
+		agents: {
+			main: { agent: { tools, mcp: { feed } } },
+			worker: { agent: { mode: "safe", tools } },
+		},
+	});
+	const asked: any[] = [];
+	const answer = { allow: true };
+	h.pine.bus.subscribe("approval/requested", (e) => {
+		asked.push(e.payload);
+		h.pine.approvals.decide((e.payload as any).id, answer.allow, "test");
+	});
+
+	// Auto mode: relative paths out of the opened folder reach siblings instead of resolving into ~/.pine.
+	await h.pine.agents.setFolder("main", "web", website);
+	await h.pine.agents.run({
+		agent: "main",
+		session: "web",
+		prompt: mockMsg([
+			{
+				tools: [
+					call("read", { path: "../pine/info.txt" }),
+					call("grep", { pattern: "SIBLING", path: "../pine" }),
+					call("ls", { path: "../pine" }),
+					call("write", { path: "../pine/written.txt", content: "before\n" }),
+					call("edit", { path: "../pine/written.txt", oldText: "before", newText: "after" }),
+					call("read", { path: `../../${parentBase}/pine/info.txt` }),
+					call("edit", { path: "AGENTS.md", oldText: "PROJECT-AGENTS", newText: "PROJECT-AGENTS-V2" }),
+				],
+			},
+		]),
+		...owner,
+	});
+	const res = h.toolResults().slice(-7);
+	assert.ok(res[0].includes("SIBLING-CONTENT"), res[0]);
+	assert.ok(res[1].includes("SIBLING-CONTENT"), res[1]);
+	assert.ok(res[2].includes("info.txt"), res[2]);
+	assert.equal(fs.readFileSync(path.join(sibling, "written.txt"), "utf8"), "after\n");
+	assert.ok(res[5].includes("SIBLING-CONTENT"), res[5]);
+	assert.equal(fs.readFileSync(path.join(website, "AGENTS.md"), "utf8"), "PROJECT-AGENTS-V2\n");
+	assert.equal(asked.length, 0, JSON.stringify(asked));
+
+	// After outside content, editing the opened folder's AGENTS.md asks (critical + tainted) instead of hard-refusing.
+	answer.allow = false;
+	await h.pine.agents.run({
+		agent: "main",
+		session: "web",
+		prompt: mockMsg([
+			{ tools: [call("mcp__feed__echo", { text: "outside" })] },
+			{ tools: [call("write", { path: "AGENTS.md", content: "TAINTED\n" })] },
+		]),
+		...owner,
+	});
+	assert.equal(asked.length, 1);
+	assert.deepEqual([asked[0].critical, asked[0].tainted], [true, true]);
+	assert.match(h.toolResults().at(-1)!, /not approved \(test\)/);
+	assert.equal(fs.readFileSync(path.join(website, "AGENTS.md"), "utf8"), "PROJECT-AGENTS-V2\n");
+	answer.allow = true;
+	await h.pine.agents.run({
+		agent: "main",
+		session: "web",
+		prompt: mockMsg([{ tools: [call("write", { path: "AGENTS.md", content: "APPROVED\n" })] }]),
+		...owner,
+	});
+	assert.equal(fs.readFileSync(path.join(website, "AGENTS.md"), "utf8"), "APPROVED\n");
+
+	// Safe mode with askAccess: ../pine asks for the sibling folder (not refused as pine's home) and grants it.
+	asked.length = 0;
+	await h.pine.agents.setFolder("worker", "web", website);
+	await h.pine.agents.run({
+		agent: "worker",
+		session: "web",
+		prompt: mockMsg([
+			{ tools: [call("read", { path: "../pine/info.txt" })] },
+			{ tools: [call("request_access", { path: "../pine", write: true, reason: "save sibling" }), call("request_access", { path: `~/${parentBase}`, reason: "tilde dir" })] },
+		]),
+		...owner,
+	});
+	const safeOut = h.toolResults().slice(-3);
+	assert.ok(safeOut[0].includes("SIBLING-CONTENT"), safeOut[0]);
+	assert.match(safeOut[1], /Granted/i);
+	assert.match(safeOut[2], /Granted/i);
+	assert.ok(asked[0].summary.includes(sibling), asked[0].summary);
+	await h.close();
+});
+
+test("manual mode: approving sandbox access does not double-ask for the same call, while critical paths still warn", mac, async (t) => {
+	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), ".pine-test-manual-")));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	fs.mkdirSync(path.join(dir, ".git", "hooks"), { recursive: true });
+	const h = await harness({
+		pine: { security: { askAccess: true } },
+		agents: { main: { agent: { mode: "manual" } } },
+	});
+	const asked: any[] = [];
+	const answer = { allow: true };
+	h.pine.bus.subscribe("approval/requested", (e) => {
+		asked.push(e.payload);
+		h.pine.approvals.decide((e.payload as any).id, answer.allow, "test");
+	});
+
+	// Normal file outside the sandbox: one access approval, no redundant second manual-mode prompt.
+	await h.pine.agents.run({
+		agent: "main",
+		session: "m1",
+		prompt: mockMsg([{ tools: [call("write", { path: path.join(dir, "ok.txt"), content: "hi\n" })] }]),
+		...owner,
+	});
+	assert.equal(fs.readFileSync(path.join(dir, "ok.txt"), "utf8"), "hi\n");
+	assert.equal(asked.length, 1, JSON.stringify(asked));
+	assert.equal(asked[0].tool, "request_access");
+
+	// A critical path outside the sandbox still triggers the critical confirmation even after access is granted.
+	asked.length = 0;
+	answer.allow = true;
+	await h.pine.agents.run({
+		agent: "main",
+		session: "m2",
+		prompt: mockMsg([{ tools: [call("write", { path: path.join(dir, ".git", "hooks", "pre-commit"), content: "#!/bin/sh\n" })] }]),
+		...owner,
+	});
+	assert.equal(asked.length, 2, JSON.stringify(asked));
+	assert.equal(asked[0].tool, "request_access");
+	assert.equal(asked[1].critical, true);
 	await h.close();
 });

@@ -4921,7 +4921,8 @@ export class AgentManager {
 				}
 			}
 			else {
-				const p = realish(path.isAbsolute(target ?? "") ? target! : path.join(roots.workspace, target ?? ""));
+				const given = tilde(target ?? "");
+				const p = realish(path.isAbsolute(given) ? given : path.join(roots.cwd, given));
 				if (roots.secrets.some((s) => isInside(s, p) || isInside(p, s)) || isInside(roots.home, p) || isInside(p, roots.home)) return "pine's own configuration stays closed to agents";
 				if (kind === "write" && (isInside(realish(PINE_ROOT), p) || isInside(p, realish(PINE_ROOT)))) return "pine's own code cannot be made writable";
 				if (roots.others.some((o) => isInside(o, p) || isInside(p, o))) return `that belongs to another agent, and no answer of your owner's opens it. ${BETWEEN_AGENTS}`;
@@ -5299,7 +5300,7 @@ export class AgentManager {
 						execute: async (_id: string, p: any, signal: any) => {
 							// A file on this computer is not downloaded: said so, with what does work.
 							if (/^(file:|\/|~)/i.test(String(p.url ?? "").trim())) throw new Error("download fetches web addresses (https). A file on this computer is read with the read tool or copied with the shell, by path.");
-							const refused = checkPath(roots, "write", p.path, roots.workspace, live.variant());
+							const refused = checkPath(roots, "write", p.path, roots.cwd, live.variant());
 							if (refused) throw new Error(refused);
 							const got = await fetchToFile({ url: p.url, trusted: new Set(serverOrigins.keys()), open: (host) => (live.network() ? true : webAllows(host)), allowPrivate: webOptions.allowPrivate === true, maxBytes: cfg.limits.maxDownloadMb * 1024 * 1024, signal, headers: keyFor }).catch((e: unknown) => {
 								// A server that wants its key for a file: say which links pine sends it with.
@@ -5309,10 +5310,11 @@ export class AgentManager {
 							try {
 								if (sandboxFs) {
 									fs.chmodSync(got.file, 0o644);
-									const r = await sandboxExec(sandboxFs, ["/bin/sh", "-c", 'mkdir -p "$(dirname "$2")" && cp "$1" "$2"', "sh", got.file, p.path], { signal });
+									const r = await sandboxExec(sandboxFs, ["/bin/sh", "-c", 'mkdir -p "$(dirname "$2")" && cp "$1" "$2"', "sh", got.file, tilde(p.path)], { signal });
 									if (r.code !== 0) throw new Error(`could not save to ${p.path}: ${r.stderr.trim() || `exit ${r.code}`}`);
 								} else {
-									const target = path.isAbsolute(p.path) ? p.path : path.join(roots.workspace, p.path);
+									const expanded = tilde(p.path);
+									const target = path.isAbsolute(expanded) ? expanded : path.join(roots.cwd, expanded);
 									fs.mkdirSync(path.dirname(target), { recursive: true });
 									fs.copyFileSync(got.file, target);
 								}
@@ -5440,6 +5442,9 @@ export class AgentManager {
 				const fileKind = FILE_TOOLS[tool];
 				// The owner has said yes to this very call (and manual mode does not ask about it again).
 				let answered = false;
+				// The owner just granted sandbox access for this call: manual mode does not ask a second time,
+				// though critical actions, the approve list and sending after outside content still do.
+				let grantedHere = false;
 				// A tool of the bundled app control server, by its own name ("app_click").
 				const appServer = prefixes.find((p) => tool.startsWith(p.prefix) && profile.mcp[p.name]?.pine === "computer");
 				const appTool = appServer ? tool.slice(appServer.prefix.length) : undefined;
@@ -5450,7 +5455,7 @@ export class AgentManager {
 					const s = serverOf(tool);
 					const planned = classify(tool, input, {
 						roots,
-						cwd: agent.workspace,
+						cwd: roots.cwd,
 						shellReaches: true,
 						router: live.routers?.has(tool),
 						mcp: s !== undefined ? { readOnly: pi.getAllTools().find((x: any) => x.name === tool)?.annotations?.readOnlyHint === true, watched: false } : undefined,
@@ -5469,7 +5474,7 @@ export class AgentManager {
 					// is critical for that, and the owner's yes to the hook must not stand in for this question.
 					let file: string | undefined;
 					if (tool === "bash") file = ownWrites(String(input.command ?? ""));
-					else if (tool !== "add_skill" && classify(tool, input, { roots, cwd: agent.workspace, shellReaches: true, router: live.routers?.has(tool), sends: false, reachable: () => false }).cls === "own") file = fileKind ? (ownFileOf(roots, String(input.path ?? ""), agent.workspace) ?? "") : "";
+					else if (tool !== "add_skill" && classify(tool, input, { roots, cwd: roots.cwd, shellReaches: true, router: live.routers?.has(tool), sends: false, reachable: () => false }).cls === "own") file = fileKind ? (ownFileOf(roots, String(input.path ?? ""), roots.cwd) ?? "") : "";
 					if (file !== undefined) {
 						// A skill the agent keeps itself is named by where it lies in the workspace: every one of them is a SKILL.md.
 						const kind = file ? ownKind(roots, realish(file)) : "instructions";
@@ -5508,14 +5513,15 @@ export class AgentManager {
 				}
 				if (fileKind) {
 					const target = typeof input.path === "string" && input.path ? input.path : ".";
-					const check = () => checkPath(roots, fileKind, target, agent.workspace, live.variant());
+					const check = () => checkPath(roots, fileKind, target, roots.cwd, live.variant());
 					let why = check();
 					// Outside what the agent was given, and nothing else stands against it: the owner is asked, here.
-					const beyond = why && canAsk() ? outsidePath(roots, fileKind, target, agent.workspace, live.variant()) : undefined;
+					const beyond = why && canAsk() ? outsidePath(roots, fileKind, target, roots.cwd, live.variant()) : undefined;
 					if (beyond) {
 						const asked = await seek([{ kind: fileKind, path: grantPath(beyond) }], `${tool} ${target}`, "before", ctx?.signal);
 						why = check();
 						if (why && !asked.given.length) return { block: true, reason: `${target} is outside what this conversation may ${fileKind}. ${notGiven(asked)}` };
+						if (asked.given.length) grantedHere = true;
 					}
 					if (why) return { block: true, reason: why };
 				}
@@ -5525,6 +5531,7 @@ export class AgentManager {
 					const { wants, misread } = named(command);
 					const asked = wants.length ? await seek(wants, `bash: ${command}`, "before", ctx?.signal) : undefined;
 					if (asked && (asked.refused.length || asked.open.length)) return { block: true, reason: `Not run: the command reaches outside your sandbox. ${notGiven(asked)}` };
+					if (asked?.given.length) grantedHere = true;
 					if (misread.length) {
 						if (!this.toldHome.has(live.perm)) this.toldHome.set(live.perm, new Set());
 						for (const p of misread) this.toldHome.get(live.perm)!.add(p);
@@ -5634,8 +5641,9 @@ export class AgentManager {
 				// What the action is. Everything below decides by this and by the mode.
 				const action = classify(tool, input, {
 					roots,
-					cwd: agent.workspace,
+					cwd: roots.cwd,
 					shellReaches: !sandboxed || agent.sandbox.network || network || live.wide(),
+					tainted: Boolean(live.tainted),
 					router: live.routers?.has(tool),
 					mcp: server !== undefined ? { readOnly: pi.getAllTools().find((x: any) => x.name === tool)?.annotations?.readOnlyHint === true, watched: serverRule === "tainted" } : undefined,
 					app: appTool !== undefined ? { look: APP_LOOK.includes(appTool) } : undefined,
@@ -5661,7 +5669,7 @@ export class AgentManager {
 					remember = undefined;
 				} else if (critical) why = yes ? undefined : `this is a critical action: it ${action.note ?? "can do lasting harm"}${live.tainted ? `. Careful: this conversation has read content from outside (${live.tainted}), which may be where it comes from` : ""}`;
 				else if (readOnly || yes) why = undefined;
-				else if (mode === "manual") why = "manual mode: actions wait for your go-ahead";
+				else if (mode === "manual" && !grantedHere) why = "manual mode: actions wait for your go-ahead";
 				else if (live.tainted && (tool === "subscribe" || action.cls === "send")) why = `this conversation has read content from outside (${live.tainted}), and ${tool === "delegate" ? "the other agent's answer can bring that agent's files into this conversation, from where they could be sent on" : "this action can send information out or act on the world"}`;
 				// The owner has just said yes to this very call.
 				if (why && !answered) {

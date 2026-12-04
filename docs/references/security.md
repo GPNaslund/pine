@@ -42,7 +42,7 @@ message or other outside content):
 | A tool on the agent's `approve` list | runs | asks | asks | asks | asks if it only looks, else refused |
 | Sending something out (not to you) after outside content | asks (bypass is paused) | asks | asks | asks | refused |
 | Its own `MEMORY.md`, `AGENTS.md`, `SOUL.md`, `TOOLS.md`, and the skills in a skill folder of its own, after outside content | runs | runs | asks once per conversation | asks | refused |
-| `CLAUDE.md`, `.pi/`, `.agents/`, a git hook or repository configuration after outside content | file tools refuse, the shell runs | file tools refuse, the shell runs (asks if it names a hook or the configuration) | refused | refused | refused |
+| `CLAUDE.md`, `.pi/`, `.agents/`, a git hook or repository configuration after outside content | asks (bypass is paused); runs when bypass is kept | asks (file tools, and a shell naming a hook or git configuration) | refused | refused | refused |
 | An address on this computer or your network in the browser | runs | asks once per address | asks once per address | asks once per address | refused |
 | Operating your apps (`computer` server) | runs | asks once per app | not available | not available | looking runs (after your yes), acting refused |
 
@@ -65,8 +65,8 @@ agent").
 The conversation works as in `auto` until it is reset. The terminal UI shows "bypass (paused)", and
 the agent is told. To keep bypass, answer "bypass in this one anyway" when you choose bypass in
 such a conversation (until a reset or a mode change), or set
-`"security": { "bypassWhenTainted": true }` (named by `pine check`). Shell commands there then pass
-the guards on instruction files and git settings. The file tools still refuse.
+`"security": { "bypassWhenTainted": true }` (named by `pine check`). Calls there then pass
+the guards on instruction files and git settings without asking.
 
 ### Plan mode
 

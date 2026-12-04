@@ -79,6 +79,30 @@ test("a folder that a conversation already works in opens that conversation agai
 	assert.equal((await p.api.folders("main")).length, 1);
 });
 
+test("opening a folder explicitly (open-folder or openFolder with fresh) starts a new conversation even when the folder already has one", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const dir = project(t);
+	const base = path.basename(dir);
+	await p.store.openFolder(dir, "main", false, true);
+	const first = p.tab();
+	assert.equal(first.session, base);
+	// Opening the same folder again with fresh=true (as sidebar "Open a Folder with [agent]" does) starts a second conversation.
+	await p.store.openFolder(dir, "main", false, true);
+	const second = p.tab();
+	assert.notEqual(second, first);
+	assert.equal(second.session, `${base}-2`);
+	assert.ok(samePlace(second.folder, dir));
+	// File > Open Folder / Cmd+O ("open-folder") also starts a new conversation.
+	(globalThis as any).window.pine.pickFolder = async () => dir;
+	await p.store.command("open-folder");
+	const third = p.tab();
+	assert.notEqual(third, second);
+	assert.equal(third.session, `${base}-3`);
+	assert.ok(samePlace(third.folder, dir));
+	assert.equal((await p.api.folders("main")).length, 3);
+});
+
 test("the side panel of the conversation opens on its files, shows the part asked for, and is open again when the page is loaded anew", async (t) => {
 	let p = await openPage({ agents: { main: {} } });
 	t.after(() => p.close());
