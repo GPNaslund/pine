@@ -17,7 +17,7 @@ export type HibernatingSocket = {
 	deserializeAttachment(): unknown;
 };
 
-/** The part of the Durable Object's state the meeting uses: its hibernating sockets, nothing of its storage. */
+/** The part of the Durable Object's state the meeting uses: its hibernating sockets alone. */
 export type MeetState = {
 	acceptWebSocket(ws: HibernatingSocket): void;
 	getWebSockets(): HibernatingSocket[];

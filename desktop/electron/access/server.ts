@@ -201,12 +201,34 @@ export function createAccessServer(options: AccessServerOptions): AccessServer {
 				const host = info.destIP.replace(/^\[(.*)\]$/, "$1");
 				if (!admission.pine || !to || host !== to.host || info.destPort !== to.port) return reject();
 				const socket = net.connect(to.port, to.host);
-				socket.once("error", () => reject());
+				const dropSocket = () => socket.destroy();
+				client.once("close", dropSocket);
+				socket.once("error", () => {
+					client.off("close", dropSocket);
+					reject();
+				});
 				socket.once("connect", () => {
+					if (!live.has(entry)) {
+						client.off("close", dropSocket);
+						socket.destroy();
+						return;
+					}
 					const channel = accept();
 					socket.removeAllListeners("error");
-					socket.on("error", () => channel.destroy());
-					channel.on("error", () => socket.destroy());
+					const dropListener = () => client.off("close", dropSocket);
+					socket.on("error", () => {
+						dropListener();
+						channel.destroy();
+					});
+					channel.on("error", () => {
+						dropListener();
+						socket.destroy();
+					});
+					socket.once("close", dropListener);
+					channel.once("close", () => {
+						dropListener();
+						if (!socket.destroyed) socket.destroy();
+					});
 					channel.pipe(socket).pipe(channel);
 				});
 			});
