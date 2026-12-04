@@ -962,7 +962,7 @@ function Agents() {
 	const s = useModel(store);
 	// Which agent's page is open is the app's to say: the side bar and an agent's card open one too.
 	const open = s.settingsAgent;
-	const setOpen = (id?: string) => ((s.settingsAgent = id), s.touch());
+	const setOpen = (id?: string) => s.setSettingsPlace(s.section, id);
 	// The dialog that makes one is the app's (App.tsx), the same one the side bar's agent picker opens.
 	const setAdding = (on: boolean) => ((s.newAgent = on), s.touch());
 	if (open && s.agents.some((a) => a.id === open)) return <AgentPage id={open} back={() => setOpen(undefined)} />;
@@ -4282,7 +4282,7 @@ export function Settings() {
 												{sections.map((x) => (
 													<SidebarMenuItem key={x.id} className="flex-none @3xl/settings:flex-initial">
 														{/* While searching, a section with nothing that fits fades, as in the system's settings; a click on one ends the search. */}
-														<SidebarMenuButton data-section={x.id} data-dimmed={(searching && !hits.has(x.id)) || undefined} isActive={!searching && section === x.id} aria-current={!searching && section === x.id ? "page" : undefined} className={cn(searching && !hits.has(x.id) && "opacity-50")} onClick={() => (setQuery(""), (s.section = x.id), (s.settingsAgent = undefined), s.touch())}><x.icon />{x.label}</SidebarMenuButton>
+														<SidebarMenuButton data-section={x.id} data-dimmed={(searching && !hits.has(x.id)) || undefined} isActive={!searching && section === x.id} aria-current={!searching && section === x.id ? "page" : undefined} className={cn(searching && !hits.has(x.id) && "opacity-50")} onClick={() => (setQuery(""), s.setSettingsPlace(x.id, undefined))}><x.icon />{x.label}</SidebarMenuButton>
 													</SidebarMenuItem>
 												))}
 											</SidebarMenu>

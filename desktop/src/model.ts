@@ -10,6 +10,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
 import { type AgentInfo, api, type Notice, type Approval, type AskedQuestion, type Conversation, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Quota, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
 import { bridge, type ChromeLayout, type Prefs, type ServiceState, type Update, type WindowDraft, type WindowLayout, type WindowTabRef, type WindowWidths } from "./bridge.ts";
+import { isCodeView, isNonChatTab, type ActiveTabRef, type CodeViewName, type DockItem, type NonChatTab } from "../electron/window-layout.ts";
 import { addPrinted, baseName, childKind, errText, eventBody, isGoalRound, learnHome, localAddress, MODES, oneLine, plural, short, shortcut, type Speed, speedOf, speedText, taskSummary, tilde, took, undoLines } from "./text.ts";
 import { runnable } from "./runnable.ts";
 import { type QuoteSource, type SentQuote, withQuotes } from "../../src/quotes.ts";
@@ -158,7 +159,7 @@ const pineNote = (label: unknown, body: unknown): Omit<Of<"event">, "id" | "v"> 
 /** The same as one text, quotes as markdown: for a title, a search, an export. */
 const ownerSaid = (t: Task) => (t.meta?.quotes?.length ? t.prompt : (t.meta?.body ?? t.prompt));
 
-export type CodeView = "agent" | "files" | "changes" | "turn" | "output" | "running" | "board" | "terminal" | "browser";
+export type CodeView = CodeViewName;
 
 /** The two panes a window has besides its tabs: the side panel (of the conversation last in front, the browser among
  *  its parts) and the view of all of pine (which needs no conversation). */
@@ -167,8 +168,25 @@ export type Beside = "code" | "view";
 /** The items of the layout (dock.ts) that are those panes; every other item is a tab's id. */
 export const PANE: Record<Beside, string> = { code: "@code", view: "@view" };
 export const paneOf = (item: string): Beside | undefined => (item === PANE.code ? "code" : item === PANE.view ? "view" : undefined);
-/** An item of the layout as it is kept with the window: a conversation by its name, or a pane. */
-export type DockItem = { agent: string; session: string } | Beside;
+export type { DockItem };
+
+/** Collects any non-chat tabs ("settings", "files", "events", "manual") present in a saved dock tree or activeItem. */
+function nonChatTabsIn(kept: unknown, activeItem?: ActiveTabRef): NonChatTab[] {
+	const out: NonChatTab[] = [];
+	const seen = new Set<NonChatTab>();
+	const add = (item: unknown) => {
+		if (isNonChatTab(item) && !seen.has(item)) (seen.add(item), out.push(item));
+	};
+	const walk = (node: unknown, depth = 0) => {
+		if (!node || typeof node !== "object" || Array.isArray(node) || depth > 24) return;
+		const r = node as Record<string, unknown>;
+		if (r.kind === "group" && Array.isArray(r.items)) for (const item of r.items) add(item);
+		else if (r.kind === "split" && Array.isArray(r.children)) for (const child of r.children) walk(child, depth + 1);
+	};
+	walk(kept);
+	add(activeItem);
+	return out;
+}
 /** The share of the window a pane takes when it opens at the right. */
 const CODE_SHARE = 0.36;
 const VIEW_SHARE = 0.3;
@@ -573,6 +591,11 @@ export class Store extends Model {
 	sidebar = localStorage.getItem("pine.sidebar") !== "hidden";
 	/** Which part of the side panel is in front (its files, the browser, the terminal...). */
 	codeView: CodeView = "files";
+	/** Open file path in the Files view per conversation key ("agent:session") or "home" for the Files tab. */
+	codeFiles = new Map<string, string>();
+	/** Saved scroll positions in CSS pixels ("sidebar", "chat:<agent>:<session>", "file:<at>:<path>"). */
+	scrolls = new Map<string, number>();
+	private layoutSoon?: ReturnType<typeof setTimeout>;
 	/**
 	 * How the window's tabs and panes are arranged in a wide window: groups of tabs side by side and one above another
 	 * (dock.ts). Its items are tabs' ids and the panes (`PANE`). Kept with the window, for the next start.
@@ -739,6 +762,18 @@ export class Store extends Model {
 			this.lensViews = storedLensViews(chrome);
 			this.scope = [...(chrome.shown ?? [])];
 			this.lens = storedLens(chrome.lens);
+			if (chrome.codeView && isCodeView(chrome.codeView)) this.codeView = chrome.codeView;
+		}
+		if (first.windowLayout) {
+			if (first.windowLayout.codeFiles) this.codeFiles = new Map(Object.entries(first.windowLayout.codeFiles));
+			if (first.windowLayout.scroll) this.scrolls = new Map(Object.entries(first.windowLayout.scroll));
+			if (first.windowLayout.settings?.section) this.section = first.windowLayout.settings.section;
+			if (first.windowLayout.settings?.agent) this.settingsAgent = first.windowLayout.settings.agent;
+		}
+		if (typeof window !== "undefined") {
+			window.addEventListener("pagehide", () => {
+				if (this.layoutSoon) this.saveTabs();
+			});
 		}
 		// Whether the event stream is up: a page loaded anew is not told it by an event.
 		this.connected = first.connected === true;
@@ -780,7 +815,7 @@ export class Store extends Model {
 	 */
 	async showInBrowser(tab: Tab, url: string): Promise<void> {
 		const before = { open: this.isOpen("code"), view: this.codeView };
-		this.codeView = "browser";
+		this.setCodeView("browser");
 		this.open("code");
 		this.touch();
 		const state = await api.browserOpen(tab.agent, tab.session, url).catch(() => undefined);
@@ -791,7 +826,7 @@ export class Store extends Model {
 			return this.touch();
 		}
 		// Put back as it was: the side panel closed if it was, and on the part it showed.
-		this.codeView = before.view;
+		this.setCodeView(before.view);
 		if (!before.open) this.close("code");
 		this.flash("This conversation has no browser, so the address opened in your own browser.", "muted", 6000);
 		this.touch();
@@ -848,10 +883,13 @@ export class Store extends Model {
 		this.agents = await this.askAgents().catch(() => this.agents);
 		this.tabs = this.tabs.filter((t) => t.agent !== id || t.kind === "events");
 		if (this.active?.agent === id) this.active = this.tabs[0];
+		if (this.settingsAgent === id) this.settingsAgent = undefined;
+		for (const key of [...this.codeFiles.keys()]) if (key.startsWith(`${id}:`)) this.codeFiles.delete(key);
+		for (const key of [...this.scrolls.keys()]) if (key.startsWith(`chat:${id}:`) || key.startsWith(`file:${id}:`)) this.scrolls.delete(key);
 		this.scope = this.scope.filter((x) => x !== id);
 		this.dropAgentViews((agent) => agent === id);
 		this.keepSideView();
-		this.syncDock();
+		this.saveTabs();
 		if (!this.tabs.length && this.agents[0]) await this.openTab((this.agents.find((a) => a.main) ?? this.agents[0]).id, "main", false);
 		this.conversations.delete(id);
 		this.touch();
@@ -870,12 +908,22 @@ export class Store extends Model {
 		if (!done) return false;
 		const moved = (key: string) => (key === from ? to : key.startsWith(`${from}:`) ? `${to}${key.slice(from.length)}` : /^section:[a-z]+:agent:/.test(key) && key.endsWith(`:agent:${from}`) ? `${key.slice(0, -from.length)}${to}` : key);
 		for (const t of this.tabs) if (t.kind === "chat" && t.agent === from) ((t.agent = to), t.touch());
-		for (const map of [this.conversations, this.groups, this.placed, this.taints, this.sessionModes, this.busy, this.ended, this.titles] as Array<Map<string, unknown>>) {
+		for (const map of [this.conversations, this.groups, this.placed, this.taints, this.sessionModes, this.busy, this.ended, this.titles, this.codeFiles] as Array<Map<string, unknown>>) {
 			for (const [key, value] of [...map]) {
 				if (moved(key) === key) continue;
 				map.delete(key);
 				map.set(moved(key), value);
 			}
+		}
+		for (const [key, value] of [...this.scrolls]) {
+			const next = key.startsWith(`chat:${from}:`)
+				? `chat:${to}${key.slice(5 + from.length)}`
+				: key.startsWith(`file:${from}:`)
+					? `file:${to}${key.slice(5 + from.length)}`
+					: key;
+			if (next === key) continue;
+			this.scrolls.delete(key);
+			this.scrolls.set(next, value);
 		}
 		for (const set of [this.pins, this.folded]) for (const key of [...set]) if (moved(key) !== key) set.delete(key), set.add(moved(key));
 		if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.folded", JSON.stringify([...this.folded]));
@@ -1243,6 +1291,9 @@ export class Store extends Model {
 		this.asked = new Set();
 		this.pendingFind = undefined;
 		this.settingsAgent = undefined;
+		this.codeFiles.clear();
+		this.scrolls.clear();
+		if (this.layoutSoon) ((clearTimeout(this.layoutSoon)), (this.layoutSoon = undefined));
 		this.browser = undefined;
 		this.notices = [];
 		for (const t of this.timers) clearInterval(t);
@@ -1393,6 +1444,7 @@ export class Store extends Model {
 		/** How the tabs were arranged, where that was kept; else which panes were open. */
 		let kept: unknown;
 		let panes = { code: false, view: this.chromeView };
+		let restoredEvents: Tab | undefined;
 		// The window shows once the agents and the tabs are known: the tabs are filled behind it, the one in front first.
 		// Each fill reads its own conversation and writes its own tab only, so the others are filled side by side.
 		this.restoring = true;
@@ -1414,18 +1466,36 @@ export class Store extends Model {
 				this.activate(this.tabs[0]);
 				panes = { code: false, view: false };
 			} else if (initialLayout) {
+				if (initialLayout.codeView && isCodeView(initialLayout.codeView)) this.codeView = initialLayout.codeView;
+				if (initialLayout.codeFiles) this.codeFiles = new Map(Object.entries(initialLayout.codeFiles));
+				if (initialLayout.scroll) this.scrolls = new Map(Object.entries(initialLayout.scroll));
+				if (initialLayout.settings?.section) this.section = initialLayout.settings.section;
+				this.settingsAgent = initialLayout.settings?.agent && this.agents.some((a) => a.id === initialLayout.settings?.agent) ? initialLayout.settings.agent : undefined;
 				const again = initialLayout.tabs.filter((t) => this.agents.some((a) => a.id === t.agent));
-				if (again.length) {
-					for (const t of again) {
-						await this.openTab(t.agent, t.session, false, false);
-						if (epoch !== this.loadEpoch) return;
-					}
-					const chats = this.tabs.filter((t) => t.kind === "chat");
-					this.activate(chats[Math.min(initialLayout.active, chats.length - 1)] ?? this.tabs[0]);
-				} else if (!initialLayout.noTab) {
+				for (const t of again) {
+					await this.openTab(t.agent, t.session, false, false);
+					if (epoch !== this.loadEpoch) return;
+				}
+				for (const kind of nonChatTabsIn(initialLayout.dock, initialLayout.activeItem)) {
+					if (this.tabs.some((t) => t.kind === kind)) continue;
+					const tab = new Tab(kind, kind, "");
+					tab.loaded = true;
+					this.tabs.push(tab);
+					if (kind === "events") restoredEvents = tab;
+				}
+				if (!this.tabs.length && !initialLayout.noTab) {
 					await this.openTab(first.id, "main", false, false);
 					if (epoch !== this.loadEpoch) return;
-					this.activate(this.tabs[0]);
+				}
+				if (this.tabs.length) {
+					const chats = this.tabs.filter((t) => t.kind === "chat");
+					const wanted = initialLayout.activeItem;
+					const frontTab = wanted
+						? isNonChatTab(wanted)
+							? this.tabs.find((t) => t.kind === wanted)
+							: this.tabs.find((t) => t.kind === "chat" && t.agent === wanted.agent && t.session === wanted.session)
+						: undefined;
+					this.activate(frontTab ?? chats[Math.min(initialLayout.active, Math.max(0, chats.length - 1))] ?? this.tabs[0]);
 				}
 				kept = initialLayout.dock;
 				panes = { code: initialLayout.code === true, view: initialLayout.view === true };
@@ -1435,18 +1505,25 @@ export class Store extends Model {
 			} else {
 				const saved = await api.tabs().catch(() => ({ tabs: [] as Array<{ agent: string; session: string }>, active: 0, code: false }));
 				if (epoch !== this.loadEpoch) return;
+				// The page of the web client and the mobile app keeps its arrangement itself: the daemon keeps the tabs.
+				if (typeof bridge.windowLayout !== "function") kept = localDock();
 				const again = saved.tabs.filter((t) => this.agents.some((a) => a.id === t.agent));
-				if (!again.length) await this.openTab(first.id, "main", false, false);
 				for (const t of again) {
 					await this.openTab(t.agent, t.session, false, false);
 					if (epoch !== this.loadEpoch) return;
 				}
+				for (const kind of nonChatTabsIn(kept)) {
+					if (this.tabs.some((t) => t.kind === kind)) continue;
+					const tab = new Tab(kind, kind, "");
+					tab.loaded = true;
+					this.tabs.push(tab);
+					if (kind === "events") restoredEvents = tab;
+				}
+				if (!this.tabs.length) await this.openTab(first.id, "main", false, false);
 				if (epoch !== this.loadEpoch) return;
 				const chats = this.tabs.filter((t) => t.kind === "chat");
 				this.activate(chats[again.length ? Math.min(saved.active, chats.length - 1) : 0] ?? this.tabs[0]);
 				panes.code = saved.code === true;
-				// The page of the web client and the mobile app keeps its arrangement itself: the daemon keeps the tabs.
-				if (typeof bridge.windowLayout !== "function") kept = localDock();
 			}
 		} finally {
 			if (epoch === this.loadEpoch) {
@@ -1457,6 +1534,7 @@ export class Store extends Model {
 		if (epoch !== this.loadEpoch) return;
 		this.arrange(kept, panes);
 		this.saveTabs();
+		if (restoredEvents) void this.fillEvents(restoredEvents);
 		const front = this.active as Tab | undefined;
 		const rest = this.tabs.filter((t) => t !== front && t.kind === "chat");
 		void (async () => {
@@ -2803,9 +2881,82 @@ export class Store extends Model {
 	/** The last save of the tabs, so that what needs the daemon to know a tab (a group for a new conversation) can wait for it. */
 	private tabsSaved: Promise<unknown> = Promise.resolve();
 
+	/** Sets the active view of the side panel and persists it with the window layout. */
+	setCodeView(view: CodeView): void {
+		if (this.codeView === view) return;
+		this.codeView = view;
+		this.saveTabs();
+		this.touch();
+	}
+
+	/** Open file path in the Files view for a conversation key ("agent:session") or "home" for the Files tab. */
+	codeFile(key: string): string | undefined {
+		return this.codeFiles.get(key);
+	}
+
+	/** Sets or clears the open file path in the Files view and persists it with the window layout. */
+	setCodeFile(key: string, file?: string): void {
+		const prev = this.codeFiles.get(key);
+		if (file) {
+			if (prev === file) return;
+			this.codeFiles.delete(key);
+			this.codeFiles.set(key, file);
+			while (this.codeFiles.size > 50) {
+				const oldest = this.codeFiles.keys().next().value;
+				if (oldest !== undefined) this.codeFiles.delete(oldest);
+			}
+		} else {
+			if (prev === undefined) return;
+			this.codeFiles.delete(key);
+		}
+		this.saveTabs();
+	}
+
+	/** Sets the Settings tab's section and agent page, persisting with the window layout. */
+	setSettingsPlace(section: string, agent?: string): void {
+		if (this.section === section && this.settingsAgent === agent) return;
+		this.section = section;
+		this.settingsAgent = agent;
+		this.saveTabs();
+		this.touch();
+	}
+
+	/** Saved scroll position (in CSS pixels) for `key`, or 0 when none is stored. */
+	scrollOf(key: string): number {
+		return this.scrolls.get(key) ?? 0;
+	}
+
+	/** Updates a saved scroll position (`top <= 0` clears it) and schedules a debounced layout save. */
+	setScroll(key: string, top: number): void {
+		const rounded = Number.isFinite(top) && top > 0 ? Math.round(top) : 0;
+		const prev = this.scrolls.get(key) ?? 0;
+		if (rounded === prev) return;
+		if (rounded <= 0) {
+			this.scrolls.delete(key);
+		} else {
+			this.scrolls.delete(key);
+			this.scrolls.set(key, rounded);
+			while (this.scrolls.size > 100) {
+				const oldest = this.scrolls.keys().next().value;
+				if (oldest !== undefined) this.scrolls.delete(oldest);
+			}
+		}
+		this.saveLayoutSoon();
+	}
+
+	private saveLayoutSoon(): void {
+		if (this.restoring || !this.opened || this.service.status !== "ready") return;
+		if (this.layoutSoon) clearTimeout(this.layoutSoon);
+		this.layoutSoon = setTimeout(() => {
+			this.layoutSoon = undefined;
+			this.reportLayout();
+		}, 350);
+	}
+
 	private saveTabs(): void {
 		this.syncDock();
 		if (this.restoring) return;
+		if (this.layoutSoon) ((clearTimeout(this.layoutSoon)), (this.layoutSoon = undefined));
 		this.reportLayout();
 	}
 
@@ -2814,15 +2965,30 @@ export class Store extends Model {
 		if (this.restoring || !this.opened || this.service.status !== "ready") return;
 		const chats = this.ordered.filter((t) => t.kind === "chat");
 		const activeIndex = Math.max(0, chats.indexOf(this.active!));
+		const activeItem: ActiveTabRef | undefined = !this.active
+			? undefined
+			: this.active.kind === "chat"
+				? { agent: this.active.agent, session: this.active.session }
+				: isNonChatTab(this.active.kind)
+					? this.active.kind
+					: undefined;
 		const arranged = dock.save(this.dock, (item) => this.keepItem(item));
+		const settings = this.tabs.some((t) => t.kind === "settings") || this.section !== "general" || this.settingsAgent
+			? { section: this.section, ...(this.settingsAgent ? { agent: this.settingsAgent } : {}) }
+			: undefined;
 		if (typeof bridge.windowLayout === "function") {
 			const snapshot: WindowLayout = {
 				...(this.service.host ? { host: this.service.host } : {}),
 				tabs: chats.map((t) => ({ agent: t.agent, session: t.session })),
 				active: activeIndex,
-				...(chats.length === 0 ? { noTab: true } : {}),
+				...(activeItem ? { activeItem } : {}),
+				...(this.tabs.length === 0 ? { noTab: true } : {}),
 				sidebar: this.sidebar,
 				code: this.hasPane("code"),
+				codeView: this.codeView,
+				...(this.codeFiles.size ? { codeFiles: Object.fromEntries(this.codeFiles) } : {}),
+				...(settings ? { settings } : {}),
+				...(this.scrolls.size ? { scroll: Object.fromEntries(this.scrolls) } : {}),
 				aside: false,
 				view: this.hasPane("view"),
 				dock: arranged,
@@ -2874,17 +3040,21 @@ export class Store extends Model {
 		return Boolean(dock.groupHolding(this.dock, PANE[which]));
 	}
 
-	/** An item as it is kept: a conversation by its name, a pane by its; a tab of another kind is not kept (it is not opened again at the start). */
+	/** An item as it is kept: a conversation by its name, a non-chat tab by its kind, or a pane by its name. */
 	private keepItem(item: string): DockItem | undefined {
 		const pane = paneOf(item);
 		if (pane) return pane;
 		const tab = this.tabOf(item);
-		return tab?.kind === "chat" ? { agent: tab.agent, session: tab.session } : undefined;
+		if (!tab) return undefined;
+		if (tab.kind === "chat") return { agent: tab.agent, session: tab.session };
+		if (isNonChatTab(tab.kind)) return tab.kind;
+		return undefined;
 	}
 
-	/** A kept item read back: the open tab of that conversation, or the pane. */
+	/** A kept item read back: the open tab of that conversation/kind, or the pane. */
 	private readItem(raw: unknown): string | undefined {
 		if (raw === "code" || raw === "view") return PANE[raw];
+		if (isNonChatTab(raw)) return this.tabs.find((t) => t.kind === raw)?.item;
 		if (!raw || typeof raw !== "object") return undefined;
 		const { agent, session } = raw as Record<string, unknown>;
 		return this.tabs.find((t) => t.kind === "chat" && t.agent === agent && t.session === session)?.item;
@@ -4494,7 +4664,7 @@ export class Store extends Model {
 		tab.runs.push(ok.text);
 		tab.touch();
 		if (this.active !== tab) this.activate(tab);
-		this.codeView = "terminal";
+		this.setCodeView("terminal");
 		this.open("code");
 		this.touch();
 	}
@@ -4507,7 +4677,7 @@ export class Store extends Model {
 		if (name.startsWith("focus:")) return this.activate(this.tabs.find((t) => t.key === name.slice(6)));
 		if (name.startsWith("tab-")) return this.activate(this.siblings(this.active)[Number(name.slice(4)) - 1]);
 		if (name.startsWith("code-")) {
-			this.codeView = name.slice(5) as CodeView;
+			this.setCodeView(name.slice(5) as CodeView);
 			this.open("code");
 			return this.touch();
 		}
@@ -4529,7 +4699,7 @@ export class Store extends Model {
 			case "browser":
 				// The browser is a part of the side panel: the key shows it there, and puts the panel away when it is in front.
 				if (this.shown("code") && this.codeView === "browser") return this.toggle("code");
-				this.codeView = "browser";
+				this.setCodeView("browser");
 				this.open("code");
 				return this.touch();
 			case "view":
@@ -5085,7 +5255,7 @@ export class Store extends Model {
 				const key = `${p.task}:${p.call}`;
 				if (p.phase === "start") {
 					// The agent wants its owner to see the browser: it is a part of the side panel.
-					if (/(^|_)browser_show$/.test(String(p.tool)) && tab === this.active && depth === 0) ((this.codeView = "browser"), this.open("code"));
+					if (/(^|_)browser_show$/.test(String(p.tool)) && tab === this.active && depth === 0) (this.setCodeView("browser"), this.open("code"));
 					tab.toolCalls++;
 					if (depth === 0) this.foldWords(tab, p.task);
 					// A question to the owner is not work: it stands in the thread as what was asked. What it asked comes with

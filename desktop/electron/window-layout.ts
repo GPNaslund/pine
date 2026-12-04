@@ -45,14 +45,24 @@ export interface WindowLayout {
 	host?: string;
 	tabs: WindowTabRef[];
 	active: number;
+	/** The active tab (a conversation, or a non-chat tab such as Settings, Files, Events, or Manual). */
+	activeItem?: ActiveTabRef;
 	noTab?: boolean;
 	sidebar: boolean;
 	code: boolean;
+	/** Which view of the side panel is open ("files", "changes", "terminal", "browser", ...). */
+	codeView?: CodeViewName;
+	/** Open file path in the Files view, per conversation key ("agent:session") or "home" for the Files tab. */
+	codeFiles?: Record<string, string>;
+	/** Settings tab state (selected section and agent page), when kept. */
+	settings?: WindowSettingsState;
+	/** Saved scroll positions ("sidebar", "chat:<agent>:<session>", "file:<at>:<path>"). */
+	scroll?: Record<string, number>;
 	/** Whether the browser's aside was open: a window of an app before the browser went into the side panel. Read, never written. */
 	aside: boolean;
 	view: boolean;
 	order?: string[];
-	/** How the tabs and panes are arranged (desktop/src/dock.ts), conversations by name. */
+	/** How the tabs and panes are arranged (desktop/src/dock.ts), conversations and non-chat tabs by name. */
 	dock?: Saved<DockItem>;
 	widths: WindowWidths;
 	folded: string[];
@@ -79,18 +89,48 @@ export const DEFAULT_LENS: Lens = "all";
 
 export const isLens = (value: unknown): value is Lens => typeof value === "string" && (LENSES as readonly string[]).includes(value);
 
-/** An item of a kept arrangement: a conversation, or one of the two panes. */
-export type DockItem = WindowTabRef | "code" | "view";
+/** Non-chat tabs that can be persisted in a window's dock and restored across restarts. */
+export const NON_CHAT_TABS = ["settings", "files", "events", "manual"] as const;
+
+export type NonChatTab = (typeof NON_CHAT_TABS)[number];
+
+export const isNonChatTab = (value: unknown): value is NonChatTab => typeof value === "string" && (NON_CHAT_TABS as readonly string[]).includes(value);
+
+/** Side panel views that can be persisted across restarts. */
+export const CODE_VIEWS = ["agent", "files", "changes", "turn", "output", "running", "board", "terminal", "browser"] as const;
+
+export type CodeViewName = (typeof CODE_VIEWS)[number];
+
+export const isCodeView = (value: unknown): value is CodeViewName => typeof value === "string" && (CODE_VIEWS as readonly string[]).includes(value);
+
+/** Reference to whichever tab is active in a window (chat conversation or non-chat tab). */
+export type ActiveTabRef = WindowTabRef | NonChatTab;
+
+/** Persisted state for the Settings tab. */
+export interface WindowSettingsState {
+	section?: string;
+	agent?: string;
+}
+
+/** An item of a kept arrangement: a conversation, a non-chat tab, or one of the two panes. */
+export type DockItem = WindowTabRef | NonChatTab | "code" | "view";
+
+/** Sanitizes an active tab reference. */
+export function cleanActiveTabRef(raw: unknown): ActiveTabRef | undefined {
+	if (isNonChatTab(raw)) return raw;
+	const [tab] = cleanTabs([raw]);
+	return tab;
+}
 
 /** Sanitizes an item of a kept arrangement. */
 export function cleanDockItem(raw: unknown): DockItem | undefined {
-	if (raw === "code" || raw === "view") return raw;
+	if (raw === "code" || raw === "view" || isNonChatTab(raw)) return raw;
 	const [tab] = cleanTabs([raw]);
 	return tab;
 }
 
 /** Chrome-only layout preserved as the fallback when reopening after all windows are closed. */
-export type ChromeLayout = Pick<WindowLayout, "sidebar" | "aside" | "view" | "order" | "widths" | "folded" | "lens" | "pinned" | "named" | "grouped" | "sorted" | "filtered" | "shown">;
+export type ChromeLayout = Pick<WindowLayout, "sidebar" | "aside" | "view" | "codeView" | "order" | "widths" | "folded" | "lens" | "pinned" | "named" | "grouped" | "sorted" | "filtered" | "shown">;
 
 /** Options for opening a new desktop window via `bridge.newWindow`. */
 export interface NewWindowOptions {
@@ -110,6 +150,8 @@ export interface WindowBounds {
 	y?: number;
 	width: number;
 	height: number;
+	maximized?: boolean;
+	fullScreen?: boolean;
 }
 
 /** Persisted snapshot of one open desktop window in prefs.json. */
@@ -231,6 +273,42 @@ function cleanNamed(raw: unknown): Record<string, string> | undefined {
 	return Object.keys(out).length ? out : undefined;
 }
 
+/** Sanitizes open file paths per conversation (or "home" for the Files tab). */
+function cleanCodeFiles(raw: unknown): Record<string, string> | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const out: Record<string, string> = {};
+	for (const [key, file] of Object.entries(raw as Record<string, unknown>)) {
+		if (!key || key.length > 200 || typeof file !== "string" || !file || file.length > 400 || file.includes("\0")) continue;
+		out[key] = file;
+		if (Object.keys(out).length >= 50) break;
+	}
+	return Object.keys(out).length ? out : undefined;
+}
+
+/** Sanitizes persisted Settings tab state. */
+function cleanSettings(raw: unknown): WindowSettingsState | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const r = raw as Record<string, unknown>;
+	const section = typeof r.section === "string" && /^[a-z0-9-]{1,40}$/.test(r.section) ? r.section : undefined;
+	const agent = typeof r.agent === "string" && r.agent.length > 0 && r.agent.length <= 60 ? r.agent : undefined;
+	if (!section && !agent) return undefined;
+	return { ...(section ? { section } : {}), ...(agent ? { agent } : {}) };
+}
+
+/** Sanitizes persisted scroll offsets (in CSS pixels, non-zero positive integers). */
+function cleanScroll(raw: unknown): Record<string, number> | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const out: Record<string, number> = {};
+	for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+		if (!key || key.length > 400 || key.includes("\0")) continue;
+		const n = Number(value);
+		if (!Number.isFinite(n) || n <= 0 || n > 10_000_000) continue;
+		out[key] = Math.round(n);
+		if (Object.keys(out).length >= 100) break;
+	}
+	return Object.keys(out).length ? out : undefined;
+}
+
 /** Sanitizes a `WindowLayout` from disk or IPC. */
 export function cleanWindowLayout(raw: unknown): WindowLayout | undefined {
 	if (!raw || typeof raw !== "object") return undefined;
@@ -238,9 +316,14 @@ export function cleanWindowLayout(raw: unknown): WindowLayout | undefined {
 	const tabs = cleanTabs(r.tabs);
 	const activeNum = Number(r.active);
 	const active = Number.isInteger(activeNum) && activeNum >= 0 ? Math.min(activeNum, Math.max(0, tabs.length - 1)) : 0;
+	const activeItem = cleanActiveTabRef(r.activeItem);
 	const host = typeof r.host === "string" && r.host ? r.host : undefined;
 	const order = cleanOrder(r.order);
 	const dock = cleanSaved(r.dock, cleanDockItem);
+	const codeView = isCodeView(r.codeView) ? r.codeView : undefined;
+	const codeFiles = cleanCodeFiles(r.codeFiles);
+	const settings = cleanSettings(r.settings);
+	const scroll = cleanScroll(r.scroll);
 	const lens = isLens(r.lens) ? r.lens : undefined;
 	const pinned = cleanFolded(r.pinned);
 	const named = cleanNamed(r.named);
@@ -252,9 +335,14 @@ export function cleanWindowLayout(raw: unknown): WindowLayout | undefined {
 		...(host ? { host } : {}),
 		tabs,
 		active,
+		...(activeItem ? { activeItem } : {}),
 		...(r.noTab === true ? { noTab: true } : {}),
 		sidebar: r.sidebar !== false,
 		code: r.code === true,
+		...(codeView ? { codeView } : {}),
+		...(codeFiles ? { codeFiles } : {}),
+		...(settings ? { settings } : {}),
+		...(scroll ? { scroll } : {}),
 		aside: r.aside === true,
 		view: r.view === true,
 		...(order ? { order } : {}),
@@ -276,6 +364,7 @@ export function cleanChromeLayout(raw: unknown): ChromeLayout | undefined {
 	if (!raw || typeof raw !== "object") return undefined;
 	const r = raw as Record<string, unknown>;
 	const order = cleanOrder(r.order);
+	const codeView = isCodeView(r.codeView) ? r.codeView : undefined;
 	const lens = isLens(r.lens) ? r.lens : undefined;
 	const pinned = cleanFolded(r.pinned);
 	const named = cleanNamed(r.named);
@@ -287,6 +376,7 @@ export function cleanChromeLayout(raw: unknown): ChromeLayout | undefined {
 		sidebar: r.sidebar !== false,
 		aside: r.aside === true,
 		view: r.view === true,
+		...(codeView ? { codeView } : {}),
 		...(order ? { order } : {}),
 		widths: cleanWidths(r.widths),
 		folded: cleanFolded(r.folded),
@@ -306,6 +396,7 @@ export function chromeOf(layout: WindowLayout): ChromeLayout {
 		sidebar: layout.sidebar,
 		aside: layout.aside,
 		view: layout.view,
+		...(layout.codeView ? { codeView: layout.codeView } : {}),
 		...(layout.order ? { order: [...layout.order] } : {}),
 		widths: { ...layout.widths },
 		folded: [...layout.folded],
@@ -333,6 +424,8 @@ export function cleanBounds(raw: unknown): WindowBounds | undefined {
 		...(Number.isFinite(y) ? { y: Math.round(y) } : {}),
 		width: Math.round(width),
 		height: Math.round(height),
+		...(r.maximized === true ? { maximized: true } : {}),
+		...(r.fullScreen === true ? { fullScreen: true } : {}),
 	};
 }
 
@@ -349,8 +442,20 @@ export function cleanWindows(raw: unknown, hosts: string[]): WindowSnapshot[] {
 		const host = hostKnown ? rawHost : undefined;
 		let layout = cleanWindowLayout(r.layout);
 		if (layout && !hostKnown) {
-			// Host was removed since last save: keep chrome layout, drop stale remote tabs.
-			layout = { ...layout, host: undefined, tabs: [], active: 0, noTab: false };
+			// Host was removed since last save: keep chrome layout, drop stale remote tabs and host-specific state.
+			const settings = layout.settings?.section ? { section: layout.settings.section } : undefined;
+			layout = {
+				...layout,
+				host: undefined,
+				tabs: [],
+				active: 0,
+				activeItem: undefined,
+				noTab: false,
+				dock: undefined,
+				codeFiles: undefined,
+				settings,
+				scroll: undefined,
+			};
 		}
 		out.push({ ...(bounds ? { bounds } : {}), ...(host ? { host } : {}), ...(layout ? { layout } : {}) });
 		if (out.length >= MAX_WINDOWS) break;
@@ -494,6 +599,23 @@ export function tearOffBounds(point: { x: number; y: number }, size: { width: nu
 	const x = Math.max(workArea.x, Math.min(point.x - TEAR_OFF_GRIP.x, workArea.x + workArea.width - width));
 	const y = Math.max(workArea.y, Math.min(point.y - TEAR_OFF_GRIP.y, workArea.y + workArea.height - height));
 	return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
+}
+
+/** Ensures restored window bounds have enough visible area on at least one display workArea; clamps to the first workArea if off-screen. */
+export function fitBounds(bounds: WindowBounds, workAreas: Rect[]): WindowBounds {
+	if (!workAreas.length || bounds.x === undefined || bounds.y === undefined) return bounds;
+	const visible = workAreas.some((wa) => {
+		const ix = Math.max(0, Math.min(bounds.x! + bounds.width, wa.x + wa.width) - Math.max(bounds.x!, wa.x));
+		const iy = Math.max(0, Math.min(bounds.y! + bounds.height, wa.y + wa.height) - Math.max(bounds.y!, wa.y));
+		return ix >= Math.min(100, bounds.width) && iy >= Math.min(60, bounds.height);
+	});
+	if (visible) return bounds;
+	const wa = workAreas[0];
+	const width = Math.min(bounds.width, wa.width);
+	const height = Math.min(bounds.height, wa.height);
+	const x = Math.max(wa.x, Math.min(bounds.x, wa.x + wa.width - width));
+	const y = Math.max(wa.y, Math.min(bounds.y, wa.y + wa.height - height));
+	return { ...bounds, x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
 }
 
 /** Offset in pixels for cascading a new window from an existing window. */

@@ -21,6 +21,7 @@
 import "./page-hooks.mjs";
 import { harness, type Harness, PATIENCE } from "../../../test/support/harness.ts";
 import { callDaemon, type Daemon, followEvents } from "../../electron/daemon.ts";
+import { cleanWindowLayout, type WindowLayout } from "../../electron/window-layout.ts";
 import type { AppState, PageBridge, Prefs } from "../../src/bridge.ts";
 import type { Store, Tab } from "../../src/model.ts";
 import type { Said } from "./toast-stub.ts";
@@ -46,6 +47,8 @@ export interface Page {
 	outside: Array<{ what: "open" | "notify" | "badge" | "reveal"; args: unknown[] }>;
 	/** The preferences the app keeps for the page, as they are now. */
 	prefs(): Prefs;
+	/** The last window layout snapshot saved via `bridge.windowLayout` (when `desktopLayout: true`). */
+	windowLayout(): WindowLayout | undefined;
 	/** The tab in front; fails when there is none. */
 	tab(): Tab;
 	/** The answers in a tab (the one in front without one), as their text. */
@@ -129,6 +132,9 @@ type Options = {
 	platform?: string;
 	narrow?: boolean;
 	boot?: boolean;
+	/** Emulates Electron's `bridge.windowLayout` persistence across `reload()`. */
+	desktopLayout?: boolean;
+	windowLayout?: WindowLayout;
 	/** Variables of the environment the daemon reads (the ones that exist for tests: PINE_LOGIN_STAND_IN, PINE_LOCAL_PORTS...), set before it starts and put back when the page closes. */
 	env?: Record<string, string>;
 };
@@ -172,6 +178,7 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 		async (...args: unknown[]) =>
 			void outside.push({ what, args });
 	let prefs = { keepRunning: false, hosts: [], notify: false, updates: false, questionCards: true, ...(spec.prefs ?? {}) } as Prefs;
+	let savedLayout: WindowLayout | undefined = spec.windowLayout ? cleanWindowLayout(spec.windowLayout) : undefined;
 	const state = () => ({ status: "ready" as const, mode: "attached", started: false, home: h.home, version: "0.0.0-test", from: "a test" });
 	const following = new AbortController();
 	let up = false;
@@ -181,7 +188,24 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 
 	// What the page's own stand-in for a browser is (src/preview-bridge.ts), with the daemon asked directly.
 	const bridge: Omit<PageBridge, "termFocus"> & { termFocus: () => undefined } = {
-		state: async (): Promise<AppState> => ({ state: state(), connected: up, home: h.home, prefs: { ...prefs }, platform: spec.platform ?? "darwin", focused: true, updates: false, versions: { app: "test", electron: "none" } }),
+		state: async (): Promise<AppState> => ({
+			state: state(),
+			connected: up,
+			home: h.home,
+			prefs: { ...prefs },
+			...(savedLayout ? { windowLayout: savedLayout } : {}),
+			platform: spec.platform ?? "darwin",
+			focused: true,
+			updates: false,
+			versions: { app: "test", electron: "none" },
+		}),
+		...(spec.desktopLayout
+			? {
+					windowLayout: async (raw: WindowLayout) => {
+						savedLayout = cleanWindowLayout(raw);
+					},
+				}
+			: {}),
 		ready: () => {
 			followEvents(daemon, following.signal, {
 				batch: (events) => listeners.events.forEach((fn) => fn(events)),
@@ -248,6 +272,7 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 		toasts: said,
 		outside,
 		prefs: () => ({ ...prefs }),
+		windowLayout: () => savedLayout,
 		tab: () => {
 			if (!store.active) throw new Error(`no tab is in front (tabs: ${store.tabs.map((t) => `${t.agent}/${t.session}`).join(", ") || "none"})`);
 			return store.active;
@@ -278,7 +303,7 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 			open.delete(page);
 			following.abort();
 			w.end();
-			next = await attach(h, { ...spec, prefs }, w.kept);
+			next = await attach(h, { ...spec, prefs, ...(spec.desktopLayout ? { windowLayout: savedLayout } : {}) }, w.kept);
 			return next;
 		},
 		close: async () => {

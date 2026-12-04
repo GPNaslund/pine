@@ -264,6 +264,60 @@ export function Sidebar() {
 	const older = s.service.status === "ready" && s.service.olderThan ? s.service : undefined;
 	const { isMobile, setOpenMobile } = useSidebar();
 	const { Body } = LENS_VIEW[s.lens];
+	const sideScroll = useRef<HTMLDivElement>(null);
+	const sideRestored = useRef(false);
+	useEffect(() => {
+		const root = sideScroll.current;
+		const view = root?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
+		if (!view) return;
+		let interacted = false;
+		const markInteracted = () => {
+			interacted = true;
+			sideRestored.current = true;
+		};
+		const tryRestore = () => {
+			if (sideRestored.current || interacted) return;
+			const want = store.scrollOf("sidebar");
+			if (want <= 0) {
+				if (store.opened) sideRestored.current = true;
+				return;
+			}
+			const max = view.scrollHeight - view.clientHeight;
+			if (max >= want) {
+				view.scrollTop = want;
+				sideRestored.current = true;
+			} else if (max > 0) {
+				view.scrollTop = max;
+			}
+		};
+		const onScroll = () => {
+			if (!sideRestored.current && !interacted) return;
+			store.setScroll("sidebar", view.scrollTop);
+		};
+		tryRestore();
+		const target = view.firstElementChild;
+		const ro = typeof ResizeObserver !== "undefined" && target ? new ResizeObserver(tryRestore) : undefined;
+		if (ro && target) ro.observe(target);
+		const giveUp = setTimeout(() => {
+			tryRestore();
+			sideRestored.current = true;
+			ro?.disconnect();
+		}, 1500);
+		view.addEventListener("scroll", onScroll, { passive: true });
+		view.addEventListener("wheel", markInteracted, { passive: true });
+		view.addEventListener("pointerdown", markInteracted, { passive: true });
+		view.addEventListener("touchstart", markInteracted, { passive: true });
+		view.addEventListener("keydown", markInteracted, { passive: true });
+		return () => {
+			clearTimeout(giveUp);
+			ro?.disconnect();
+			view.removeEventListener("scroll", onScroll);
+			view.removeEventListener("wheel", markInteracted);
+			view.removeEventListener("pointerdown", markInteracted);
+			view.removeEventListener("touchstart", markInteracted);
+			view.removeEventListener("keydown", markInteracted);
+		};
+	}, [s.opened, s.agents.length, s.conversations.size]);
 	// shadcn's stock Sidebar. In a wide window it is fixed in its place (the panel around it sets its width),
 	// its background left to the window behind it, which is the system's material on a Mac, and where nothing
 	// is to click it moves the window, like the bar along the top. In a narrow one it is stock's own sheet over
@@ -289,7 +343,7 @@ export function Sidebar() {
 			<SidebarHeader className="pt-0">
 				<LensHeader />
 			</SidebarHeader>
-			<SidebarContent>
+			<SidebarContent ref={sideScroll}>
 				<ScrollArea className="flex min-h-0 min-w-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade *:data-[slot=scroll-area-scrollbar]:pointer-events-none *:data-[slot=scroll-area-scrollbar]:opacity-0 *:data-[slot=scroll-area-scrollbar]:transition-opacity *:data-[slot=scroll-area-scrollbar]:data-hovering:pointer-events-auto *:data-[slot=scroll-area-scrollbar]:data-hovering:opacity-100 *:data-[slot=scroll-area-scrollbar]:data-scrolling:pointer-events-auto *:data-[slot=scroll-area-scrollbar]:data-scrolling:opacity-100">
 					<ScrollContent><Body /></ScrollContent>
 				</ScrollArea>

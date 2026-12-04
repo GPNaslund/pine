@@ -4,7 +4,7 @@
 // is Message Scroller, a turn is Message (and Bubble for the owner's), the work of a turn is Trace
 // (Task, Tool, Reasoning, Subagent and Plan), a request is an Item (Confirmation), a note is a Marker.
 import { ArrowUpRightIcon, BookmarkIcon, BrainIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CircleCheckIcon, CircleDotIcon, CircleIcon, ClockIcon, FolderIcon, GitBranchIcon, InfoIcon, ListChecksIcon, type LucideIcon, MessageCircleQuestionIcon, PaperclipIcon, PlayIcon, QuoteIcon, ReplyIcon, SearchIcon, SettingsIcon, SquareIcon, StarIcon, TargetIcon, TriangleAlertIcon, CopyIcon, Undo2Icon, UsersIcon, XIcon, ZapIcon } from "lucide-react";
-import { Fragment, memo, type ReactNode, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, memo, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Sound } from "@/components/sound";
 import { contextMenu } from "@/components/page-menu";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -1291,6 +1291,66 @@ function flash(el: HTMLElement) {
 	);
 }
 
+/**
+ * Saves and restores a conversation's scroll offset across tab switches and app restarts.
+ * Near the bottom (`<= 24px`), clears the saved offset so the thread opens at the end and follows new messages.
+ */
+function ScrollMemory({ tab, root, initial }: { tab: Tab; root: RefObject<HTMLElement | null>; initial: number }) {
+	const key = `chat:${tab.key}`;
+	useLayoutEffect(() => {
+		const el = root.current;
+		if (!el) return;
+		let restoring = initial > 0;
+		let interacted = false;
+		const markInteracted = () => {
+			interacted = true;
+			restoring = false;
+		};
+		let frame = 0;
+		let later: ReturnType<typeof setTimeout> | undefined;
+		const apply = () => {
+			if (!restoring || interacted) return;
+			if (store.pendingQuote?.key === tab.key || store.pendingBookmark?.key === tab.key || store.pendingFind?.key === tab.key) {
+				restoring = false;
+				return;
+			}
+			el.scrollTop = initial;
+		};
+		if (restoring) {
+			apply();
+			frame = requestAnimationFrame(() => {
+				apply();
+				later = setTimeout(() => {
+					apply();
+					restoring = false;
+				}, 80);
+			});
+		}
+		const onScroll = () => {
+			if (restoring) return;
+			if (el.scrollHeight <= el.clientHeight) return;
+			const dist = el.scrollHeight - el.clientHeight - el.scrollTop;
+			if (dist <= 24) store.setScroll(key, 0);
+			else store.setScroll(key, Math.max(1, Math.round(el.scrollTop)));
+		};
+		el.addEventListener("scroll", onScroll, { passive: true });
+		el.addEventListener("wheel", markInteracted, { passive: true });
+		el.addEventListener("pointerdown", markInteracted, { passive: true });
+		el.addEventListener("touchstart", markInteracted, { passive: true });
+		el.addEventListener("keydown", markInteracted, { passive: true });
+		return () => {
+			cancelAnimationFrame(frame);
+			if (later) clearTimeout(later);
+			el.removeEventListener("scroll", onScroll);
+			el.removeEventListener("wheel", markInteracted);
+			el.removeEventListener("pointerdown", markInteracted);
+			el.removeEventListener("touchstart", markInteracted);
+			el.removeEventListener("keydown", markInteracted);
+		};
+	}, [key, initial, root, tab.key]);
+	return null;
+}
+
 function QuoteJump({ tab, root }: { tab: Tab; root: RefObject<HTMLElement | null> }) {
 	const { scrollToMessage, scrollToStart } = useMessageScroller();
 	const go = () => {
@@ -1489,6 +1549,9 @@ export function Conversation({ tab }: { tab: Tab }) {
 		return () => clearTimeout(t);
 	}, [glide, seen]);
 	const chat = tab.kind === "chat";
+	const initialScroll = useRef<number | undefined>(undefined);
+	if (loaded && initialScroll.current === undefined) initialScroll.current = chat ? store.scrollOf(`chat:${tab.key}`) : 0;
+	const savedScroll = initialScroll.current ?? 0;
 	const setupTab = store.isSetup(tab);
 	const above = store.cardAbove(tab);
 	// What the card above the composer tells the composer (`HostedCard`): one for this view of the conversation.
@@ -1511,8 +1574,9 @@ export function Conversation({ tab }: { tab: Tab }) {
 				<ConversationSkeleton />
 			) : (
 				// Message Scroller follows what arrives while the reader is at the end, holds still when
-				// they went up, and brings them back with its button. A tab opens at its end.
-				<MessageScrollerProvider autoScroll defaultScrollPosition="end">
+				// they went up, and brings them back with its button. A tab opens at its end unless a scrolled-up position was saved.
+				<MessageScrollerProvider autoScroll defaultScrollPosition={savedScroll > 0 ? "start" : "end"}>
+					{chat ? <ScrollMemory tab={tab} root={scroller} initial={savedScroll} /> : null}
 					<QuoteJump tab={tab} root={scroller} />
 					<BookmarkJump tab={tab} root={scroller} />
 					<FollowSent sent={scroll === "follow" ? sent : undefined} />

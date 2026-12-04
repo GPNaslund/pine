@@ -2,13 +2,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+	cleanActiveTabRef,
 	cleanBounds,
+	cleanDockItem,
 	cleanNewWindowOptions,
 	cleanTabDrag,
 	cleanTabDragEnd,
 	cleanTabs,
 	cleanWindowLayout,
 	cleanWindows,
+	fitBounds,
 	MAX_WINDOWS,
 } from "../electron/window-layout.ts";
 
@@ -147,4 +150,94 @@ test("cleanWindowLayout keeps lens and per-agent grouped, sorted, and filtered v
 	assert.deepEqual(cleaned?.grouped, { all: "time", "all:dev": "agent", "automations:main": "none" });
 	assert.deepEqual(cleaned?.sorted, { all: "name:up", "all:dev": "last:down" });
 	assert.deepEqual(cleaned?.filtered, { all: ["unread"], "all:dev": ["working", "pinned"] });
+});
+
+test("cleanBounds keeps maximized/fullScreen flags and fitBounds clamps off-screen windows", () => {
+	assert.deepEqual(cleanBounds({ x: 10, y: 20, width: 1000, height: 700, maximized: true }), { x: 10, y: 20, width: 1000, height: 700, maximized: true });
+	assert.deepEqual(cleanBounds({ x: 10, y: 20, width: 1000, height: 700, fullScreen: true, maximized: "yes" }), { x: 10, y: 20, width: 1000, height: 700, fullScreen: true });
+
+	const primary = { x: 0, y: 0, width: 1440, height: 900 };
+	const external = { x: 1440, y: 0, width: 1920, height: 1080 };
+	// Visible on second monitor: left untouched.
+	assert.deepEqual(fitBounds({ x: 1600, y: 100, width: 1000, height: 700 }, [primary, external]), { x: 1600, y: 100, width: 1000, height: 700 });
+	// External monitor unplugged: clamped into primary workArea while preserving flags.
+	assert.deepEqual(fitBounds({ x: 2000, y: 1200, width: 1600, height: 1000, maximized: true }, [primary]), { x: 0, y: 0, width: 1440, height: 900, maximized: true });
+});
+
+test("cleanWindowLayout persists non-chat dock items, activeItem, codeView, codeFiles, settings, and scroll with strict sanitization", () => {
+	assert.equal(cleanDockItem("settings"), "settings");
+	assert.equal(cleanDockItem("files"), "files");
+	assert.equal(cleanDockItem("events"), "events");
+	assert.equal(cleanDockItem("manual"), "manual");
+	assert.equal(cleanDockItem("unknown"), undefined);
+	assert.equal(cleanActiveTabRef("code"), undefined);
+	assert.equal(cleanActiveTabRef("settings"), "settings");
+	assert.deepEqual(cleanActiveTabRef({ agent: "dev", session: "s1" }), { agent: "dev", session: "s1" });
+
+	const cleaned = cleanWindowLayout({
+		tabs: [{ agent: "main", session: "main" }],
+		active: 0,
+		activeItem: "settings",
+		code: true,
+		codeView: "terminal",
+		codeFiles: { "main:main": "src/app.ts", home: "AGENTS.md", bad: "a\0b", "": "x", toolong: "x".repeat(401) },
+		settings: { section: "agents", agent: "dev" },
+		scroll: { sidebar: 120.4, "chat:main:main": 450, "file:main:main:src/app.ts": 88, zero: 0, neg: -10, huge: 99_999_999, "bad\0": 50 },
+		dock: {
+			kind: "split",
+			dir: "row",
+			sizes: [0.6, 0.4],
+			children: [
+				{ kind: "group", items: [{ agent: "main", session: "main" }, "settings", "files"], front: 1 },
+				{ kind: "group", items: ["events", "manual", "code"], front: 0 },
+			],
+		},
+	});
+	assert.equal(cleaned?.activeItem, "settings");
+	assert.equal(cleaned?.codeView, "terminal");
+	assert.deepEqual(cleaned?.codeFiles, { "main:main": "src/app.ts", home: "AGENTS.md" });
+	assert.deepEqual(cleaned?.settings, { section: "agents", agent: "dev" });
+	assert.deepEqual(cleaned?.scroll, { sidebar: 120, "chat:main:main": 450, "file:main:main:src/app.ts": 88 });
+	assert.deepEqual(cleaned?.dock, {
+		kind: "split",
+		dir: "row",
+		sizes: [0.6, 0.4],
+		children: [
+			{ kind: "group", items: [{ agent: "main", session: "main" }, "settings", "files"], front: 1 },
+			{ kind: "group", items: ["events", "manual", "code"], front: 0 },
+		],
+	});
+
+	// Invalid codeView and settings are dropped.
+	const bad = cleanWindowLayout({ tabs: [], codeView: "nope", settings: { section: "BAD SECTION!", agent: "x".repeat(61) } });
+	assert.equal(bad?.codeView, undefined);
+	assert.equal(bad?.settings, undefined);
+
+	// Unknown host strips host-specific tabs, dock, codeFiles, settings.agent, and scroll, while keeping chrome.
+	const [stripped] = cleanWindows(
+		[
+			{
+				host: "gone-box",
+				layout: {
+					host: "gone-box",
+					tabs: [{ agent: "dev", session: "main" }],
+					active: 0,
+					activeItem: { agent: "dev", session: "main" },
+					codeView: "changes",
+					codeFiles: { "dev:main": "README.md" },
+					settings: { section: "agents", agent: "dev" },
+					scroll: { sidebar: 200, "chat:dev:main": 300 },
+					dock: { kind: "group", items: [{ agent: "dev", session: "main" }, "settings"] },
+				},
+			},
+		],
+		[],
+	);
+	assert.equal(stripped.host, undefined);
+	assert.equal(stripped.layout?.activeItem, undefined);
+	assert.equal(stripped.layout?.dock, undefined);
+	assert.equal(stripped.layout?.codeFiles, undefined);
+	assert.equal(stripped.layout?.scroll, undefined);
+	assert.deepEqual(stripped.layout?.settings, { section: "agents" });
+	assert.equal(stripped.layout?.codeView, "changes");
 });

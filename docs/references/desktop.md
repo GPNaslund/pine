@@ -347,7 +347,7 @@ Each window has its own tabs, groups, side bar and machine.
 | Drag a tab out | Pull a conversation's tab outside every Pine window, and it opens in its own new window there, as in a web browser |
 | Drag a tab to another window | Onto its tabs, or onto a window with none. Only between windows on the same pine |
 | Close a tab or window | `⌘W` closes the tab, or the window when it has none; `⇧⌘W` closes the window |
-| Quit and reopen | `⌘Q` keeps and restores every window. With all closed, reopening opens one on the last machine |
+| Quit and reopen | Both `⌘Q` and closing the last window keep and restore window position and size (including maximized/full-screen), open tabs (conversations, Settings, Files, Events, and Manual), split groups, active tab, side panel view and open file, and scroll positions |
 | Notifications and badges | Open the window that holds the conversation. The badge counts what waits on every machine |
 
 ### Finding a conversation
