@@ -36,7 +36,7 @@ A tab is one conversation (an agent and a session). The first tab is the main ag
 
 | In the tab bar | Means |
 |---|---|
-| `★` | Kept for good: an agent's main conversation, or a pinned one |
+| `★` | Pinned |
 | `•` | Something arrived while you were elsewhere |
 | A spinner | The agent works |
 | `!` | It waits for your approval |
@@ -56,8 +56,8 @@ or when it goes (`goes in 5 days`).
 | `enter`, or a click on a name | Opens it in a tab |
 | `▸ name` after a name | Its group. Type a group's name to find its conversations |
 | `pin` / `unpin`, or `ctrl+p` | Pins it or takes the pin off. Pinned ones come first |
-| `×`, or `ctrl+x` | Removes it for good after a second press (`remove? ×`), with its history, permissions, subscriptions and what was set up for it alone. Not while it works |
-| `reset` on the agent's `main`, or `ctrl+x` on it | Starts it over like `/reset`, after a second press. The main conversation cannot be removed |
+| `×`, or `ctrl+x` | Removes it for good after a second press (`remove? ×`), with its history, permissions, subscriptions and what was set up for it alone. Not while it works. On a non-main agent's `main` conversation, asks whether to remove the agent itself or just start over |
+| `reset` on the main agent's `main`, or `ctrl+x` on it | Starts it over like `/reset`, after a second press. The main agent cannot be removed |
 
 ## Keys
 

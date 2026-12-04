@@ -62,7 +62,7 @@ test("pending-approval tab protection: bulk close preserves it, single close han
 	assert.deepEqual(p.store.tabs, []);
 });
 
-test("tabs preserve drafts on close, persist pins and open tabs across reload, and refuse pinning main", async (t) => {
+test("tabs preserve drafts on close and persist pins (including main) and open tabs across reload", async (t) => {
 	let p = await openPage({ agents: { main: {}, scout: {} } });
 	t.after(() => p.close());
 	const main = p.tab();
@@ -77,16 +77,17 @@ test("tabs preserve drafts on close, persist pins and open tabs across reload, a
 	const reopened = p.tab();
 	assert.equal(reopened.draft, "unsent draft");
 
-	// Non-main conversation can be pinned and unpinned; main cannot.
-	const pinned = async () => ((await p.call("GET", "/agents/main/sessions")) as Array<{ session: string; pinned: boolean }>).find((c) => c.session === reopened.session)?.pinned;
+	// Conversations, including main, can be pinned and unpinned.
+	const pinned = async (session: string) => ((await p.call("GET", "/agents/main/sessions")) as Array<{ session: string; pinned: boolean }>).find((c) => c.session === session)?.pinned;
 	await p.store.pin(reopened, true);
-	assert.equal(await pinned(), true);
+	assert.equal(await pinned(reopened.session), true);
 	await p.store.command("pin");
-	assert.equal(await pinned(), false);
+	assert.equal(await pinned(reopened.session), false);
 	await p.store.pin(main, true);
-	assert.ok(!p.store.pins.has(main.key));
+	assert.ok(p.store.pins.has(main.key));
+	assert.equal(await pinned("main"), true);
 
-	// Open tabs and active selection persist across reload.
+	// Open tabs, active selection, and main pin persist across reload.
 	await p.store.openTab("scout", "main");
 	p.store.activate(reopened);
 	const keys = p.store.tabs.map((x) => x.key);
@@ -94,6 +95,7 @@ test("tabs preserve drafts on close, persist pins and open tabs across reload, a
 	p = await p.reload();
 	assert.deepEqual(p.store.tabs.map((x) => x.key), keys);
 	assert.equal(p.tab().key, reopened.key);
+	await p.until(() => p.store.pins.has("main:main"), "main pin persisted across reload");
 	await p.until(() => p.tab().loaded, "active tab loaded after reload");
 	assert.deepEqual(p.answers(), ["kept answer"]);
 });

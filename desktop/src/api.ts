@@ -123,6 +123,7 @@ export type SubagentWait = "agent" | "always" | "never";
 export interface Conversation {
 	session: string;
 	name?: string;
+	topic?: string;
 	tasks: number;
 	last: number;
 	pinned: boolean;

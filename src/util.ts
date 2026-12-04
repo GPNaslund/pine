@@ -376,3 +376,55 @@ export function unfolded(markdown: string): string {
 	parts.push(markdown.slice(at).trim());
 	return parts.filter(Boolean).join("\n\n");
 }
+
+/** An auto-generated session key (from "+ new", folder open, or worktree), which auto-titles from its first prompt. */
+export const AUTO_SESSION = /^s[0-9a-z]{6,10}$/;
+
+/**
+ * Short one-line topic derived from a conversation's first owner prompt. Strips the attachment and
+ * file-mention annotations that submit() appends so only what the owner actually wrote becomes the title.
+ */
+export function promptTopic(text: string): string | undefined {
+	const stripped = text
+		.replace(/\n\n\[your owner points at [^\]]+\]$/s, "")
+		.replace(/\n\n\[files attached by your owner, [^\]]+\]$/s, "");
+	const line = stripped.replace(/\s+/g, " ").trim();
+	if (!line) return undefined;
+	return line.length > 48 ? `${line.slice(0, 47)}…` : line;
+}
+
+export interface TitledConversation {
+	session: string;
+	name?: string;
+	topic?: string;
+	branch?: { from: string; at?: number };
+}
+
+/**
+ * What a conversation is called, shared across daemon, Desktop and TUI:
+ * 1. Explicit user-given name (`name`), always sticky.
+ * 2. Auto-named branch of another conversation (`<parent title> · branch [N]`).
+ * 3. For "main" and auto-generated sessions (`s<base36>`), its first owner prompt (`topic`),
+ *    falling back to "main" (while untouched) or "new conversation".
+ * 4. Otherwise the explicit session key itself (e.g. from `/new billing`).
+ */
+export function conversationTitle(
+	c: TitledConversation,
+	lookup?: (session: string) => TitledConversation | undefined,
+	seen = new Set<string>(),
+): string {
+	if (c.name) return c.name;
+	if (c.branch?.from && !seen.has(c.session)) {
+		const suffix = c.session.startsWith(`${c.branch.from}-branch`) ? c.session.slice(`${c.branch.from}-branch`.length) : undefined;
+		const num = suffix === "" ? "" : suffix && /^-(\d+)$/.test(suffix) ? ` ${suffix.slice(1)}` : undefined;
+		if (num !== undefined) {
+			seen.add(c.session);
+			const parent = lookup?.(c.branch.from);
+			const base = parent ? conversationTitle(parent, lookup, seen) : c.branch.from;
+			return `${base} · branch${num}`;
+		}
+	}
+	if (c.session === "main") return c.topic || "main";
+	if (AUTO_SESSION.test(c.session)) return c.topic || "new conversation";
+	return c.session;
+}

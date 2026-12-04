@@ -38,7 +38,7 @@ import type { TranscriptEntry } from "../types.ts";
 import type { AskedQuestion, PineEvent, Task } from "../types.ts";
 import { TOOL_CALLS, type ToolCalls } from "../config.ts";
 import { silent } from "../silent.ts";
-import { errText, expandHome, openInSystem, safeName, type Speed, speedOf, speedText, unfolded } from "../util.ts";
+import { conversationTitle, errText, expandHome, openInSystem, promptTopic, safeName, type Speed, speedOf, speedText, unfolded } from "../util.ts";
 import { Listening, type VoiceTools, voiceTools } from "./voice.ts";
 import type { AgentInfo, Client, Conversation, GoalInfo, GroupList, SwarmInfo } from "./client.ts";
 import { CodePane, PANE_VIEWS, type PaneView } from "./code-pane.ts";
@@ -829,7 +829,9 @@ interface ConversationActions {
 	pin(conv: Conversation): Promise<boolean>;
 	/** Remove for good; resolves with whether it is gone. */
 	remove(conv: Conversation): Promise<boolean>;
-	/** Start the agent's own conversation over: it cannot be removed, so this is what "remove" is for it. */
+	/** Remove a non-main agent's main conversation (which asks to remove the agent). */
+	removeMain?: (conv: Conversation) => Promise<void>;
+	/** Start the agent's own conversation over (used for the main agent, which cannot be removed). */
 	reset(conv: Conversation): Promise<boolean>;
 	close(): void;
 	redraw(): void;
@@ -862,9 +864,13 @@ class ConversationList implements Component {
 
 	invalidate(): void {}
 
+	private labelOf(conv: Conversation): string {
+		return conversationTitle(conv, (s) => this.items.find((x) => x.session === s));
+	}
+
 	private shown(): Conversation[] {
 		const f = this.filter.toLowerCase();
-		return f ? this.items.filter((x) => x.session.toLowerCase().includes(f) || (x.name ?? "").toLowerCase().includes(f) || (x.group ?? "").toLowerCase().includes(f)) : this.items;
+		return f ? this.items.filter((x) => x.session.toLowerCase().includes(f) || (x.name ?? "").toLowerCase().includes(f) || (x.topic ?? "").toLowerCase().includes(f) || this.labelOf(x).toLowerCase().includes(f) || (x.group ?? "").toLowerCase().includes(f)) : this.items;
 	}
 
 	private get conv(): Conversation | undefined {
@@ -872,20 +878,27 @@ class ConversationList implements Component {
 	}
 
 	private async pin(conv: Conversation): Promise<void> {
-		if (conv.session === "main") return;
 		conv.pinned = await this.act.pin(conv);
 		this.act.redraw();
 	}
 
 	private async remove(conv: Conversation): Promise<void> {
+		if (conv.session === "main" && this.act.removeMain) {
+			this.asked = undefined;
+			await this.act.removeMain(conv);
+			return;
+		}
 		if (this.asked !== conv.session) {
 			this.asked = conv.session;
 			return this.act.redraw();
 		}
 		this.asked = undefined;
-		// The agent's own conversation stays: what can be taken away is what was said in it.
+		// The main agent's own conversation stays: what can be taken away is what was said in it.
 		if (conv.session === "main") {
-			if (await this.act.reset(conv)) conv.tasks = 0;
+			if (await this.act.reset(conv)) {
+				conv.tasks = 0;
+				conv.topic = undefined;
+			}
 		} else if (await this.act.remove(conv)) {
 			this.items = this.items.filter((x) => x !== conv);
 			this.selected = Math.min(this.selected, this.shown().length);
@@ -936,7 +949,7 @@ class ConversationList implements Component {
 		const shown = this.shown();
 		const rows = ConversationList.ROWS;
 		this.top = Math.max(0, Math.min(this.selected - Math.floor(rows / 2), shown.length + 1 - rows));
-		const name = Math.min(28, Math.max(10, ...shown.map((x) => visibleWidth(x.name ?? x.session)))) + 1;
+		const name = Math.min(28, Math.max(10, ...shown.map((x) => visibleWidth(this.labelOf(x))))) + 1;
 		const lines: string[] = [];
 		for (let i = this.top; i < Math.min(shown.length + 1, this.top + rows); i++) {
 			const on = i === this.selected;
@@ -945,32 +958,31 @@ class ConversationList implements Component {
 				continue;
 			}
 			const conv = shown[i - 1];
-			const main = conv.session === "main";
-			const state = main ? "the agent's own, always kept" : conv.pinned ? "pinned" : conv.group ? "kept in a group" : conv.open ? "open in a tab" : conv.expires ? until(conv.expires) : "kept";
-			// The agent's own conversation is kept without a pin: it has the mark of one.
-			const mark = conv.pinned || main ? c.accent("★") : " ";
-			const label = short(conv.name ?? conv.session, name - 1);
+			const mainResetOnly = conv.session === "main" && !this.act.removeMain;
+			const state = conv.pinned ? "pinned" : conv.group ? "kept in a group" : conv.open ? "open in a tab" : conv.expires ? until(conv.expires) : "kept";
+			const mark = conv.pinned ? c.accent("★") : " ";
+			const label = short(this.labelOf(conv), name - 1);
 			const padded = label + " ".repeat(Math.max(0, name - visibleWidth(label)));
 			const tree = conv.worktree ? ` · ⎇ ${conv.worktree.branch}` : "";
 			const group = conv.group ? `${c.accent(`▸ ${conv.group}`)} ` : "";
 			const left = `${mark} ${on ? c.accent(padded) : padded} ${group}${c.gray(`${conv.tasks} message${conv.tasks === 1 ? "" : "s"} · ${since(conv.last)} · ${state}${tree}`)}`;
 			// At the end of the row, the two things that can be done to it, as words to click.
-			const pin = main ? "" : conv.pinned ? "unpin" : "pin";
-			const x = main ? (this.asked === conv.session ? "reset? ×" : "reset") : this.asked === conv.session ? "remove? ×" : "×";
-			const right = main ? (this.asked === conv.session ? c.red(x) : c.gray(x)) : `${c.accent(pin)}   ${this.asked === conv.session ? c.red(x) : c.gray(x)}`;
+			const pin = conv.pinned ? "unpin" : "pin";
+			const x = mainResetOnly ? (this.asked === conv.session ? "reset? ×" : "reset") : this.asked === conv.session ? "remove? ×" : "×";
+			const right = `${c.accent(pin)}   ${this.asked === conv.session ? c.red(x) : c.gray(x)}`;
 			const room = inner - visibleWidth(right) - 2;
 			const cut = truncateToWidth(left, room);
 			lines.push(pad(`${cut}${" ".repeat(Math.max(0, room - visibleWidth(cut)))}  ${right}`));
 			// Columns as a click reports them: the border and a space come first. A click just beside a word counts too.
 			const end = 2 + inner - 1;
-			this.hits.set(i, { x: [end - x.length, end], pin: main ? [-1, -1] : [end - x.length - 3 - pin.length, end - x.length - 2] });
+			this.hits.set(i, { x: [end - x.length, end], pin: [end - x.length - 3 - pin.length, end - x.length - 2] });
 		}
 		return [
 			c.gray(`╭${"─".repeat(inner + 2)}╮`),
 			pad(c.bold(this.title)),
 			pad(`${c.accent(">")} ${this.filter}${c.gray(this.filter ? "" : "type to search · enter opens · ctrl+p pins · ctrl+x removes · esc closes")}`),
 			...lines,
-			pad(c.gray(`pin keeps a conversation for good · × removes it now · reset empties the agent's own${shown.length + 1 > rows ? ` · ${shown.length} in all` : ""}`)),
+			pad(c.gray(`pin keeps a conversation for good · × removes it now${shown.length + 1 > rows ? ` · ${shown.length} in all` : ""}`)),
 			c.gray(`╰${"─".repeat(inner + 2)}╯`),
 		];
 	}
@@ -1002,15 +1014,16 @@ const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…
 
 /**
  * An agent's conversations in the order of the side bar: those in no group first, then each group's,
- * the groups by name or in the order they were made; in each, the main conversation, then pinned
- * ones, then by the agent's order (the last used first, or by name).
+ * the groups by name or in the order they were made; in each, pinned ones first, then by the agent's
+ * order (the last used first, or by name).
  */
 export function grouped(list: Conversation[], groups: GroupList): Conversation[] {
 	const byName = groups.order === "name";
 	const names = groups.groups.map((g) => g.name);
 	if (byName) names.sort((a, b) => a.localeCompare(b));
 	const rank = (x: Conversation) => (x.group && names.includes(x.group) ? names.indexOf(x.group) + 1 : 0);
-	return [...list].sort((x, y) => rank(x) - rank(y) || Number(y.session === "main") - Number(x.session === "main") || Number(y.pinned) - Number(x.pinned) || (byName ? x.session.localeCompare(y.session) : y.last - x.last));
+	const lookup = (s: string) => list.find((c) => c.session === s);
+	return [...list].sort((x, y) => rank(x) - rank(y) || Number(y.pinned) - Number(x.pinned) || (byName ? conversationTitle(x, lookup).localeCompare(conversationTitle(y, lookup)) : y.last - x.last));
 }
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
@@ -1466,6 +1479,8 @@ export class PineTui {
 	/** The pinned conversations of the agents that have a tab ("agent:session"): a tab of one shows the mark of a kept conversation. */
 	private pins = new Set<string>();
 	private names = new Map<string, string>();
+	private topics = new Map<string, string>();
+	private convs = new Map<string, Conversation[]>();
 	private bypassWhenTainted = false;
 	private opts: TuiOptions;
 	private stopped = false;
@@ -1942,10 +1957,9 @@ export class PineTui {
 		// In a worktree it is always a new conversation: one of its own, beside the others in that folder.
 		if (have && !worktree) return this.openTab(agent, have.session);
 		const taken = new Set(["main", ...used.map((u) => u.session), ...(await this.client.sessions(agent).catch(() => [] as Conversation[])).map((x) => x.session)]);
-		const base = (path.basename(full).replace(/[^A-Za-z0-9.-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "") || "folder").slice(0, 24);
-		const wanted = typeof worktree === "string" && worktree.trim() ? worktree.trim().replace(/[^A-Za-z0-9.-]+/g, "-").slice(0, 24) : base;
-		let name = wanted;
-		for (let n = 2; taken.has(name); n++) name = `${wanted}-${n}`;
+		let tick = Date.now();
+		let name = `s${tick.toString(36)}`;
+		while (taken.has(name)) name = `s${(++tick).toString(36)}`;
 		let made: Awaited<ReturnType<Client["makeWorktree"]>> | undefined;
 		try {
 			await this.client.setFolder(agent, name, full);
@@ -2541,6 +2555,14 @@ export class PineTui {
 			void this.video(f.path, f.name).then((v) => ((slot.inner = v), this.active === tab && v.play(), this.tui.requestRender())).catch(() => {});
 		}
 		tab.awaiting.push(text);
+		const titleKey = `${tab.agent}:${tab.session}`;
+		const topic = promptTopic(text);
+		let setTopic = false;
+		if (topic && !this.names.has(titleKey) && !this.topics.has(titleKey)) {
+			this.topics.set(titleKey, topic);
+			setTopic = true;
+			this.tui.requestRender();
+		}
 		tab.scroll.scrollToEnd();
 		try {
 			const attachments = files.map((f) => ({ name: f.name, data: fs.readFileSync(f.path).toString("base64") }));
@@ -2554,6 +2576,7 @@ export class PineTui {
 				this.flash("given to the agent while it works (alt+enter makes a message wait until the agent is done instead)", 2500);
 			} else if (busy) this.flash("queued: it is answered when the agent is done with the current work", 2500);
 		} catch (e) {
+			if (setTopic) this.topics.delete(titleKey);
 			tab.awaiting = tab.awaiting.filter((p) => p !== text);
 			tab.attachments.unshift(...files);
 			this.say(tab, c.red(`✗ not sent: ${errText(e)}`));
@@ -2607,8 +2630,53 @@ export class PineTui {
 		t.roots.clear();
 		t.context = undefined;
 		t.cacheShare = undefined;
-		this.taints.delete(`${t.agent}:${t.session}`);
+		const key = `${t.agent}:${t.session}`;
+		this.taints.delete(key);
+		this.topics.delete(key);
+		const conv = this.convs.get(t.agent)?.find((x) => x.session === t.session);
+		if (conv) conv.topic = undefined;
 		this.say(t, c.gray("fresh conversation"));
+	}
+
+	private async eraseAgentFromMain(agent: string): Promise<void> {
+		const d = await this.client.agentDetail(agent).catch(() => undefined);
+		if (d?.main) return this.flash("the main agent administers pine and cannot be removed");
+		const convs = d?.holdings.conversations.length ?? 0;
+		const how = await this.pick(`Remove ${agent}'s main conversation and the agent ${agent}?`, [
+			{ value: "erase", label: "Remove the agent and everything it owns", description: `removing this conversation removes the agent itself, its ${convs} conversation${convs === 1 ? "" : "s"} and its folder (cannot be undone)` },
+			{ value: "keep", label: "Remove the agent but keep the folder", description: "removing this conversation removes the agent; its folder moves to removed/ in pine's home" },
+			{ value: "reset", label: "Just start this conversation over", description: "keeps the agent, deletes only this conversation's messages and settings" },
+			{ value: "no", label: "Cancel" },
+		]);
+		if (how === "reset") {
+			try {
+				await this.client.reset(agent, "main");
+			} catch (e) {
+				return this.flash(errText(e), 6000);
+			}
+			for (const tab of this.tabs) if (tab.kind === "chat" && tab.agent === agent && tab.session === "main") this.freshen(tab);
+			this.flash(`the main conversation of ${agent} starts fresh`);
+			return;
+		}
+		if (how !== "erase" && how !== "keep") return;
+		try {
+			const gone = await this.client.eraseAgent(agent, how === "keep");
+			this.agents = await this.client.agents().catch(() => this.agents.filter((a) => a.id !== agent));
+			for (let i = this.tabs.length - 1; i >= 0; i--) {
+				if (this.tabs[i].kind === "chat" && this.tabs[i].agent === agent) this.tabs.splice(i, 1);
+			}
+			this.convs.delete(agent);
+			if (!this.tabs.includes(this.active)) {
+				if (this.tabs.length) this.activate(this.tabs[0]);
+				else if (this.agents[0]) await this.openTab((this.agents.find((a) => a.main) ?? this.agents[0]).id, "main");
+			}
+			this.saveTabs();
+			this.tui.requestRender();
+			if (gone.problem) this.flash(`${agent} was removed, but the remaining configuration does not load: ${gone.problem}`, 10_000);
+			else this.flash(`removed the agent ${agent}${gone.kept ? ` (folder kept at ${tilde(gone.kept)})` : ""}`, 5000);
+		} catch (e) {
+			this.flash(errText(e), 6000);
+		}
 	}
 
 	private async pickSession(): Promise<void> {
@@ -2616,9 +2684,11 @@ export class PineTui {
 		if (t.kind !== "chat") return;
 		if (this.dialog) return;
 		const agent = t.agent;
+		const canRemoveMain = !this.agents.find((a) => a.id === agent)?.main;
 		const isOpen = (session: string) => this.tabs.some((x) => x.kind === "chat" && x.agent === agent && x.session === session);
 		const [found, groups] = await Promise.all([this.client.sessions(agent).catch(() => [] as Conversation[]), this.client.groups(agent).catch((): GroupList => ({ order: "recent", groups: [] }))]);
-		const list = grouped(found.map((s) => ({ ...s, open: isOpen(s.session) })), groups);
+		const withMain = found.some((s) => s.session === "main") ? found : [{ session: "main", tasks: 0, last: 0, pinned: false, open: isOpen("main") }, ...found];
+		const list = grouped(withMain.map((s) => ({ ...s, open: isOpen(s.session) })), groups);
 		const close = () => this.closeDialog();
 		const view = new ConversationList(`Conversations of ${agent}`, list, t.session, {
 			open: (session) => (close(), void this.openTab(agent, session)),
@@ -2656,9 +2726,10 @@ export class PineTui {
 				this.saveTabs();
 				// What was set up for it alone went with it; say so, since it is gone for good.
 				const with_ = [...(gone.sources.length ? [`event source${gone.sources.length === 1 ? "" : "s"} ${gone.sources.join(", ")}`] : gone.unsubscribed.length ? [`subscription${gone.unsubscribed.length === 1 ? "" : "s"} to ${gone.unsubscribed.join(", ")}`] : []), ...(gone.servers.length ? [`MCP server${gone.servers.length === 1 ? "" : "s"} ${gone.servers.join(", ")}`] : [])];
-				this.flash(`removed the conversation ${conv.session} of ${agent}${with_.length ? `, with ${with_.join(" and ")}` : ""}`, with_.length ? 7000 : 4000);
+				this.flash(`removed the conversation ${this.titleOf(agent, conv.session)} of ${agent}${with_.length ? `, with ${with_.join(" and ")}` : ""}`, with_.length ? 7000 : 4000);
 				return true;
 			},
+			...(canRemoveMain ? { removeMain: async () => (close(), await this.eraseAgentFromMain(agent)) } : {}),
 			reset: async (conv) => {
 				try {
 					await this.client.reset(agent, conv.session);
@@ -2667,7 +2738,7 @@ export class PineTui {
 					return false;
 				}
 				for (const tab of this.tabs) if (tab.kind === "chat" && tab.agent === agent && tab.session === conv.session) this.freshen(tab);
-				this.flash(`the ${conv.session} conversation of ${agent} starts fresh`);
+				this.flash(`the ${this.titleOf(agent, conv.session)} conversation of ${agent} starts fresh`);
 				return true;
 			},
 			close,
@@ -2875,16 +2946,25 @@ export class PineTui {
 				getArgumentCompletions: async (prefix) => {
 					const t = this.active;
 					if (t.kind !== "chat") return null;
-					return (await this.client.sessions(t.agent).catch(() => [])).filter((s) => s.session.startsWith(prefix) || (s.name ?? "").startsWith(prefix)).map((s) => ({ value: s.name ?? s.session, label: s.name ?? s.session, description: `${s.tasks} messages` }));
+					const list = await this.client.sessions(t.agent).catch(() => [] as Conversation[]);
+					const lookup = (s: string) => list.find((c) => c.session === s);
+					const q = prefix.toLowerCase();
+					return list
+						.filter((s) => s.session.toLowerCase().startsWith(q) || (s.name ?? "").toLowerCase().startsWith(q) || conversationTitle(s, lookup).toLowerCase().startsWith(q))
+						.map((s) => {
+							const label = conversationTitle(s, lookup);
+							return { value: s.name ?? s.session, label, description: `${s.tasks} messages` };
+						});
 				},
 				run: async (args) => {
 					const t = chat();
 					if (!t) return;
 					const wanted = args.trim();
 					if (!wanted) return this.pickSession();
-					// A conversation is found by its name as well as by its key: a name with other characters is kept under another key.
-					const list = await this.client.sessions(t.agent).catch(() => []);
-					const found = list.find((s) => s.session === wanted) ?? list.find((s) => s.name === wanted);
+					// A conversation is found by its name or title as well as by its key.
+					const list = await this.client.sessions(t.agent).catch(() => [] as Conversation[]);
+					const lookup = (s: string) => list.find((c) => c.session === s);
+					const found = list.find((s) => s.session === wanted) ?? list.find((s) => s.name === wanted) ?? list.find((s) => conversationTitle(s, lookup) === wanted);
 					return this.openTab(t.agent, found?.session ?? wanted);
 				},
 			},
@@ -2911,9 +2991,9 @@ export class PineTui {
 				run: async () => {
 					const t = chat();
 					if (!t) return;
-					if (t.session === "main") return this.flash("the main conversation always stays");
 					await this.client.pinSession(t.agent, t.session, true);
 					this.pins.add(`${t.agent}:${t.session}`);
+					this.tui.requestRender();
 					this.say(t, c.gray("pinned: this conversation stays until you remove it"));
 				},
 			},
@@ -3521,6 +3601,11 @@ export class PineTui {
 		}
 
 		if (kind === "started" && p.depth === 0) {
+			if (p.kind === "prompt" && !p.compact && typeof p.agent === "string" && typeof p.session === "string") {
+				const titleKey = `${p.agent}:${p.session}`;
+				const topic = promptTopic(typeof p.body === "string" && p.body.trim() ? p.body : String(p.prompt ?? ""));
+				if (topic && !this.names.has(titleKey) && !this.topics.has(titleKey)) this.topics.set(titleKey, topic);
+			}
 			// A top-level task: ours (sent from a tab) or someone else's in a session a tab shows.
 			let tab = this.tabFor(p) ?? this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent && t.session === p.session);
 			if (!tab) {
@@ -3839,7 +3924,31 @@ export class PineTui {
 		if (tab === this.active) this.tui.requestRender();
 	}
 
-	/** Ask again which conversations of the agents on screen are pinned. */
+	private titleOf(agent: string, session: string): string {
+		const list = this.convs.get(agent);
+		const key = `${agent}:${session}`;
+		const conv = list?.find((x) => x.session === session);
+		const entry = {
+			session,
+			name: conv?.name ?? this.names.get(key),
+			topic: conv?.topic ?? this.topics.get(key),
+			branch: conv?.branch,
+		};
+		return conversationTitle(entry, (s) => {
+			const c = list?.find((x) => x.session === s);
+			const k = `${agent}:${s}`;
+			return c || this.names.has(k) || this.topics.has(k) ? { session: s, name: c?.name ?? this.names.get(k), topic: c?.topic ?? this.topics.get(k), branch: c?.branch } : undefined;
+		});
+	}
+
+	private hasTitle(agent: string, session: string): boolean {
+		if (session !== "main") return true;
+		const key = `${agent}:main`;
+		const conv = this.convs.get(agent)?.find((x) => x.session === "main");
+		return Boolean(conv?.name || this.names.get(key) || conv?.topic || this.topics.get(key));
+	}
+
+	/** Ask again which conversations of the agents on screen are pinned and what they are called. */
 	private async refreshPins(): Promise<void> {
 		const agents = [...new Set(this.tabs.filter((t) => t.kind === "chat").map((t) => t.agent))];
 		const all = await Promise.all(agents.map((a) => this.client.sessions(a).catch(() => undefined)));
@@ -3849,8 +3958,18 @@ export class PineTui {
 		for (const l of lists) for (const k of l ?? []) next.add(k);
 		this.pins = next;
 		const names = new Map([...this.names].filter(([k]) => all.some((l, i) => l === undefined && k.startsWith(`${agents[i]}:`))));
-		all.forEach((l, i) => l?.forEach((x) => x.name && names.set(`${agents[i]}:${x.session}`, x.name)));
+		const topics = new Map([...this.topics].filter(([k]) => all.some((l, i) => l === undefined && k.startsWith(`${agents[i]}:`))));
+		all.forEach((l, i) => {
+			if (!l) return;
+			this.convs.set(agents[i], l);
+			for (const x of l) {
+				const k = `${agents[i]}:${x.session}`;
+				if (x.name) names.set(k, x.name);
+				if (x.topic) topics.set(k, x.topic);
+			}
+		});
 		this.names = names;
+		this.topics = topics;
 		this.tui.requestRender();
 	}
 
@@ -3892,12 +4011,10 @@ export class PineTui {
 	private renderHeader(width: number): string[] {
 		const line = new Line().add(c.bold(c.accent(" pine ")));
 		this.tabs.forEach((t, i) => {
-			const name = t.kind === "events" ? "events" : t.kind === "task" ? `${t.agent}↳#${t.task}` : t.session === "main" ? t.agent : `${t.agent}·${this.names.get(`${t.agent}:${t.session}`) ?? t.session}`;
+			const name = t.kind === "events" ? "events" : t.kind === "task" ? `${t.agent}↳#${t.task}` : !this.hasTitle(t.agent, t.session) ? t.agent : `${t.agent}·${this.titleOf(t.agent, t.session)}`;
 			// A question that waits comes first: its task is still running, and a spinner would hide that it waits for the owner.
 			const mark = t.approvals.size ? c.yellow("!") : t.running.size ? c.yellow(SPINNER[this.frame % SPINNER.length]) : t.unread ? c.accent("•") : " ";
-			// A conversation that is kept for good has the mark it has in the list of conversations: a
-			// pinned one, and an agent's main conversation, which always stays.
-			const star = t.kind === "chat" && (t.session === "main" || this.pins.has(`${t.agent}:${t.session}`)) ? "★ " : "";
+			const star = t.kind === "chat" && this.pins.has(`${t.agent}:${t.session}`) ? "★ " : "";
 			const label = ` ${i + 1} ${star}${short(name, 22)} `;
 			line.add(t === this.active ? c.bgAccent(label) : c.gray(label), () => this.activate(t));
 			line.add(t === this.active ? c.bgAccent("×") : c.gray("×"), () => this.closeTab(t));
@@ -3989,7 +4106,7 @@ export class PineTui {
 			.add(" ")
 			.add(c.bold(t.agent), () => void this.pickAgent())
 			.add(sep)
-			.add(c.gray(t.session), () => void this.pickSession())
+			.add(c.gray(short(this.titleOf(t.agent, t.session), 32)), () => void this.pickSession())
 			.add(sep)
 			.add(t.worktree ? c.cyan(`⎇ ${short(t.worktree.branch, 30)}`) : t.folder ? c.cyan(short(tilde(t.folder), 34)) : c.gray("no folder"), () => void (t.worktree ? this.worktreeMenu(t) : this.pickFolder()))
 			.add(sep)

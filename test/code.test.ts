@@ -267,14 +267,14 @@ test("tui: the code pane shows changes, files and tool output; the folder is set
 		await sleep(15);
 	};
 
-	// pine <folder>: a conversation of the main agent, named after the folder, that works there.
+	// pine <folder>: a new auto-titled conversation of the main agent that works there.
 	await app.openFolder(dir);
-	const name = path.basename(dir).replace(/^\.+/, "").slice(0, 24).replace(/[-.]+$/, "");
 	const tabs = () => app.state().tabs.map((x) => `${x.agent}·${x.session}`);
 	// A turn of the conversation is waited for at the daemon, with room for a busy computer (a command in the
 	// sandbox, the folder recorded for undo): what the screen shows of it comes after.
 	const turns = (n: number) => until(() => h.pine.tasks.list({ status: "done" }).length >= n, 20_000, `${n} finished turns`);
-	await until(() => tabs().join() === `main·main,main·${name}` && app.state().front === 1, 4000, `the folder's conversation in front (${tabs().join()})`);
+	await until(() => app.state().tabs.length === 2 && app.state().front === 1 && /^s[0-9a-z]{6,10}$/.test(app.state().tabs[1].session), 4000, `the folder's conversation in front (${tabs().join()})`);
+	const name = app.state().tabs[1].session;
 	assert.deepEqual(await client.folders("main"), [{ session: name, folder: dir }]);
 	await app.openFolder(dir);
 	assert.equal(tabs().length, 2, "the same folder again opens the same conversation, not another");

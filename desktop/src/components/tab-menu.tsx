@@ -13,7 +13,7 @@ export type TabMenuAction = "close" | "others" | "right" | "all" | "pin" | "unpi
  * conversation, which always stays (the entry is there and cannot be chosen), nothing for a tab that shows no
  * conversation (the entry is left out).
  */
-export function TabMenu({ trigger, pin, moveToWindow = false, others = true, right = true, closeMany = true, split = false, open, onAction }: { trigger: ReactElement; pin?: "pin" | "unpin" | "main"; moveToWindow?: boolean; others?: boolean; right?: boolean; closeMany?: boolean; split?: boolean; open?: boolean; onAction: (action: TabMenuAction) => void }) {
+export function TabMenu({ trigger, pin, moveToWindow = false, others = true, right = true, closeMany = true, split = false, open, onAction }: { trigger: ReactElement; pin?: "pin" | "unpin"; moveToWindow?: boolean; others?: boolean; right?: boolean; closeMany?: boolean; split?: boolean; open?: boolean; onAction: (action: TabMenuAction) => void }) {
 	return (
 		<ContextMenu open={open}>
 			<ContextMenuTrigger render={trigger} />
@@ -51,7 +51,7 @@ export function TabMenu({ trigger, pin, moveToWindow = false, others = true, rig
 					<>
 						<ContextMenuSeparator />
 						<ContextMenuGroup>
-							<ContextMenuItem data-action={pin === "unpin" ? "unpin" : "pin"} disabled={pin === "main"} title={pin === "main" ? "An agent's main conversation is always kept" : undefined} onClick={() => onAction(pin === "unpin" ? "unpin" : "pin")}>
+							<ContextMenuItem data-action={pin === "unpin" ? "unpin" : "pin"} onClick={() => onAction(pin === "unpin" ? "unpin" : "pin")}>
 								{pin === "unpin" ? "Unpin" : "Pin"}
 							</ContextMenuItem>
 						</ContextMenuGroup>

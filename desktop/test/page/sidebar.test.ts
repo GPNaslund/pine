@@ -39,9 +39,16 @@ test("conversation create, empty-close cleanup, rename, cross-UI sync, and remov
 	await p.until(async () => (await kept(p, "main")).includes(tab.session) && !(await kept(p, "main")).includes(original), "daemon reflects renamed session");
 
 	const mainTab = p.store.tabs.find((x) => x.key === "main:main")!;
-	await p.store.askRename(mainTab);
-	assert.equal(p.store.picker, undefined);
+	// main auto-titles on first prompt and can be renamed while keeping internal session key "main".
+	assert.equal(p.store.hasTitle("main", "main"), false);
+	await p.store.submit(mainTab, say("MAIN_TOPIC", "main reply"));
+	assert.equal(p.store.hasTitle("main", "main"), true);
+	await p.until(() => p.answers(mainTab).length === 1 && !mainTab.busy, "main reply before rename");
+	const renameMain = p.store.askRename(mainTab);
+	(await picker(p)).done("Command Center");
+	await renameMain;
 	assert.equal(mainTab.session, "main");
+	assert.equal(p.store.titleOf("main", "main"), "Command Center");
 
 	// External rename, pin, and remove via control API propagate to open tabs.
 	await p.call("POST", "/agents/main/rename", { session: tab.session, to: "kept" });
@@ -59,6 +66,16 @@ test("conversation create, empty-close cleanup, rename, cross-UI sync, and remov
 	await p.store.removeConversation("scout", toRemove.session);
 	assert.ok(!p.store.tabs.includes(toRemove));
 	assert.ok(!(await kept(p, "scout")).includes(toRemove.session));
+
+	// Selecting a non-main agent's main conversation and removing it prompts to remove the agent itself.
+	await p.store.openTab("scout", "main");
+	p.store.toggleSelected("scout", "main");
+	const removeScoutMain = p.store.removeSelected();
+	const askAgent = await picker(p);
+	assert.match(askAgent.title, /Remove scout's main conversation and the agent scout/);
+	askAgent.done("erase");
+	await removeScoutMain;
+	assert.equal(p.store.agent("scout"), undefined);
 });
 
 test("agent refresh, rename, and remove propagate to tabs, scope, and disk; main cannot be removed", async (t) => {

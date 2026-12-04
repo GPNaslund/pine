@@ -2748,7 +2748,8 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 									c.expires ? `removed by itself on ${new Date(c.expires).toISOString().slice(0, 10)} unless it is used or pinned` : "",
 									c.outside && !c.session.endsWith("~u") ? "has read outside content" : "",
 								];
-								return `- ${c.name ? `${c.name} (${c.session})` : c.session}${a.id === agent.id && c.session === mine ? " (the one you are in)" : ""}: ${bits.filter(Boolean).join(" · ")}`;
+								const label = c.name ? `${c.name} (${c.session})` : c.topic && (main || /^s[0-9a-z]{6,10}$/.test(c.session)) ? `${c.topic} (${c.session})` : c.session;
+								return `- ${label}${a.id === agent.id && c.session === mine ? " (the one you are in)" : ""}: ${bits.filter(Boolean).join(" · ")}`;
 							});
 							// A tab that was opened and nothing said in it yet.
 							for (const t of manager.uiTabs().tabs) if (t.agent === a.id && !list.some((c) => c.session === manager.conversationKey(t.session))) rows.push(`- ${manager.conversationKey(t.session)}: open in a tab · nothing said in it yet`);
@@ -2820,16 +2821,14 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						}
 						const done: string[] = [];
 						if (rename) {
-							const to = (await manager.renameSession(a.id, key, rename)).session;
-							done.push(to === key ? `it is called "${to}" already` : `it is now called "${to}"`);
-							key = to;
+							const r = await manager.renameSession(a.id, key, rename);
+							const shown = r.name ?? r.session;
+							done.push(r.session === key && !r.name ? `it is called "${shown}" already` : `it is now called "${shown}"`);
+							key = r.session;
 						}
 						if (typeof p.pinned === "boolean") {
-							if (key === "main") done.push("it is the agent's own conversation and is always kept: it needs no pin");
-							else {
-								manager.pinSession(a.id, key, p.pinned);
-								done.push(p.pinned ? "it is pinned: it stays until it is removed" : "the pin is off: it is removed by itself once it has not been used for some days");
-							}
+							manager.pinSession(a.id, key, p.pinned);
+							done.push(p.pinned ? "it is pinned" : "the pin is off");
 						}
 						if (typeof p.tab === "boolean") {
 							const r = await manager.showTab(a.id, key, p.tab);

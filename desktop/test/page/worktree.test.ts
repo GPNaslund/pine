@@ -63,13 +63,13 @@ async function intoWorktree(p: Page, tab: Tab): Promise<string> {
 	return made.branch;
 }
 
-test("a folder opened for a conversation is its folder: the conversation is called by it, and opened again it is the same one", async (t) => {
+test("a folder opened for a conversation is its folder: the conversation gets an auto-titled key, and opened again it is the same one", async (t) => {
 	const folder = repository(t);
 	const p = await openPage({ agents: { main: {} } });
 	t.after(() => p.close());
 	const tab = await inFolder(p, folder);
 	assert.equal(tab.agent, "main");
-	assert.ok(path.basename(folder).startsWith(tab.session), "it is named after the folder");
+	assert.match(tab.session, /^s[0-9a-z]{6,10}$/, "it uses an auto-titled session key");
 	const used = await p.api.folders("main");
 	assert.deepEqual(used.map((u) => u.session), [tab.session]);
 	assert.ok(samePlace(used[0].folder, folder));

@@ -29,9 +29,9 @@ function ConversationGroup({ agent, name, rows, wide = false }: { agent: string;
 	const folded = s.folded.has(`${agent}:group:${name}`);
 	const drop = useDrop(agent, name);
 	const standing = sectionStanding(s.standing(agent, rows.map((r) => r.c.session)), !folded);
-	const count = rows.filter((r) => r.c.session !== "main" || r.c.tasks).length;
+	const count = rows.length;
 	// What a drag of the group holds: its conversations, each with its branches (which go where it goes).
-	const held = rows.filter((r) => r.depth === 0 && r.c.session !== "main" && !r.c.session.endsWith("~u")).map((r) => ({ agent, session: r.c.session, group: r.c.group, pinned: r.c.pinned }));
+	const held = rows.filter((r) => r.depth === 0 && !r.c.session.endsWith("~u")).map((r) => ({ agent, session: r.c.session, group: r.c.group, pinned: r.c.pinned }));
 	const menu = async (where?: { x: number; y: number }) => {
 		const picked = await contextMenu(
 			[
@@ -139,9 +139,11 @@ export function AgentSection({ a, sessions }: { a: AgentInfo; sessions?: string[
 	const front = only && s.active?.kind === "chat" && s.active.agent === a.id && s.active.session === only.session;
 	const menu = async (where?: { x: number; y: number }) => {
 		if (!only) return agentMenu(a, where);
-		const own = conversationItems(only, false).filter((i) => !("separator" in i && i.separator));
+		const own = conversationItems(only, false)
+			.filter((i) => !("separator" in i && i.separator) && i.id !== "remove")
+			.map((i) => ({ ...i, id: `conv:${i.id}`, label: i.id === "rename" ? "Rename Conversation…" : i.label }));
 		const picked = await contextMenu([...own, { id: "sep-conversation", label: "", separator: true }, ...agentItems(a)], where);
-		if (own.some((i) => i.id === picked)) return conversationPicked(a.id, only, picked);
+		if (picked?.startsWith("conv:")) return conversationPicked(a.id, only, picked.slice("conv:".length));
 		await agentPicked(a, picked);
 	};
 	const label = (

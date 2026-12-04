@@ -120,8 +120,6 @@ export type { Bookmark, QuoteSource, SentQuote };
  * (`truncate` in the daemon), so a long one, which quotes make common, is compared by its beginning.
  */
 const ownMessage = (prompt: unknown, sent: string) => String(prompt ?? "").startsWith(sent.slice(0, 2000));
-/** Why the agent's own conversation is never put into a group: it heads the list of its conversations. */
-const NO_GROUP_FOR_OWN = "The agent's own conversation is in no group: it stays at the top of the list, with what was branched from it.";
 
 export interface Quote extends SentQuote {
 	id: number;
@@ -821,17 +819,24 @@ export class Store extends Model {
 
 	/**
 	 * Remove an agent, after asking how: with everything it has, or with its folder kept. The
-	 * settings page and the side bar's agent picker both come here. Says whether it is gone.
+	 * settings page, the side bar's agent picker, and removing a non-main agent's initial conversation
+	 * all come here. Says whether it is gone.
 	 */
-	async removeAgent(id: string): Promise<boolean> {
+	async removeAgent(id: string, options?: { fromMainSession?: boolean }): Promise<boolean> {
 		const d = await this.attempt(() => api.agentDetail(id));
 		if (!d) return false;
 		if (d.main) return this.flash("The main agent administers pine and cannot be removed."), false;
+		const fromMain = options?.fromMainSession === true;
 		const how = await this.pick({
-			title: `Remove the agent ${id}?`,
+			title: fromMain ? `Remove ${id}'s main conversation and the agent ${id}?` : `Remove the agent ${id}?`,
 			items: [
-				{ value: "erase", label: "Remove the agent and everything it owns", about: `the agent's ${plural(d.holdings.conversations.length, "conversation")}, sources, schedules, servers, skills and folder. This cannot be undone`, tone: "bad" },
-				{ value: "keep", label: "Remove the agent but keep the folder", about: "the folder is moved to removed/ in pine's home" },
+				{
+					value: "erase",
+					label: "Remove the agent and everything it owns",
+					about: `${fromMain ? "Removing this conversation removes the agent itself, along with " : ""}the agent's ${plural(d.holdings.conversations.length, "conversation")}, sources, schedules, servers, skills and folder. This cannot be undone`,
+					tone: "bad",
+				},
+				{ value: "keep", label: "Remove the agent but keep the folder", about: `${fromMain ? "Removing this conversation removes the agent; " : ""}the folder is moved to removed/ in pine's home` },
 				{ value: "no", label: "Cancel" },
 			],
 		});
@@ -1600,24 +1605,45 @@ export class Store extends Model {
 	}
 
 	/**
-	 * What a conversation is called. One the owner or an agent named keeps its name; one that was
-	 * only started (its name is a stamp like "s1x2y3z") is called by how it began.
+	 * What a conversation is called. One the owner named keeps its name; an unnamed conversation
+	 * (whether `main`, a folder conversation, or a new `s…` conversation) is called by how it began.
 	 */
-	titleOf(agent: string, session: string): string {
-		if (session === "main") return "main conversation";
+	titleOf(agent: string, session: string, seen?: Set<string>): string {
+		const conv = this.conversations.get(agent)?.find((c) => c.session === session);
+		if (conv?.name) return conv.name;
 		if (session === SETUP && this.agent(agent)?.main) return "Onboarding";
-		const named = this.conversations.get(agent)?.find((c) => c.session === session)?.name;
-		if (named) return named;
 		// A branch of a conversation that has no name of its own is called after that one's title.
+		const from = conv?.branch?.from;
+		if (from && from !== session && !seen?.has(session)) {
+			const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+			const m = new RegExp(`^${escaped}-branch(?:-(\\d+))?$`).exec(session);
+			if (m) {
+				const next = new Set(seen);
+				next.add(session);
+				return `${this.titleOf(agent, from, next)} · branch${m[1] ? ` ${m[1]}` : ""}`;
+			}
+		}
 		const branch = /^(s[0-9a-z]{6,10})-branch(?:-(\d+))?$/.exec(session);
-		if (branch) return `${this.titleOf(agent, branch[1])} · branch${branch[2] ? ` ${branch[2]}` : ""}`;
-		if (!/^s[0-9a-z]{6,10}$/.test(session)) return session;
-		return this.titles.get(`${agent}:${session}`) ?? "new conversation";
+		if (branch && !seen?.has(session)) {
+			const next = new Set(seen);
+			next.add(session);
+			return `${this.titleOf(agent, branch[1], next)} · branch${branch[2] ? ` ${branch[2]}` : ""}`;
+		}
+		if (session === "main") return conv?.topic || this.titles.get(`${agent}:main`) || "main";
+		if (/^s[0-9a-z]{6,10}$/.test(session)) return conv?.topic || this.titles.get(`${agent}:${session}`) || "new conversation";
+		return session;
 	}
 
-	/** Whether a conversation's title is known: one called by how it began is not, until what was said is loaded. */
+	/** Whether a conversation has a title of its own (explicit name or first-prompt topic): used for tab labels of `main`. */
+	hasTitle(agent: string, session: string): boolean {
+		if (session !== "main") return true;
+		const conv = this.conversations.get(agent)?.find((c) => c.session === "main");
+		return Boolean(conv?.name || conv?.topic || this.titles.has(`${agent}:main`));
+	}
+
+	/** Whether a conversation's title is known: one called by how it began is not, until conversations or history are loaded. */
 	titleKnown(agent: string, session: string): boolean {
-		if (this.titled || session === "main" || this.conversations.get(agent)?.some((c) => c.session === session && c.name)) return true;
+		if (this.titled || session === "main" || this.conversations.has(agent) || this.titles.has(`${agent}:${session}`)) return true;
 		const branch = /^(s[0-9a-z]{6,10})-branch(?:-(\d+))?$/.exec(session);
 		if (branch) return this.titleKnown(agent, branch[1]);
 		return !/^s[0-9a-z]{6,10}$/.test(session);
@@ -1905,19 +1931,20 @@ export class Store extends Model {
 			const at = rows.findIndex((c) => c.session === t.session);
 			// A conversation a tab shows and nothing was said in yet: not in the daemon's list, or there without a time. It is as new as its tab.
 			if (at < 0) rows.push({ session: t.session, tasks: 0, last: t.createdAt, pinned: this.pins.has(t.key), open: true, group: this.placed.get(`${id}:${t.session}`), ...(t.folder ? { folder: t.folder } : {}) });
-			else if (!rows[at].tasks && t.session !== "main") rows[at] = { ...rows[at], last: rows[at].last || t.createdAt, pinned: rows[at].pinned || this.pins.has(t.key), open: true };
+			else if (!rows[at].tasks) rows[at] = { ...rows[at], last: rows[at].last || (t.session === "main" ? 0 : t.createdAt), pinned: rows[at].pinned || this.pins.has(t.key), open: true };
 		}
 		return rows;
 	}
 
 	/**
-	 * The one conversation of an agent that has no other and no group to put one into: its own. In the list by agent
-	 * such an agent is one line, which is that conversation, with nothing to fold. Whatever the filters: they decide
-	 * whether the line shows, not what it is.
+	 * The one conversation of an agent that has no other, no group, and no title/messages/pin/folder yet. In the list
+	 * by agent such an agent is one line, which is that conversation, with nothing to fold. Once anything is said in it
+	 * (or it is renamed, pinned, or given a folder), the conversation shows on its own row under the agent.
 	 */
 	soleConversation(id: string): Conversation | undefined {
 		const rows = this.agentRows(id);
-		return rows.length === 1 && !(this.groups.get(id)?.groups.length) ? rows[0] : undefined;
+		const only = rows[0];
+		return rows.length === 1 && only.session === "main" && !only.tasks && !only.name && !only.topic && !only.folder && !only.pinned && !this.titles.has(`${id}:main`) && !(this.groups.get(id)?.groups.length) ? only : undefined;
 	}
 
 	/**
@@ -2590,50 +2617,60 @@ export class Store extends Model {
 
 	/**
 	 * What a drag of a row takes along: the selection when the row is part of it, else the row alone. Only what can be
-	 * moved: not an agent's own conversation, not one of an outside run, and not a branch that stands under its
-	 * original (it goes where that goes).
+	 * moved: not one of an outside run, and not a branch that stands under its original (it goes where that goes).
 	 */
 	dragged(agent: string, session: string): Array<{ agent: string; session: string; group?: string; pinned: boolean }> {
 		const entries = this.selected.has(conversationKey(agent, session)) ? this.selectedEntries() : this.agentRows(agent).filter((c) => c.session === session).map((c) => ({ agent, c }));
 		const under = (e: Entry) => Boolean(e.c.branch && e.c.branch.from !== e.c.session && this.agentRows(e.agent).some((c) => c.session === e.c.branch?.from));
-		return entries.filter((e) => e.c.session !== "main" && !e.c.session.endsWith("~u") && (e.c.session === session || !under(e))).map((e) => ({ agent: e.agent, session: e.c.session, group: e.c.group, pinned: e.c.pinned }));
+		return entries.filter((e) => !e.c.session.endsWith("~u") && (e.c.session === session || !under(e))).map((e) => ({ agent: e.agent, session: e.c.session, group: e.c.group, pinned: e.c.pinned }));
 	}
 
 	/** Removes the selected conversations for good, after one yes for all of them. */
 	async removeSelected(): Promise<void> {
 		const entries = this.selectedEntries();
 		if (!entries.length) return;
-		const own = entries.filter((e) => e.c.session === "main").map((e) => e.agent);
+		const own = entries.filter((e) => e.c.session === "main");
+		const others = entries.filter((e) => e.c.session !== "main");
 		if (entries.length === 1 && own.length) {
-			const sure = await this.pick({ title: `Start ${own[0]}'s own conversation over?`, items: [{ value: "yes", label: "Forget it and start fresh", about: "An agent always has its own conversation, so it is not removed: this deletes its messages, the permissions you gave the agent there, the goal and its own subscriptions.", tone: "bad" }, { value: "no", label: "Cancel" }] });
+			const agent = own[0].agent;
+			if (!this.agent(agent)?.main) {
+				if (await this.removeAgent(agent, { fromMainSession: true })) this.clearSelection();
+				return;
+			}
+			const sure = await this.pick({ title: `Start ${agent}'s conversation over?`, items: [{ value: "yes", label: "Forget it and start fresh", about: "The main agent administers pine and cannot be removed: this deletes its messages, the permissions you gave it there, the goal and its own subscriptions.", tone: "bad" }, { value: "no", label: "Cancel" }] });
 			if (sure !== "yes") return;
-		} else if (entries.length === 1) {
-			const [{ agent, c }] = entries;
+			if (await this.attempt(() => api.reset(agent, "main"))) {
+				const tab = this.tabs.find((t) => t.kind === "chat" && t.agent === agent && t.session === "main");
+				if (tab) this.freshen(tab);
+				this.flash(`Started ${agent}'s conversation over.`, "muted", 4000);
+				void this.refreshConversations(agent);
+			}
+			this.clearSelection();
+			return;
+		}
+		if (!others.length) {
+			this.flash("Remove an agent's main conversation one at a time, since removing it removes the agent.");
+			return;
+		}
+		if (others.length === 1 && !own.length) {
+			const [{ agent, c }] = others;
 			const sure = await this.pick({ title: `Remove the conversation ${this.titleOf(agent, c.session)} with ${agent}?`, items: [{ value: "yes", label: "Remove permanently", about: "This deletes the messages, the permissions you gave the agent here, the conversation's subscriptions, and anything set up only for this conversation.", tone: "bad" }, { value: "no", label: "Cancel" }] });
 			if (sure !== "yes") return;
 		} else {
-			const names = entries.map((e) => this.titleOf(e.agent, e.c.session));
-			const sure = await this.pick({ title: `Remove ${entries.length} conversations permanently?`, items: [{ value: "yes", label: `Remove ${entries.length} conversations permanently`, about: `${names.slice(0, 8).join(", ")}${names.length > 8 ? ` and ${names.length - 8} more` : ""}: the messages, the permissions you gave the agents there, and anything set up only for these conversations are deleted. This cannot be undone.${own.length ? ` ${own.join(", ")}'s own conversation is not removed but started over: an agent always has one.` : ""}`, tone: "bad" }, { value: "no", label: "Cancel" }] });
+			const names = others.map((e) => this.titleOf(e.agent, e.c.session));
+			const skipped = own.length ? ` Skipped ${own.map((e) => `${e.agent}'s main`).join(", ")} (remove those one at a time, since removing them removes the agent).` : "";
+			const sure = await this.pick({ title: `Remove ${plural(others.length, "conversation")} permanently?`, items: [{ value: "yes", label: `Remove ${plural(others.length, "conversation")} permanently`, about: `${names.slice(0, 8).join(", ")}${names.length > 8 ? ` and ${names.length - 8} more` : ""}: the messages, the permissions you gave the agents there, and anything set up only for these conversations are deleted. This cannot be undone.${skipped}`, tone: "bad" }, { value: "no", label: "Cancel" }] });
 			if (sure !== "yes") return;
 		}
 		let gone = 0;
-		let fresh = 0;
-		for (const { agent, c } of entries) {
-			// An agent's own conversation is the agent itself: removed, it is there again, empty.
-			if (c.session === "main") {
-				if (!(await this.attempt(() => api.reset(agent, "main")))) continue;
-				const tab = this.tabs.find((t) => t.kind === "chat" && t.agent === agent && t.session === "main");
-				if (tab) this.freshen(tab);
-				fresh++;
-				continue;
-			}
+		for (const { agent, c } of others) {
 			if (!(await this.attempt(() => api.removeSession(agent, c.session)))) continue;
 			this.dropTabs(agent, c.session);
 			gone++;
 		}
 		this.clearSelection();
-		if (gone || fresh) this.flash([gone ? `Removed ${plural(gone, "conversation")}` : "", fresh ? `started ${plural(fresh, "agent")}' own over` : ""].filter(Boolean).join(", ").replace(/^s/, "S") + ".", "muted", 4000);
-		for (const agent of new Set(entries.map((e) => e.agent))) void this.refreshConversations(agent);
+		if (gone) this.flash(`Removed ${plural(gone, "conversation")}.${own.length ? " Main conversations were skipped." : ""}`, "muted", 4000);
+		for (const agent of new Set(others.map((e) => e.agent))) void this.refreshConversations(agent);
 	}
 
 	/**
@@ -2689,7 +2726,7 @@ export class Store extends Model {
 	/** Pins or unpins several conversations (the selection; what was dropped on Pinned). */
 	async pinMany(items: Array<{ agent: string; session: string }>, pinned: boolean): Promise<void> {
 		for (const { agent, session } of items) {
-			if (session === "main" || !(await this.attempt(() => api.pinSession(agent, session, pinned)))) continue;
+			if (!(await this.attempt(() => api.pinSession(agent, session, pinned)))) continue;
 			if (pinned) this.pins.add(`${agent}:${session}`);
 			else this.pins.delete(`${agent}:${session}`);
 		}
@@ -2701,7 +2738,6 @@ export class Store extends Model {
 	async moveManyToGroup(agent: string, sessions: string[], group: string | null): Promise<void> {
 		let any = false;
 		for (const session of sessions) {
-			if (session === "main") continue;
 			const done = await this.attempt(() => api.setGroup(agent, session, group));
 			if (!done) continue;
 			any = true;
@@ -3454,7 +3490,6 @@ export class Store extends Model {
 
 	/** Put a conversation into a group (made if there is none of that name), or with null take it out. */
 	async moveToGroup(agent: string, session: string, group: string | null): Promise<void> {
-		if (session === "main" && group) return this.flash(NO_GROUP_FOR_OWN);
 		const done = await this.attempt(() => api.setGroup(agent, session, group));
 		if (!done) return;
 		if (group) this.placed.set(`${agent}:${session}`, done.group ?? group);
@@ -3464,7 +3499,6 @@ export class Store extends Model {
 
 	/** Where a conversation goes: one of the agent's groups, a new one, or out of the one it is in. */
 	async askMoveToGroup(agent: string, session: string, now?: string): Promise<void> {
-		if (session === "main") return this.flash(NO_GROUP_FOR_OWN);
 		const names = (this.groups.get(agent)?.groups ?? []).map((g) => g.name).filter((n) => n !== now);
 		const items = [...names.map((n) => ({ value: `in:${n}`, label: n })), { value: "new", label: "New group…" }, ...(now ? [{ value: "out", label: `Out of ${now}`, about: "Out of any group" }] : [])];
 		const picked = await this.pick({ title: `Move ${this.titleOf(agent, session)} to`, items, placeholder: "A group" });
@@ -3530,9 +3564,8 @@ export class Store extends Model {
 		// In a worktree, or asked for a new one, it is always a new conversation: one of its own, beside the others in that folder.
 		if (have && !worktree && !fresh) return this.openTab(agent, have.session);
 		const taken = new Set(["main", ...used.map((u) => u.session), ...(await api.sessions(agent).catch(() => [] as Conversation[])).map((x) => x.session)]);
-		const base = (baseName(dir).replace(/[^A-Za-z0-9.-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "") || "folder").slice(0, 24);
-		let name = base;
-		for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
+		let name = sessionName();
+		while (taken.has(name)) name = sessionName();
 		const done = await this.attempt(() => api.setFolder(agent, name, dir));
 		if (!done) return;
 		const made = worktree ? await this.attempt(() => api.makeWorktree(agent, name, typeof worktree === "string" ? worktree : undefined)) : undefined;
@@ -3719,6 +3752,14 @@ export class Store extends Model {
 		const mine = tab.add({ t: "user", text: typed, files: files.map((f) => f.name), quotes: sent, at: Date.now(), ...waits });
 		for (const f of files) if (f.preview) this.sentWith.set(tab.add({ t: "media", kind: "image", name: f.name, url: f.preview, ...waits }), mine);
 		tab.awaiting.push(text);
+		const titleKey = `${tab.agent}:${tab.session}`;
+		const conv = this.conversations.get(tab.agent)?.find((c) => c.session === tab.session);
+		const firstLine = (typed || text).trim();
+		let setTitle = false;
+		if (firstLine && !conv?.name && !conv?.topic && !this.titles.has(titleKey)) {
+			this.titles.set(titleKey, short(oneLine(firstLine), 48));
+			setTitle = true;
+		}
 		tab.touch();
 		// What it answered is no longer open: the tab's mark and the app's icon say so at once.
 		this.touch();
@@ -3747,6 +3788,7 @@ export class Store extends Model {
 				this.flash(`Sent to the agent while it works. Use ${shortcut("⌥↩")} to queue a message until the agent is done instead.`, "muted", 3000);
 			} else if (busy) this.flash("Queued. The agent answers it after finishing the current work.", "muted", 3000);
 		} catch (e) {
+			if (setTitle) this.titles.delete(titleKey);
 			tab.awaiting = tab.awaiting.filter((p) => p !== text);
 			tab.attachments.unshift(...files);
 			tab.quotes.unshift(...quotes);
@@ -3823,17 +3865,22 @@ export class Store extends Model {
 
 	async reset(tab: Tab): Promise<void> {
 		if (tab.kind !== "chat") return;
-		const ok = await this.pick({ title: `Start the conversation ${tab.session} with ${tab.agent} over?`, items: [{ value: "yes", label: "Forget it and start fresh", about: "This deletes the messages, the permissions you gave the agent here, the goal and the conversation's own subscriptions.", tone: "bad" }, { value: "no", label: "Cancel" }] });
+		const ok = await this.pick({ title: `Start the conversation ${this.titleOf(tab.agent, tab.session)} with ${tab.agent} over?`, items: [{ value: "yes", label: "Forget it and start fresh", about: "This deletes the messages, the permissions you gave the agent here, the goal and the conversation's own subscriptions.", tone: "bad" }, { value: "no", label: "Cancel" }] });
 		if (ok !== "yes") return;
 		if (!(await this.attempt(() => api.reset(tab.agent, tab.session)))) return;
 		this.freshen(tab);
+		void this.refreshConversations(tab.agent);
 	}
 
 	private freshen(t: Tab): void {
 		t.clear();
 		t.context = t.cacheShare = t.goal = t.swarm = undefined;
 		t.bookmarks = [];
-		this.taints.delete(`${t.agent}:${t.session}`);
+		const key = `${t.agent}:${t.session}`;
+		this.taints.delete(key);
+		this.titles.delete(key);
+		const conv = this.conversations.get(t.agent)?.find((c) => c.session === t.session);
+		if (conv) conv.topic = undefined;
 		t.note("Fresh conversation");
 		t.touch();
 		this.touch();
@@ -4016,7 +4063,6 @@ export class Store extends Model {
 
 	/** Pins or unpins a conversation, from its tab or its row in the side bar: a star on both, and first in its list. */
 	async pin(tab: Tab | { agent: string; session: string }, pinned: boolean): Promise<void> {
-		if (tab.session === "main") return this.flash("An agent's main conversation is always kept.");
 		if (!(await this.attempt(() => api.pinSession(tab.agent, tab.session, pinned)))) return;
 		const key = `${tab.agent}:${tab.session}`;
 		if (pinned) this.pins.add(key);
@@ -4029,14 +4075,19 @@ export class Store extends Model {
 		const done = await this.attempt(() => api.renameSession(agent, session, to));
 		if (!done) return;
 		for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent && t.session === session) ((t.session = done.session), t.touch());
+		const conv = this.conversations.get(agent)?.find((c) => c.session === session);
+		if (conv) {
+			conv.session = done.session;
+			conv.name = done.name;
+		}
 		this.saveTabs();
+		this.touch();
 		void this.refreshConversations(agent);
 		void this.refreshTaints();
 	}
 
 	async askRename(tab: Tab): Promise<void> {
 		if (tab.kind !== "chat") return;
-		if (tab.session === "main") return this.flash("An agent's main conversation cannot be renamed.");
 		const to = await this.pick({ title: `Rename ${this.titleOf(tab.agent, tab.session)}`, items: [], free: true, placeholder: "New name" });
 		if (to?.trim()) await this.rename(tab.agent, tab.session, to.trim());
 	}
@@ -4686,6 +4737,12 @@ export class Store extends Model {
 			if (kind === "started") {
 				if (!this.busy.has(key)) this.busy.set(key, new Set());
 				this.busy.get(key)!.add(p.task);
+				if (p.kind === "prompt" && !p.compact && !this.titles.has(key)) {
+					const conv = this.conversations.get(p.agent)?.find((c) => c.session === p.session);
+					const rawText = typeof p.body === "string" && p.body.trim() ? p.body : typeof p.prompt === "string" ? p.prompt : "";
+					const clean = oneLine(rawText.replace(/\n\n\[(?:your owner points at|files attached by your owner,)[\s\S]*$/m, "").trim());
+					if (clean && !conv?.topic) this.titles.set(key, short(clean, 48));
+				}
 				this.dirty.add(this);
 			} else if (kind === "done" || kind === "failed") {
 				for (const tasks of this.busy.values()) tasks.delete(p.task);

@@ -197,8 +197,8 @@ stay with the window.
 | More (⋯) or a right click, on a folder | New Conversation, New Worktree…, Rename… (a name of your own in the side bar; the folder keeps its name), Pin or Unpin: pinned, it goes first and has a star. A worktree is pinned the same way |
 
 More (⋯) on any line or row opens the same menu as right-clicking it. Each conversation row
-displays its status mark (or a house for the agent's main conversation, a star when pinned, or a
-branch icon for a branch or worktree), its name, when it was last used (`now`, `5 min`, `3 h`,
+displays its status mark (or a star when pinned, a branch icon for a branch or worktree, or a
+conversation icon), its name, when it was last used (`now`, `5 min`, `3 h`,
 `2 d`, `Nov 12`, or blank if unused), and its agent's avatar (hidden when filtering to one agent or
 grouping by Agent). Hovering swaps the trailing slot for the More button.
 
@@ -226,21 +226,23 @@ fit show, followed by `+N`, which opens the picker. When nothing's going on, the
 The marks of a run that ended are kept while the window is open; reloading it clears them.
 
 A conversation's right click: Open, Pin, Rename, Branch, Move to Group and Move to Agent (submenus),
-Select, Open in New Window, Remove (Start over for an agent's own). Agents made or removed elsewhere (by the main agent, `pine agent add`, the terminal UI) show up or
+Select, Open in New Window, Remove (for an agent's initial `main` conversation, Start over is also
+offered; removing a non-main agent's `main` conversation asks to remove the agent itself). Agents
+made or removed elsewhere (by the main agent, `pine agent add`, the terminal UI) show up or
 go within seconds.
 
 **Groups of conversations** ([agents.md](agents.md#groups-of-conversations)) show in Agents
-grouped by Agent; New Group… is in the agent's menu. An agent's main conversation and its branches
-don't belong to any group and stay at the top. Without a mouse, use Move to Group or
-`Move conversation to group` in the palette (`/group`). A group's Remove Group… asks first, then
-removes the group and all its conversations for good.
+grouped by Agent; New Group… is in the agent's menu. Any conversation, including `main`, can be
+moved into a group. Without a mouse, use Move to Group or `Move conversation to group` in the
+palette (`/group`). A group's Remove Group… asks first, then removes the group and its
+conversations for good (leaving `main` under the agent).
 
 **Several at once.** `⌘`-click a conversation to select it or take it out; click one, then
 `⇧`-click another, to select all between, as in an editor's file list. The toolbar's place then
 says how many, with Pin, Remove and `✕` (`esc`). The right click of a selected row is for all of
 them: Pin, Move to Group, Move to Agent, and Remove, which asks once and removes them all; what is
-for one conversation is greyed out. An agent's own conversation among them is started over, not
-removed: an agent always has one.
+for one conversation is greyed out. When multiple conversations are selected, `main` conversations
+are skipped so agents are never removed in bulk.
 
 **Dragging.** Drag a conversation, the selection, or a group by its line (which moves its
 conversations with it) onto a group of the same agent, onto the agent's line to remove them from

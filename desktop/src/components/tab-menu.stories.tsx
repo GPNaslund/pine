@@ -41,9 +41,9 @@ export const PinnedLast: Story = {
 	play: rightClick,
 };
 
-/** An agent's main conversation, the only tab: it can be closed, and Pin is there but cannot be chosen, since main always stays. */
+/** An agent's conversation, the only tab: it can be closed and pinned. */
 export const MainAlone: Story = {
-	args: { trigger: tab("scout"), pin: "main", others: false, right: false, onAction: fn() },
+	args: { trigger: tab("scout"), pin: "pin", others: false, right: false, onAction: fn() },
 	play: rightClick,
 };
 

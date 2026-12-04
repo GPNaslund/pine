@@ -194,8 +194,8 @@ export interface Entry {
 /** A conversation among several agents' conversations: a row's value in its list, a key in a set. */
 export const conversationKey = (agent: string, session: string) => `${agent}:${session}`;
 
-/** Whether a conversation is in the Pinned section: pinned by the owner. An agent's own conversation is always kept, and stays with its agent. */
-export const isPinned = (c: Conversation) => c.pinned && c.session !== "main";
+/** Whether a conversation is in the Pinned section: pinned by the owner. */
+export const isPinned = (c: Conversation) => c.pinned;
 
 const DAY_MS = 86_400_000;
 
@@ -292,34 +292,23 @@ export interface AgentBody {
 }
 
 /**
- * An agent's body from all its conversations (the main one among them). Groups are listed even when empty, as they
- * are kept so; with `keep` (filters on) only the conversations it keeps are, and a group left empty is not. `sort` is
- * the side bar's order, for the conversations and for the groups; without it, the order the agent keeps (`grouping.order`).
+ * An agent's body from all its conversations. Groups are listed even when empty, as they are kept so; with `keep`
+ * (filters on) only the conversations it keeps are, and a group left empty is not. `sort` is the side bar's order,
+ * for the conversations and for the groups; without it, the order the agent keeps (`grouping.order`).
  */
 export function agentBody(rows: Conversation[], grouping: GroupList, titleOf: (session: string) => string, keep?: (c: Conversation) => boolean, sort: Sort = { by: grouping.order === "name" ? "name" : "last", up: grouping.order === "name" }): AgentBody {
 	const names = grouping.groups.map((g) => g.name);
-	const from = new Map(rows.map((c) => [c.session, c.branch?.from]));
-	const ownThread = (session: string) => {
-		const seen = new Set<string>();
-		for (let at: string | undefined = session; at !== undefined && !seen.has(at); at = from.get(at)) {
-			if (at === "main") return true;
-			seen.add(at);
-		}
-		return false;
-	};
 	const kept = keep ? rows.filter(keep) : rows;
-	const groupOf = (c: Conversation) => (!ownThread(c.session) && c.group && names.includes(c.group) ? c.group : undefined);
+	const groupOf = (c: Conversation) => (c.group && names.includes(c.group) ? c.group : undefined);
 	const inOrder = compareBy<Conversation>(sort, (c) => c.last, (c) => titleOf(c.session));
-	// In every list the agent's own conversation first, then what is pinned, then the order.
-	const ordered = (cs: Conversation[]) => [...cs].sort((x, y) => Number(y.session === "main") - Number(x.session === "main") || Number(y.pinned) - Number(x.pinned) || inOrder(x, y));
+	// In every list what is pinned first, then the order.
+	const ordered = (cs: Conversation[]) => [...cs].sort((x, y) => Number(y.pinned) - Number(x.pinned) || inOrder(x, y));
 	const members = (name: string) => kept.filter((c) => groupOf(c) === name);
 	const latest = (name: string) => Math.max(-1, ...members(name).map((c) => c.last));
 	const order = [...names].sort(compareBy<string>(sort, latest, (name) => name));
 	const groups = order.map((name) => ({ name, rows: threaded(ordered(members(name))) })).filter((g) => !keep || g.rows.length);
 	const loose = threaded(ordered(kept.filter((c) => !groupOf(c))));
-	const next = loose.findIndex((r, i) => i > 0 && r.depth === 0);
-	const own = loose[0]?.c.session !== "main" ? 0 : next < 0 ? loose.length : next;
-	return { head: loose.slice(0, own), groups, rest: loose.slice(own) };
+	return { head: [], groups, rest: loose };
 }
 
 export const isEmptyBody = (body: AgentBody) => !body.head.length && !body.groups.length && !body.rest.length;

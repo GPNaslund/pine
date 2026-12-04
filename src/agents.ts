@@ -63,7 +63,7 @@ import { classify, LOOK_TOOLS, pineOwn, pineOwnRefusal, PLAN_REFUSAL, SETUP_TOOL
 import { type Quota, Quotas } from "./quota.ts";
 import { Type } from "typebox";
 import type { AskedQuestion, ContextUse, ImageRef, PineEvent, ReplyTarget, Task, TaskKind, TaskResult, TaskStatus, Todo, TranscriptEntry, Trust } from "./types.ts";
-import { callTiming, cleanName, errText, expandHome, type Logger, hashedKey, onPath, programName, safeName, since, sleep, speedOf, speedText, truncate } from "./util.ts";
+import { AUTO_SESSION, callTiming, cleanName, errText, expandHome, type Logger, hashedKey, onPath, programName, safeName, since, sleep, speedOf, speedText, truncate } from "./util.ts";
 
 const BUILTIN_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
 const DEFAULT_TOOLS = ["read", "bash", "edit", "write"];
@@ -1971,7 +1971,7 @@ export class AgentManager {
 	 * An agent's conversations: pinned ones first, then the most recently used. `expires` is when
 	 * one is removed by itself if nothing more is said in it; one without it stays.
 	 */
-	conversations(agentId: string): Array<{ session: string; name?: string; tasks: number; last: number; pinned: boolean; open: boolean; working: boolean; outside?: string; expires?: number; folder?: string; group?: string; branch?: { from: string; at?: number }; worktree?: { branch: string; base: string; path: string; repo: string } }> {
+	conversations(agentId: string): Array<{ session: string; name?: string; topic?: string; tasks: number; last: number; pinned: boolean; open: boolean; working: boolean; outside?: string; expires?: number; folder?: string; group?: string; branch?: { from: string; at?: number }; worktree?: { branch: string; base: string; path: string; repo: string } }> {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
 		const pinned = this.pinned();
@@ -1983,8 +1983,18 @@ export class AgentManager {
 			const stays = base === "main" || pinned.includes(`${agentId}:${s.session}`) || open.includes(s.session) || group !== undefined || agent.subscribe.some((x) => x.session === base) || agent.schedules.some((x) => x.session === base) || !(days > 0);
 			const working = [...this.running.values()].some((r) => r.task.agent === agentId && r.task.session === s.session);
 			const name = s.session.endsWith("~u") ? undefined : this.nameOf(agentId, s.session);
-			return { ...s, ...(name ? { name } : {}), pinned: pinned.includes(`${agentId}:${s.session}`), open: open.includes(s.session), working, outside: this.outsideMark(agentId, s.session), expires: stays ? undefined : s.last + days * 86_400_000, folder: this.folderOf(agentId, s.session), ...(group ? { group } : {}), branch: s.session.endsWith("~u") ? undefined : this.branchOf(agentId, s.session), worktree: s.session.endsWith("~u") ? undefined : worktreeBrief(this.worktreeOf(agentId, s.session)) };
+			const topic = s.session.endsWith("~u") ? undefined : s.topic;
+			return { session: s.session, tasks: s.tasks, last: s.last, ...(name ? { name } : {}), ...(topic ? { topic } : {}), pinned: pinned.includes(`${agentId}:${s.session}`), open: open.includes(s.session), working, outside: this.outsideMark(agentId, s.session), expires: stays ? undefined : s.last + days * 86_400_000, folder: this.folderOf(agentId, s.session), ...(group ? { group } : {}), branch: s.session.endsWith("~u") ? undefined : this.branchOf(agentId, s.session), worktree: s.session.endsWith("~u") ? undefined : worktreeBrief(this.worktreeOf(agentId, s.session)) };
 		});
+		// An untouched "main" conversation with a user-set name or pin still appears so UIs keep that state across reloads.
+		if (!list.some((s) => s.session === "main")) {
+			const name = this.nameOf(agentId, "main");
+			const isPinned = pinned.includes(`${agentId}:main`);
+			if (name || isPinned) {
+				const group = this.groupOf(agentId, "main");
+				list.push({ session: "main", tasks: 0, last: 0, ...(name ? { name } : {}), pinned: isPinned, open: open.includes("main"), working: [...this.running.values()].some((r) => r.task.agent === agentId && r.task.session === "main"), outside: this.outsideMark(agentId, "main"), expires: undefined, folder: this.folderOf(agentId, "main"), ...(group ? { group } : {}), branch: undefined, worktree: worktreeBrief(this.worktreeOf(agentId, "main")) });
+			}
+		}
 		// A branch whose conversation is gone is a conversation like any other.
 		const names = new Set(list.map((s) => s.session));
 		for (const s of list) if (s.branch && !names.has(s.branch.from)) s.branch = undefined;
@@ -2222,11 +2232,11 @@ export class AgentManager {
 		return typeof name === "string" && name ? name : undefined;
 	}
 
-	/** Keep a conversation's name as it was written; one that is its key is not kept. */
+	/** Keep a conversation's explicit name as it was written; one that is its own non-auto key is not duplicated. */
 	nameSession(agentId: string, session: string, name: string): void {
 		const key = sessionKey(session.replace(/~u$/, ""));
 		const text = cleanName(name);
-		this.kv.set(`name:${agentId}:${key}`, text && text !== key ? text : null);
+		this.kv.set(`name:${agentId}:${key}`, text && (text !== key || key === "main" || AUTO_SESSION.test(key)) ? text : null);
 	}
 
 	/**
@@ -2565,9 +2575,23 @@ export class AgentManager {
 		// A name that another conversation has already is refused below, under that one's key. A new name that comes to
 		// this conversation's own key keeps it ("Login fix 🔐" to "Login fix 🔓" stays Login_fix), never a hashed one.
 		const other = this.namedKeys(agentId, name).find((k) => k !== a && !k.startsWith("thread-"));
+		if (from.endsWith("~u")) throw new Error("this conversation holds what came from outside and cannot be renamed");
+		if (a === "main") {
+			// Keep the internal key "main" so agent-scoped subscriptions, schedules and routes stay wired;
+			// store the display name in kv (`name:<agent>:main`).
+			if (other) throw new Error(`${agentId} already has a conversation called ${this.nameOf(agentId, other) ?? other}`);
+			const slug = sessionKey(name);
+			if (slug !== "main") {
+				const root = path.join(agent.dir, "sessions");
+				const clash = fs.existsSync(path.join(root, slug)) || fs.existsSync(path.join(root, `${slug}~u`)) || this.tasks.sessions(agentId).some((s) => s.session.replace(/~u$/, "") === slug);
+				if (clash && !this.nameOf(agentId, slug)) throw new Error(`${agentId} already has a conversation called ${slug}`);
+			}
+			this.nameSession(agentId, "main", name);
+			this.conversationChanged("rename", agentId, "main", "main");
+			return { session: "main", name };
+		}
 		const b = other ?? (sessionKey(name) === a ? a : this.keyForName(agentId, name));
 		const named = () => (this.nameSession(agentId, b, name), { session: b, ...(this.nameOf(agentId, b) ? { name } : {}) });
-		if (a === "main" || from.endsWith("~u")) throw new Error(a === "main" ? "the main conversation cannot be renamed" : "this conversation holds what came from outside and cannot be renamed");
 		if (a === b) {
 			const done = named();
 			this.conversationChanged("rename", agentId, from, b);
