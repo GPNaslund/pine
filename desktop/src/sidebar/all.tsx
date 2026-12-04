@@ -41,7 +41,7 @@ export function AllBody() {
 	if (s.agents.length > 0 && s.conversations.size === 0) return <SidebarGroup className="gap-1 pt-0"><ConversationsSkeleton /></SidebarGroup>;
 	const group = s.groupBy("all");
 	const sole = s.soleAgent();
-	const filtered = s.lensViews.all.filters.length > 0;
+	const filtered = s.lensView("all").filters.length > 0;
 	const scoped = s.scope.length > 0;
 	const openable = sole ?? s.agents.find((a) => a.main) ?? s.agents[0];
 	const { empty } = s.lensEmpty();
@@ -141,7 +141,7 @@ function Pinned() {
 function ByAgent() {
 	const s = store;
 	const sole = s.soleAgent();
-	const filtered = s.lensViews.all.filters.length > 0;
+	const filtered = s.lensView("all").filters.length > 0;
 	if (sole) return <LensSection name={`agent:${sole.id}`}><AgentConversations a={sole} /></LensSection>;
 	return (
 		<SidebarGroup className="gap-2 pt-0">

@@ -111,31 +111,71 @@ test("agent refresh, rename, and remove propagate to tabs, scope, and disk; main
 	assert.ok(p.store.agent("main"));
 });
 
-test("single-agent scope defaults to folder grouping while keeping explicit choices", async (t) => {
-	const p = await openPage({ agents: { main: {}, dev: {} } });
+test("all-agents and each single agent keep their own group-by, filters, and sort across switches, reload, rename, and remove", async (t) => {
+	let p = await openPage({ agents: { main: {}, dev: {}, scout: {} } });
 	t.after(() => p.close());
 
 	assert.equal(p.store.groupBy("all"), "agent");
 	assert.equal(p.store.viewAtDefault("all"), true);
 
-	// Narrowing to one agent defaults to folder grouping.
+	// Set All agents to Time + Unread + Name ascending.
+	p.store.setGroupBy("time", "all");
+	p.store.toggleLensFilter("unread", "all");
+	p.store.setSort({ by: "name", up: true });
+	assert.equal(p.store.groupBy("all"), "time");
+	assert.deepEqual(p.store.lensView("all").filters, ["unread"]);
+	assert.deepEqual(p.store.sort(), { by: "name", up: true });
+
+	// Narrowing to dev starts at dev's own defaults (Folder, no filters, Last used descending).
 	p.store.setScope(["dev"]);
 	assert.equal(p.store.groupBy("all"), "folder");
+	assert.deepEqual(p.store.lensView("all").filters, []);
+	assert.deepEqual(p.store.sort(), { by: "last", up: false });
 	assert.equal(p.store.viewAtDefault("all"), true);
 
-	// Explicitly choosing Groups in one-agent scope sticks and marks the view non-default until reset.
+	// Customize dev (Working filter) and scout (Groups + Pinned) independently.
+	p.store.toggleLensFilter("working", "all");
+	p.store.setScope(["scout"]);
+	assert.equal(p.store.groupBy("all"), "folder");
+	assert.deepEqual(p.store.lensView("all").filters, []);
 	p.store.setGroupBy("agent", "all");
-	assert.equal(p.store.groupBy("all"), "agent");
+	p.store.toggleLensFilter("pinned", "all");
 	assert.equal(p.store.viewAtDefault("all"), false);
+
+	// Switching back retains each view separately.
+	p.store.setScope(["dev"]);
+	assert.equal(p.store.groupBy("all"), "folder");
+	assert.deepEqual(p.store.lensView("all").filters, ["working"]);
+	p.store.setScope([]);
+	assert.equal(p.store.groupBy("all"), "time");
+	assert.deepEqual(p.store.lensView("all").filters, ["unread"]);
+	assert.deepEqual(p.store.sort(), { by: "name", up: true });
+
+	// Reload persists All agents and each single agent's view.
+	p = await p.reload();
+	assert.equal(p.store.groupBy("all"), "time");
+	assert.deepEqual(p.store.lensView("all").filters, ["unread"]);
+	assert.deepEqual(p.store.sort(), { by: "name", up: true });
+	p.store.setScope(["dev"]);
+	assert.equal(p.store.groupBy("all"), "folder");
+	assert.deepEqual(p.store.lensView("all").filters, ["working"]);
+	p.store.setScope(["scout"]);
+	assert.equal(p.store.groupBy("all"), "agent");
+	assert.deepEqual(p.store.lensView("all").filters, ["pinned"]);
+
+	// Resetting scout only resets scout, leaving dev and All agents untouched.
 	p.store.resetView("all");
 	assert.equal(p.store.groupBy("all"), "folder");
 	assert.equal(p.store.viewAtDefault("all"), true);
-
-	// Switching away and back to Agent in All agents returns to default, so clicking one agent still opens in Folder.
-	p.store.setScope([]);
-	p.store.setGroupBy("time", "all");
-	p.store.setGroupBy("agent", "all");
-	assert.equal(p.store.lensViews.all.group, undefined);
 	p.store.setScope(["dev"]);
-	assert.equal(p.store.groupBy("all"), "folder");
+	assert.deepEqual(p.store.lensView("all").filters, ["working"]);
+
+	// Renaming dev carries its saved view to the new name; removing drops it.
+	assert.equal(await p.store.renameAgent("dev", "coder"), true);
+	assert.deepEqual(p.store.lensView("all").filters, ["working"]);
+	assert.equal(p.store.lensViews["all:dev"], undefined);
+	const erase = p.store.removeAgent("coder");
+	(await picker(p)).done("erase");
+	assert.equal(await erase, true);
+	assert.equal(p.store.lensViews["all:coder"], undefined);
 });

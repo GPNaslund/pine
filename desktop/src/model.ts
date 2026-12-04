@@ -19,7 +19,7 @@ import { computerWord, deviceWord, homeScreenKeeps, httpService, isPaired, machi
 import { applyLook, cleanLook, type ThemeEntry } from "./theme.ts";
 import * as dock from "./dock.ts";
 import { STANDING_WEIGHT, type Standing } from "./standing.ts";
-import { activity, activityFirst, type AgentBody, agentBody, agentOrder, compareBy, DEFAULT_SORT, defaultGroupBy, isSort, type Sort, conversationKey, isPinned, type AutomationLists, type AutomationSection, automationSections, type ConversationSection, conversationSections, dayOf, worktreeKey, DEFAULT_LENS, LENSES, type Entry, FILTERS, type Filter, type FolderView, folderView, freshLensViews, GROUP_BY, type GroupBy, groupByOf, inScope, isLens, type Lens, type LensView, mostStanding, passes, projectKey, toggledIn, WOKE_SHOWN, wokeTargets, woken } from "./lenses.ts";
+import { activity, activityFirst, type AgentBody, agentBody, agentOrder, compareBy, DEFAULT_SORT, defaultGroupBy, isSort, type Sort, conversationKey, isPinned, type AutomationLists, type AutomationSection, automationSections, type ConversationSection, conversationSections, dayOf, worktreeKey, DEFAULT_LENS, LENSES, type Entry, FILTERS, type Filter, type FolderView, folderView, freshLensViews, GROUP_BY, type GroupBy, groupByOf, inScope, isLens, type Lens, type LensView, mostStanding, passes, projectKey, toggledIn, viewKey, viewKeyAgent, viewKeyLens, WOKE_SHOWN, wokeTargets, woken } from "./lenses.ts";
 
 /** The reasoning levels, each with what it means for the answer. */
 export const REASONING_ABOUT: Record<string, string> = { off: "answers at once", minimal: "a moment of thought", low: "thinks briefly", medium: "thinks it through", high: "thinks long", xhigh: "thinks very long", max: "as long as the model can" };
@@ -415,15 +415,19 @@ interface SideView {
 	shown?: string[];
 }
 
-/** The lens views a window starts with: for each lens the group-by and the filters that were kept, where the lens has them. */
-function storedLensViews(kept: SideView | undefined): Record<Lens, LensView> {
+/** The lens views a window starts with: for each lens (and each single agent's view of it) the group-by, sort and filters that were kept, where the lens has them. */
+function storedLensViews(kept: SideView | undefined): Record<string, LensView> {
 	const views = freshLensViews();
-	for (const lens of LENSES) {
-		const group = kept?.grouped?.[lens];
-		const filters = (kept?.filtered?.[lens] ?? []).filter((f): f is Filter => (FILTERS[lens] as readonly string[]).includes(f));
-		const [by, way] = (kept?.sorted?.[lens] ?? "").split(":");
+	const keys = new Set<string>([...LENSES, ...Object.keys(kept?.grouped ?? {}), ...Object.keys(kept?.sorted ?? {}), ...Object.keys(kept?.filtered ?? {})]);
+	for (const key of keys) {
+		const lens = viewKeyLens(key);
+		if (!lens) continue;
+		const group = kept?.grouped?.[key];
+		const filters = (kept?.filtered?.[key] ?? []).filter((f): f is Filter => (FILTERS[lens] as readonly string[]).includes(f));
+		const [by, way] = (kept?.sorted?.[key] ?? "").split(":");
 		const sort = { by, up: way === "up" };
-		views[lens] = { ...((GROUP_BY[lens] as readonly unknown[]).includes(group) ? { group: group as GroupBy } : {}), ...(isSort(sort) ? { sort } : {}), filters };
+		const view: LensView = { ...((GROUP_BY[lens] as readonly unknown[]).includes(group) ? { group: group as GroupBy } : {}), ...(isSort(sort) ? { sort } : {}), filters };
+		if (isLens(key) || view.group || view.sort || view.filters.length) views[key] = view;
 	}
 	return views;
 }
@@ -538,7 +542,7 @@ export class Store extends Model {
 	/** The agents the side bar shows (none means all of them), shared across every lens, kept with the window. */
 	scope: string[] = [...(storedSideView().shown ?? [])];
 	/** Each lens's group-by and filters (`LensView`), kept with the window like the agents shown: the side bar comes back as it was left. */
-	lensViews: Record<Lens, LensView> = storedLensViews(storedSideView());
+	lensViews: Record<string, LensView> = storedLensViews(storedSideView());
 	/** The agent whose name or color is being changed in the side bar: on its own line where it has one, else at the picker (`agentLineShown`). */
 	editingAgent?: { id: string; what: "rename" | "color" };
 	/** Pinned projects and worktrees, by folder ("project:<folder>", "worktree:<path>"). */
@@ -840,6 +844,7 @@ export class Store extends Model {
 		this.tabs = this.tabs.filter((t) => t.agent !== id || t.kind === "events");
 		if (this.active?.agent === id) this.active = this.tabs[0];
 		this.scope = this.scope.filter((x) => x !== id);
+		this.dropAgentViews((agent) => agent === id);
 		this.keepSideView();
 		this.syncDock();
 		if (!this.tabs.length && this.agents[0]) await this.openTab((this.agents.find((a) => a.main) ?? this.agents[0]).id, "main", false);
@@ -873,6 +878,7 @@ export class Store extends Model {
 		// Renamed here first, so that the side bar finds the agent it shows under its new name before the daemon's list comes.
 		this.agents = this.agents.map((a) => (a.id === from ? { ...a, id: to } : a));
 		this.scope = this.scope.map((x) => (x === from ? to : x));
+		this.renameAgentViews(from, to);
 		this.keepSideView();
 		this.saveTabs();
 		this.agents = await this.askAgents().catch(() => this.agents);
@@ -1208,8 +1214,8 @@ export class Store extends Model {
 		this.focus = undefined;
 		this.chatLast = undefined;
 		this.scope = [];
-		// The grouping the owner chose is theirs, whatever pine the window shows; the filters were for the last one's list.
-		this.lensViews = Object.fromEntries(LENSES.map((lens) => [lens, { group: this.lensViews[lens].group, filters: [] }])) as unknown as Record<Lens, LensView>;
+		// The All-agents grouping the owner chose is theirs, whatever pine the window shows; per-agent views and filters belonged to the last pine.
+		this.lensViews = Object.fromEntries(LENSES.map((lens) => [lens, { group: this.lensViews[lens]?.group, filters: [] }]));
 		this.pendingProjectReveal = undefined;
 		this.keepSideView();
 		this.conversations = new Map();
@@ -1680,14 +1686,27 @@ export class Store extends Model {
 		this.touch();
 	}
 
-	private patchLens(lens: Lens, patch: Partial<LensView>): void {
-		this.lensViews = { ...this.lensViews, [lens]: { ...this.lensViews[lens], ...patch } };
+	/** The view (group-by, sort, filters) for a lens and scope: each single agent keeps its own apart from All agents. */
+	lensView(lens: Lens = this.lens, scope: string[] = this.scope): LensView {
+		return this.lensViews[viewKey(lens, scope)] ?? { filters: [] };
+	}
+
+	private patchLens(lens: Lens, patch: Partial<LensView>, scope: string[] = this.scope): void {
+		const key = viewKey(lens, scope);
+		const next: LensView = { ...(this.lensViews[key] ?? { filters: [] }), ...patch };
+		const empty = !next.group && !next.sort && next.filters.length === 0;
+		if (empty && !isLens(key)) {
+			const { [key]: _, ...rest } = this.lensViews;
+			this.lensViews = rest;
+		} else {
+			this.lensViews = { ...this.lensViews, [key]: next };
+		}
 		if ("filters" in patch) this.selected = new Set();
 		this.keepSideView();
 		this.touch();
 	}
 
-	/** The agents the side bar shows across every lens (all of them for an empty list): the picker's "All agents", or one agent alone for a click on its row. Each lens's chosen group-by stays. */
+	/** The agents the side bar shows across every lens (all of them for an empty list): the picker's "All agents", or one agent alone for a click on its row. Each agent keeps its own view. */
 	setScope(scope: string[]): void {
 		this.scope = [...new Set(scope)];
 		// What is selected is what the owner sees: a list that shows other things has nothing selected.
@@ -1701,7 +1720,7 @@ export class Store extends Model {
 		this.setScope(toggledIn(this.scope, agent));
 	}
 
-	/** The owner's group-by for a lens: it sticks, whatever the scope becomes (picking the current scope's default returns it to default). */
+	/** The owner's group-by for a lens in the current scope (picking the current scope's default returns it to default). */
 	setGroupBy(group: GroupBy, lens: Lens = this.lens): void {
 		if (!(GROUP_BY[lens] as readonly GroupBy[]).includes(group)) return;
 		this.patchLens(lens, { group: group === defaultGroupBy(lens, this.scope) ? undefined : group });
@@ -1709,12 +1728,13 @@ export class Store extends Model {
 
 	/** The order of the Agents lens's list: one for every grouping, the last used first until the owner chooses. */
 	sort(): Sort {
-		return this.lensViews.all.sort ?? DEFAULT_SORT;
+		return this.lensView("all").sort ?? DEFAULT_SORT;
 	}
 
 	/** The owner's order for the list: what it is by, which way, or both. */
 	setSort(to: Partial<Sort>): void {
-		this.patchLens("all", { sort: { ...this.sort(), ...to } });
+		const next = { ...this.sort(), ...to };
+		this.patchLens("all", { sort: next.by === DEFAULT_SORT.by && next.up === DEFAULT_SORT.up ? undefined : next });
 	}
 
 	/** The list as a window first shows it: grouped and ordered by default, no filter. The agents shown stay. */
@@ -1724,7 +1744,7 @@ export class Store extends Model {
 
 	/** Whether a lens's list is grouped, ordered and filtered as a window first shows it. */
 	viewAtDefault(lens: Lens = this.lens): boolean {
-		const view = this.lensViews[lens];
+		const view = this.lensView(lens);
 		const sort = view.sort ?? DEFAULT_SORT;
 		return this.groupBy(lens) === defaultGroupBy(lens, this.scope) && view.filters.length === 0 && sort.by === DEFAULT_SORT.by && sort.up === DEFAULT_SORT.up;
 	}
@@ -1736,9 +1756,10 @@ export class Store extends Model {
 
 	/** How the side bar's list is shown, as it is kept with the window: what the owner chose, and nothing for what is at its default. */
 	private sideView(): SideView {
-		const grouped = Object.fromEntries(LENSES.flatMap((lens) => (this.lensViews[lens].group ? [[lens, this.lensViews[lens].group as string]] : [])));
-		const filtered = Object.fromEntries(LENSES.flatMap((lens) => (this.lensViews[lens].filters.length ? [[lens, [...this.lensViews[lens].filters]]] : [])));
-		const sorted = Object.fromEntries(LENSES.flatMap((lens) => { const sort = this.lensViews[lens].sort; return sort ? [[lens, `${sort.by}:${sort.up ? "up" : "down"}`]] : []; }));
+		const entries = Object.entries(this.lensViews);
+		const grouped = Object.fromEntries(entries.flatMap(([key, view]) => (view.group ? [[key, view.group as string]] : [])));
+		const filtered = Object.fromEntries(entries.flatMap(([key, view]) => (view.filters.length ? [[key, [...view.filters]]] : [])));
+		const sorted = Object.fromEntries(entries.flatMap(([key, view]) => (view.sort ? [[key, `${view.sort.by}:${view.sort.up ? "up" : "down"}`]] : [])));
 		return { ...(Object.keys(grouped).length ? { grouped } : {}), ...(Object.keys(sorted).length ? { sorted } : {}), ...(Object.keys(filtered).length ? { filtered } : {}), ...(this.scope.length ? { shown: [...this.scope] } : {}) };
 	}
 
@@ -1748,22 +1769,50 @@ export class Store extends Model {
 		this.reportLayout();
 	}
 
+	/** Drops per-agent lens views matching `gone`. Returns whether anything was removed. */
+	private dropAgentViews(gone: (agent: string) => boolean): boolean {
+		let changed = false;
+		const next: Record<string, LensView> = {};
+		for (const [key, view] of Object.entries(this.lensViews)) {
+			const agent = viewKeyAgent(key);
+			if (agent && gone(agent)) {
+				changed = true;
+				continue;
+			}
+			next[key] = view;
+		}
+		if (changed) this.lensViews = next;
+		return changed;
+	}
+
+	/** Moves an agent's per-agent lens views when the agent is renamed. */
+	private renameAgentViews(from: string, to: string): void {
+		const next: Record<string, LensView> = {};
+		for (const [key, view] of Object.entries(this.lensViews)) {
+			const agent = viewKeyAgent(key);
+			const lens = viewKeyLens(key);
+			next[agent === from && lens ? `${lens}:${to}` : key] = view;
+		}
+		this.lensViews = next;
+	}
+
 	/** An agent that is no more is not shown: after the agents were asked for, and at a start, where the window may have kept one. */
 	private scopeToAgents(): void {
 		const live = this.scope.filter((id) => this.agents.some((a) => a.id === id));
-		if (live.length === this.scope.length) return;
+		const prunedViews = this.agents.length > 0 && this.dropAgentViews((id) => !this.agents.some((a) => a.id === id));
+		if (live.length === this.scope.length && !prunedViews) return;
 		this.scope = live;
 		this.keepSideView();
 	}
 
 	/** The group-by a lens draws with now (`groupByOf`). */
 	groupBy(lens: Lens = this.lens): GroupBy {
-		return groupByOf(lens, this.scope, this.lensViews[lens].group);
+		return groupByOf(lens, this.scope, this.lensView(lens).group);
 	}
 
 	toggleLensFilter(filter: Filter, lens: Lens = this.lens): void {
 		if (!(FILTERS[lens] as readonly Filter[]).includes(filter)) return;
-		const on = this.lensViews[lens].filters;
+		const on = this.lensView(lens).filters;
 		this.patchLens(lens, { filters: on.includes(filter) ? on.filter((f) => f !== filter) : [...on, filter] });
 	}
 
@@ -1824,7 +1873,7 @@ export class Store extends Model {
 
 	/** Whether a conversation passes a lens's filters. */
 	private passesFilters(lens: Lens, agent: string, c: Conversation): boolean {
-		return passes(this.lensViews[lens].filters, c.pinned, this.standing(agent, [c.session]));
+		return passes(this.lensView(lens).filters, c.pinned, this.standing(agent, [c.session]));
 	}
 
 	/** What a lens's row calls for. */
@@ -1877,7 +1926,7 @@ export class Store extends Model {
 	 */
 	agentBody(id: string): AgentBody {
 		const rows = this.agentRows(id);
-		const filtered = this.lensViews.all.filters.length > 0;
+		const filtered = this.lensView("all").filters.length > 0;
 		return agentBody(rows, this.groups.get(id) ?? { order: "recent", groups: [] }, (session) => this.titleOf(id, session), filtered ? (c) => this.passesFilters("all", id, c) : undefined, this.sort());
 	}
 
@@ -1927,7 +1976,7 @@ export class Store extends Model {
 
 	/** The Agents lens by folder, for the scope and its filters: projects with their worktrees, then what works in no folder. */
 	folderView(): FolderView {
-		return folderView(this.scopedEntries(), { filters: this.lensViews.all.filters, standing: (e) => this.entryStanding(e), pins: this.lensPins, sort: this.sort(), titleOf: (e) => this.titleOf(e.agent, e.c.session), nameOf: (folder) => this.projectName(folder) });
+		return folderView(this.scopedEntries(), { filters: this.lensView("all").filters, standing: (e) => this.entryStanding(e), pins: this.lensPins, sort: this.sort(), titleOf: (e) => this.titleOf(e.agent, e.c.session), nameOf: (folder) => this.projectName(folder) });
 	}
 
 	/** Whether the Agents lens shows no rows (`empty`), and whether it also has nothing before filters (`unfilteredEmpty`). */
@@ -1936,7 +1985,7 @@ export class Store extends Model {
 		const group = this.groupBy("all");
 		const byFolder = group === "folder" ? this.folderView() : undefined;
 		const empty = this.pinnedEntries().length === 0 && (byFolder ? byFolder.projects.length + byFolder.loose.length === 0 : this.conversationSections().length === 0);
-		const unfilteredEmpty = this.lensViews.all.filters.length === 0 ? empty : group === "agent" ? this.scopedAgents().length === 0 : this.scopedEntries().length === 0;
+		const unfilteredEmpty = this.lensView("all").filters.length === 0 ? empty : group === "agent" ? this.scopedAgents().length === 0 : this.scopedEntries().length === 0;
 		return { empty, unfilteredEmpty };
 	}
 
@@ -1963,7 +2012,7 @@ export class Store extends Model {
 
 	/** The Automations lens's sections for the scope, its group-by and its filters, and the conversations they woke last (in scope). */
 	automationSections(lists: AutomationLists): { sections: AutomationSection[]; woke: Entry[] } {
-		const view = this.lensViews.automations;
+		const view = this.lensView("automations");
 		const sections = automationSections(this.groupBy("automations"), lists, { scope: this.scope, order: this.scopedAgents().map((a) => a.id), filters: view.filters, main: this.mainId() });
 		const woke = woken(wokeTargets(lists, this.agents.map((a) => a.id)), this.scopedEntries()).slice(0, WOKE_SHOWN);
 		return { sections, woke };
@@ -1981,7 +2030,7 @@ export class Store extends Model {
 	showProject(folder: string): void {
 		this.sidebar = true;
 		this.scope = [];
-		this.lensViews = { ...this.lensViews, all: { group: "folder", filters: [] } };
+		this.lensViews = { ...this.lensViews, all: { ...this.lensView("all", []), group: "folder", filters: [] } };
 		this.keepSideView();
 		this.folded.delete(sectionFold("all", projectKey(folder)));
 		this.pendingProjectReveal = folder;

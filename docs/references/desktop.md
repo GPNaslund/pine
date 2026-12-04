@@ -166,7 +166,8 @@ Drag the right edge to resize.
 
 **Lenses.** The lens bar picks what the side bar lists. A window starts in `Agents` and keeps its
 lens. The agents shown in the picker hold in both. The agents shown, each lens's grouping and
-filters, and the order are kept with the window: after a restart the side bar is as you left it.
+filters, and the order are kept with the window (separately for All agents and for each single
+agent): after a restart the side bar is as you left it.
 
 | Lens | What it shows | Group by | Show only | Its toolbar starts |
 |---|---|---|---|---|

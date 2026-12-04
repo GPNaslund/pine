@@ -39,7 +39,7 @@ export const automationCounts = () => store.filterCounts("automations", currentA
 export function automationsEmpty() {
 	const lists = currentAutomations();
 	if (!lists) return { empty: true, unfilteredEmpty: true };
-	const view = store.lensViews.automations;
+	const view = store.lensView("automations");
 	const order = store.scopedAgents().map((a) => a.id);
 	const main = store.agents.find((a) => a.main)?.id ?? "main";
 	const empty = store.automationSections(lists).sections.length === 0;
@@ -128,7 +128,7 @@ export function AutomationsBody() {
 		return <AutomationRow key={automationKey(a)} inset={inset} kind="route" name={r.name} icon={WaypointsIcon} to={r.agent ?? r.run?.agent} about={`when ${said.when}: ${said.then}`} onOpen={() => openThing({ kind: "route", route: r })} />;
 	};
 	const nothing = !lists.sources.length && !lists.schedules.length && !lists.routes.length;
-	const view = s.lensViews.automations;
+	const view = s.lensView("automations");
 	const sole = s.soleAgent();
 	const filtered = view.filters.length > 0;
 	const scoped = s.scope.length > 0;

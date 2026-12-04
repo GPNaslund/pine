@@ -3,7 +3,7 @@ import { expect, fn, waitFor, within } from "storybook/test";
 import { useEffect } from "react";
 import { SidebarFooter, SidebarMenu, SidebarProvider, useSidebar } from "@/components/ui/sidebar";
 import type { AgentInfo, Conversation } from "./api.ts";
-import { freshLensViews, type Lens, type LensView } from "./lenses.ts";
+import { freshLensViews, type Lens, type LensView, viewKey } from "./lenses.ts";
 import { AgentConversations, ConversationRow, Machines, Sidebar, TitleBar } from "./App.tsx";
 import { store, Tab } from "./model.ts";
 
@@ -217,7 +217,7 @@ function Side({ conversations, working = [], lens = "all", view = { scope: ["mai
 	store.folded = new Set(folded.map((key) => `section:${key}`));
 	store.scope = scope;
 	store.lens = lens;
-	store.lensViews = { ...freshLensViews(), [lens]: lensView };
+	store.lensViews = { ...freshLensViews(), [viewKey(lens, scope)]: lensView };
 	store.lensPins = new Set();
 	store.editingAgent = editing;
 	return (
@@ -447,7 +447,7 @@ export const LensAllFilteredEmpty: Story = {
 		await expect(document.querySelector("[data-slot=view-menu]")).toBeEnabled();
 		await expect(document.querySelector("[data-slot=lens-empty] [data-empty-action=all-agents]")).not.toBeNull();
 		await userEvent.click(clear);
-		await waitFor(() => expect(store.lensViews.all.filters).toEqual([]));
+		await waitFor(() => expect(store.lensView("all").filters).toEqual([]));
 	},
 };
 

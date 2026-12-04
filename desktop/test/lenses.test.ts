@@ -1,7 +1,7 @@
 // Sidebar lens grouping defaults and option ordering (src/lenses.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultGroupBy, groupByOf, groupByOptions } from "../src/lenses.ts";
+import { defaultGroupBy, groupByOf, groupByOptions, viewKey, viewKeyAgent, viewKeyLens } from "../src/lenses.ts";
 
 test("Agents lens defaults to Agent for all or several agents, and Folder for one agent alone", () => {
 	assert.equal(defaultGroupBy("all", []), "agent");
@@ -35,4 +35,21 @@ test("Automations lens defaults to Kind and drops Agent for one agent alone", ()
 		{ value: "kind", label: "Kind" },
 		{ value: "none", label: "None" },
 	]);
+});
+
+test("viewKey separates All agents from each single agent", () => {
+	assert.equal(viewKey("all", []), "all");
+	assert.equal(viewKey("all", ["main", "dev"]), "all");
+	assert.equal(viewKey("all", ["dev"]), "all:dev");
+	assert.equal(viewKey("automations", ["dev"]), "automations:dev");
+
+	assert.equal(viewKeyLens("all"), "all");
+	assert.equal(viewKeyLens("all:dev"), "all");
+	assert.equal(viewKeyLens("automations:dev"), "automations");
+	assert.equal(viewKeyLens("bad:dev"), undefined);
+	assert.equal(viewKeyLens("all:"), undefined);
+
+	assert.equal(viewKeyAgent("all"), undefined);
+	assert.equal(viewKeyAgent("all:dev"), "dev");
+	assert.equal(viewKeyAgent("bad:dev"), undefined);
 });

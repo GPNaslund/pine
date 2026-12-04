@@ -183,22 +183,31 @@ function cleanFolded(raw: unknown): string[] {
 	return [...new Set(raw.filter((v): v is string => typeof v === "string" && v.length > 0 && v.length <= 400))].slice(0, 500);
 }
 
-/** Sanitizes the owner's group-by, or order, of each lens: a lens's name to a short word ("folder", "name:up"). Whether the lens has it, the page decides. */
+/** Whether `key` is a lens name ("all", "automations") or one agent's view of a lens ("all:dev"). */
+function isViewKey(key: string): boolean {
+	if (isLens(key)) return true;
+	const colon = key.indexOf(":");
+	if (colon <= 0) return false;
+	const agent = key.slice(colon + 1);
+	return isLens(key.slice(0, colon)) && agent.length > 0 && agent.length <= 60;
+}
+
+/** Sanitizes the owner's group-by, or order, of each lens (and each single agent's view of it): key to a short word ("folder", "name:up"). Whether the lens has it, the page decides. */
 function cleanGrouped(raw: unknown): Record<string, string> | undefined {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const out: Record<string, string> = {};
-	for (const [lens, group] of Object.entries(raw as Record<string, unknown>)) if (isLens(lens) && typeof group === "string" && /^[a-z]{1,20}(:[a-z]{1,10})?$/.test(group)) out[lens] = group;
+	for (const [key, group] of Object.entries(raw as Record<string, unknown>).slice(0, 200)) if (isViewKey(key) && typeof group === "string" && /^[a-z]{1,20}(:[a-z]{1,10})?$/.test(group)) out[key] = group;
 	return Object.keys(out).length ? out : undefined;
 }
 
-/** Sanitizes the filters that are on in each lens: a lens's name to a few short words. Whether the lens has them, the page decides. */
+/** Sanitizes the filters that are on in each lens (and each single agent's view of it): key to a few short words. Whether the lens has them, the page decides. */
 function cleanFiltered(raw: unknown): Record<string, string[]> | undefined {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const out: Record<string, string[]> = {};
-	for (const [lens, filters] of Object.entries(raw as Record<string, unknown>)) {
-		if (!isLens(lens) || !Array.isArray(filters)) continue;
+	for (const [key, filters] of Object.entries(raw as Record<string, unknown>).slice(0, 200)) {
+		if (!isViewKey(key) || !Array.isArray(filters)) continue;
 		const on = [...new Set(filters.filter((f): f is string => typeof f === "string" && /^[a-z]{1,20}$/.test(f)))].slice(0, 10);
-		if (on.length) out[lens] = on;
+		if (on.length) out[key] = on;
 	}
 	return Object.keys(out).length ? out : undefined;
 }

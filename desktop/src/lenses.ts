@@ -71,10 +71,32 @@ export function compareBy<T>(sort: Sort, last: (x: T) => number, name: (x: T) =>
 /** An order of conversations across agents; without one, the last used first. */
 export type EntryOrder = (x: Entry, y: Entry) => number;
 
-export const freshLensViews = (): Record<Lens, LensView> => ({
+export const freshLensViews = (): Record<string, LensView> => ({
 	all: { filters: [] },
 	automations: { filters: [] },
 });
+
+/**
+ * The key a lens's view (group-by, sort, filters) is kept under: the lens alone for All agents (or several), and
+ * `<lens>:<agent>` for one agent alone, so each agent keeps its own view apart from All agents and from other agents.
+ */
+export const viewKey = (lens: Lens, scope: string[]): string => (scope.length === 1 ? `${lens}:${scope[0]}` : lens);
+
+/** The lens a view key belongs to, or undefined when the key is neither a lens nor `<lens>:<agent>`. */
+export function viewKeyLens(key: string): Lens | undefined {
+	if (isLens(key)) return key;
+	const colon = key.indexOf(":");
+	if (colon <= 0 || colon === key.length - 1) return undefined;
+	const lens = key.slice(0, colon);
+	return isLens(lens) ? lens : undefined;
+}
+
+/** The agent id a per-agent view key belongs to, or undefined for an All-agents key. */
+export function viewKeyAgent(key: string): string | undefined {
+	const colon = key.indexOf(":");
+	if (colon <= 0 || colon === key.length - 1) return undefined;
+	return isLens(key.slice(0, colon)) ? key.slice(colon + 1) : undefined;
+}
 
 // ---- scope ----------------------------------------------------------------------------------------------
 
