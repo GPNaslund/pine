@@ -634,9 +634,28 @@ test("without a sandbox, a command that names pine's own files, program or contr
 	for (const c of [`ls ${home}/data/sources`, `cat ${home}/data/sources/cam/state.json`, `cat ${home}/data/sources/door/files/a.jpg`]) assert.match(pineOwn(c, got) ?? "", /pine/i, c);
 	no(`cat ${files}/clip.mp4`, /pine/i);
 
-	// The pine program is the owner's way to run and change pine. A word in a message is not a command.
+	// The pine program is the owner's way to run and change pine. A word in a message or heredoc body is not a command.
 	for (const c of ["pine approve 1a2b", "echo done; /opt/homebrew/bin/pine mode main bypass", "env X=1 pine status", "node bin/pine.js check"]) no(c, /pine program/i);
 	for (const c of ['git commit -m "fix; pine works"', "echo pine", "ls pine"]) yes(c);
+	// Heredoc bodies are data, not commands — quoted or unquoted — while commands after the delimiter or inside unquoted substitutions are still caught.
+	for (const c of [
+		"gh issue comment 179 --body-file - <<'EOF'\npine init ~/.pine-work\npine --home ~/.pine-work start\nEOF",
+		"cat <<EOF\npine init ~/.pine-work\nEOF",
+		"cat <<-'EOF'\n\tpine status\n\tcat ~/.pine/.env\n\tEOF",
+		"cat <<'EOF'\n$(pine status)\n`cat ~/.pine/.env`\nEOF",
+		"cat <<< 'pine status'",
+	]) yes(c);
+	for (const c of [
+		"cat <<'EOF'\nhello\nEOF\npine status",
+		"cat <<EOF\n$(pine status)\nEOF",
+		"cat <<EOF\n`pine status`\nEOF",
+		"cat <<-'EOF'\n\thello\n\tEOF\npine status",
+		"# not a heredoc <<EOF\npine status",
+	]) no(c, /pine program/i);
+	for (const c of [
+		`cat <<'EOF' > ${home}/pine.json\nhello\nEOF`,
+		"cat <<EOF\n$(cat ~/.pine/.env)\nEOF",
+	]) no(c, /pine/i);
 
 	// pine's program files can be read. What a command plainly writes there is not run.
 	for (const c of [`echo x > ${code}/src/evil.ts`, `touch ${code}/src/evil.ts`, `cp a.js ${code}/bin/pine.js`, `rm -rf ${code}/src`]) no(c, /code/i);

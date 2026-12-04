@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { Denials, type DenialTools, fromOutput, gather, reaches, sortDenials, windowsPath } from "../src/access.ts";
+import { Denials, type DenialTools, fromOutput, gather, reaches, sortDenials, verbs, windowsPath } from "../src/access.ts";
 import { rootsFor, sandboxAvailable, sandboxProfile } from "../src/security.ts";
 import { harness, mockMsg, notesOf, until } from "./support/harness.ts";
 
@@ -63,6 +63,13 @@ test("access: the paths a command names are read from its text, with what it wri
 	assert.deepEqual(of("echo x > /dev/null; FOO=/Users/o/x true"), []);
 	// The same path twice is one entry, and a write counts.
 	assert.deepEqual(of("cat /Users/o/a; echo x >> /Users/o/a"), ["write /Users/o/a"]);
+	// Heredoc bodies are data, not commands or paths; redirects on the command line and substitutions in unquoted heredocs still count.
+	assert.deepEqual(of("gh issue comment 1 --body-file - <<'EOF'\ncat /Users/o/secret\nEOF"), []);
+	assert.deepEqual(of("cat <<'EOF' > /Users/o/out.txt\n/Users/o/ignored\nEOF"), ["write /Users/o/out.txt"]);
+	assert.deepEqual(of("cat <<EOF\n$(cat /Users/o/secret)\nEOF"), ["read /Users/o/secret"]);
+	assert.deepEqual(verbs("gh issue comment 1 --body-file - <<'EOF'\npine init\nEOF"), ["gh"]);
+	assert.deepEqual(verbs("cat <<'A' <<'B'\npine a\nA\npine b\nB\necho ok"), ["cat", "echo"]);
+	assert.deepEqual(verbs("cat <<EOF\n$(pine status)\nEOF"), ["cat", "pine"]);
 });
 
 test("access: the system's reports and a failed command's words are sorted into paths, network and services", { skip: process.platform === "win32" && "what a command names is read as a POSIX shell's paths; Windows paths there are not read yet" }, () => {

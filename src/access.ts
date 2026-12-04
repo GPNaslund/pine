@@ -251,9 +251,70 @@ interface Word {
 	redirect: boolean;
 }
 
-/** A command line as simple commands of words. Quotes are taken off; what is substituted at run time is left as it is written. */
-function words(command: string): Word[][] {
+interface Heredoc {
+	delim: string;
+	stripTabs: boolean;
+	quoted: boolean;
+}
+
+/** Command substitutions (`$(...)` and `` `...` ``) inside an unquoted heredoc body, in order. */
+function heredocSubstitutions(body: string): string[] {
+	const found: string[] = [];
+	for (let i = 0; i < body.length; i++) {
+		const ch = body[i];
+		if (ch === "\\" && i + 1 < body.length) {
+			i++;
+			continue;
+		}
+		if (ch === "$" && body[i + 1] === "(") {
+			// Arithmetic expansion $((...)) cannot run commands.
+			if (body[i + 2] === "(") {
+				let depth = 2;
+				for (i += 3; i < body.length && depth > 0; i++) {
+					if (body[i] === "(") depth++;
+					else if (body[i] === ")") depth--;
+				}
+				i--;
+				continue;
+			}
+			const start = i + 2;
+			let depth = 1;
+			for (i += 2; i < body.length && depth > 0; i++) {
+				const c = body[i];
+				if (c === "'") {
+					const end = body.indexOf("'", i + 1);
+					i = end < 0 ? body.length : end;
+				} else if (c === '"') {
+					for (i++; i < body.length && body[i] !== '"'; i++) {
+						if (body[i] === "\\" && i + 1 < body.length) i++;
+					}
+				} else if (c === "\\" && i + 1 < body.length) {
+					i++;
+				} else if (c === "(") {
+					depth++;
+				} else if (c === ")") {
+					depth--;
+				}
+			}
+			const end = depth === 0 ? i - 1 : body.length;
+			found.push(body.slice(start, end));
+			i--;
+		} else if (ch === "`") {
+			let inner = "";
+			for (i++; i < body.length && body[i] !== "`"; i++) {
+				if (body[i] === "\\" && i + 1 < body.length && "`\\$".includes(body[i + 1])) i++;
+				inner += body[i];
+			}
+			found.push(inner);
+		}
+	}
+	return found;
+}
+
+/** A command line as simple commands of words. Quotes are taken off, heredoc bodies are skipped (except command substitutions in unquoted ones), and what is substituted at run time is left as it is written. */
+function words(command: string, depth = 0): Word[][] {
 	const out: Word[][] = [[]];
+	const heredocs: Heredoc[] = [];
 	let cur = "";
 	let has = false;
 	let redirect = false;
@@ -265,7 +326,11 @@ function words(command: string): Word[][] {
 	};
 	for (let i = 0; i < command.length; i++) {
 		const ch = command[i];
-		if (ch === "'") {
+		if (ch === "#" && !has) {
+			// A shell comment runs to the newline (without eating it, so any heredoc queued on this line still starts there).
+			const nl = command.indexOf("\n", i + 1);
+			i = nl < 0 ? command.length : nl - 1;
+		} else if (ch === "'") {
 			const end = command.indexOf("'", i + 1);
 			cur += command.slice(i + 1, end < 0 ? command.length : end);
 			has = true;
@@ -290,13 +355,81 @@ function words(command: string): Word[][] {
 			redirect = command[i + 1] !== "&";
 			if (!redirect) i++;
 		} else if (ch === "<") {
-			push();
-			redirect = false;
+			if (command[i + 1] === "<" && command[i + 2] === "<") {
+				// Here-string ("<<<"): not a heredoc; advance past all three signs.
+				if (/^\d*$/.test(cur)) {
+					cur = "";
+					has = false;
+				} else push();
+				redirect = false;
+				i += 2;
+			} else if (command[i + 1] === "<") {
+				// Heredoc ("<<" or "<<-"): read the delimiter word and skip its body after the newline.
+				if (/^\d*$/.test(cur)) {
+					cur = "";
+					has = false;
+				} else push();
+				redirect = false;
+				i++;
+				const stripTabs = command[i + 1] === "-";
+				if (stripTabs) i++;
+				while (i + 1 < command.length && (command[i + 1] === " " || command[i + 1] === "\t")) i++;
+				let delim = "";
+				let quoted = false;
+				while (i + 1 < command.length) {
+					const c = command[i + 1];
+					if (c === " " || c === "\t" || c === ";" || c === "|" || c === "&" || c === "(" || c === ")" || c === "<" || c === ">" || c === "\n" || c === "\r") break;
+					i++;
+					if (c === "'") {
+						quoted = true;
+						const end = command.indexOf("'", i + 1);
+						delim += command.slice(i + 1, end < 0 ? command.length : end);
+						i = end < 0 ? command.length : end;
+					} else if (c === '"') {
+						quoted = true;
+						for (i++; i < command.length && command[i] !== '"'; i++) {
+							if (command[i] === "\\" && i + 1 < command.length && '"\\'.includes(command[i + 1])) i++;
+							delim += command[i];
+						}
+					} else if (c === "\\" && i + 1 < command.length) {
+						quoted = true;
+						delim += command[++i];
+					} else {
+						delim += c;
+					}
+				}
+				if (delim) heredocs.push({ delim, stripTabs, quoted });
+			} else {
+				if (/^\d+$/.test(cur)) {
+					cur = "";
+					has = false;
+				} else push();
+				redirect = false;
+			}
 		} else if (ch === ";" || ch === "|" || ch === "&" || ch === "(" || ch === ")" || ch === "\n") {
 			push();
 			redirect = false;
 			if (out.at(-1)!.length) out.push([]);
-		} else if (ch === " " || ch === "\t") push();
+			if (ch === "\n" && heredocs.length) {
+				for (const hd of heredocs.splice(0)) {
+					const bodyLines: string[] = [];
+					while (i + 1 < command.length) {
+						const nl = command.indexOf("\n", i + 1);
+						const end = nl < 0 ? command.length : nl;
+						const line = command.slice(i + 1, end).replace(/\r$/, "");
+						i = end;
+						if ((hd.stripTabs ? line.replace(/^\t+/, "") : line) === hd.delim) break;
+						if (!hd.quoted) bodyLines.push(line);
+					}
+					if (!hd.quoted && bodyLines.length && depth < 4) {
+						for (const sub of heredocSubstitutions(bodyLines.join("\n"))) {
+							for (const simple of words(sub, depth + 1)) out.push(simple);
+						}
+						if (out.at(-1)!.length) out.push([]);
+					}
+				}
+			}
+		} else if (ch === " " || ch === "\t" || ch === "\r") push();
 		else {
 			cur += ch;
 			has = true;
