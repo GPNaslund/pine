@@ -580,11 +580,14 @@ export class SourceHost {
 		const entry = this.all().find((s) => s.key === key);
 		if (!entry || !entry.source.enabled) return;
 		const job = this.launch(entry.key, entry.name, entry.source)
-			.then(() => void this.errors.delete(key))
+			.then(() => {
+				if (this.errors.delete(key)) automationsChanged(this.bus);
+			})
 			.catch((e) => {
 				// A source that cannot start must not take the daemon down: the rest keeps working, and the reason is shown.
 				this.errors.set(key, errText(e));
 				this.log.warn(`source ${key} could not start`, errText(e));
+				automationsChanged(this.bus);
 			})
 			.finally(() => this.starting.delete(key));
 		this.starting.set(key, job);
@@ -661,13 +664,17 @@ export class SourceHost {
 					try {
 						await look(abort.signal);
 						if (abort.signal.aborted) return;
-						if (state.fails) api.log.info(`works again after ${state.fails} failed ${state.fails === 1 ? "look" : "looks"}`);
+						const wasFailing = state.fails > 0;
+						if (wasFailing) api.log.info(`works again after ${state.fails} failed ${state.fails === 1 ? "look" : "looks"}`);
 						Object.assign(state, { ok: Date.now(), fails: 0, since: undefined, error: undefined });
+						if (wasFailing) automationsChanged(this.bus);
 					} catch (e) {
 						if (abort.signal.aborted) return;
 						// Said once, not at every round: the status line carries it from here.
-						if (!state.fails) api.log.warn("could not look", errText(e));
+						const firstFail = !state.fails;
+						if (firstFail) api.log.warn("could not look", errText(e));
 						Object.assign(state, { fails: state.fails + 1, since: state.since ?? Date.now(), error: errText(e).slice(0, 200) });
+						if (firstFail) automationsChanged(this.bus);
 					}
 					const wait = state.fails ? Math.min(ms * 2 ** Math.min(state.fails, 12), Math.max(ms, POLL_BACKOFF_MAX)) : ms;
 					timer = setTimeout(round, wait * (0.9 + Math.random() * 0.2));

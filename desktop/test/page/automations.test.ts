@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openPage } from "../support/page.ts";
 
-test("the Automations lens asks again for its lists when a source or a schedule is added by another hand", async (t) => {
+test("the Automations lens asks again for its lists when a source, schedule, or route is added or removed by another hand", async (t) => {
 	const p = await openPage({ agents: { main: {}, ops: {} } });
 	t.after(() => p.close());
 	const { LISTS } = await p.load<typeof import("../../src/things.ts")>("things.ts");
@@ -21,4 +21,40 @@ test("the Automations lens asks again for its lists when a source or a schedule 
 	await p.call("POST", "/schedules", { name: "plants", task: "Water the plants", every: "3d", agent: "ops" });
 	await p.until(() => LISTS.v > seen, "the lists asked again after a schedule was added");
 	assert.deepEqual((await p.api.schedules()).map((x) => x.name), ["plants"]);
+
+	const removedBefore = LISTS.v;
+	await p.call("POST", "/schedules/remove", { name: "plants", agent: "ops" });
+	await p.until(() => LISTS.v > removedBefore, "the lists asked again after a schedule was removed");
+	assert.deepEqual(await p.api.schedules(), []);
+});
+
+test("sourcePlace opens the right Settings tab, openEvents sets logFilter, and error filtering hides unrelated Recently woke entries", async (t) => {
+	const p = await openPage({ agents: { main: {}, ops: {} } });
+	t.after(() => p.close());
+	const { sourcePlace } = await p.load<typeof import("../../src/things.ts")>("things.ts");
+
+	assert.deepEqual(
+		sourcePlace({ name: "global-feed", scope: "global" }, false),
+		{ section: "events", tab: "sources", find: '[data-find="source:global:global-feed"]' },
+	);
+	assert.deepEqual(
+		sourcePlace({ name: "ops-watch", scope: "ops" }, true),
+		{ section: "agents", agent: "ops", tab: "capabilities", find: '[data-find="source:ops:ops-watch"]' },
+	);
+
+	await p.store.openEvents("source/disk/#");
+	const eventsTab = p.store.tabs.find((x) => x.kind === "events");
+	assert.equal(eventsTab?.logFilter, "source/disk/#");
+	await p.store.openEvents("timer/#");
+	assert.equal(eventsTab?.logFilter, "timer/#");
+
+	// With "With errors" active and no failing source, Recently woke must also be empty.
+	p.store.toggleLensFilter("errors", "automations");
+	const res = p.store.automationSections({
+		sources: [{ name: "ok", scope: "ops", type: "folder", trust: "untrusted", running: true, subscribers: ["ops"], topic: "source/ok", events: 0 }],
+		schedules: [],
+		routes: [],
+	});
+	assert.deepEqual(res.sections, []);
+	assert.deepEqual(res.woke, []);
 });

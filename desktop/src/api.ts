@@ -255,6 +255,21 @@ export interface Todo {
 	status: "pending" | "in_progress" | "done";
 }
 
+/** A conversation's step list, as returned by GET /work. */
+export interface TodoEntry {
+	agent: string;
+	session: string;
+	items: Todo[];
+}
+
+/** Ongoing work across every agent: boards, step lists, goals and swarms. */
+export interface WorkLists {
+	boards: Array<BoardBrief & { runs?: number[] }>;
+	todos: TodoEntry[];
+	goals: GoalInfo[];
+	swarms: SwarmInfo[];
+}
+
 /** A board (docs/references/boards.md): whom it is for, and how many tasks on it are in which state. */
 export interface BoardBrief {
 	id: number;
@@ -842,6 +857,15 @@ export const api = {
 	board: (id: number) => get<BoardView>(`/boards/${id}`),
 	/** Every board, with the runs that hold one of its tasks: for the view of all of pine. */
 	allBoards: () => get<Array<BoardBrief & { runs: number[] }>>("/boards"),
+	/** Ongoing work across every agent: boards, step lists, goals and swarms. Falls back to /boards on older daemons. */
+	work: async (): Promise<WorkLists> => {
+		try {
+			return await get<WorkLists>("/work");
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 404) return { boards: await get<Array<BoardBrief & { runs: number[] }>>("/boards"), todos: [], goals: [], swarms: [] };
+			throw err;
+		}
+	},
 	boardPost: (where: number | { agent: string; session: string }, text: string, kind: "task" | "note" = "task") =>
 		typeof where === "number" ? post<{ board: number; id: number }>(`/boards/${where}/post`, { text, kind }) : post<{ board: number; id: number }>(`${a(where.agent)}/boards/post`, { session: where.session, text, kind }),
 	boardAct: (item: number, action: "reopen" | "answer" | "done" | "remove", text?: string) => post<{ ok: boolean }>(`/boards/items/${item}`, { action, text }),

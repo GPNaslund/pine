@@ -5339,6 +5339,32 @@ export class AgentManager {
 		return this.todos(`${agentId}:${sessionKey(session)}`);
 	}
 
+	/** Every non-empty step list currently kept across owner conversations. */
+	allTodos(): Array<{ agent: string; session: string; items: Todo[] }> {
+		const out: Array<{ agent: string; session: string; items: Todo[] }> = [];
+		for (const key of this.kv.keys("todos:")) {
+			const rest = key.slice("todos:".length);
+			const colon = rest.indexOf(":");
+			if (colon <= 0) continue;
+			const agent = rest.slice(0, colon);
+			const session = rest.slice(colon + 1);
+			if (!this.cfg.agents[agent] || !session || session.endsWith("~u")) continue;
+			const items = this.todos(rest);
+			if (items.length) out.push({ agent, session, items });
+		}
+		return out;
+	}
+
+	/** Everything currently tracked as ongoing work across agents: boards, step lists, goals and swarms. */
+	workList() {
+		return {
+			boards: this.boardList(),
+			todos: this.allTodos(),
+			goals: this.goals.list(),
+			swarms: this.swarms.list(),
+		};
+	}
+
 	private todos(perm: string): Todo[] {
 		const kept = this.kv.get<Todo[]>(`todos:${perm}`);
 		return Array.isArray(kept) ? kept : [];

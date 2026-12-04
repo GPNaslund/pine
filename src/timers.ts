@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadConfig, type PineConfig, type RouteConfig, type ScheduleConfig } from "./config.ts";
 import { editJson } from "./mcp-config.ts";
-import type { Router } from "./router.ts";
+import { automationsChanged, type Router } from "./router.ts";
 import type { Bus, Kv } from "./store.ts";
 import { errText, type Logger } from "./util.ts";
 
@@ -340,6 +340,7 @@ export class Scheduler {
 		else this.cfg.schedules.push(made);
 		this.wire();
 		this.arm();
+		automationsChanged(this.bus);
 		this.log.info(`schedule ${made.name} added ${agent ? `for ${agent.id}${made.session ? `/${made.session}` : ""}` : "for all agents"} (${whenText(made)})`);
 		return this.info({ key: agent ? `${made.name}@${agent.id}` : made.name, name: made.name, scope: agent?.id ?? "global", s: made });
 	}
@@ -364,6 +365,7 @@ export class Scheduler {
 		const done = this.drop(agentId, name);
 		if (done) {
 			this.arm();
+			automationsChanged(this.bus);
 			this.log.info(`schedule ${name} removed ${agentId ? `from ${agentId}` : "for all agents"}`);
 		}
 		return done;

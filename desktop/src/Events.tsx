@@ -39,6 +39,9 @@ export function Events({ tab }: { tab: Tab }) {
 	const source = paused ? frozen : tab.log;
 	const shown = source.filter((e) => fits(filter, e)).slice(-600);
 	useEffect(() => {
+		setFilter(tab.logFilter);
+	}, [tab, tab.logFilter]);
+	useEffect(() => {
 		tab.logFilter = filter;
 	}, [filter, tab]);
 	return (

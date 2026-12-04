@@ -218,8 +218,8 @@ function countsLine(b: BoardBrief): string {
 
 export function BoardTab({ tab }: { tab: Tab }) {
 	useModel(tab);
-	const [picked, setPicked] = useState<number>();
-	useEffect(() => setPicked(undefined), [tab.key]);
+	const [picked, setPicked] = useState<number | undefined>(tab.boardPicked);
+	useEffect(() => setPicked(tab.boardPicked), [tab.key, tab.boardPicked]);
 	const board = tab.boards.find((b) => b.id === picked) ?? tab.boards[0];
 	const view = useLoad(async () => (board ? await api.board(board.id) : undefined), [tab.key, board?.id, tab.boardTick]);
 	const done = () => store.refreshBoards(tab);

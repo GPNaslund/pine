@@ -137,6 +137,16 @@ export class Goals {
 		return this.m.kv.get<Goal>(this.id(agent, this.key(session))) ?? undefined;
 	}
 
+	/** Every goal currently kept across agents, newest first. */
+	list(): Goal[] {
+		const out: Goal[] = [];
+		for (const key of this.m.kv.keys("goal:")) {
+			const goal = this.m.kv.get<Goal>(key);
+			if (goal && this.m.cfg.agents[goal.agent]) out.push(goal);
+		}
+		return out.sort((x, y) => y.set - x.set);
+	}
+
 	private save(goal: Goal, event: string): Goal {
 		this.m.kv.set(this.id(goal.agent, goal.session), goal);
 		this.tell(goal, event);

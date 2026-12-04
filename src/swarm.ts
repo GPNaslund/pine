@@ -154,6 +154,16 @@ export class Swarms {
 		return this.m.kv.get<Swarm>(this.id(agent, this.key(session))) ?? undefined;
 	}
 
+	/** Every swarm currently kept across agents, newest first. */
+	list(): Swarm[] {
+		const out: Swarm[] = [];
+		for (const key of this.m.kv.keys("swarm:")) {
+			const swarm = this.m.kv.get<Swarm>(key);
+			if (swarm && this.m.cfg.agents[swarm.agent]) out.push(swarm);
+		}
+		return out.sort((x, y) => y.set - x.set);
+	}
+
 	private save(swarm: Swarm, event: string): Swarm {
 		this.m.kv.set(this.id(swarm.agent, swarm.session), swarm);
 		this.tell(swarm, event);

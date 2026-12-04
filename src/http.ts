@@ -265,6 +265,7 @@ export class HttpServer {
 				}
 				// Boards (src/boards.ts): all of them, one with everything on it, and those a conversation can use.
 				if (url.pathname === "/boards") return send(200, this.manager.boardList());
+				if (url.pathname === "/work") return send(200, this.manager.workList());
 				if (parts[0] === "boards" && parts.length === 2) {
 					const found = this.manager.boardView(Number(parts[1]));
 					return found ? send(200, found) : send(404, { error: "no such board" });

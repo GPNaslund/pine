@@ -1,4 +1,4 @@
-import { type LucideIcon, ZapIcon } from "lucide-react";
+import { ClipboardListIcon, type LucideIcon, ZapIcon } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { BotsIcon } from "@/components/bots-icon";
@@ -7,6 +7,7 @@ import { isLens, type Lens, LENS_ABOUT, LENS_LABEL, LENSES } from "../lenses.ts"
 
 const LENS_ICON: Record<Lens, LucideIcon> = {
 	all: BotsIcon,
+	work: ClipboardListIcon,
 	automations: ZapIcon,
 };
 

@@ -21,7 +21,7 @@ import { computerWord, deviceWord, homeScreenKeeps, httpService, isPaired, machi
 import { applyAppearance, applyLook, cleanLook, type ThemeEntry } from "./theme.ts";
 import * as dock from "./dock.ts";
 import { STANDING_WEIGHT, type Standing } from "./standing.ts";
-import { activity, activityFirst, type AgentBody, agentBody, agentOrder, compareBy, DEFAULT_SORT, defaultGroupBy, isSort, type Sort, conversationKey, isPinned, type AutomationLists, type AutomationSection, automationSections, type ConversationSection, conversationSections, dayOf, DEFAULT_LENS, LENSES, type Entry, FILTERS, type Filter, type FolderView, folderView, freshLensViews, GROUP_BY, type GroupBy, groupByOf, inScope, isLens, type Lens, type LensView, mostStanding, passes, projectKey, toggledIn, viewKey, viewKeyAgent, viewKeyLens, WOKE_SHOWN, wokeTargets, woken } from "./lenses.ts";
+import { activity, activityFirst, type AgentBody, agentBody, agentOrder, compareBy, DEFAULT_SORT, defaultGroupBy, isSort, type Sort, conversationKey, isPinned, type AutomationLists, type AutomationSection, automationSections, type ConversationSection, conversationSections, dayOf, DEFAULT_LENS, LENSES, type Entry, FILTERS, type Filter, type FolderView, folderView, freshLensViews, GROUP_BY, type GroupBy, groupByOf, inScope, isLens, type Lens, type LensView, mostStanding, passes, projectKey, toggledIn, viewKey, viewKeyAgent, viewKeyLens, WOKE_SHOWN, wokeTargets, woken, type WorkLists, type WorkSection, workSections } from "./lenses.ts";
 
 /** The reasoning levels, each with what it means for the answer. */
 export const REASONING_ABOUT: Record<string, string> = { off: "answers at once", minimal: "a moment of thought", low: "thinks briefly", medium: "thinks it through", high: "thinks long", xhigh: "thinks very long", max: "as long as the model can" };
@@ -46,6 +46,9 @@ export class Model {
  * that the automations changed by another hand (`pine/automations`).
  */
 export const LISTS = new Model();
+
+/** Says that ongoing work changed (boards, step lists, goals, swarms), so the Work lens asks again. */
+export const WORK = new Model();
 
 /** Draw again whenever the model says it changed. */
 export function useModel<T extends Model>(model: T): T {
@@ -293,6 +296,8 @@ export class Tab extends Model {
 	boards: BoardBrief[] = [];
 	boardTick = 0;
 	boardAsked = 0;
+	/** Board id requested when opened directly from the Work lens. */
+	boardPicked?: number;
 	stopped?: { at: number; waiting: number; spared: Set<number> };
 	pauseNoted = false;
 
@@ -2000,12 +2005,13 @@ export class Store extends Model {
 	}
 
 	/**
-	 * How many rows each of a lens's filters keeps on its own, in the side bar's scope: conversations, or automations
-	 * (whose lists the Automations lens loads itself, and hands in).
+	 * How many rows each of a lens's filters keeps on its own, in the side bar's scope: conversations, work items, or
+	 * automations (whose lists the Work and Automations lenses load themselves, and hand in).
 	 */
-	filterCounts(lens: Lens = this.lens, lists?: AutomationLists): Partial<Record<Filter, number>> {
+	filterCounts(lens: Lens = this.lens, lists?: AutomationLists | WorkLists): Partial<Record<Filter, number>> {
 		const count = (filter: Filter): number => {
-			if (lens === "automations") return lists ? (automationSections("none", lists, { scope: this.scope, order: [], filters: [filter], main: this.mainId() })[0]?.items.length ?? 0) : 0;
+			if (lens === "automations") return lists && "sources" in lists ? (automationSections("none", lists, { scope: this.scope, order: [], filters: [filter], main: this.mainId() })[0]?.items.length ?? 0) : 0;
+			if (lens === "work") return lists && "boards" in lists ? (workSections("none", lists, { scope: this.scope, order: [], filters: [filter] })[0]?.items.length ?? 0) : 0;
 			return this.scopedEntries().filter((e) => passes([filter], e.c.pinned, this.entryStanding(e))).length;
 		};
 		return Object.fromEntries(FILTERS[lens].map((f) => [f, count(f)]));
@@ -2194,8 +2200,21 @@ export class Store extends Model {
 	automationSections(lists: AutomationLists): { sections: AutomationSection[]; woke: Entry[] } {
 		const view = this.lensView("automations");
 		const sections = automationSections(this.groupBy("automations"), lists, { scope: this.scope, order: this.scopedAgents().map((a) => a.id), filters: view.filters, main: this.mainId() });
-		const woke = woken(wokeTargets(lists, this.agents.map((a) => a.id)), this.scopedEntries()).slice(0, WOKE_SHOWN);
+		const shown = view.filters.length
+			? {
+				sources: sections.flatMap((s) => s.items.flatMap((a) => (a.kind === "source" ? [a.source] : []))),
+				schedules: sections.flatMap((s) => s.items.flatMap((a) => (a.kind === "schedule" ? [a.schedule] : []))),
+				routes: sections.flatMap((s) => s.items.flatMap((a) => (a.kind === "route" ? [a.route] : []))),
+			}
+			: lists;
+		const woke = woken(wokeTargets(shown, this.agents.map((a) => a.id)), this.scopedEntries()).slice(0, WOKE_SHOWN);
 		return { sections, woke };
+	}
+
+	/** The Work lens's sections for the scope, its group-by and its filters. */
+	workSections(lists: WorkLists): WorkSection[] {
+		const view = this.lensView("work");
+		return workSections(this.groupBy("work"), lists, { scope: this.scope, order: this.scopedAgents().map((a) => a.id), filters: view.filters });
 	}
 
 	toggleLensPin(key: string): void {
@@ -3458,18 +3477,38 @@ export class Store extends Model {
 		this.touch();
 	}
 
-	async openEvents(): Promise<void> {
+	async openEvents(filter?: string): Promise<void> {
 		let tab = this.tabs.find((t) => t.kind === "events");
 		if (!tab) {
 			tab = new Tab("events", "events", "");
 			tab.loaded = true;
+			if (filter !== undefined) tab.logFilter = filter;
 			this.tabs.push(tab);
 			// The tab is in front at once; its lines come when the daemon answers.
 			this.activate(tab);
 			await this.fillEvents(tab);
 			return;
 		}
+		if (filter !== undefined) {
+			tab.logFilter = filter;
+			tab.touch();
+		}
 		this.activate(tab);
+	}
+
+	/** Open the conversation a board belongs to (or the active/main one for a global board) and select that board in the side panel. */
+	async openBoard(board: BoardBrief): Promise<void> {
+		const agent = board.scope === "global" ? (this.active?.kind === "chat" ? this.active.agent : this.mainId()) : board.agent;
+		const session = board.scope === "local" ? board.session : board.scope === "agent" ? "main" : this.active?.kind === "chat" ? this.active.session : "main";
+		await this.openTab(agent, session);
+		const tab = this.tabs.find((t) => t.kind === "chat" && t.agent === agent && t.session === session);
+		if (tab) {
+			tab.boardPicked = board.id;
+			tab.touch();
+			void this.refreshBoards(tab);
+		}
+		this.setCodeView("board");
+		this.open("code");
 	}
 
 	/** Ask the daemon for the log's last events: what came live meanwhile stays after them. */
@@ -5052,9 +5091,10 @@ export class Store extends Model {
 			this.dirty.add(tab);
 			return;
 		}
-		if (e.topic === "pine/conversation") return void this.followed(p);
+		if (e.topic === "pine/conversation") return void (WORK.touch(), this.followed(p));
 		// A board changed: the tab in front asks again if it is one of its own. (It says which board, and nothing of what is on it.)
 		if (e.topic === "pine/board") {
+			WORK.touch();
 			const t = this.active;
 			if (t?.kind === "chat" && (p.scope === "global" || (p.agent === t.agent && (p.scope === "agent" || p.session === t.session)))) void this.refreshBoards(t);
 			return;
@@ -5072,8 +5112,9 @@ export class Store extends Model {
 		if (e.topic === "pine/skills") return void this.checkSkills();
 		if (e.topic === "pine/settings") return void (p.key === "ui.theme" ? this.refreshThemes() : p.key === "ui.view" ? this.refreshViews() : p.key === "ui.toolCalls" ? this.refreshToolCalls() : p.key === "defaults.model" && this.refreshAgents());
 		if (ns !== "agent") return;
-		if (kind === "goal") return this.goalEvent(p);
-		if (kind === "swarm") return this.swarmEvent(p);
+		if (kind === "goal") return (WORK.touch(), this.goalEvent(p));
+		if (kind === "swarm") return (WORK.touch(), this.swarmEvent(p));
+		if (kind === "todos") WORK.touch();
 
 		// Which conversations are at work, also those no tab shows: the side bar says so beside each agent.
 		if ((p.depth ?? 0) === 0 && typeof p.agent === "string" && typeof p.session === "string" && typeof p.task === "number") {

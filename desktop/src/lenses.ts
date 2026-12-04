@@ -1,4 +1,4 @@
-import type { Conversation, GroupList, Route, Schedule, SourceInfo } from "./api.ts";
+import type { BoardBrief, Conversation, GoalInfo, GroupList, Route, Schedule, SourceInfo, SwarmInfo, TodoEntry, WorkLists } from "./api.ts";
 import { type Standing, STANDING_WEIGHT } from "./standing.ts";
 import { DEFAULT_LENS, isLens, LENSES, type Lens } from "../electron/window-layout.ts";
 
@@ -6,17 +6,20 @@ export { DEFAULT_LENS, isLens, LENSES, type Lens };
 
 export const LENS_LABEL: Record<Lens, string> = {
 	all: "Agents",
+	work: "Work",
 	automations: "Automations",
 };
 
 export const LENS_ABOUT: Record<Lens, string> = {
 	all: "Your agents and their conversations",
+	work: "Boards, step lists, goals and swarms",
 	automations: "Sources, schedules and routes, and the conversations they wake",
 };
 
 /** How each lens can cut its list into sections, the first being the default. */
 export const GROUP_BY = {
 	all: ["agent", "folder", "time", "none"],
+	work: ["kind", "agent", "none"],
 	automations: ["kind", "agent", "none"],
 } as const satisfies Record<Lens, readonly string[]>;
 
@@ -27,12 +30,13 @@ const GROUP_BY_LABEL: Record<GroupBy, string> = { agent: "Agent", time: "Time", 
 /** What each lens can be filtered by. Several at once: the state ones (unread, working) widen each other, the others narrow. */
 export const FILTERS = {
 	all: ["unread", "working", "pinned"],
+	work: ["active", "needs"],
 	automations: ["errors"],
 } as const satisfies Record<Lens, readonly string[]>;
 
 export type Filter = (typeof FILTERS)[Lens][number];
 
-export const FILTER_LABEL: Record<Filter, string> = { unread: "Unread", working: "Working", pinned: "Pinned", errors: "With errors" };
+export const FILTER_LABEL: Record<Filter, string> = { unread: "Unread", working: "Working", pinned: "Pinned", active: "Active", needs: "Needs you", errors: "With errors" };
 
 /**
  * What each lens keeps of its own: the group-by the owner chose (none chosen means the default for the scope) and the
@@ -73,6 +77,7 @@ export type EntryOrder = (x: Entry, y: Entry) => number;
 
 export const freshLensViews = (): Record<string, LensView> => ({
 	all: { filters: [] },
+	work: { filters: [] },
 	automations: { filters: [] },
 });
 
@@ -450,13 +455,19 @@ export interface AutomationLists {
 	routes: Route[];
 }
 
+/** Whether a source is actually failing (start error or repeated poll failure), not merely disabled. */
+export const sourceFailing = (x: SourceInfo): boolean => Boolean((x.error && x.error !== "disabled") || (x.running && x.status?.startsWith("failing since ")));
+
 /**
  * Whom an automation is for: agent ids, or `EVERY`. A source is each of its subscribers' (else its scope's), a
- * schedule its scope's, a route its `of` agent's, or else the main agent's.
+ * schedule its scope's, a route its `of`, wake target, or run sandbox agent(s), or else the main agent's.
  */
-function ownersOf(a: Automation, main: string): string[] {
+export function ownersOf(a: Automation, main: string): string[] {
 	if (a.kind === "schedule") return [a.schedule.scope === "global" ? EVERY : a.schedule.scope];
-	if (a.kind === "route") return [a.route.of ?? main];
+	if (a.kind === "route") {
+		const who = [...new Set([a.route.of, a.route.agent, a.route.run?.agent].filter((x): x is string => Boolean(x)))];
+		return who.length ? who : [main];
+	}
 	const subscribed = a.source.subscribers.map((who) => (who === EVERY ? EVERY : subscriber(who).agent));
 	return subscribed.length ? [...new Set(subscribed)] : [a.source.scope === "global" ? EVERY : a.source.scope];
 }
@@ -479,7 +490,7 @@ export interface AutomationSection {
 export function automationSections(group: GroupBy, lists: AutomationLists, input: { scope: string[]; order: string[]; filters: readonly Filter[]; main: string }): AutomationSection[] {
 	const all: Automation[] = [...lists.sources.map((source) => ({ kind: "source" as const, source })), ...lists.schedules.map((schedule) => ({ kind: "schedule" as const, schedule })), ...lists.routes.map((route) => ({ kind: "route" as const, route }))];
 	const errors = input.filters.includes("errors");
-	const items = all.filter((a) => (!errors || (a.kind === "source" && Boolean(a.source.error))) && ownersOf(a, input.main).some((who) => who === EVERY || inScope(input.scope, who)));
+	const items = all.filter((a) => (!errors || (a.kind === "source" && sourceFailing(a.source))) && ownersOf(a, input.main).some((who) => who === EVERY || inScope(input.scope, who)));
 	const sections: AutomationSection[] =
 		group === "agent"
 			? [EVERY, ...input.order].map((agent) => ({ key: `agent:${agent}`, agent, items: items.filter((a) => ownersOf(a, input.main).includes(agent)) }))
@@ -494,12 +505,18 @@ export interface Target {
 	session: string;
 }
 
-/** The conversations the automations wake: a source's subscribers, every agent's main one for a global schedule, a route's agent. */
+/** The conversations the automations wake: a source's subscribers (expanding "all agents" to every agent's main conversation), every agent's main one for a global schedule, a route's agent. Synthetic "new" conversation targets are skipped. */
 export function wokeTargets(lists: AutomationLists, agents: string[]): Target[] {
 	return [
-		...lists.sources.flatMap((x) => x.subscribers.filter((who) => who !== EVERY).map(subscriber)),
-		...lists.schedules.flatMap((x) => (x.scope === "global" ? agents.map((agent) => ({ agent, session: "main" })) : [{ agent: x.scope, session: x.session ?? "main" }])),
-		...lists.routes.flatMap((r) => (r.agent ? [{ agent: r.agent, session: r.session ?? "main" }] : [])),
+		...lists.sources.flatMap((x) =>
+			x.subscribers.flatMap((who) => {
+				if (who === EVERY) return agents.map((agent) => ({ agent, session: "main" }));
+				const t = subscriber(who);
+				return t.session === "new" ? [] : [t];
+			}),
+		),
+		...lists.schedules.flatMap((x) => (x.scope === "global" ? agents.map((agent) => ({ agent, session: "main" })) : x.session === "new" ? [] : [{ agent: x.scope, session: x.session ?? "main" }])),
+		...lists.routes.flatMap((r) => (r.agent && r.session !== "new" ? [{ agent: r.agent, session: r.session ?? "main" }] : [])),
 	];
 }
 
@@ -509,4 +526,116 @@ export const WOKE_SHOWN = 5;
 export function woken(targets: Target[], entries: Entry[]): Entry[] {
 	const keys = new Set(targets.map((t) => conversationKey(t.agent, t.session)));
 	return entries.filter((e) => keys.has(conversationKey(e.agent, e.c.session)) && e.c.tasks > 0).sort(newestFirst);
+}
+
+// ---- work -----------------------------------------------------------------------------------------------
+
+export type { WorkLists };
+
+export type WorkItem =
+	| { kind: "board"; board: BoardBrief & { runs?: number[] } }
+	| { kind: "todos"; todos: TodoEntry }
+	| { kind: "goal"; goal: GoalInfo }
+	| { kind: "swarm"; swarm: SwarmInfo };
+
+export type WorkKind = WorkItem["kind"];
+
+const WORK_KINDS: readonly WorkKind[] = ["board", "todos", "goal", "swarm"];
+
+export const WORK_KIND_LABEL: Record<WorkKind, string> = {
+	board: "Boards",
+	todos: "Step lists",
+	goal: "Goals",
+	swarm: "Swarms",
+};
+
+export const workKey = (w: WorkItem) =>
+	w.kind === "board"
+		? `board:${w.board.id}`
+		: w.kind === "todos"
+			? `todos:${w.todos.agent}:${w.todos.session}`
+			: w.kind === "goal"
+				? `goal:${w.goal.agent}:${w.goal.session}`
+				: `swarm:${w.swarm.agent}:${w.swarm.session}`;
+
+/** Whether a work item currently needs attention, is actively running, or hit an error/limit. */
+export function workStanding(w: WorkItem): Standing | undefined {
+	if (w.kind === "board") {
+		const c = w.board.counts;
+		if (c.blocked > 0) return "waits";
+		if (c.taken > 0) return "working";
+		if (c.failed > 0) return "failed";
+		return undefined;
+	}
+	if (w.kind === "todos") return w.todos.items.some((i) => i.status === "in_progress") ? "working" : undefined;
+	if (w.kind === "goal") {
+		if (w.goal.status === "blocked") return "waits";
+		if (w.goal.status === "active") return "working";
+		if (w.goal.status === "limit") return "failed";
+		return undefined;
+	}
+	if (w.swarm.status === "waiting") return "waits";
+	if (w.swarm.status === "active") return "working";
+	if (w.swarm.status === "limit") return "failed";
+	return undefined;
+}
+
+/** Whether a work item is unfinished / unresolved. */
+export function workActive(w: WorkItem): boolean {
+	if (w.kind === "board") {
+		const c = w.board.counts;
+		return c.open > 0 || c.taken > 0 || c.blocked > 0 || c.failed > 0;
+	}
+	if (w.kind === "todos") return w.todos.items.some((i) => i.status !== "done");
+	if (w.kind === "goal") return w.goal.status !== "met";
+	return w.swarm.status !== "done";
+}
+
+/** Whether a work item needs the owner's input or hit a failure/limit. */
+export function workNeeds(w: WorkItem): boolean {
+	const s = workStanding(w);
+	return s === "waits" || s === "failed";
+}
+
+/** Whom a work item belongs to: an agent id, or `EVERY` for a global board. */
+export function workOwners(w: WorkItem): string[] {
+	if (w.kind === "board") return [w.board.scope === "global" ? EVERY : w.board.agent];
+	if (w.kind === "todos") return [w.todos.agent];
+	if (w.kind === "goal") return [w.goal.agent];
+	return [w.swarm.agent];
+}
+
+export interface WorkSection {
+	key: string;
+	kind?: WorkKind;
+	agent?: string;
+	items: WorkItem[];
+}
+
+/**
+ * The Work lens's sections for its group-by: boards, step lists, goals and swarms.
+ * Global boards appear in every scope. `active` and `needs` narrow the list when enabled.
+ */
+export function workSections(group: GroupBy, lists: WorkLists, input: { scope: string[]; order: string[]; filters: readonly Filter[] }): WorkSection[] {
+	const all: WorkItem[] = [
+		...lists.boards.map((board) => ({ kind: "board" as const, board })),
+		...lists.todos.filter((t) => t.items.length > 0).map((todos) => ({ kind: "todos" as const, todos })),
+		...lists.goals.map((goal) => ({ kind: "goal" as const, goal })),
+		...lists.swarms.map((swarm) => ({ kind: "swarm" as const, swarm })),
+	];
+	const active = input.filters.includes("active");
+	const needs = input.filters.includes("needs");
+	const items = all.filter((w) => {
+		if (!workOwners(w).some((who) => who === EVERY || inScope(input.scope, who))) return false;
+		if (active && !workActive(w)) return false;
+		if (needs && !workNeeds(w)) return false;
+		return true;
+	});
+	const sections: WorkSection[] =
+		group === "agent"
+			? [EVERY, ...input.order].map((agent) => ({ key: `agent:${agent}`, agent, items: items.filter((w) => workOwners(w).includes(agent)) }))
+			: group === "none"
+				? [{ key: "all", items }]
+				: WORK_KINDS.map((kind) => ({ key: kind, kind, items: items.filter((w) => w.kind === kind) }));
+	return sections.filter((s) => s.items.length > 0);
 }

@@ -140,7 +140,7 @@ export function AgentView({ tab }: { tab: Tab }) {
 		detail.reload();
 	};
 	// Where a part's things are kept: its part of the agent's page in Settings.
-	const manage = (part: string) => () => goTo({ section: "agents", agent: id, find: `[data-find="agent-${part}"]` });
+	const manage = (part: string) => () => goTo({ section: "agents", agent: id, tab: part === "instructions" ? "instructions" : "capabilities", find: `[data-find="agent-${part}"]` });
 	// Whom a thing is for, said only when it is not this agent as a whole.
 	const forWhom = (scope: string, session?: string) => (scope === "global" ? "all agents" : session && session !== "main" ? (session === tab.session ? "this conversation" : `in “${session}”`) : undefined);
 	return (
@@ -198,7 +198,7 @@ export function AgentView({ tab }: { tab: Tab }) {
 								title={x.name}
 								about={x.target || undefined}
 								tag={forWhom(x.scope, x.session)}
-								onOpen={() => goTo(x.scope === "global" ? { section: "mcp", find: `[data-find="mcp:global:${x.name}"]` } : { section: "agents", agent: id, find: `[data-find="mcp:${x.scope}:${x.name}"]` })}
+								onOpen={() => goTo(x.scope === "global" ? { section: "mcp", find: `[data-find="mcp:global:${x.name}"]` } : { section: "agents", agent: id, tab: "capabilities", find: `[data-find="mcp:${x.scope}:${x.name}"]` })}
 							/>
 						))}
 					</ItemGroup>
@@ -220,7 +220,7 @@ export function AgentView({ tab }: { tab: Tab }) {
 								about={(x.local ?? x.agent ?? x.global)?.note || x.description || x.type}
 								tag={x.local ? "this conversation" : x.agent ? undefined : "all agents"}
 								// Its row on the agent's page, which lists the agent's own sources and the shared ones it listens to.
-								onOpen={() => goTo({ section: "agents", agent: id, find: `[data-find^="source:"][data-find$=":${x.name}"]` })}
+								onOpen={() => goTo({ section: "agents", agent: id, tab: "capabilities", find: `[data-find^="source:"][data-find$=":${x.name}"]` })}
 							/>
 						))}
 					</ItemGroup>
