@@ -10,6 +10,8 @@
 // An agent can have a color of its own (`color` in its agent.json). Its avatar is drawn in it and
 // nothing else: the window keeps the theme's colors whoever is in front.
 
+import { cleanOpacity, isTranslucentMaterial, type WindowAppearance, type WindowAppearanceSupport } from "../electron/window-appearance.ts";
+
 /** A theme as the window draws it. */
 export interface Look {
 	id: string;
@@ -100,5 +102,21 @@ function draw(root: HTMLElement = document.documentElement): void {
 export function applyLook(next: Look | undefined): void {
 	look = next;
 	draw();
+}
+
+/**
+ * Applies the desktop window's backdrop translucency and surface opacity to the root element.
+ * When no backdrop is active (or outside the desktop app), removes `data-translucent` and
+ * `--window-opacity` so every surface stays solid.
+ */
+export function applyAppearance(appearance: WindowAppearance | undefined, support: WindowAppearanceSupport | undefined, root: HTMLElement = document.documentElement): void {
+	const active = Boolean(support && (support.live ? appearance && isTranslucentMaterial(appearance.material) : support.active));
+	if (active) {
+		root.dataset.translucent = "true";
+		root.style.setProperty("--window-opacity", String(cleanOpacity(appearance?.opacity, 1)));
+	} else {
+		delete root.dataset.translucent;
+		root.style.removeProperty("--window-opacity");
+	}
 }
 

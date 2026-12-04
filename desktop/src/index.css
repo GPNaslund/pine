@@ -225,6 +225,18 @@
 	--sidebar-ring: var(--faint);
 }
 
+/* When a native backdrop material is active (Settings > General > Window backdrop), thin the window's
+   surfaces by --window-opacity while keeping overlays (--popover) and text solid so menus and dialogs
+   never bleed into content underneath. */
+html[data-translucent="true"] {
+	--window-opacity: 1;
+	--background: color-mix(in srgb, var(--bg) calc(var(--window-opacity) * 100%), transparent);
+	--card: color-mix(in srgb, var(--surface) calc(var(--window-opacity) * 100%), transparent);
+	--secondary: color-mix(in srgb, var(--raised) calc(var(--window-opacity) * 100%), transparent);
+	--muted: color-mix(in srgb, var(--sunk) calc(var(--window-opacity) * 100%), transparent);
+	--sidebar: color-mix(in srgb, var(--side) calc(var(--window-opacity) * 100%), transparent);
+}
+
 @layer base {
 	* {
 		@apply border-border outline-ring/50;
@@ -252,8 +264,8 @@
 	body {
 		@apply overflow-hidden bg-background text-foreground antialiased select-none cursor-default;
 	}
-	/* On a Mac the window is the system's material (vibrancy), which shows through. */
-	html[data-platform="darwin"] body {
+	/* When a native backdrop material is active, the window's material shows through the page. */
+	html[data-translucent="true"] body {
 		@apply bg-transparent;
 	}
 	::selection {

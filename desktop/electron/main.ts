@@ -23,6 +23,7 @@ import { shellKeeps, Terminals } from "./terminal.ts";
 import { makeUpdater } from "./updater.ts";
 import { ahead, DOWNLOADS, LATEST, lookForUpdate, type Update } from "./updates.ts";
 import { cleanLook, type Look } from "../src/theme.ts";
+import { applyLiveAppearance, cleanAppearance, defaultAppearance, isTranslucentMaterial, windowInitAppearance, type WindowAppearance } from "./window-appearance.ts";
 import { cascadeBounds, chromeOf, cleanBounds, cleanChromeLayout, cleanNewWindowOptions, cleanTabDrag, cleanTabDragEnd, cleanWindowLayout, cleanWindows, fitBounds, insideRect, MAX_WINDOWS, tearOffBounds, type ChromeLayout, type TabDrag, type NewWindowOptions, type WindowBounds, type WindowDraft, type WindowLayout, type WindowSnapshot, type WindowTabRef } from "./window-layout.ts";
 
 // `pine` in a terminal, from an AppImage (command.ts): the link in the PATH leads to the AppImage
@@ -106,6 +107,8 @@ interface Prefs {
 	 * opens in it, and its frame (light or dark) and background follow it. None: pmndre.
 	 */
 	look?: Look;
+	/** Backdrop translucency material and surface opacity for the app's windows (Settings > General). */
+	appearance: WindowAppearance;
 	bounds?: WindowBounds;
 	/** Fallback chrome layout (sidebar, aside, view, order, widths, folded) used when reopening from zero windows. */
 	layout?: ChromeLayout;
@@ -116,7 +119,7 @@ interface Prefs {
 }
 
 const prefsFile = () => path.join(app.getPath("userData"), "prefs.json");
-let prefs: Prefs = { keepRunning: false, hosts: [], notify: true, questionCards: true, updates: true, autoUpdate: true, commandTried: false, access: readAccessPrefs(undefined) };
+let prefs: Prefs = { keepRunning: false, hosts: [], notify: true, questionCards: true, updates: true, autoUpdate: true, commandTried: false, appearance: defaultAppearance(process.platform), access: readAccessPrefs(undefined) };
 
 /** Preferences shape exposed to renderer pages (omits main-process window geometry and snapshots). */
 const publicPrefs = () => ({ ...prefs, bounds: undefined, layout: undefined, windows: undefined });
@@ -149,6 +152,7 @@ function loadPrefs(): void {
 			autoUpdate: raw.autoUpdate !== false,
 			commandTried: raw.commandTried === true,
 			look: cleanLook(raw.look),
+			appearance: cleanAppearance(raw.appearance, process.platform),
 			bounds: cleanBounds(raw.bounds),
 			layout: cleanChromeLayout(raw.layout),
 			windows: cleanWindows(raw.windows, hosts),
@@ -161,13 +165,15 @@ function loadPrefs(): void {
 	nativeTheme.themeSource = prefs.look?.kind ?? "dark";
 }
 
-/**
- * What the window shows before the page draws: the page color of the theme it was last drawn in
- * (pmndre's before there was one). On a Mac the window is transparent, behind its vibrancy.
- */
-function windowBackground(look?: Look): string {
-	if (isMac) return "#00000000";
+/** The solid page color of a theme (pmndre's before there was one), used when no backdrop material is active. */
+function solidBackground(look?: Look): string {
 	return ((look ?? prefs.look)?.colors.bg ?? "#1b1e28").slice(0, 7);
+}
+
+/** Whether a window currently has a translucent/material backing (live on macOS/Windows, constructor-time on Linux). */
+function isWindowTranslucent(transparent?: boolean): boolean {
+	if (process.platform === "linux") return Boolean(transparent);
+	return isTranslucentMaterial(prefs.appearance.material);
 }
 
 /**
@@ -177,10 +183,14 @@ function windowBackground(look?: Look): string {
  */
 const TITLE_BAR = 44;
 
-/** The system's window controls off a Mac, in the theme's colors: on the bar's background (the page's `sunk`), drawn in its quieter text. */
-function windowControls(zoom = 1, look?: Look): { color: string; symbolColor: string; height: number } {
+/** The system's window controls off a Mac, in the theme's colors: transparent over a backdrop material, else on the bar's `sunk`. */
+function windowControls(zoom = 1, look?: Look, transparent?: boolean): { color: string; symbolColor: string; height: number } {
 	const colors = (look ?? prefs.look)?.colors;
-	return { color: (colors?.sunk ?? "#171922").slice(0, 7), symbolColor: (colors?.["text-muted"] ?? colors?.text ?? "#a6accd").slice(0, 7), height: Math.round(TITLE_BAR * zoom) };
+	return {
+		color: isWindowTranslucent(transparent) ? "#00000000" : (colors?.sunk ?? "#171922").slice(0, 7),
+		symbolColor: (colors?.["text-muted"] ?? colors?.text ?? "#a6accd").slice(0, 7),
+		height: Math.round(TITLE_BAR * zoom),
+	};
 }
 
 /**
@@ -195,11 +205,11 @@ function zoomBy(w: ManagedWindow | undefined, step: number | undefined): void {
 	refreshWindowBackground(w, 1.2 ** level);
 }
 
-/** Repaints a window's background (and off a Mac its controls) for its own environment's theme. */
+/** Repaints a window's background (and off a Mac its controls) for its own environment's theme without breaking active glass. */
 function refreshWindowBackground(w: ManagedWindow, zoom?: number): void {
 	if (w.win.isDestroyed()) return;
-	w.win.setBackgroundColor(windowBackground(w.look));
-	if (!isMac) w.win.setTitleBarOverlay(windowControls(zoom ?? w.win.webContents.getZoomFactor(), w.look));
+	if (!isWindowTranslucent(w.transparent)) w.win.setBackgroundColor(solidBackground(w.look));
+	if (!isMac) w.win.setTitleBarOverlay(windowControls(zoom ?? w.win.webContents.getZoomFactor(), w.look, w.transparent));
 }
 
 function savePrefs(): void {
@@ -248,6 +258,8 @@ interface ManagedWindow {
 	pendingCommands: string[];
 	pairingShown: boolean;
 	look?: Look;
+	/** True when this BrowserWindow was opened with `transparent: true` (Linux opt-in transparency). */
+	transparent: boolean;
 	badgeCount: number;
 	tabKeys: Set<string>;
 }
@@ -898,6 +910,8 @@ function createWindow(opts: CreateWindowOptions = {}): ManagedWindow {
 	}
 	const wantMax = b?.maximized === true;
 	const wantFull = b?.fullScreen === true;
+	const initAppearance = windowInitAppearance(process.platform, prefs.appearance, solidBackground());
+	const winTransparent = initAppearance.transparent === true;
 	const win = new BrowserWindow({
 		width: b?.width ?? 1280,
 		height: b?.height ?? 820,
@@ -914,11 +928,8 @@ function createWindow(opts: CreateWindowOptions = {}): ManagedWindow {
 		titleBarStyle: isMac ? "hiddenInset" : "hidden",
 		trafficLightPosition: { x: 16, y: 16 },
 		// Gives the page where the window buttons are (env(titlebar-area-x) and -width, 0 in full screen), so the bars make room for them by themselves.
-		titleBarOverlay: isMac ? true : windowControls(),
-		vibrancy: isMac ? "sidebar" : undefined,
-		visualEffectState: "followWindow",
-		// So that the window does not flash another color before the page draws.
-		backgroundColor: windowBackground(),
+		titleBarOverlay: isMac ? true : windowControls(1, undefined, winTransparent),
+		...initAppearance,
 		webPreferences: {
 			preload: path.join(HERE, "preload.cjs"),
 			additionalArguments: [`--pine-window-id=${id}`],
@@ -952,6 +963,7 @@ function createWindow(opts: CreateWindowOptions = {}): ManagedWindow {
 		pendingCommands: [],
 		pairingShown: false,
 		look: prefs.look,
+		transparent: winTransparent,
 		badgeCount: 0,
 		tabKeys: new Set(initialTabs.map((t) => `${t.agent}:${t.session}`)),
 	};
@@ -1497,6 +1509,7 @@ function wire(): void {
 			updates: Boolean(RELEASE_API),
 			versions: { app: app.getVersion(), electron: process.versions.electron },
 			views: true,
+			windowAppearance: { live: isMac || process.platform === "win32", active: isWindowTranslucent(w.transparent) },
 			selfUpdate: Boolean(updater),
 			windowId: w.id,
 			windowLayout: w.layout,
@@ -1696,6 +1709,21 @@ function wire(): void {
 				prefs.look = look;
 				nativeTheme.themeSource = look?.kind ?? "dark";
 				globalChanged = true;
+			}
+		}
+		if ("appearance" in change) {
+			const next = cleanAppearance(change.appearance, process.platform, prefs.appearance);
+			if (next.material !== prefs.appearance.material || next.opacity !== prefs.appearance.opacity) {
+				const materialChanged = next.material !== prefs.appearance.material;
+				prefs.appearance = next;
+				globalChanged = true;
+				if (materialChanged) {
+					for (const managed of windows.values()) {
+						if (managed.win.isDestroyed()) continue;
+						applyLiveAppearance(managed.win, process.platform, prefs.appearance, solidBackground(managed.look), managed.transparent);
+						if (!isMac) managed.win.setTitleBarOverlay(windowControls(managed.win.webContents.getZoomFactor(), managed.look, managed.transparent));
+					}
+				}
 			}
 		}
 		if (globalChanged) {

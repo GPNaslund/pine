@@ -38,6 +38,7 @@ export interface Shown {
 	updates: boolean;
 	selfUpdate: boolean;
 	access: boolean;
+	windowAppearance?: boolean;
 }
 
 export const LABELS: Record<string, string> = {
@@ -100,6 +101,8 @@ type Static = { id: string; section: string; tab?: string; path?: string[]; titl
 export const PLACES: Static[] = [
 	// General
 	{ id: "theme", section: "general", path: ["Appearance & conversations"], title: "Theme", about: "Pick the app's colors using any VS Code color theme.", words: "dark light appearance color colour look", find: "[data-setting=theme]" },
+	{ id: "window-backdrop", section: "general", path: ["Appearance & conversations"], title: "Window backdrop", about: "Choose the native blur or glass backdrop behind translucent window surfaces.", words: "transparency translucent vibrancy blur acrylic mica tabbed glass frosted material ghostty", find: at("window-backdrop"), when: (s) => s.windowAppearance === true },
+	{ id: "window-opacity", section: "general", path: ["Appearance & conversations"], title: "Background opacity", about: "Adjust how opaque panels and the terminal are over the window backdrop.", words: "transparency translucent alpha opacity background-opacity ghostty", find: at("window-opacity"), when: (s) => s.windowAppearance === true },
 	{ id: "notifications", section: "general", path: ["Appearance & conversations"], title: "Notifications", about: "Get desktop alerts when an agent finishes, stops, or needs your input while the app is in the background.", words: "notify alert banner sound done", find: at("notifications") },
 	{ id: "question-cards", section: "general", path: ["Appearance & conversations"], title: "Answer questions with a card", about: "Show an agent's questions in a card above the message box, or inline in the chat.", words: "question ask choices options card questionnaire answer conversation", find: at("question-cards") },
 	{ id: "updates", section: "general", path: ["App & pine"], title: "Updates", about: "Check if a newer version of Pine is available right now.", words: "version release new check restart upgrade", find: "[data-setting=updates]", when: (s) => s.updates },

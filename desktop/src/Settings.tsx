@@ -18,13 +18,15 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Sidebar as SidebarRoot, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem, SidebarProvider } from "@/components/ui/sidebar";
 import { Pulse } from "@/components/pulse";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "cn";
 import { Activity, type ComponentProps, Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AcpAnswer, type AcpAvailable, type AcpProgram, type AgentDetail, api, type Decisions, type Extension, type ExtensionProposal, type ModelServer, type Provider, type Route, type Schedule, type Setting, type Skill, type SourceInfo, type SourceType, type Storage as StorageReport, type WebSearch } from "./api.ts";
-import { bridge } from "./bridge.ts";
+import { bridge, type WindowMaterial } from "./bridge.ts";
+import { MAX_OPACITY, materialsFor, MIN_OPACITY } from "../electron/window-appearance.ts";
 import { AgentFiles, changedFiles, FilesSkeleton, FileTabs, UnsavedBar } from "./AgentFiles.tsx";
 import { Editor } from "./Editor.tsx";
 import { Model, store, type UpdatePhase, useModel, useSignal } from "./model.ts";
@@ -567,9 +569,11 @@ function General() {
 			{!overview.data && !overview.error ? <div data-slot="settings-overview-skeleton"><SettingsItem skeleton /></div> : null}
 			{overview.error ? <Failed error={overview.error} /> : null}
 
-			<Section title="Appearance & conversations" about="Pick your theme, choose how chats look, and set up notifications.">
+			<Section title="Appearance & conversations" about="Pick your theme, tune window transparency, choose how chats look, and set up notifications.">
 				<SettingsRows>
 					<ThemePicker />
+					{s.windowAppearance && materialsFor(s.platform).length ? <WindowBackdropField /> : null}
+					{s.windowAppearance && materialsFor(s.platform).length ? <WindowOpacityField /> : null}
 					{toolCalls ? <SettingRow s={toolCalls} reload={settings.reload} /> : null}
 					<Field orientation="horizontal" data-find="question-cards">
 						<FieldContent>
@@ -4095,6 +4099,78 @@ function Swatch({ colors }: { colors: Record<string, string> }) {
 	);
 }
 
+function WindowBackdropField() {
+	const s = useModel(store);
+	const id = useId();
+	const options = materialsFor(s.platform);
+	if (!s.windowAppearance || !options.length) return null;
+	const { material } = s.appearance;
+	const about =
+		s.platform === "darwin"
+			? "Native macOS blur behind translucent window surfaces."
+			: s.platform === "win32"
+				? "Windows 11 backdrop material behind translucent window surfaces."
+				: "Alpha-capable window for compositors that blur behind windows (Hyprland, KWin, picom).";
+	const items = options.map((m) => ({ value: m.value, label: m.label }));
+	return (
+		<Field orientation="responsive" data-find="window-backdrop">
+			<FieldContent className="min-w-0">
+				<FieldLabel htmlFor={id}>Window backdrop</FieldLabel>
+				<FieldDescription>{about}</FieldDescription>
+				{s.appearanceNeedsReopen ? <FieldDescription>Reopen the window to apply transparency.</FieldDescription> : null}
+			</FieldContent>
+			<Control>
+				<Select items={items} value={material} onValueChange={(v) => v && v !== material && void s.setAppearance({ material: v as WindowMaterial })}>
+					<SelectTrigger id={id} className={CONTROL}>
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent alignItemWithTrigger={false} align="end" className="min-w-60">
+						{options.map((m) => (
+							<SelectItem key={m.value} value={m.value} data-value={m.value}>
+								{m.label}
+							</SelectItem>
+						))}
+					</SelectContent>
+				</Select>
+			</Control>
+		</Field>
+	);
+}
+
+function WindowOpacityField() {
+	const s = useModel(store);
+	const id = useId();
+	if (!s.windowAppearance || !materialsFor(s.platform).length) return null;
+	const { material, opacity } = s.appearance;
+	const opaque = material === "none";
+	const pct = Math.round(opacity * 100);
+	const toOpacity = (v: number | readonly number[]) => (Array.isArray(v) ? v[0] : v) / 100;
+	return (
+		<Field orientation="responsive" data-find="window-opacity" data-disabled={opaque || undefined}>
+			<FieldContent className="min-w-0">
+				<FieldLabel htmlFor={id}>Background opacity</FieldLabel>
+				<FieldDescription>{opaque ? "Turn on a window backdrop above to adjust panel and terminal opacity." : "How opaque panels and the terminal are over the window backdrop. Text and dialogs stay solid."}</FieldDescription>
+			</FieldContent>
+			<Control>
+				<div className={cn("flex items-center gap-3", CONTROL)}>
+					<Slider
+						id={id}
+						aria-label="Background opacity"
+						min={Math.round(MIN_OPACITY * 100)}
+						max={Math.round(MAX_OPACITY * 100)}
+						step={1}
+						value={[pct]}
+						disabled={opaque}
+						onValueChange={(v) => s.previewAppearance({ opacity: toOpacity(v) })}
+						onValueCommitted={(v) => void s.setAppearance({ opacity: toOpacity(v) })}
+					/>
+					<span className="w-10 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums">{pct}%</span>
+				</div>
+			</Control>
+		</Field>
+	);
+}
+
 /**
  * The theme of the window: a VS Code color theme from the themes folder of pine's home, chosen as
  * pine's setting `ui.theme`. The colors are pine's (theme.ts): the page draws nothing a file says
@@ -4582,9 +4658,9 @@ export function useSettingsIndex(on: boolean): Entry[] {
 	}, [on]);
 	const access = offersAccess(s);
 	return useMemo(
-		() => entries({ local: s.local, updates: s.updates, selfUpdate: s.selfUpdate, access }, { ...lists, agents: s.agents, machines: s.prefs.hosts.map((host) => ({ host, name: s.nameOf(host) })) }),
+		() => entries({ local: s.local, updates: s.updates, selfUpdate: s.selfUpdate, access, windowAppearance: Boolean(s.windowAppearance) }, { ...lists, agents: s.agents, machines: s.prefs.hosts.map((host) => ({ host, name: s.nameOf(host) })) }),
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[lists, s.agents, s.prefs.hosts, s.local, s.updates, s.selfUpdate, access],
+		[lists, s.agents, s.prefs.hosts, s.local, s.updates, s.selfUpdate, access, s.windowAppearance],
 	);
 }
 

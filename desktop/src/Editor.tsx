@@ -50,7 +50,7 @@ const colors = HighlightStyle.define([
 // CodeMirror's own look, in pine's tokens. A theme of CodeMirror's comes after its base theme, so it
 // wins without `!important`; the focused selection repeats the base theme's longer selector.
 const look = EditorView.theme({
-	"&": { height: "100%", minWidth: "0", flex: "1", backgroundColor: "var(--background)", color: "var(--code-text)" },
+	"&": { height: "100%", minWidth: "0", flex: "1", backgroundColor: "transparent", color: "var(--code-text)" },
 	"&.cm-focused": { outline: "none" },
 	// Lines one and a half times the text apart, as an editor sets code (VS Code's on a Mac); a diff and
 	// what a program printed are set the same in the panel (CODE_LINES).

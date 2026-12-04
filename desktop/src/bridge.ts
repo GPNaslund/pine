@@ -66,6 +66,8 @@ export interface Prefs {
 	autoUpdate?: boolean;
 	/** The theme the window was last drawn in (theme.ts), so that it opens in it; none: pmndre. */
 	look?: Look;
+	/** Desktop-only: window backdrop material and surface opacity (electron/window-appearance.ts). */
+	appearance?: WindowAppearance;
 	/**
 	 * The web client's own: the page's Web Storage, kept by the bridge, since the page's opaque origin
 	 * keeps none across a reload. The other bridges leave it out.
@@ -74,7 +76,9 @@ export interface Prefs {
 }
 
 export type { Update, UpdaterState } from "../electron/updates.ts";
+export type { WindowAppearance, WindowAppearanceSupport, WindowMaterial } from "../electron/window-appearance.ts";
 export type { ChromeLayout, NewWindowOptions, WindowAttachment, WindowDraft, WindowLayout, WindowQuote, WindowTabRef, WindowWidths } from "../electron/window-layout.ts";
+import type { WindowAppearance, WindowAppearanceSupport } from "../electron/window-appearance.ts";
 import type { ChromeLayout, WindowDraft, WindowLayout, WindowTabRef } from "../electron/window-layout.ts";
 
 /** What the bridge's `state()` answers when the page starts. */
@@ -124,6 +128,8 @@ export interface AppState {
 	 * and their page then shows no button for the view.
 	 */
 	views?: boolean;
+	/** Desktop-only: backdrop translucency support for this window (`appearance` in Prefs). Mobile, web and preview leave it out. */
+	windowAppearance?: WindowAppearanceSupport;
 	/**
 	 * Whether this app updates itself (a packaged app on a Mac): it downloads a newer release and installs
 	 * it on "Restart to update" or a quit. The other bridges, and an app from a checkout, leave it out.

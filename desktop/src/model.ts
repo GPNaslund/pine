@@ -9,7 +9,8 @@ import type { ToolCallsMode } from "./work-runs.ts";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
 import { type AgentInfo, api, type Notice, type Approval, type AskedQuestion, type Conversation, type CostUse, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Quota, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
-import { bridge, type ChromeLayout, type Prefs, type ServiceState, type Update, type WindowDraft, type WindowLayout, type WindowTabRef, type WindowWidths } from "./bridge.ts";
+import { bridge, type ChromeLayout, type Prefs, type ServiceState, type Update, type WindowAppearance, type WindowAppearanceSupport, type WindowDraft, type WindowLayout, type WindowTabRef, type WindowWidths } from "./bridge.ts";
+import { cleanAppearance, isTranslucentMaterial } from "../electron/window-appearance.ts";
 import { isCodeView, isNonChatTab, type ActiveTabRef, type CodeViewName, type DockItem, type NonChatTab } from "../electron/window-layout.ts";
 import { addPrinted, baseName, childKind, errText, eventBody, isGoalRound, learnHome, localAddress, MODES, oneLine, plural, short, shortcut, type Speed, speedOf, speedText, taskSummary, tilde, took, undoLines } from "./text.ts";
 import { runnable } from "./runnable.ts";
@@ -17,7 +18,7 @@ import { type QuoteSource, type SentQuote, withQuotes } from "../../src/quotes.t
 import { silent } from "../../src/silent.ts";
 import type { Bookmark, NewBookmark } from "../../src/bookmarks.ts";
 import { computerWord, deviceWord, homeScreenKeeps, httpService, isPaired, machineName, machinesView, pairingEnded, readPairLink, type MachinesViewName, type NearbyComputer, type PairLink } from "./machines.ts";
-import { applyLook, cleanLook, type ThemeEntry } from "./theme.ts";
+import { applyAppearance, applyLook, cleanLook, type ThemeEntry } from "./theme.ts";
 import * as dock from "./dock.ts";
 import { STANDING_WEIGHT, type Standing } from "./standing.ts";
 import { activity, activityFirst, type AgentBody, agentBody, agentOrder, compareBy, DEFAULT_SORT, defaultGroupBy, isSort, type Sort, conversationKey, isPinned, type AutomationLists, type AutomationSection, automationSections, type ConversationSection, conversationSections, dayOf, DEFAULT_LENS, LENSES, type Entry, FILTERS, type Filter, type FolderView, folderView, freshLensViews, GROUP_BY, type GroupBy, groupByOf, inScope, isLens, type Lens, type LensView, mostStanding, passes, projectKey, toggledIn, viewKey, viewKeyAgent, viewKeyLens, WOKE_SHOWN, wokeTargets, woken } from "./lenses.ts";
@@ -643,6 +644,8 @@ export class Store extends Model {
 	dragging?: string;
 	/** Whether this page can run a view at all (`AppState.views`): the desktop app's can, the others' cannot. */
 	viewsHere = false;
+	/** Desktop-only: backdrop translucency support for this window (`AppState.windowAppearance`). */
+	windowAppearance?: WindowAppearanceSupport;
 	/** The view pine has in force (`ui.view`), the ones in its folder, and the one pine.json names; no view in force: no panel, no button. */
 	view: string | null = null;
 	views: Array<{ id: string; problem?: string }> = [];
@@ -773,6 +776,7 @@ export class Store extends Model {
 		bridge.onPrefs?.((next: Prefs) => {
 			this.prefs = next;
 			this.home = next.home ?? this.envHome;
+			applyAppearance(this.appearance, this.windowAppearance);
 			this.touch();
 		});
 		const first = await bridge.state();
@@ -825,6 +829,8 @@ export class Store extends Model {
 			});
 		this.serviceHost = typeof first.serviceHost === "string" && first.serviceHost ? first.serviceHost : undefined;
 		this.viewsHere = first.views === true;
+		this.windowAppearance = first.windowAppearance;
+		applyAppearance(this.appearance, this.windowAppearance);
 		this.focused = first.focused;
 		this.versions = first.versions;
 		this.updates = first.updates;
@@ -1613,6 +1619,41 @@ export class Store extends Model {
 		const mode = now === "compact" || now === "extended" ? now : "standard";
 		if (mode === this.toolCalls) return;
 		this.toolCalls = mode;
+		this.touch();
+	}
+
+	/** Effective window backdrop material and surface opacity for this platform. */
+	get appearance(): WindowAppearance {
+		return cleanAppearance(this.prefs.appearance, this.platform);
+	}
+
+	/** Whether this window currently renders translucent surfaces over an OS backdrop. */
+	get translucent(): boolean {
+		if (!this.windowAppearance) return false;
+		return this.windowAppearance.live ? isTranslucentMaterial(this.appearance.material) : this.windowAppearance.active;
+	}
+
+	/** On Linux, `transparent` is set at window creation: true when the saved material differs from this window's backing. */
+	get appearanceNeedsReopen(): boolean {
+		return Boolean(this.windowAppearance && !this.windowAppearance.live && isTranslucentMaterial(this.appearance.material) !== this.windowAppearance.active);
+	}
+
+	/** Live preview while dragging the opacity slider, without writing prefs.json on every pixel. */
+	previewAppearance(patch: Partial<WindowAppearance>): void {
+		const next = cleanAppearance({ ...this.appearance, ...patch }, this.platform, this.appearance);
+		this.prefs = { ...this.prefs, appearance: next };
+		applyAppearance(next, this.windowAppearance);
+		this.touch();
+	}
+
+	/** Persists a change to window backdrop material or surface opacity and applies it live across desktop windows. */
+	async setAppearance(patch: Partial<WindowAppearance>): Promise<void> {
+		const next = cleanAppearance({ ...this.appearance, ...patch }, this.platform, this.appearance);
+		this.prefs = { ...this.prefs, appearance: next };
+		applyAppearance(next, this.windowAppearance);
+		this.touch();
+		this.prefs = await bridge.prefs({ appearance: next }).catch(() => this.prefs);
+		applyAppearance(this.appearance, this.windowAppearance);
 		this.touch();
 	}
 

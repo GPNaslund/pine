@@ -22,7 +22,7 @@ import "./page-hooks.mjs";
 import { harness, type Harness, PATIENCE } from "../../../test/support/harness.ts";
 import { callDaemon, type Daemon, followEvents } from "../../electron/daemon.ts";
 import { cleanWindowLayout, type WindowLayout } from "../../electron/window-layout.ts";
-import type { AppState, PageBridge, Prefs } from "../../src/bridge.ts";
+import type { AppState, PageBridge, Prefs, WindowAppearanceSupport } from "../../src/bridge.ts";
 import type { Store, Tab } from "../../src/model.ts";
 import type { Said } from "./toast-stub.ts";
 
@@ -88,7 +88,12 @@ function world(wide: boolean, kept = new Map<string, string>()) {
 		removeItem: (k: string) => void kept.delete(k),
 		clear: () => kept.clear(),
 	};
-	const style = { setProperty() {}, removeProperty() {}, getPropertyValue: () => "" };
+	const props = new Map<string, string>();
+	const style = {
+		setProperty: (k: string, v: string) => void props.set(k, v),
+		removeProperty: (k: string) => void props.delete(k),
+		getPropertyValue: (k: string) => props.get(k) ?? "",
+	};
 	const element = () => ({ dataset: {} as Record<string, string>, style, classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, setAttribute() {}, removeAttribute() {}, getAttribute: () => null, querySelector: () => null, querySelectorAll: () => [], appendChild() {}, remove() {}, ...quiet });
 	const document = { documentElement: element(), body: element(), head: element(), hasFocus: () => true, visibilityState: "visible", activeElement: null, title: "", createElement: element, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, getSelection: () => null, ...quiet };
 	const own = {
@@ -135,6 +140,8 @@ type Options = {
 	/** Emulates Electron's `bridge.windowLayout` persistence across `reload()`. */
 	desktopLayout?: boolean;
 	windowLayout?: WindowLayout;
+	/** Desktop-only: window backdrop translucency capability exposed by `bridge.state()`. */
+	windowAppearance?: WindowAppearanceSupport;
 	/** Variables of the environment the daemon reads (the ones that exist for tests: PINE_LOGIN_STAND_IN, PINE_LOCAL_PORTS...), set before it starts and put back when the page closes. */
 	env?: Record<string, string>;
 };
@@ -194,6 +201,7 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 			home: h.home,
 			prefs: { ...prefs },
 			...(savedLayout ? { windowLayout: savedLayout } : {}),
+			...(spec.windowAppearance ? { windowAppearance: spec.windowAppearance } : {}),
 			platform: spec.platform ?? "darwin",
 			focused: true,
 			updates: false,
