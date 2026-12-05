@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from "@/components/ui/message-scroller";
+import { MessageScrollArea, MessageScrollContent, MessageScrollViewport } from "@/components/message-scroll-area";
+import { MessageScrollerButton, MessageScrollerItem, MessageScrollerProvider } from "@/components/ui/message-scroller";
 import type { Approval } from "./api.ts";
 import { ConversationSkeleton as ConversationSkeletonView, OwnerActions, OwnerTurn, Row, Welcome } from "./Conversation.tsx";
 import { type Item, Tab } from "./model.ts";
@@ -17,18 +18,18 @@ function Items({ items, running, turns, folded }: { items: Made[]; /** Tasks at 
 	return (
 		<div className="flex h-160 w-full max-w-160 flex-col">
 			<MessageScrollerProvider defaultScrollPosition="start">
-				<MessageScroller>
-					<MessageScrollerViewport>
-						<MessageScrollerContent className="gap-3.5">
+				<MessageScrollArea>
+					<MessageScrollViewport>
+						<MessageScrollContent className="gap-3.5">
 							{tab.items.map((item) => (
 								<MessageScrollerItem key={item.id} messageId={String(item.id)}>
 									<Row item={item} v={item.v} tab={tab} />
 								</MessageScrollerItem>
 							))}
-						</MessageScrollerContent>
-					</MessageScrollerViewport>
+						</MessageScrollContent>
+					</MessageScrollViewport>
 					<MessageScrollerButton />
-				</MessageScroller>
+				</MessageScrollArea>
 			</MessageScrollerProvider>
 		</div>
 	);

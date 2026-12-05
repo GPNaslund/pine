@@ -1,5 +1,6 @@
+import { MessageScrollArea, MessageScrollContent, MessageScrollViewport } from "@/components/message-scroll-area";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockLine } from "@/components/ui/code-block";
-import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from "@/components/ui/message-scroller";
+import { MessageScrollerButton, MessageScrollerItem, MessageScrollerProvider } from "@/components/ui/message-scroller";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHighlightedCode } from "@/hooks/use-highlighted-code";
 import { cn } from "@/lib/utils";
@@ -54,14 +55,14 @@ function PrintedText({ text, failed = false, sm = false, capped = sm, className,
 				// follows its end while it is scrolled to there, and holds still once the owner scrolled up to
 				// read. That is Message Scroller's to do, with its button back to the end.
 				<MessageScrollerProvider autoScroll defaultScrollPosition="end">
-					<MessageScroller>
-						<MessageScrollerViewport aria-label="Output" className="max-h-64 outline-none">
-							<MessageScrollerContent className="gap-0">
+					<MessageScrollArea>
+						<MessageScrollViewport aria-label="Output" className="max-h-64 outline-none">
+							<MessageScrollContent className="gap-0">
 								<MessageScrollerItem>{content}</MessageScrollerItem>
-							</MessageScrollerContent>
-						</MessageScrollerViewport>
+							</MessageScrollContent>
+						</MessageScrollViewport>
 						<MessageScrollerButton size="icon-xs" />
-					</MessageScroller>
+					</MessageScrollArea>
 				</MessageScrollerProvider>
 			) : (
 				content

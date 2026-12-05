@@ -28,7 +28,8 @@ import { Kbd } from "@/components/ui/kbd";
 import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Message, MessageContent, MessageFooter, MessageHeader } from "@/components/ui/message";
-import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport, useMessageScroller } from "@/components/ui/message-scroller";
+import { MessageScrollArea, MessageScrollContent, MessageScrollViewport } from "@/components/message-scroll-area";
+import { MessageScrollerButton, MessageScrollerItem, MessageScrollerProvider, useMessageScroller } from "@/components/ui/message-scroller";
 import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress";
 import { ScrollContent } from "@/components/scroll-content";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -116,14 +117,14 @@ function ThoughtText({ text, live }: { text: string; live: boolean }) {
 	const [from] = useState<"start" | "end">(live ? "end" : "start");
 	return (
 		<MessageScrollerProvider autoScroll={live} defaultScrollPosition={from}>
-			<MessageScroller>
-				<MessageScrollerViewport aria-label="Thinking" data-part="thought-text" className="max-h-80">
-					<MessageScrollerContent className="gap-0">
+			<MessageScrollArea>
+				<MessageScrollViewport aria-label="Thinking" data-part="thought-text" className="max-h-80">
+					<MessageScrollContent className="gap-0">
 						<MessageScrollerItem className="whitespace-pre-wrap select-text">{text}</MessageScrollerItem>
-					</MessageScrollerContent>
-				</MessageScrollerViewport>
+					</MessageScrollContent>
+				</MessageScrollViewport>
 				<MessageScrollerButton size="icon-xs" />
-			</MessageScroller>
+			</MessageScrollArea>
 		</MessageScrollerProvider>
 	);
 }
@@ -1630,10 +1631,10 @@ export function Conversation({ tab }: { tab: Tab }) {
 					<BookmarkJump tab={tab} root={scroller} />
 					<FollowSent sent={scroll === "follow" ? sent : undefined} />
 					{/* However short the pane, the thread keeps a few lines of room above a card (`COMPOSER_QUESTION`). */}
-					<MessageScroller className="min-h-12 flex-1">
-						<MessageScrollerViewport ref={scroller} data-glide={glide ? "" : undefined} onScrollEnd={() => setGlide(false)} className="motion-safe:data-glide:scroll-smooth">
+					<MessageScrollArea className="min-h-12 flex-1">
+						<MessageScrollViewport ref={scroller} data-glide={glide ? "" : undefined} onScrollEnd={() => setGlide(false)} className="motion-safe:data-glide:scroll-smooth">
 							{/* The column of the conversation, under the head and above the input. */}
-							<MessageScrollerContent className={TRANSCRIPT} aria-busy={tab.busy}>
+							<MessageScrollContent className={TRANSCRIPT} aria-busy={tab.busy}>
 								{/* The main agent's main conversation begins with pine's welcome, above everything said in it: under the agent while nothing was said yet. */}
 								{chat && tab.session === "main" && store.agent(tab.agent)?.main ? (
 									<>
@@ -1674,10 +1675,10 @@ export function Conversation({ tab }: { tab: Tab }) {
 										</Fragment>
 									))
 								)}
-							</MessageScrollerContent>
-						</MessageScrollerViewport>
+							</MessageScrollContent>
+						</MessageScrollViewport>
 						<MessageScrollerButton />
-					</MessageScroller>
+					</MessageScrollArea>
 				</MessageScrollerProvider>
 			)}
 			<div className="flex min-h-0 flex-col px-4 pb-4">

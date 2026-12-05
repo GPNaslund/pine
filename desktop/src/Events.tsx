@@ -4,7 +4,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from "@/components/ui/message-scroller";
+import { MessageScrollArea, MessageScrollContent, MessageScrollViewport } from "@/components/message-scroll-area";
+import { MessageScrollerButton, MessageScrollerItem, MessageScrollerProvider } from "@/components/ui/message-scroller";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Printed } from "@/components/printed";
@@ -65,9 +66,9 @@ export function Events({ tab }: { tab: Tab }) {
 			{/* The log follows its end while it is scrolled to there, and holds still while a line is open. Each line
 			    is an item of the scroller, held at a line's height (not a message's) while it is out of sight. */}
 			<MessageScrollerProvider autoScroll={open === undefined} defaultScrollPosition="end">
-				<MessageScroller className="flex-1">
-					<MessageScrollerViewport data-log="events" aria-label="Events">
-						<MessageScrollerContent className="cursor-auto gap-0 py-1.5 font-mono text-xs select-text">
+				<MessageScrollArea className="flex-1">
+					<MessageScrollViewport data-log="events" aria-label="Events">
+						<MessageScrollContent className="cursor-auto gap-0 py-1.5 font-mono text-xs select-text">
 							{shown.length ? (
 								shown.map((e, i) => (
 									<MessageScrollerItem key={`${e.id}:${e.ts}:${i}`} className="[contain-intrinsic-size:auto_1.5rem]">
@@ -96,10 +97,10 @@ export function Events({ tab }: { tab: Tab }) {
 									)}
 								</MessageScrollerItem>
 							)}
-						</MessageScrollerContent>
-					</MessageScrollerViewport>
+						</MessageScrollContent>
+					</MessageScrollViewport>
 					<MessageScrollerButton />
-				</MessageScroller>
+				</MessageScrollArea>
 			</MessageScrollerProvider>
 		</div>
 	);
