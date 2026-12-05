@@ -246,21 +246,7 @@ function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }
 	const git = c.worktree ? s.worktreeGit(agent, c.session) : undefined;
 	const showGit = hasGitCounts(git);
 	const gitSummary = git ? gitTitle(git, "worktree") : "";
-	const pad = showGit
-		? time
-			? showAgent
-				? "pr-36 group-has-data-[sidebar=menu-action]/menu-item:pr-36"
-				: "pr-28 group-has-data-[sidebar=menu-action]/menu-item:pr-28"
-			: showAgent
-				? "pr-24 group-has-data-[sidebar=menu-action]/menu-item:pr-24"
-				: "pr-18 group-has-data-[sidebar=menu-action]/menu-item:pr-18"
-		: time
-			? showAgent
-				? "pr-22 group-has-data-[sidebar=menu-action]/menu-item:pr-22"
-				: "pr-16 group-has-data-[sidebar=menu-action]/menu-item:pr-16"
-			: showAgent
-				? "pr-8"
-				: undefined;
+	const pad = time ? (showAgent ? "pr-22 group-has-data-[sidebar=menu-action]/menu-item:pr-22" : "pr-16 group-has-data-[sidebar=menu-action]/menu-item:pr-16") : showAgent ? "pr-8" : undefined;
 	return (
 		// The row is the stock menu button drawn as the list's option, so the list keeps its one tab stop and its arrows.
 		<SidebarMenuItem
@@ -288,12 +274,13 @@ function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }
 			<SidebarMenuButton isActive={on} data-agent={agent} data-session={c.session} data-pinned={c.pinned || undefined} data-picked={picked || undefined} onClick={() => (setOpenMobile(false), s.clearSelection({ agent, session: c.session }))} className={cn(indent(depth + inset, wide), pad, "data-[picked]:bg-select")} render={<ListboxItem value={conversationKey(agent, c.session)} label={s.titleOf(agent, c.session)} title={`${agent} · ${s.titleOf(agent, c.session)} · ${kept}${c.branch ? ` · a branch of ${c.branch.from}` : ""}${c.worktree ? ` · in the worktree ${c.worktree.branch} of ${c.worktree.repo}${gitSummary ? ` (${gitSummary})` : ""}` : c.folder ? ` · works in ${c.folder}` : ""}`} />}>
 				{/* Directly under a wide line, the icon stands in a slot of that line's icon. */}
 				<span className={slot(wide && depth + inset === 0)}>{standing ? <StatusMark standing={standing} /> : c.pinned ? <StarIcon className="text-faint" /> : depth || c.worktree ? <GitBranchIcon className="text-faint" /> : <MessageSquareIcon className="text-faint" />}</span>
-				<span className="min-w-0 flex-1 truncate"><Title agent={agent} session={c.session} /></span>
+				<span data-slot="row-title" className="min-w-0 flex-1 truncate"><Title agent={agent} session={c.session} /></span>
+				{/* Kept inside the button so every row's git status shares one vertical right edge beside the fixed time column and never collides with the title. */}
+				{showGit && git ? <GitCounts git={git} /> : null}
 			</SidebarMenuButton>
 			{/* The avatar stands last, aligned on the More button's own 20px slot (`right-1` + `pr-0.5` = 6px inset, the same center as a 16px icon inside `SidebarMenuAction`); with the pointer or the keyboard on the row, More takes the last place. */}
-			{showGit || time || showAgent ? (
+			{time || showAgent ? (
 				<SidebarMenuBadge className={cn("gap-2", showAgent && "pr-0.5")}>
-					{showGit && git ? <GitCounts git={git} className={!showAgent && !time ? UNDER_ACTIONS : undefined} /> : null}
 					{time ? <span data-slot="row-time" className={cn("whitespace-nowrap tabular-nums", elapsed && "font-mono text-add", !showAgent && UNDER_ACTIONS)}>{time}</span> : null}
 					{showAgent ? <AgentAvatar agent={s.agent(agent) ?? { id: agent }} size="xs" className={UNDER_ACTIONS} aria-label={agent} /> : null}
 				</SidebarMenuBadge>

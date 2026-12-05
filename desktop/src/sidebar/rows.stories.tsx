@@ -18,7 +18,7 @@ const said = (session: string, ago: number, more: Partial<Conversation> = {}): C
 const ENTRIES: Entry[] = [
 	{ agent: "scout", c: said("just asked", 20_000) },
 	{ agent: "books", c: said("vat 2026", 7 * MINUTE) },
-	{ agent: "main", c: said("a conversation whose title is far too long to fit on one line", 5 * 60 * MINUTE, { pinned: true }) },
+	{ agent: "main", c: said("a conversation whose title is far too long to fit on one line", 46 * MINUTE, { pinned: true, folder: "/home/me/dev/zen-ext", worktree: { branch: "pine/long-title", base: "main", path: "/home/me/dev/zen-ext/.pine/worktrees/long-title", repo: "/home/me/dev/zen-ext" } }) },
 	{ agent: "scout", c: said("manifest v3 perms", 3 * DAY, { folder: "/home/me/dev/zen-ext", worktree: { branch: "pine/mv3-perms", base: "main", path: "/home/me/dev/zen-ext/.pine/worktrees/mv3-perms", repo: "/home/me/dev/zen-ext" } }) },
 	{ agent: "books", c: said("the okapi invoice", 400 * DAY) },
 	{ agent: "main", c: { session: "not said yet", tasks: 0, last: Date.now(), pinned: false, open: true } },
@@ -106,25 +106,31 @@ export const OneAgent: Story = {
 	},
 };
 
-/** Worktree rows with inline ahead/behind/dirty git status and a live turn elapsed timer. */
+/** Worktree rows with inline ahead/behind/dirty git status and a live turn elapsed timer, aligned in one column regardless of timestamp width. */
 export const WithGitStatus: Story = {
 	beforeEach: () => {
 		store.scope = ["scout"];
 		store.lensViews = { ...freshLensViews(), all: { group: "folder", filters: [] } };
 		store.busy = new Map([["scout:manifest v3 perms", new Set([7])]]);
 		store.busySince = new Map([["scout:manifest v3 perms", Date.now() - 84_000]]);
-		store.gitWorktrees = new Map([["scout:manifest v3 perms", { branch: "pine/mv3-perms", base: "main", ahead: 3, behind: 1, dirty: 2 }]]);
+		store.gitWorktrees = new Map([
+			["main:a conversation whose title is far too long to fit on one line", { branch: "pine/long-title", base: "main", ahead: 0, behind: 0, dirty: 0, merged: true }],
+			["scout:manifest v3 perms", { branch: "pine/mv3-perms", base: "main", ahead: 3, behind: 1, dirty: 2 }],
+		]);
 	},
 	play: async ({ canvasElement }) => {
-		await waitFor(() => expect(canvasElement.querySelectorAll("[data-slot=row-git]")).toHaveLength(1));
-		const gitEl = canvasElement.querySelector("[data-slot=row-git]")!;
-		await expect(gitEl.textContent).toContain("↑3");
-		await expect(gitEl.textContent).toContain("↓1");
-		const row = gitEl.closest("[data-slot=sidebar-menu-item]")!;
-		const titleRect = row.querySelector("[data-sidebar=menu-button] > span:last-child")!.getBoundingClientRect();
-		const gitRect = gitEl.getBoundingClientRect();
-		const timeRect = row.querySelector("[data-slot=row-time]")!.getBoundingClientRect();
-		await expect(titleRect.right).toBeLessThanOrEqual(gitRect.left);
-		await expect(gitRect.right).toBeLessThanOrEqual(timeRect.left);
+		await waitFor(() => expect(canvasElement.querySelectorAll("[data-slot=row-git]")).toHaveLength(2));
+		const gitEls = [...canvasElement.querySelectorAll("[data-slot=row-git]")];
+		// Every git indicator aligns its right edge to the exact same vertical column regardless of timestamp width ("46 min" vs "1:24").
+		const gitRights = gitEls.map((el) => Math.round(el.getBoundingClientRect().right));
+		await expect(new Set(gitRights).size).toBe(1);
+		for (const gitEl of gitEls) {
+			const row = gitEl.closest("[data-slot=sidebar-menu-item]")!;
+			const titleRect = row.querySelector("[data-slot=row-title]")!.getBoundingClientRect();
+			const gitRect = gitEl.getBoundingClientRect();
+			const timeRect = row.querySelector("[data-slot=row-time]")!.getBoundingClientRect();
+			await expect(titleRect.right).toBeLessThanOrEqual(gitRect.left);
+			await expect(gitRect.right).toBeLessThanOrEqual(timeRect.left);
+		}
 	},
 };
