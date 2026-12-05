@@ -87,26 +87,55 @@ export function BrowserView({ tab }: { tab: Tab }) {
 		if (next.error) store.flash(next.error, "warn", 6000);
 	};
 
-	// Where the browser is: asked while this view is open, and again after the agent used it.
+	const hostedRef = useRef(hosted);
+	hostedRef.current = hosted;
+
+	// Where the browser is: asked while this view is open, one request at a time, and nudged after tool calls.
 	useEffect(() => {
 		let over = false;
-		const look = () => void api.browser(tab.agent, tab.session).then(
-			(s) => {
+		let inflight = false;
+		let again = false;
+		let timer: number | undefined;
+		setState(undefined);
+		setLookError(undefined);
+		const schedule = () => {
+			window.clearTimeout(timer);
+			// (The page in the app's own browser goes elsewhere without a word to this view: its address is asked for more often.)
+			if (!over) timer = window.setTimeout(look, hostedRef.current ? 700 : 1500);
+		};
+		const look = () => {
+			if (over) return;
+			if (inflight) return void (again = true);
+			window.clearTimeout(timer);
+			timer = undefined;
+			inflight = true;
+			again = false;
+			void api.browser(tab.agent, tab.session).then(
+				(s) => {
+					if (over) return;
+					setState(s);
+					setLookError(undefined);
+				},
+				(e) => !over && setLookError(errText(e)),
+			).finally(() => {
+				inflight = false;
 				if (over) return;
-				setState(s);
-				setLookError(undefined);
-			},
-			(e) => !over && setLookError(errText(e)),
-		);
-		look();
+				if (again) look();
+				else schedule();
+			});
+		};
 		lookNow.current = look;
-		// (The page in the app's own browser goes elsewhere without a word to this view: its address is asked for more often.)
-		const timer = window.setInterval(look, hosted ? 700 : 1500);
+		look();
 		return () => {
 			over = true;
-			window.clearInterval(timer);
+			window.clearTimeout(timer);
 		};
-	}, [tab.agent, tab.session, tab.codeTick, hosted]);
+	}, [tab.agent, tab.session]);
+
+	// Nudge the poll when the agent finishes a tool call, without cancelling or discarding an in-flight poll.
+	useEffect(() => {
+		if (tab.codeTick) lookNow.current?.();
+	}, [tab.codeTick]);
 
 	// The picture: one after another while a page is open, each drawn when it is whole.
 	// In the owner's own browser the page is a tab there, which they look at and use themselves: nothing of it is drawn
@@ -189,9 +218,11 @@ export function BrowserView({ tab }: { tab: Tab }) {
 		if (op.do !== "size" && op.do !== "move") lastAct.current = performance.now();
 		const last = p.ops.at(-1);
 		// Letters join the letters before them, the wheel adds up, and of the pointer's way only the end counts.
+		// A click or drag already moves the pointer first, so it supersedes a pending hover move.
 		if (op.do === "text" && last?.do === "text") last.text = `${last.text}${op.text}`;
 		else if (op.do === "wheel" && last?.do === "wheel") [last.dx, last.dy] = [Number(last.dx) + Number(op.dx), Number(last.dy) + Number(op.dy)];
 		else if (op.do === "move" && last?.do === "move") [last.x, last.y] = [op.x, op.y];
+		else if ((op.do === "click" || op.do === "drag") && last?.do === "move") p.ops[p.ops.length - 1] = op;
 		else if (op.do === "size" && last?.do === "size") [last.w, last.h] = [op.w, op.h];
 		else p.ops.push(op);
 		window.clearTimeout(p.timer);
@@ -311,7 +342,7 @@ export function BrowserView({ tab }: { tab: Tab }) {
 								if (Math.abs(to.x - from.x) + Math.abs(to.y - from.y) > 8) act({ do: "drag", ...from, x2: to.x, y2: to.y });
 								else act({ do: "click", ...to, button: e.button === 2 ? "right" : e.button === 1 ? "middle" : "left", count: Math.min(3, Math.max(1, e.detail)) });
 							}}
-							onMouseMove={(e) => !down.current && act({ do: "move", ...at(e) }, 120)}
+							onMouseMove={(e) => !down.current && !pending.current.sending && act({ do: "move", ...at(e) }, 200)}
 							onContextMenu={(e) => e.preventDefault()}
 							onWheel={(e) => act({ do: "wheel", dx: e.deltaX, dy: e.deltaY }, 60)}
 							onPaste={(e) => {
@@ -384,15 +415,23 @@ export function BrowserView({ tab }: { tab: Tab }) {
 
 /** What the app draws itself and lays over everything, the page in its panel among it: a dialog, a sheet, wherever it lies. */
 const COVERS = "[data-slot=dialog-content],[data-slot=alert-dialog-content],[data-slot=sheet-content]";
-/** What the app draws over a part of the window: a menu, a popover, a tooltip, a toast. */
-const OVER = ["popover-content", "dropdown-menu-content", "dropdown-menu-sub-content", "context-menu-content", "context-menu-sub-content", "select-content", "combobox-content", "hover-card-content", "tooltip-content", "toast-content"].map((s) => `[data-slot=${s}]`).join(",");
+/** What the app draws over a part of the window: a menu, a popover, a toast. Tooltips are excluded so moving from the toolbar into the page never freezes it. */
+const OVER = ["popover-content", "dropdown-menu-content", "dropdown-menu-sub-content", "context-menu-content", "context-menu-sub-content", "select-content", "combobox-content", "hover-card-content", "toast-content"].map((s) => `[data-slot=${s}]`).join(",");
+
+/** Whether an overlay element is actually visible (not animating out or hidden). */
+function shownOverlay(o: Element): boolean {
+	if (o.closest("[data-ending-style],[data-closed],[data-limited]")) return false;
+	const s = getComputedStyle(o);
+	return s.visibility !== "hidden" && s.opacity !== "0";
+}
 
 /** Whether something of the app's own lies over the place of the page: the page, a window of its own above the app's, would hide it. */
 function covered(el: HTMLElement, r: DOMRect): boolean {
 	// A tab dragged over the window: where it would land is drawn over the groups, the page's among them (App.tsx).
 	if (document.querySelector("[data-slot=dock][data-dropping]")) return true;
-	for (const o of document.querySelectorAll(COVERS)) if (!o.contains(el) && o.getClientRects().length) return true;
+	for (const o of document.querySelectorAll(COVERS)) if (!o.contains(el) && o.getClientRects().length && shownOverlay(o)) return true;
 	for (const o of document.querySelectorAll(OVER)) {
+		if (!shownOverlay(o)) continue;
 		const b = o.getBoundingClientRect();
 		if (b.width && b.height && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top) return true;
 	}
@@ -439,7 +478,17 @@ function HostedPage({ room, index, title, refused }: { room: string; index: numb
 					if (away) {
 						if (was && was !== "away") {
 							const picture = await bridge!.browserPicture?.().catch(() => undefined);
-							if (!over) setStill(picture);
+							if (over) return;
+							// Re-check after capture: a brief overlay may already have closed while the screenshot ran.
+							const cur = place.current;
+							if (cur) {
+								const cr = cur.getBoundingClientRect();
+								if (cr.width >= 1 && cr.height >= 1 && !covered(cur, cr)) {
+									last = "";
+									return void (frame = requestAnimationFrame(() => void tick()));
+								}
+							}
+							setStill(picture);
 						}
 						hide();
 					} else {

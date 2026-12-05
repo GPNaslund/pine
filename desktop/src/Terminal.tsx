@@ -35,10 +35,8 @@ const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "whi
 
 /** The terminal's colors: the theme's (`--term-*`, set with the rest of the theme in theme.ts). */
 function theme(): ITheme {
-	const root = document.documentElement;
-	const style = getComputedStyle(root);
+	const style = getComputedStyle(document.documentElement);
 	const token = (name: string, fallback: string) => resolved(style.getPropertyValue(name), fallback);
-	const translucent = root.dataset.translucent === "true" && Number(root.style.getPropertyValue("--window-opacity") || 1) < 1;
 	const colors: Record<string, string> = {};
 	ANSI.forEach((name, i) => {
 		colors[name] = token(`--term-${i}`, "#808080");
@@ -46,9 +44,10 @@ function theme(): ITheme {
 	});
 	return {
 		...colors,
-		background: translucent ? "rgba(0, 0, 0, 0)" : token("--term-bg", token("--background", "#1b1e28")),
+		background: "rgba(0, 0, 0, 0)",
 		foreground: token("--term-fg", token("--foreground", "#e4f0fb")),
 		cursor: token("--term-cursor", token("--code-cursor", "#e4f0fb")),
+		cursorAccent: token("--term-bg", token("--background", "#1b1e28")),
 		selectionBackground: token("--term-select", "rgba(113, 124, 180, 0.3)"),
 	};
 }

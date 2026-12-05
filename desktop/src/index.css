@@ -364,6 +364,12 @@ html[data-translucent="true"] [data-slot="avatar-group"] {
 	transition: opacity 100ms ease 0ms;
 }
 
+/* xterm.js v6 applies theme.background only to .xterm-scrollable-element, leaving .xterm-viewport
+   with a hardcoded #000 behind it. Clear it so the terminal inherits the panel's surface. */
+.xterm .xterm-viewport {
+	background-color: transparent;
+}
+
 /* No thick 3px translucent glow halos on focus: bordered controls already show keyboard focus with
    a crisp 1px `border-ring`, and borderless controls get a crisp 1px `--ring` line instead of a
    3px halo. Outside any layer so it wins over stock shadcn utilities in `components/ui/`. */

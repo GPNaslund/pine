@@ -608,15 +608,19 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 			write({ jsonrpc: "2.0", id, method, params });
 		});
 	const textOf = (msg: any) => (msg.result?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => String(p.text)).join("\n") || String(msg.error?.message ?? "");
-	const call = async (name: string, args: unknown) => {
-		const msg = await ask("tools/call", { name, arguments: args });
+	const call = async (name: string, args: unknown, ms = 30_000) => {
+		const msg = await ask("tools/call", { name, arguments: args }, ms);
 		return { ok: !msg.error && !msg.result?.isError, text: inlineFiles(textOf(msg), io.scratch) };
 	};
 
+	/** The tabs as last observed: returned immediately by view.state() while another call is in flight. */
+	let lastTabs: Tabs | undefined;
 	/** The tabs as they are: their addresses in order, and which one the agent works in. */
-	const tabsNow = async (): Promise<Tabs | undefined> => {
-		const r = await call("browser_tabs", { action: "list" });
-		return r.ok ? readTabs(r.text) : undefined;
+	const tabsNow = async (ms = 30_000): Promise<Tabs | undefined> => {
+		const r = await call("browser_tabs", { action: "list" }, ms);
+		const tabs = r.ok ? readTabs(r.text) : undefined;
+		if (tabs) lastTabs = tabs;
+		return tabs;
 	};
 	/**
 	 * With a window, the owner uses the same browser. Before a call of the agent's, look whether
@@ -658,7 +662,7 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 		// a picture taken after the browser closed would open it again.
 		if (framing && ends(waiting[0])) return void framing.finally(next);
 		inFlight = waiting.shift();
-		if (inFlight.job) return void inFlight.job().finally(() => ((inFlight = undefined), next()));
+		if (inFlight.job) return void inFlight.job();
 		if (isWindowTool(String(inFlight.params?.name))) return void turn(inFlight);
 		if (isChromeTool(String(inFlight.params?.name))) return void place(inFlight);
 		if (headed || hosted || shared) return void guarded(inFlight);
@@ -690,7 +694,13 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 	/** Something this server does itself (what the owner did, where the browser is): it waits its turn like a call of the agent's. */
 	const between = <T>(job: () => Promise<T>): Promise<T> =>
 		new Promise<T>((resolve, reject) => {
-			waiting.push({ job: () => job().then(resolve, reject) });
+			waiting.push({
+				job: () =>
+					job().then(
+						(v) => ((inFlight = undefined), resolve(v), next()),
+						(e) => ((inFlight = undefined), reject(e), next()),
+					),
+			});
 			next();
 		});
 	const answered = (msg: unknown) => {
@@ -791,7 +801,7 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 			return void write({ jsonrpc: current.jsonrpc, id: current.id, method: current.method, params: current.params });
 		}
 		const closed = current?.params?.name === "browser_close" && !msg.result?.isError;
-		if (closed) page = undefined;
+		if (closed) ((page = undefined), (lastTabs = undefined));
 		if (closed && inChrome && hosted) void io.bye?.(hosted).catch(() => {});
 		for (const part of msg.result?.content ?? []) if (part.type === "text" && typeof part.text === "string") part.text = inlineFiles(part.text, io.scratch);
 		if (msg.result?.content && io.refused.length && msg.result.isError) msg.result.content.push({ type: "text", text: `pine: the browser was refused ${io.refused.at(-1)}` });
@@ -820,12 +830,30 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 
 	// ---- the owner's own window ------------------------------------------------------------------
 
+	const pack = (tabs: Tabs | undefined, error?: string): ViewState => ({
+		open: page !== undefined,
+		tabs: (tabs?.tabs ?? []).map((t) => ({ title: shown(t.title, 200), url: shown(t.url, 2000) })),
+		current: tabs?.current ?? 0,
+		window: headed,
+		scale: headed || hosted ? 1 : (io.scale ?? 1),
+		...(hosted && !inChrome ? { hosted: true } : {}),
+		...(inChrome ? { own: true } : {}),
+		...(error ? { error: shown(error, 300) } : {}),
+	});
 	/** Where the browser is, without waking one that has no page: asking a closed browser would open it. */
-	const where = async (error?: string): Promise<ViewState> => {
-		const tabs = page === undefined ? undefined : await tabsNow();
+	const where = async (error?: string, followNew = false): Promise<ViewState> => {
+		const prev = lastTabs;
+		let tabs = page === undefined ? undefined : await tabsNow(10_000);
+		// A link opened in a new tab by the owner (target="_blank") does not move Playwright's active tab on its own:
+		// bring the new tab to the front so the panel shows it instead of staying on the old page.
+		if (followNew && prev && tabs && tabs.tabs.length > prev.tabs.length && tabs.current === prev.current) {
+			await call("browser_tabs", { action: "select", index: tabs.tabs.length - 1 }, 10_000);
+			tabs = (await tabsNow(10_000)) ?? tabs;
+		}
+		if (page === undefined) lastTabs = undefined;
 		const front = tabs?.tabs[tabs.current];
 		if (front && front.url !== "about:blank") page = front.url;
-		return { open: page !== undefined, tabs: (tabs?.tabs ?? []).map((t) => ({ title: shown(t.title, 200), url: shown(t.url, 2000) })), current: tabs?.current ?? 0, window: headed, scale: headed || hosted ? 1 : (io.scale ?? 1), ...(hosted && !inChrome ? { hosted: true } : {}), ...(inChrome ? { own: true } : {}), ...(error ? { error: shown(error, 300) } : {}) };
+		return pack(tabs, error);
 	};
 	/** Before the owner's hand moves: what the agent last saw is kept, so that its next call notices. */
 	const touch = async () => {
@@ -835,9 +863,17 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 	};
 	const failure = (msg: any) => (msg.error || msg.result?.isError ? (textOf(msg).split("\n").find((l) => l.trim() && !l.startsWith("###")) ?? "the browser did not do it").replace(/^Error: /, "") : undefined);
 	const shot = `pine-view-${process.pid}.jpeg`;
+	let stating: Promise<ViewState> | undefined;
 	const view: BrowserView = {
 		embed: (on) => void (embedded = on),
-		state: () => between(() => where()),
+		state: () => {
+			if (page === undefined) return Promise.resolve(pack(undefined));
+			if (stating) return stating;
+			// Never queue periodic polls behind an in-flight call or restart, and coalesce concurrent polls into one:
+			// otherwise slow navigations cause polling backlogs in waiting[] that starve the UI and agent alike.
+			if (inFlight !== undefined || waiting.length > 0) return Promise.resolve(pack(lastTabs ?? { tabs: [{ title: "", url: page }], current: 0 }));
+			return (stating = between(() => where(undefined, Boolean(hosted && !inChrome))).finally(() => (stating = undefined)));
+		},
 		// Looking takes no turn: the picture is taken while the agent or the owner's hand is busy (a click waits
 		// for the page to settle), so that what they do is seen as it happens. Not beside a call that may end the
 		// page; one of those that comes meanwhile waits for the picture (next).
@@ -903,11 +939,11 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 						// itself. The browser stays up with its logins, and there is no page any more.
 						const before = error;
 						await tool("browser_navigate", { url: "about:blank" }, 20_000);
-						if (error === before) page = undefined;
+						if (error === before) ((page = undefined), (lastTabs = undefined));
 					} else await tool("browser_tabs", { action: op.do === "tab" ? "select" : "close", index: op.index });
 				}
 				await done();
-				return where(error);
+				return where(error, !ops.some((op) => op.do === "tab" || op.do === "newtab" || op.do === "closetab"));
 			}),
 		open: (address) =>
 			between(async () => {
@@ -938,6 +974,7 @@ export function relay(o: BrowserOptions, io: BrowserServer): { line(line: string
 			if (left) await io.bye?.(left).catch(() => {});
 			inChrome = toChrome && host !== undefined;
 			page = undefined;
+			lastTabs = undefined;
 			if (kept) await ask("tools/call", { name: "browser_set_storage_state", arguments: { filename: state } }, 10_000);
 			// In the owner's browser the page gets a tab of its own: the tabs that are in the group are theirs.
 			if (at !== undefined && inChrome) await ask("tools/call", { name: "browser_tabs", arguments: { action: "new" } }, 20_000);

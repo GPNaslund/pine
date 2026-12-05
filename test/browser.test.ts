@@ -676,12 +676,22 @@ test("browser view: a picture only while a page is open, the owner's hand in ord
 test("browser view: a picture is taken while the owner's hand waits for the page, and a call that closes the browser waits for the picture", async (t) => {
 	const b = await fakeBrowser(t, { window: true });
 	await b.call("browser_navigate", { url: "https://shop.example/" });
-	// The owner reloads; the page takes its time to settle. The picture does not wait for that.
+	// The owner reloads; the page takes its time to settle. Neither the picture nor state() waits for that.
 	const reloading = b.view.input([{ do: "reload" }]);
 	await until(() => b.log().includes('hand [{"do":"reload"}]'), 5000, "the reload");
+	const busyState = await b.view.state();
+	assert.equal(busyState.open, true);
+	assert.equal(busyState.tabs[0]?.url, "https://shop.example/");
+	assert.ok(!b.log().includes("reloaded"), "state() returned without waiting for the reload to finish");
 	assert.ok(await b.view.frame());
 	assert.ok(!b.log().includes("reloaded"), "the picture came before the page had settled");
 	await reloading;
+
+	// Concurrent state() polls when idle coalesce into one browser_tabs list call.
+	const listBefore = b.raw().filter((l) => l === "browser_tabs list").length;
+	const [s1, s2] = await Promise.all([b.view.state(), b.view.state()]);
+	assert.deepEqual(s1, s2);
+	assert.equal(b.raw().filter((l) => l === "browser_tabs list").length, listBefore + 1);
 
 	// A picture of a slow page is being taken when the agent closes the browser: the close waits for it,
 	// since a picture asked of a closed browser would open it again.
@@ -711,6 +721,13 @@ test("browser view: while the Pine app runs, the browser is the app's own, and w
 	assert.ok(b.log().includes("browser_take_screenshot css"));
 	await b.view.input([{ do: "size", w: 600, h: 500 }]);
 	assert.ok(!b.log().some((l) => l.startsWith("hand")), "nothing laid out for a picture");
+	// The owner clicks a target="_blank" link in the hosted browser: the new tab comes to the front.
+	b.owner("newtab https://popup.example/");
+	const popped = await b.view.state();
+	assert.equal(popped.current, 1);
+	assert.equal(popped.tabs[1]?.url, "https://popup.example/");
+	await b.view.input([{ do: "closetab", index: 1 }]);
+
 	// The owner uses the page there at any time: the agent's next call that would act is not carried out on a page it has not seen.
 	b.owner("goto https://shop.example/cart");
 	const acted = await b.call("browser_navigate", { url: "https://elsewhere.example/" });
