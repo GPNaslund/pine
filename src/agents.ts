@@ -1697,10 +1697,15 @@ export class AgentManager {
 		return ids;
 	}
 
+	private toolImageFile(id: string): string | undefined {
+		if (!/^[A-Za-z0-9_-]{1,120}$/.test(id)) return undefined;
+		return path.join(this.cfg.dataDir, "media", "tool", id);
+	}
+
 	/** A picture a tool returned (see keepToolImages). */
 	toolImage(id: string): Picture | undefined {
-		if (!/^[A-Za-z0-9_-]{1,120}$/.test(id)) return undefined;
-		return readPicture(path.join(this.cfg.dataDir, "media", "tool", id));
+		const file = this.toolImageFile(id);
+		return file ? readPicture(file) : undefined;
 	}
 
 	/** The n-th picture that came with a task: an attachment, or an image an adapter passed along. */
@@ -1715,12 +1720,7 @@ export class AgentManager {
 		return ref.path ? readPicture(ref.path) : undefined;
 	}
 
-	/**
-	 * A picture, video or sound in an agent's workspace, which the agent refers to in an answer. Only real
-	 * image, video and sound files inside the workspace are served: the path comes from model output, and this endpoint
-	 * must not become a way to read other files.
-	 */
-	workspaceImage(agentId: string, file: string, session?: string): Picture | undefined {
+	private workspaceImageFile(agentId: string, file: string, session?: string): string | undefined {
 		const agent = this.cfg.agents[agentId];
 		if (!agent || !file || file.includes("\0")) return undefined;
 		const workspace = realish(agent.workspace);
@@ -1728,13 +1728,61 @@ export class AgentManager {
 		const folder = session ? this.folderOf(agentId, session) : undefined;
 		const target = realish(path.isAbsolute(file) ? file : path.join(folder ?? workspace, file));
 		if (!isInside(workspace, target) && !(folder && isInside(folder, target))) return undefined;
-		return readPicture(target, true);
+		return target;
+	}
+
+	/**
+	 * A picture, video or sound in an agent's workspace, which the agent refers to in an answer. Only real
+	 * image, video and sound files inside the workspace are served: the path comes from model output, and this endpoint
+	 * must not become a way to read other files.
+	 */
+	workspaceImage(agentId: string, file: string, session?: string): Picture | undefined {
+		const target = this.workspaceImageFile(agentId, file, session);
+		return target ? readPicture(target, true) : undefined;
 	}
 
 	/** A picture, a video or a sound in pine's home, for the owner's file browser: what the file is, never what its name says. */
 	homeMedia(file: string): Picture | undefined {
 		const target = homePath(this.cfg.home, file);
 		return target ? readPicture(target, true) : undefined;
+	}
+
+	/**
+	 * The file on disk behind one of the UI media endpoints (`/media/tool/:id`, `/tasks/:id/images/:n`,
+	 * `/agents/:agent/image`, `/home/media`), for "Show in Finder / Explorer / Files". Returns undefined
+	 * when the media is not backed by a real media file on disk (e.g. inline base64 attachments).
+	 */
+	mediaFile(target: string): string | undefined {
+		if (!target.startsWith("/") || target.startsWith("//")) return undefined;
+		let url: URL;
+		try {
+			url = new URL(target, "http://pine.local");
+		} catch {
+			return undefined;
+		}
+		if (url.origin !== "http://pine.local") return undefined;
+		const parts = url.pathname.split("/").filter(Boolean).map((p) => {
+			try {
+				return decodeURIComponent(p);
+			} catch {
+				return "";
+			}
+		});
+		const q = url.searchParams;
+		let file: string | undefined;
+		let video = false;
+		if (parts[0] === "media" && parts[1] === "tool" && parts.length === 3) {
+			file = this.toolImageFile(parts[2]);
+		} else if (parts[0] === "tasks" && parts[2] === "images" && parts.length === 4) {
+			file = this.tasks.get(Number(parts[1]))?.meta.images?.[Number(parts[3])]?.path;
+		} else if (parts[0] === "agents" && parts[2] === "image" && parts.length === 3) {
+			file = this.workspaceImageFile(parts[1], q.get("path") ?? "", q.get("session") ?? undefined);
+			video = true;
+		} else if (parts[0] === "home" && parts[1] === "media" && parts.length === 2) {
+			file = homePath(this.cfg.home, q.get("path") ?? "");
+			video = true;
+		}
+		return file && sniffMedia(file, video) ? file : undefined;
 	}
 
 	/** A picture at a web address, fetched because the owner asked for it. Https and public addresses only. */
@@ -7055,8 +7103,8 @@ export interface Picture {
 
 const toolImageId = (task: number, call: string, n: number) => `${task}-${safeName(call).slice(0, 80)}-${n}`;
 
-/** A file's bytes if it is a regular file of a supported image type (or, where asked for, video or sound type) and of reasonable size. */
-function readPicture(file: string, video = false): Picture | undefined {
+/** Sniffs a file on disk to verify it is a supported image (or video/audio when `video` is true) within size limits. */
+function sniffMedia(file: string, video = false): string | undefined {
 	try {
 		const stat = fs.statSync(file);
 		if (!stat.isFile() || stat.size > (video ? MAX_VIDEO : MAX_PICTURE)) return undefined;
@@ -7069,6 +7117,17 @@ function readPicture(file: string, video = false): Picture | undefined {
 		}
 		const mime = sniffImage(head) ?? (video ? (sniffAudio(head) ?? sniffVideo(head)) : null);
 		if (!mime || (mime.startsWith("image/") && stat.size > MAX_PICTURE)) return undefined;
+		return mime;
+	} catch {
+		return undefined;
+	}
+}
+
+/** A file's bytes if it is a regular file of a supported image type (or, where asked for, video or sound type) and of reasonable size. */
+function readPicture(file: string, video = false): Picture | undefined {
+	const mime = sniffMedia(file, video);
+	if (!mime) return undefined;
+	try {
 		return { mime, bytes: fs.readFileSync(file) };
 	} catch {
 		return undefined;

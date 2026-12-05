@@ -19,7 +19,7 @@ import { AgentView } from "./AgentView.tsx";
 import { Editor } from "./Editor.tsx";
 import { BoardTab } from "./Board.tsx";
 import { bridge } from "./bridge.ts";
-import { onImageContextMenu } from "./image-menu.ts";
+import { onMediaContextMenu } from "./media-menu.ts";
 import { Steps } from "./Conversation.tsx";
 import { type CodeView, mediaKind, ROOM, store, type Tab, useModel, useSignal } from "./model.ts";
 import { clock, errText, oneLine, plural, short, size, tilde, took } from "./text.ts";
@@ -141,11 +141,11 @@ export function MediaFile({ kind, src, name, fill }: { kind: "image" | "video" |
 	return (
 		<div data-slot="media-file" data-kind={kind} className={fill ? "flex min-h-0 min-w-0 flex-1 items-center justify-center p-3.5" : "p-3.5"}>
 			{kind === "image" ? (
-				<img className={fill ? "block max-h-full max-w-full rounded-lg border object-contain" : PICTURE} src={src} alt={name} onContextMenu={onImageContextMenu(src)} />
+				<img className={fill ? "block max-h-full max-w-full rounded-lg border object-contain" : PICTURE} src={src} alt={name} onContextMenu={onMediaContextMenu("image", src)} />
 			) : kind === "video" ? (
-				<video className={cn("block max-w-full rounded-lg bg-black", fill ? "max-h-full" : "max-h-90 sm:max-w-lg")} src={src} controls />
+				<video className={cn("block max-w-full rounded-lg bg-black", fill ? "max-h-full" : "max-h-90 sm:max-w-lg")} src={src} controls onContextMenu={onMediaContextMenu("video", src)} />
 			) : (
-				<audio className="block w-full max-w-md" src={src} controls />
+				<audio className="block w-full max-w-md" src={src} controls onContextMenu={onMediaContextMenu("audio", src)} />
 			)}
 		</div>
 	);
@@ -632,7 +632,7 @@ function Output({ tab }: { tab: Tab }) {
 					<Printed text={shown.entry.result || "(no output)"} failed={shown.entry.ok === false} className="m-2" contentClassName={CODE_LINES} />
 					{(shown.entry.images ?? []).map((id) => {
 						const url = media.tool(id);
-						return <div className="p-3" key={id}><img className={PICTURE} src={url} alt="" onContextMenu={onImageContextMenu(url)} /></div>;
+						return <div className="p-3" key={id}><img className={PICTURE} src={url} alt="" onContextMenu={onMediaContextMenu("image", url)} /></div>;
 					})}
 				</ScrollContent></ScrollArea>
 			</>

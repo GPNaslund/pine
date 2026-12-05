@@ -959,6 +959,14 @@ export const api = {
 	fetchImage: (url: string) => post<{ mime: string; base64: string }>("/images/fetch", { url }),
 	/** A daemon media endpoint's bytes and MIME type (the paths `media.*` builds). */
 	mediaBytes: (path: string) => get<{ mime: string; base64: string }>(path),
+	/** The file on disk behind a daemon media path (for "Show in Finder / Explorer / Files"), or undefined when none exists. */
+	mediaPath: async (path: string): Promise<string | undefined> => {
+		try {
+			return (await get<{ path: string }>(`/media/path?target=${e(path)}`)).path;
+		} catch {
+			return undefined;
+		}
+	},
 	/** A sound file of an agent's workspace as bytes: what `media.workspace` plays, for the page to measure its levels. */
 	workspaceSound: async (agent: string, file: string, session?: string) => bytesOf((await get<{ mime: string; base64: string }>(`${a(agent)}/image?path=${e(file)}${session ? `&session=${e(session)}` : ""}`)).base64),
 
