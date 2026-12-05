@@ -160,6 +160,25 @@ export function isLoopback(address: Address): boolean {
 	return LOOPBACK.some((r) => inRange(address.bits, address.value, r));
 }
 
+const PRIVATE = [
+	...LOOPBACK,
+	range("10.0.0.0/8"),
+	range("100.64.0.0/10"),
+	range("172.16.0.0/12"),
+	range("192.168.0.0/16"),
+	range("fc00::/7"),
+	range("fe80::/10"),
+];
+
+/**
+ * Whether the address is local or on a private/tailnet network: loopback (127.0.0.0/8, ::1),
+ * RFC 1918, CGNAT/Tailscale (100.64.0.0/10), IPv6 ULA (fc00::/7), or IPv6 link-local (fe80::/10).
+ * Excludes unspecified (0.0.0.0, ::), IPv4 link-local (169.254.0.0/16), and public addresses.
+ */
+export function isPrivate(address: Address): boolean {
+	return PRIVATE.some((r) => inRange(address.bits, address.value, r));
+}
+
 // One label, tested on its own: a pattern over the whole name with a repeated group backtracks
 // exponentially on a long name that fails at its end, and any ?host= reaches this.
 const LABEL = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
