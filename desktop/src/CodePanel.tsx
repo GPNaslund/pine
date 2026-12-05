@@ -3,7 +3,7 @@
 // agent itself (AgentView.tsx), and, while there is something in them, what its commands left
 // running and the board it shares with its sub-agents (Board.tsx). Everything is read through the control API; a file is written through it too, by
 // the daemon, inside a sandbox that reaches only this folder.
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon, FileIcon, FolderIcon, GitBranchIcon, LockIcon, PencilIcon, PlayIcon, RotateCwIcon, SaveIcon, SearchIcon, SquareTerminalIcon, TextSearchIcon, Undo2Icon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, FileIcon, FolderIcon, GitBranchIcon, LockIcon, PencilIcon, PlayIcon, RotateCwIcon, SaveIcon, SearchIcon, SquareTerminalIcon, TextSearchIcon, Undo2Icon, XIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
@@ -28,13 +28,13 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { CODE_LINES, LISTBOX, onPick, rowClass, TREE_ITEM } from "./lists.tsx";
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
 import { Tree, TreeGroup, TreeItem, TreeItemLabel } from "@ui-sdk/react/tree";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { useLoad } from "./use-load.ts";
 import { TerminalView } from "./Terminal.tsx";
 import { BrowserView } from "./Browser.tsx";
 import { Pulse } from "@/components/pulse";
 import { FileIcon as FileKind } from "@/components/file-icon";
-import { SHOW_IN, useFileActions } from "./FileActions.tsx";
+import { downloadFromView, SHOW_IN, useFileActions } from "./FileActions.tsx";
 import { Skeleton } from "@/components/ui/skeleton";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -337,6 +337,8 @@ export interface FileSource {
 	media(file: string): string;
 	/** The folder the files lie in, on a computer that can show one in its file manager. */
 	root?: string;
+	/** Download this file when viewing a remote environment (replaces Show in Finder). */
+	download?: (file: string) => Promise<boolean>;
 	/** Counts up when the files may have changed: the file is read again. */
 	tick: number;
 	/** After a save: whatever else shows the place reads it again. */
@@ -358,6 +360,7 @@ const conversationFiles = (tab: Tab): FileSource => ({
 	write: (file, text) => api.writeFile(tab.agent, tab.session, file, text),
 	media: (file) => media.workspace(tab.agent, file, tab.session),
 	root: tab.folder ?? tab.workspace,
+	download: (file) => downloadFromView(`/agents/${encodeURIComponent(tab.agent)}/view/download`, { session: tab.session, paths: [file] }, file.slice(file.lastIndexOf("/") + 1)),
 	tick: tab.codeTick,
 	saved: () => (tab.codeTick++, tab.touch()),
 });
@@ -375,6 +378,7 @@ export function FileView({ source, at, file, close }: { source: FileSource; at: 
 	const setDraft = (draft?: string) => edit({ draft });
 	const setBase = (base?: string) => edit({ base });
 	const [saving, setSaving] = useState(false);
+	const [downloading, setDownloading] = useState(false);
 	// By its name a picture, a video or a sound, unless it turned out to be text or to hold a secret.
 	const kind = disk.data && (disk.data.secret || !disk.data.binary) ? undefined : mediaKind(file);
 	// What another program wrote meanwhile is read when the window is looked at again.
@@ -411,6 +415,17 @@ export function FileView({ source, at, file, close }: { source: FileSource; at: 
 	const [leaving, setLeaving] = useState(false);
 	const changedOnDisk = dirty && text !== undefined && text !== base;
 	const root = source.root;
+	const local = store.local && !store.remote;
+	const canDownload = !local && Boolean(source.download) && typeof bridge.download === "function" && !disk.data?.secret;
+	const doDownload = async () => {
+		if (!source.download || downloading) return;
+		setDownloading(true);
+		try {
+			await source.download(file);
+		} finally {
+			setDownloading(false);
+		}
+	};
 	const shown = !kind && !disk.error && disk.data && !disk.data.binary && !disk.data.secret;
 	return (
 		<>
@@ -431,7 +446,8 @@ export function FileView({ source, at, file, close }: { source: FileSource; at: 
 				{disk.data?.truncated ? <Badge variant="secondary">too large to edit</Badge> : null}
 				{locked && shown ? <HoverTooltip><TooltipTrigger render={<Badge variant="secondary" data-locked={locked} />}>read-only</TooltipTrigger><TooltipContent>{LOCKED[locked]}</TooltipContent></HoverTooltip> : null}
 				{kind && disk.data ? <Badge variant="secondary">{size(disk.data.size)}</Badge> : null}
-				{root && !store.remote ? <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={() => void bridge.reveal(`${root}/${file}`)} aria-label={SHOW_IN[store.platform] ?? SHOW_IN.darwin}><ExternalLinkIcon /></Button>} /><TooltipContent>{SHOW_IN[store.platform] ?? SHOW_IN.darwin}</TooltipContent></HoverTooltip> : null}
+				{root && local ? <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={() => void bridge.reveal(`${root}/${file}`)} aria-label={SHOW_IN[store.platform] ?? SHOW_IN.darwin}><ExternalLinkIcon /></Button>} /><TooltipContent>{SHOW_IN[store.platform] ?? SHOW_IN.darwin}</TooltipContent></HoverTooltip> : null}
+				{canDownload ? <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="download" disabled={downloading} onClick={() => void doDownload()} aria-label="Download"><DownloadIcon /></Button>} /><TooltipContent>Download</TooltipContent></HoverTooltip> : null}
 				{!shown || locked ? null : <Button variant={dirty ? "default" : "ghost"} size="xs" data-action="save" disabled={!dirty || saving} onClick={() => void save()}><SaveIcon data-icon="inline-start" />Save</Button>}
 			</div>
 			{changedOnDisk ? (
@@ -460,7 +476,17 @@ export function FileView({ source, at, file, close }: { source: FileSource; at: 
 				) : disk.data.secret ? (
 					<Empty data-slot="home-secret"><EmptyHeader><EmptyMedia variant="icon"><LockIcon /></EmptyMedia><EmptyTitle>This file holds secrets</EmptyTitle><EmptyDescription>Keys, tokens and sign-ins are not shown in the app. Change them in Settings, or open the file in an editor of your own.</EmptyDescription></EmptyHeader></Empty>
 				) : (
-					<Empty><EmptyHeader><EmptyMedia variant="icon"><FileIcon /></EmptyMedia><EmptyTitle>A binary file</EmptyTitle><EmptyDescription>{size(disk.data.size)}. It is not shown as text.</EmptyDescription></EmptyHeader></Empty>
+					<Empty>
+						<EmptyHeader><EmptyMedia variant="icon"><FileIcon /></EmptyMedia><EmptyTitle>A binary file</EmptyTitle><EmptyDescription>{size(disk.data.size)}. It is not shown as text.</EmptyDescription></EmptyHeader>
+						{canDownload ? (
+							<EmptyContent>
+								<Button variant="outline" size="sm" data-action="download-binary" disabled={downloading} onClick={() => void doDownload()}>
+									<DownloadIcon data-icon="inline-start" />
+									Download
+								</Button>
+							</EmptyContent>
+						) : null}
+					</Empty>
 				)}
 			</ScrollContent></ScrollArea>
 			)}

@@ -26,6 +26,14 @@ export async function startDaemon(token = "t0ken-of-the-daemon"): Promise<Daemon
 			if (req.url === "/agents/main/image?path=clip.mp4&session=s1") return void res.writeHead(200, { "content-type": "video/mp4" }).end(Buffer.from("not really a video"));
 			if (req.url === "/media/tool/page") return void res.writeHead(200, { "content-type": "text/html" }).end("<script>alert(1)</script>");
 			if (req.url === "/media/tool/drawing") return void res.writeHead(200, { "content-type": "image/svg+xml" }).end("<svg/>");
+			if (req.url === "/agents/main/view/download" && req.method === "POST") {
+				const parsed = JSON.parse(body || "{}");
+				if (parsed.tooBig) return void res.writeHead(413, { "content-type": "application/json" }).end('{"error":"selection too large"}');
+				if (Array.isArray(parsed.paths) && parsed.paths.length > 1) {
+					return void res.writeHead(200, { "content-type": "application/zip", "content-disposition": 'attachment; filename="bundle.zip"' }).end(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+				}
+				return void res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="data.bin"' }).end(Buffer.from([0, 1, 2, 3]));
+			}
 			if (req.url?.startsWith("/events/stream")) {
 				res.writeHead(200, { "content-type": "text/event-stream" });
 				res.write(`data: ${JSON.stringify({ topic: "pine/hello", payload: { n: 1 } })}\n\n`);

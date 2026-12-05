@@ -305,7 +305,7 @@ terminal.
 
 ### The file browser: pine's home folder
 
-Files in the top-right menu (or `Files` in the palette) opens pine's home folder in a tab, with the folder tree on the left and the selected file on the right in the same editor used for conversation files. Pictures, videos, and sounds open directly in an image view or player. Drag the divider between the tree and the file to resize them (double-click to reset). **Read the folders again** at the top of the tree refreshes the listing, and the button beside a file's name reveals it in Finder. In a narrow tab, the tree and file view alternate.
+Files in the top-right menu (or `Files` in the palette) opens pine's home folder in a tab, with the folder tree on the left and the selected file on the right in the same editor used for conversation files. Pictures, videos, and sounds open directly in an image view or player. Drag the divider between the tree and the file to resize them (double-click to reset). **Read the folders again** at the top of the tree refreshes the listing, and the button beside a file's name reveals it in Finder locally or downloads it on a remote environment (secret files are never downloaded). In a narrow tab, the tree and file view alternate.
 
 | A file in pine's home | In the Files tab |
 |---|---|
@@ -543,6 +543,7 @@ yourself, `AGENTS.md` behaves like any ordinary file.
 |---|---|---|---|
 | Open | In the editor (or the player) | `↩` | Enter |
 | Show in Finder (Explorer, Files) | In the system's file manager, for a folder on this computer | `⌥⌘R` | Alt+Shift+R |
+| Download… | On a remote environment (or the web client): saves a single file directly, or a folder / multi-file selection as a `.zip` archive (up to 100 MB / 2,000 files) | | |
 | New File…, New Folder… | `docs/notes.md` makes the folders on the way | | |
 | Cut, Copy | Keeps the rows for Paste and puts their paths on the clipboard | `⌘X`, `⌘C` | Ctrl+X, Ctrl+C |
 | Paste | Within the conversation's folder. A copy onto a taken name is renamed (`notes copy.md`); a move onto one is refused | `⌘V` | Ctrl+V |

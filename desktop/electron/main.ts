@@ -5,6 +5,8 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, ty
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { csc } from "../../src/csharp.ts";
 import { buildVoice, buildVoiceWindows, Listening, NO_CSC, NOT_HERE, voiceTools } from "../../src/tui/voice.ts";
@@ -15,7 +17,7 @@ import { createAnnouncer, pairAddress } from "./access/nearby.ts";
 import { startStandIn } from "./access/stand-in.ts";
 import { fileClipboardEntries } from "./clipboard-file.ts";
 import { type Command, install, look, remove, said } from "./command.ts";
-import { callDaemon, followEvents, mediaFromDaemon, pageCsp, pagePermits, VIEW_CSP } from "./daemon.ts";
+import { callDaemon, cleanDownloadName, downloadFromDaemon, followEvents, isDownloadPath, mediaFromDaemon, pageCsp, pagePermits, VIEW_CSP } from "./daemon.ts";
 import { NotificationCenter, type NotifyOptions } from "./notifications.ts";
 import { droppedHosts, notePrefs, readPrefsFile, setAside, writePrefsFile } from "./prefs-file.ts";
 import { connect, connectSsh, expandHomePath, findPine, hostOf, type Launch, listLocalDaemons, type LocalDaemon, loginEnv, onPath, pineRoot, pineVersion, readHosts, runPine, samePath, type Service, ServiceError } from "./service.ts";
@@ -1843,6 +1845,25 @@ function wire(): void {
 		const r = await dialog.showSaveDialog(w.win, { defaultPath: path.join(app.getPath("documents"), path.basename(String(name))) });
 		if (r.canceled || !r.filePath) return undefined;
 		fs.writeFileSync(r.filePath, String(text));
+		return r.filePath;
+	});
+	handle("pine:download", async (w, url: string, body: unknown, suggestedName?: string) => {
+		if (!w.service) throw new Error("pine is not running yet");
+		if (!isDownloadPath(url)) throw new Error("not a download endpoint");
+		const safeName = cleanDownloadName(suggestedName);
+		const r = await dialog.showSaveDialog(w.win, { defaultPath: path.join(app.getPath("downloads"), safeName) });
+		if (r.canceled || !r.filePath) return undefined;
+		const { response } = await downloadFromDaemon(w.service, url, body);
+		if (!response.body) {
+			fs.writeFileSync(r.filePath, Buffer.alloc(0));
+			return r.filePath;
+		}
+		try {
+			await pipeline(Readable.fromWeb(response.body as any), fs.createWriteStream(r.filePath));
+		} catch (e) {
+			fs.promises.unlink(r.filePath).catch(() => {});
+			throw e;
+		}
 		return r.filePath;
 	});
 	handle("pine:open", (_w, url: string) => openOutside(String(url)));

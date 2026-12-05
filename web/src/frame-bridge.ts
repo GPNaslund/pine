@@ -75,6 +75,7 @@ export function frameBridge(parent: Target, self: MessageSource): FrameBridge {
 		open: (url: string) => ask("open", url),
 		openApp: () => ask("openApp"),
 		saveText: (name: string, text: string) => ask("saveText", name, text),
+		download: (url: string, body: unknown, suggestedName?: string) => ask("download", url, body, suggestedName),
 		// What only the desktop app has, refused or done nothing.
 		reveal: async () => {},
 		notify: async () => {},

@@ -268,6 +268,63 @@ export async function mediaOf(daemon: Daemon, target: string, max = MEDIA_MAX): 
 }
 
 /**
+ * Download a file or ZIP archive from an allowed daemon download endpoint (`POST`), checking status,
+ * content type, and total size.
+ */
+export async function downloadOf(daemon: Daemon, target: string, body: unknown, max = MEDIA_MAX): Promise<{ type: string; bytes: Uint8Array; disposition?: string }> {
+	let head: Head | undefined;
+	const parts: Uint8Array[] = [];
+	let size = 0;
+	let tooLarge = false;
+	const channel = await daemon.connection.forward(daemon.host, daemon.port);
+	await exchange(
+		channel,
+		{
+			method: "POST",
+			path: target,
+			host: hostHeader(daemon),
+			headers: { Authorization: `Bearer ${daemon.token}`, "Content-Type": "application/json" },
+			body: bytes(JSON.stringify(body ?? {})),
+		},
+		(h) => {
+			head = h;
+		},
+		(data) => {
+			size += data.length;
+			if (size > max) {
+				tooLarge = true;
+				void channel.close().catch(() => {});
+				return;
+			}
+			parts.push(data);
+		},
+	);
+	if (tooLarge) throw new Error(`download failed: larger than ${Math.round(max / 1024 / 1024)} MB`);
+	const out = new Uint8Array(size);
+	let at = 0;
+	for (const part of parts) {
+		out.set(part, at);
+		at += part.length;
+	}
+	const type = head?.headers["content-type"] ?? "";
+	const status = head?.status ?? 0;
+	if (status < 200 || status > 299) {
+		let msg = `download failed (HTTP ${status})`;
+		if (type.startsWith("application/json")) {
+			try {
+				const parsed = JSON.parse(text.decode(out)) as { error?: unknown };
+				if (typeof parsed.error === "string" && parsed.error) msg = parsed.error;
+			} catch {}
+		}
+		throw new Error(msg);
+	}
+	if (!type.startsWith("application/octet-stream") && !type.startsWith("application/zip")) {
+		throw new Error("the daemon did not return a downloadable file");
+	}
+	return { type, bytes: out, disposition: head?.headers["content-disposition"] };
+}
+
+/**
  * The daemon's live events, read until `signal` aborts and handed on in small batches, as
  * desktop/electron/daemon.ts's `followEvents` does: a lost stream is opened again a second later,
  * unless `lost`, told how many losses in a row there were, says the caller does something else.

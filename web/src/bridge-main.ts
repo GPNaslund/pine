@@ -71,6 +71,15 @@ async function main() {
 			a.click();
 			setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 		},
+		saveBytes: (name, data, type) => {
+			const a = document.createElement("a");
+			const copy = new Uint8Array(data.byteLength);
+			copy.set(data);
+			a.href = URL.createObjectURL(new Blob([copy], { type }));
+			a.download = name;
+			a.click();
+			setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+		},
 	});
 	const frame = document.createElement("iframe");
 	// Scripts and nothing else: no same origin (so no storage of the bridge's), no popups, no top navigation, no forms.

@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import { type AcpLimit, modelsOf, readAcp, cannotRun as acpCannot } from "./acp.ts";
 import { type AcpProgress, AcpSignIns, available as acpAvailable, install as acpInstall, OFFERED as ACP_OFFERED, remove as acpRemove, usersOf as acpUsers } from "./acp-install.ts";
 import { checkAgentId } from "./admin.ts";
@@ -11,7 +13,8 @@ import { mainAgentId, type PineConfig, purposeOf, RESERVED_TOPICS } from "./conf
 import { type Approvals, timingSafeEqual } from "./security.ts";
 import type { Bus, State, TaskStore } from "./store.ts";
 import { addServer, listServers, removeServer } from "./mcp-config.ts";
-import { changes, diffOf, listDir, MAX_EDIT, readText, findFiles, grepFiles, homeFile, homePlaces, homeTree } from "./workspace-view.ts";
+import { changes, diffOf, DownloadError, type DownloadPlan, listDir, MAX_EDIT, prepareDownload, prepareHomeDownload, readText, findFiles, grepFiles, homeFile, homePlaces, homeTree } from "./workspace-view.ts";
+import { writeZip } from "./zip.ts";
 import { type LoginRunner, OwnerApi, Refusal, settleModel } from "./owner.ts";
 import type { Router } from "./router.ts";
 import type { SourceHost } from "./sources.ts";
@@ -148,6 +151,71 @@ export class HttpServer {
 			}
 			res.writeHead(200, { ...headers, "content-length": p.bytes.length });
 			res.end(p.bytes);
+		};
+		const sendDownload = async (plan: DownloadPlan) => {
+			const clean = path.basename(plan.name).replace(/[\r\n\0]/g, "") || "download";
+			const ascii = clean.replace(/[^A-Za-z0-9._ -]/g, "_").replace(/^_+|_+$/g, "") || "download";
+			res.setTimeout(0);
+			res.writeHead(200, {
+				"content-type": plan.kind === "zip" ? "application/zip" : "application/octet-stream",
+				"content-disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(clean)}`,
+				"cache-control": "no-store",
+				"x-content-type-options": "nosniff",
+				...(plan.kind === "file" ? { "content-length": plan.size } : {}),
+			});
+			const gone = new AbortController();
+			const onClose = () => {
+				if (!res.writableEnded) gone.abort();
+			};
+			res.once("close", onClose);
+			try {
+				if (plan.kind === "file") {
+					await new Promise<void>((resolve, reject) => {
+						const stream = fs.createReadStream(plan.path);
+						const stop = () => {
+							stream.destroy();
+							resolve();
+						};
+						gone.signal.addEventListener("abort", stop, { once: true });
+						stream.on("error", (err) => {
+							gone.signal.removeEventListener("abort", stop);
+							reject(err);
+						});
+						res.once("finish", () => {
+							gone.signal.removeEventListener("abort", stop);
+							resolve();
+						});
+						stream.pipe(res);
+					});
+					return;
+				}
+				await writeZip(
+					plan.entries,
+					async (chunk) => {
+						if (gone.signal.aborted || res.destroyed) throw new Error("download aborted");
+						if (!res.write(chunk)) {
+							await new Promise<void>((resolve) => {
+								const done = () => {
+									res.off("drain", done);
+									res.off("close", done);
+									resolve();
+								};
+								res.once("drain", done);
+								res.once("close", done);
+							});
+						}
+					},
+					gone.signal,
+				);
+				if (!res.writableEnded && !res.destroyed) res.end();
+			} catch (err) {
+				if (!gone.signal.aborted) {
+					this.log.error("download stream failed", err);
+					if (!res.destroyed) res.destroy();
+				}
+			} finally {
+				res.off("close", onClose);
+			}
 		};
 		try {
 			const url = new URL(req.url ?? "/", "http://pine.local");
@@ -355,6 +423,15 @@ export class HttpServer {
 				} catch (e) {
 					throw new HttpError(502, errText(e));
 				}
+			}
+			// Raw file or ZIP archive download of files in a conversation's folder or pine's home (owner-only).
+			if (parts[0] === "agents" && parts[2] === "view" && parts[3] === "download" && parts.length === 4) {
+				const root = this.manager.viewRoot(parts[1], typeof body.session === "string" && body.session ? body.session : "main");
+				if (!root) throw new HttpError(404, "no such agent");
+				return await sendDownload(prepareDownload(root, body.paths, { folderName: path.basename(root) }));
+			}
+			if (parts[0] === "home" && parts[1] === "download" && parts.length === 2) {
+				return await sendDownload(prepareHomeDownload(homePlaces(this.cfg), body.path));
 			}
 			if (url.pathname === "/events") {
 				if (typeof body.topic !== "string" || !body.topic) throw new HttpError(400, "topic required");
@@ -756,6 +833,7 @@ export class HttpServer {
 			throw new HttpError(404, "not found");
 		} catch (e) {
 			if (e instanceof Refusal) return send(e.status, { error: e.message, ...e.more });
+			if (e instanceof DownloadError) return send(e.status, { error: e.message });
 			const status = e instanceof HttpError ? e.status : /unknown agent|too many queued|does not accept|invalid topic|invalid state key|busy|is not defined in models.json|mode must be one of|at most 10 files|larger than 20 MB|inbox folder|can attach files|usable server name|MCP server needs|not a valid URL|must use https|reasoning level must be/.test(errText(e)) ? 400 : 500;
 			if (status === 500) this.log.error("http request failed", e);
 			send(status, { error: status === 500 ? "internal error" : errText(e) });

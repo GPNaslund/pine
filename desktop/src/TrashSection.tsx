@@ -15,6 +15,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, media, type TrashEntry, type TrashList } from "./api.ts";
 import { bridge } from "./bridge.ts";
 import { FileView, type FileSource } from "./CodePanel.tsx";
+import { downloadFromView } from "./FileActions.tsx";
 import { sizeText } from "./cleanup-fields.ts";
 import { store } from "./model.ts";
 import { Section } from "./settings-parts.tsx";
@@ -145,6 +146,7 @@ export function TrashSection({ data, error, onChanged }: { data?: TrashList; err
 			},
 			media: media.home,
 			root: homeRoot,
+			download: (f) => downloadFromView("/home/download", { path: f }, f.slice(f.lastIndexOf("/") + 1)),
 			tick,
 			saved: () => {},
 			fill: true,

@@ -62,6 +62,8 @@ const bridge = {
 	onPrefs: on("pine:prefs-changed"),
 	pickFolder: (title?: string) => ipcRenderer.invoke("pine:pick-folder", title),
 	saveText: (name: string, text: string) => ipcRenderer.invoke("pine:save-text", name, text),
+	/** Downloads a file or ZIP archive from an allowed daemon download endpoint to a path the owner picks. */
+	download: (url: string, body: unknown, suggestedName?: string) => ipcRenderer.invoke("pine:download", url, body, suggestedName) as Promise<string | undefined>,
 	open: (url: string) => ipcRenderer.invoke("pine:open", url),
 	reveal: (file: string) => ipcRenderer.invoke("pine:reveal", file),
 	notify: (title: string, body: string, tab?: string, options?: NotifyOptions) => ipcRenderer.invoke("pine:notify", title, body, tab, options),

@@ -39,6 +39,88 @@ export async function callDaemon(daemon: Daemon | undefined, method: string, url
 /** What the page may show straight from the daemon: pictures, videos and sounds. Nothing else is served this way. */
 export const MEDIA = [/^\/media\/tool\/[^/]+$/, /^\/tasks\/\d+\/images\/\d+$/, /^\/agents\/[^/]+\/image$/, /^\/agents\/[^/]+\/browser\/frame$/, /^\/home\/media$/];
 
+/** What the page may download as raw bytes or a ZIP archive from the daemon. Nothing else is downloaded this way. */
+export const DOWNLOAD = [/^\/agents\/[^/]+\/view\/download$/, /^\/home\/download$/];
+
+/** Whether a path is an allowed daemon download endpoint (no traversal, query, or control characters). */
+export const isDownloadPath = (url: unknown): url is string =>
+	typeof url === "string" && url.length <= 4096 && !/[\s\0-\x1f\x7f?#]/.test(url) && !/(?:^|\/)\.\.(?:\/|$)/.test(url) && DOWNLOAD.some((r) => r.test(url));
+
+/** Keep only a safe basename for a downloaded file. */
+export function cleanDownloadName(raw: unknown): string {
+	const text = typeof raw === "string" ? raw.replace(/[\0-\x1f\x7f]/g, "").trim() : "";
+	const base = text.split(/[\\/]/).filter(Boolean).pop() ?? "";
+	if (!base || base === "." || base === "..") return "download";
+	return base.slice(0, 200);
+}
+
+/**
+ * Default filename shown in the save dialog for a remote download: the file's own name for a
+ * single regular file, or `<folder>.zip` / `<common-parent>.zip` / `<root>.zip` for folders and
+ * multi-file selections (deduplicating items nested inside a selected folder).
+ */
+export function suggestedDownloadName(paths: string[], isDir: (path: string) => boolean, root?: string): string {
+	const ordered = [...new Set(paths.filter(Boolean))].sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b));
+	const kept: string[] = [];
+	for (const p of ordered) {
+		if (kept.some((k) => isDir(k) && p.startsWith(`${k}/`))) continue;
+		kept.push(p);
+	}
+	if (!kept.length) return "download";
+	const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+	if (kept.length === 1 && !isDir(kept[0])) return cleanDownloadName(nameOf(kept[0]));
+	if (kept.length === 1) return cleanDownloadName(`${nameOf(kept[0])}.zip`);
+	let common = kept[0].split("/").slice(0, -1);
+	for (let i = 1; i < kept.length && common.length; i++) {
+		const parts = kept[i].split("/").slice(0, -1);
+		let k = 0;
+		while (k < common.length && k < parts.length && common[k] === parts[k]) k++;
+		common = common.slice(0, k);
+	}
+	const base = common.length ? common[common.length - 1] : root ? root.replace(/[/\\]+$/, "").split(/[/\\]/).pop() : "";
+	return cleanDownloadName(`${base || "files"}.zip`);
+}
+
+/** Extract a safe filename from a Content-Disposition header when present. */
+export function dispositionName(header: string | null | undefined): string | undefined {
+	if (!header) return undefined;
+	const star = /filename\*\s*=\s*UTF-8''([^;\s]+)/i.exec(header);
+	if (star) {
+		try {
+			return cleanDownloadName(decodeURIComponent(star[1]));
+		} catch {
+			// fall through to plain filename
+		}
+	}
+	const plain = /filename\s*=\s*"([^"]+)"|filename\s*=\s*([^;\s]+)/i.exec(header);
+	const raw = plain?.[1] ?? plain?.[2];
+	return raw ? cleanDownloadName(raw) : undefined;
+}
+
+/** Stream a file or ZIP archive from an allowed daemon download endpoint. */
+export async function downloadFromDaemon(daemon: Daemon | undefined, url: string, body: unknown): Promise<{ response: Response; filename?: string; contentType: string }> {
+	if (!daemon) throw new Error("pine is not running yet");
+	if (!isDownloadPath(url)) throw new Error("not a download endpoint");
+	const res = await fetch(daemon.base + url, {
+		method: "POST",
+		headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
+		body: JSON.stringify(body ?? {}),
+	});
+	const contentType = res.headers.get("content-type") ?? "";
+	if (!res.ok) {
+		let msg = `download failed (HTTP ${res.status})`;
+		if (contentType.startsWith("application/json")) {
+			const data = (await res.json().catch(() => ({}))) as { error?: unknown };
+			if (typeof data.error === "string" && data.error) msg = data.error;
+		}
+		throw new Error(msg);
+	}
+	if (!contentType.startsWith("application/octet-stream") && !contentType.startsWith("application/zip")) {
+		throw new Error("the daemon did not return a downloadable file");
+	}
+	return { response: res, filename: dispositionName(res.headers.get("content-disposition")), contentType };
+}
+
 /** One of the daemon's media, by its path on the daemon (and the query that goes with it). */
 export async function mediaFromDaemon(daemon: Daemon | undefined, method: string, pathname: string, search: string): Promise<Response> {
 	if (!daemon || method !== "GET" || !MEDIA.some((m) => m.test(pathname))) return new Response("not found", { status: 404 });

@@ -3,7 +3,7 @@
 // SSH key, the machines and their trusted host keys, the SSH connection and the daemon's token, and
 // makes every call to the control API for the page, which asks through serve.ts and never sees
 // the token. The browser has no pine of its own (`local: false`).
-import { MEDIA } from "../../desktop/electron/daemon.ts";
+import { cleanDownloadName, dispositionName, isDownloadPath, MEDIA } from "../../desktop/electron/daemon.ts";
 import type { AppState, Prefs, ServiceState } from "../../desktop/src/bridge.ts";
 import { isPaired, PAIRED, YOUR_COMPUTER } from "../../desktop/src/machines.ts";
 import { cleanLook, type Look } from "../../desktop/src/theme.ts";
@@ -13,7 +13,7 @@ import { daemonPath, type BridgeEvent } from "./protocol.ts";
 import { REMOTE_COMMAND } from "./remote-command.ts";
 import { askToPair, cleanName, deviceName, pairedFingerprint, PAIRED_USER, pairUser, type PairLink } from "./pairing.ts";
 import { generateKey, PeerClosed, publicKeyLine, RelayClosed, SshRefused, type Channel, type Connection, type ConnectOptions, type OpenStream } from "./ssh.ts";
-import { callDaemon, followEvents, loopbackEnd, mediaOf, runService, ServiceTrouble, type Daemon } from "./tunnel.ts";
+import { callDaemon, downloadOf, followEvents, loopbackEnd, mediaOf, runService, ServiceTrouble, type Daemon } from "./tunnel.ts";
 
 /** Where the bridge keeps what it remembers: IndexedDB in a browser (idb-store.ts), a map in the tests. Values are structured-cloned, CryptoKeys included. */
 export type Store = {
@@ -66,6 +66,8 @@ export type WebBridgeDeps = {
 	open?(url: string): void;
 	/** Hands a text to the browser as a file to save (a download), under that name. */
 	save?(name: string, text: string): void;
+	/** Hands raw bytes to the browser as a file to save (a download), under that name and MIME type. */
+	saveBytes?(name: string, bytes: Uint8Array, type: string): void;
 	/** Opens `pine://pair`, the Pine app on this computer (ADR 0005); none where the browser is not on a computer. */
 	openApp?(): void;
 };
@@ -621,6 +623,17 @@ export function webBridge(deps: WebBridgeDeps) {
 			const named = fileName(name);
 			if (!deps.save) throw new Error("This browser cannot save a file: copy the text instead.");
 			deps.save(named, text);
+			return named;
+		},
+		/** Streams a raw file or ZIP archive from an allowed daemon download endpoint straight into the browser's downloads. */
+		async download(url: string, body: unknown, suggestedName?: string) {
+			if (!isDownloadPath(url)) throw new Error("not a download endpoint");
+			const daemon = state.status === "ready" ? current?.daemon : undefined;
+			if (!daemon) throw new Error("pine is not connected. Wait until it is, or choose a machine in Settings > Environments.");
+			if (!deps.saveBytes) throw new Error("This browser cannot download files.");
+			const res = await downloadOf(daemon, url, body);
+			const named = dispositionName(res.disposition) ?? cleanDownloadName(suggestedName);
+			deps.saveBytes(named, res.bytes, res.type);
 			return named;
 		},
 		deviceKey: () => keyLine(),
