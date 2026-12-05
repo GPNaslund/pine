@@ -7,6 +7,7 @@ import { ArrowUpRightIcon, BookmarkIcon, BrainIcon, CheckIcon, ChevronDownIcon, 
 import { Fragment, memo, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Sound } from "@/components/sound";
 import { contextMenu } from "@/components/page-menu";
+import { onMediaContextMenu } from "./media-menu.ts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "@/components/ui/attachment";
 import { AgentAvatar } from "@/components/agent-avatar";
@@ -160,17 +161,20 @@ function Call({ tool, subject, status, ms, depth = 0, output, error, images }: {
 						</CodeBlockContent>
 					</CodeBlock>
 				) : null}
-				{(images ?? []).map((id) => (
-					<div className={MEDIA.box.image} key={id}>
-						<Dialog>
-							<DialogTrigger nativeButton={false} aria-label="Enlarge the picture" render={<img className={MEDIA.image} src={media.tool(id)} alt="" />} />
-							<DialogContent showCloseButton={false} className="flex max-h-11/12 w-auto max-w-11/12 flex-col items-center sm:max-w-11/12">
-								<DialogTitle className="sr-only">Enlarged picture</DialogTitle>
-								<DialogClose nativeButton={false} aria-label="Close the picture" render={<img src={media.tool(id)} alt="" className="min-h-0 max-w-full rounded-md object-contain" />} />
-							</DialogContent>
-						</Dialog>
-					</div>
-				))}
+				{(images ?? []).map((id) => {
+					const url = media.tool(id);
+					return (
+						<div className={MEDIA.box.image} key={id}>
+							<Dialog>
+								<DialogTrigger nativeButton={false} aria-label="Enlarge the picture" render={<img className={MEDIA.image} src={url} alt="" onContextMenu={onMediaContextMenu("image", url)} />} />
+								<DialogContent showCloseButton={false} className="flex max-h-11/12 w-auto max-w-11/12 flex-col items-center sm:max-w-11/12">
+									<DialogTitle className="sr-only">Enlarged picture</DialogTitle>
+									<DialogClose nativeButton={false} aria-label="Close the picture" render={<img src={url} alt="" className="min-h-0 max-w-full rounded-md object-contain" onContextMenu={onMediaContextMenu("image", url)} />} />
+								</DialogContent>
+							</Dialog>
+						</div>
+					);
+				})}
 			</TraceCollapsibleContent>
 		</TraceCollapsible>
 	);
@@ -779,13 +783,13 @@ export const Row = memo(function Row({ item, tab, last }: { item: Item; v: numbe
 				<div className={MEDIA.box[item.kind]}>
 					{item.kind === "image" ? (
 						<Dialog>
-							<DialogTrigger nativeButton={false} render={<img className={MEDIA.image} src={item.url} alt={item.name} draggable={false} />} />
+							<DialogTrigger nativeButton={false} render={<img className={MEDIA.image} src={item.url} alt={item.name} draggable={false} onContextMenu={onMediaContextMenu("image", item.url)} />} />
 							<DialogContent showCloseButton={false} className="flex max-h-11/12 w-auto max-w-11/12 flex-col items-center sm:max-w-11/12">
 								<DialogTitle className="sr-only">Enlarged picture</DialogTitle>
-								<DialogClose nativeButton={false} aria-label="Close the picture" render={<img src={item.url} alt="" className="min-h-0 max-w-full rounded-md object-contain" />} />
+								<DialogClose nativeButton={false} aria-label="Close the picture" render={<img src={item.url} alt="" className="min-h-0 max-w-full rounded-md object-contain" onContextMenu={onMediaContextMenu("image", item.url)} />} />
 							</DialogContent>
 						</Dialog>
-					) : item.kind === "video" ? <video className={MEDIA.video} src={item.url} controls preload="metadata" /> : <Sound src={item.url} name={item.name} />}
+					) : item.kind === "video" ? <video className={MEDIA.video} src={item.url} controls preload="metadata" onContextMenu={onMediaContextMenu("video", item.url)} /> : <Sound src={item.url} name={item.name} onContextMenu={onMediaContextMenu("audio", item.url)} />}
 					{item.kind === "audio" ? null : <div className={MEDIA.cap}>{item.name}</div>}
 				</div>
 			);

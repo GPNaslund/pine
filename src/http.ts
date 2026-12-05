@@ -226,6 +226,10 @@ export class HttpServer {
 					return t ? send(200, t) : send(404, { error: "no such task" });
 				}
 				// Pictures for a UI to show. They are never sent to a model from here.
+				if (url.pathname === "/media/path") {
+					const file = this.manager.mediaFile(q.get("target") ?? "");
+					return file ? send(200, { path: file }) : send(404, { error: "not found" });
+				}
 				if (parts[0] === "media" && parts[1] === "tool" && parts.length === 3) return sendPicture(this.manager.toolImage(parts[2]));
 				if (parts[0] === "tasks" && parts[2] === "images" && parts.length === 4) return sendPicture(this.manager.taskImage(Number(parts[1]), Number(parts[3])));
 				if (parts[0] === "agents" && parts[2] === "image" && parts.length === 3) return sendPicture(this.manager.workspaceImage(parts[1], q.get("path") ?? "", q.get("session") ?? undefined));
