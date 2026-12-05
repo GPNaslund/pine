@@ -957,6 +957,8 @@ export const api = {
 	turn: (agent: string, session: string) => get<{ task?: number; prompt?: string; root?: string; files: Change[]; more: boolean; note?: string }>(`${a(agent)}/view/turn${s(session)}`),
 	turnDiff: (agent: string, session: string, file: string) => get<{ diff: string; truncated: boolean }>(`${a(agent)}/view/turndiff${s(session)}&path=${e(file)}`),
 	fetchImage: (url: string) => post<{ mime: string; base64: string }>("/images/fetch", { url }),
+	/** A daemon media endpoint's bytes and MIME type (the paths `media.*` builds). */
+	mediaBytes: (path: string) => get<{ mime: string; base64: string }>(path),
 	/** A sound file of an agent's workspace as bytes: what `media.workspace` plays, for the page to measure its levels. */
 	workspaceSound: async (agent: string, file: string, session?: string) => bytesOf((await get<{ mime: string; base64: string }>(`${a(agent)}/image?path=${e(file)}${session ? `&session=${e(session)}` : ""}`)).base64),
 

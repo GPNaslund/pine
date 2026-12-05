@@ -51,6 +51,7 @@ import { mediaKind, store } from "./model.ts";
 import { SHELLS } from "./runnable.ts";
 import { baseName, errText, localAddress, short } from "./text.ts";
 import { contextMenu } from "@/components/page-menu";
+import { onImageContextMenu } from "./image-menu.ts";
 
 interface HastNode {
 	type: string;
@@ -224,10 +225,10 @@ function Player({ kind, src, alt, sound }: { kind: "image" | "video" | "audio"; 
 			{kind === "image" ? (
 				// Larger over the page with a click or, focused, with Enter; a click on it, beside it, or Escape closes it.
 				<Dialog>
-					<DialogTrigger nativeButton={false} render={<img className={MEDIA.image} src={src} alt={alt} draggable={false} />} />
+					<DialogTrigger nativeButton={false} render={<img className={MEDIA.image} src={src} alt={alt} draggable={false} onContextMenu={onImageContextMenu(src)} />} />
 					<DialogContent showCloseButton={false} className="flex max-h-11/12 w-auto max-w-11/12 flex-col items-center sm:max-w-11/12">
 						<DialogTitle className="sr-only">Enlarged picture</DialogTitle>
-						<DialogClose nativeButton={false} aria-label="Close the picture" render={<img src={src} alt="" className="min-h-0 max-w-full rounded-md object-contain" />} />
+						<DialogClose nativeButton={false} aria-label="Close the picture" render={<img src={src} alt="" className="min-h-0 max-w-full rounded-md object-contain" onContextMenu={onImageContextMenu(src)} />} />
 					</DialogContent>
 				</Dialog>
 			) : <video className={MEDIA.video} src={src} controls preload="metadata" />}

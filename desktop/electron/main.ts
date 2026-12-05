@@ -1,7 +1,7 @@
 // The app's main process. It owns three things the page must not: the daemon's token, the
 // operating system (windows, menus, dialogs, notifications), and the child that is the daemon
 // when this app had to start one. The page gets a narrow bridge (preload.ts) and nothing else.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, nativeImage, nativeTheme, Notification, protocol, safeStorage, screen, session, shell } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, type MenuItemConstructorOptions, nativeImage, nativeTheme, Notification, protocol, safeStorage, screen, session, shell } from "electron";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -1937,6 +1937,15 @@ function wire(): void {
 			const menu = Menu.buildFromTemplate(items.slice(0, 30).map((i) => entry(i, false)));
 			menu.popup({ window: w.win, callback: () => resolve(picked) });
 		});
+	});
+	// Copies a PNG picture to the system clipboard for the image context menu (avoids renderer focus races after a native menu closes).
+	const MAX_CLIPBOARD_IMAGE = 25 * 1024 * 1024;
+	handle("pine:copy-image", async (_w, png: unknown) => {
+		const bytes = png instanceof Uint8Array ? png : png instanceof ArrayBuffer ? new Uint8Array(png) : undefined;
+		if (!bytes || !bytes.byteLength || bytes.byteLength > MAX_CLIPBOARD_IMAGE) throw new Error("not an image");
+		const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+		if (nativeImage.createFromBuffer(buf).isEmpty()) throw new Error("not a valid image");
+		await clipboard.write([new ClipboardItem({ "image/png": new Blob([Uint8Array.from(buf)], { type: "image/png" }) })]);
 	});
 }
 
