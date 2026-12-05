@@ -428,9 +428,9 @@ export function FileView({ source, at, file, close }: { source: FileSource; at: 
 					</AlertDialogContent>
 				</AlertDialog>
 				<PathCrumbs path={file}>{dirty ? <span className="text-warn"> ●</span> : null}</PathCrumbs>
-				{disk.data?.truncated ? <Badge variant="outline">too large to edit</Badge> : null}
-				{locked && shown ? <HoverTooltip><TooltipTrigger render={<Badge variant="outline" data-locked={locked} />}>read-only</TooltipTrigger><TooltipContent>{LOCKED[locked]}</TooltipContent></HoverTooltip> : null}
-				{kind && disk.data ? <Badge variant="outline">{size(disk.data.size)}</Badge> : null}
+				{disk.data?.truncated ? <Badge variant="secondary">too large to edit</Badge> : null}
+				{locked && shown ? <HoverTooltip><TooltipTrigger render={<Badge variant="secondary" data-locked={locked} />}>read-only</TooltipTrigger><TooltipContent>{LOCKED[locked]}</TooltipContent></HoverTooltip> : null}
+				{kind && disk.data ? <Badge variant="secondary">{size(disk.data.size)}</Badge> : null}
 				{root && !store.remote ? <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={() => void bridge.reveal(`${root}/${file}`)} aria-label={SHOW_IN[store.platform] ?? SHOW_IN.darwin}><ExternalLinkIcon /></Button>} /><TooltipContent>{SHOW_IN[store.platform] ?? SHOW_IN.darwin}</TooltipContent></HoverTooltip> : null}
 				{!shown || locked ? null : <Button variant={dirty ? "default" : "ghost"} size="xs" data-action="save" disabled={!dirty || saving} onClick={() => void save()}><SaveIcon data-icon="inline-start" />Save</Button>}
 			</div>

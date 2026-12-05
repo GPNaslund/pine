@@ -190,7 +190,7 @@ function Row({ req, showAgent }: { req: Approval; showAgent: boolean }) {
 							{showAgent ? <span className="text-muted-foreground">{req.agent}</span> : null}
 							{req.critical ? <Badge variant="destructive" data-mark="critical">critical</Badge> : null}
 							{req.tainted ? <Badge variant="destructive" data-mark="tainted">after outside content</Badge> : null}
-							{req.holds ? <Badge variant="outline" data-mark="holds">for {req.holds}</Badge> : null}
+							{req.holds ? <Badge variant="secondary" data-mark="holds">for {req.holds}</Badge> : null}
 						</ItemTitle>
 						{/* On one paragraph: a command's second line must not be the part that a closed row leaves out unsaid. */}
 						<ItemDescription>{req.summary.replace(/\s+/g, " ")}</ItemDescription>

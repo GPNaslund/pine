@@ -424,6 +424,38 @@ html[data-translucent="true"] [data-slot="avatar-group"] {
 	color: var(--faint);
 }
 
+/* Quiet tags: stock default badges fill with full-strength --primary (which shouts beside titles
+   and log lines), and stock secondary/outline badges use full foreground text. Match the sidebar's
+   `merged` pill everywhere: --secondary surface with --primary text for active/positive tags and
+   --muted-foreground for neutral ones, keeping StatusMark's unread dot solid. Outside any layer so
+   it wins over stock components/ui/badge.tsx utilities without modifying ui/. */
+[data-slot="badge"] {
+	font-family: var(--font-sans);
+}
+[data-slot="badge"][data-variant="default"] {
+	background-color: var(--secondary);
+	color: var(--primary);
+}
+[data-slot="badge"][data-variant="secondary"] {
+	color: var(--muted-foreground);
+}
+[data-slot="badge"][data-variant="outline"] {
+	border-color: var(--line-soft);
+	color: var(--muted-foreground);
+}
+[data-slot="badge"][data-variant="outline"] b {
+	color: var(--foreground);
+	font-weight: 500;
+}
+button[data-slot="badge"][data-variant="outline"]:hover {
+	background-color: var(--accent);
+	color: var(--foreground);
+}
+[data-slot="status-mark"] [data-slot="badge"][data-variant="default"] {
+	background-color: var(--primary);
+	color: var(--primary-foreground);
+}
+
 /* No thick 3px translucent glow halos on focus: bordered controls already show keyboard focus with
    a crisp 1px `border-ring`, and borderless controls get a crisp 1px `--ring` line instead of a
    3px halo. Outside any layer so it wins over stock shadcn utilities in `components/ui/`. */

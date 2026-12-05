@@ -514,7 +514,7 @@ function SettingRow({ s, models, reload }: { s: Setting; models?: string[]; relo
 						<span className="font-mono">{s.key}</span>
 					)}
 					{s.live ? null : <Badge variant="secondary" className="h-4">after a restart</Badge>}
-					{saved ? <Badge variant="outline" className="h-4">after a restart: {saved}</Badge> : null}
+					{saved ? <Badge className="h-4">after a restart: {saved}</Badge> : null}
 					<AboutPopover text={s.about} />
 				</FieldLabel>
 				<FieldDescription>
@@ -617,7 +617,7 @@ function General() {
 						<FieldContent className="min-w-0">
 							<FieldTitle>
 								{service ? `pine ${service.version ?? ""}` : "pine"}
-								<Badge variant={s.connected ? "default" : "outline"} className="h-4">{s.connected ? "connected" : "not connected"}</Badge>
+								<Badge variant={s.connected ? "default" : "secondary"} className="h-4">{s.connected ? "connected" : "not connected"}</Badge>
 							</FieldTitle>
 							{overview.data ? <FieldDescription>{`Main agent: ${overview.data.main} · ${overview.data.sandbox ? "sandbox ready (safe locked-down mode works)" : "no sandbox on this computer"}`}</FieldDescription> : !overview.error ? <Skeleton data-slot="settings-overview-skeleton" className="h-3.5 w-48" /> : null}
 							<FieldDescription>{service?.host && !isLocalHome(service.host) ? `Connected to ${service.host} over SSH (remote connection).` : service ? (service.started ? `Started by this app (${service.mode}).` : isLocalHome(service.host) ? "Already running on this computer." : "Already running when you opened the app.") : "Not running."}</FieldDescription>
@@ -643,7 +643,7 @@ function General() {
 							<FieldContent>
 								<FieldTitle>
 									Pine {s.versions.app}
-									{update ? <Badge variant="outline" className="h-4">{update.version} is available</Badge> : s.update?.status === "latest" ? <Badge className="h-4">latest</Badge> : null}
+									{update ? <Badge className="h-4">{update.version} is available</Badge> : s.update?.status === "latest" ? <Badge className="h-4">latest</Badge> : null}
 								</FieldTitle>
 								<FieldDescription>{update ? UPDATE_TEXT[update.phase](update) : s.selfUpdate ? "Checks GitHub for new versions and installs them next time you restart or quit." : "Checks GitHub for new versions and gives you a link to download them."}</FieldDescription>
 							</FieldContent>
@@ -1336,7 +1336,7 @@ function Agents() {
 										title={<>
 											{a.id}
 											{/* Said as on the agent's card: what makes it the main agent, not a word the owner has to look up. */}
-											{a.main ? <Badge variant="outline">administers pine</Badge> : null}
+											{a.main ? <Badge variant="secondary">administers pine</Badge> : null}
 											{/* A mode is a fact, gray like the mode everywhere else; only bypass, where nothing asks, is marked. */}
 											<Badge variant={a.mode === "bypass" ? "destructive" : "secondary"}>{a.mode}</Badge>
 										</>}
@@ -2561,9 +2561,9 @@ function McpList({ agent }: { agent?: string }) {
 									data-tone={tone}
 									title={<>
 											{x.name}
-											{state === undefined ? <Skeleton className="h-5 w-16 rounded-full" /> : <Badge variant={tone === "good" ? "default" : tone === "warn" ? "outline" : "secondary"}>{state}</Badge>}
+											{state === undefined ? <Skeleton className="h-5 w-16 rounded-full" /> : <Badge variant={tone === "good" ? "default" : tone === "warn" ? "destructive" : "secondary"}>{state}</Badge>}
 											<OnlyIn session={x.session} />
-											{x.taints ? <Badge variant="outline">brings in outside content</Badge> : null}
+											{x.taints ? <Badge variant="secondary">brings in outside content</Badge> : null}
 											{x.approve !== "never" ? <Badge variant="secondary">asks first: {x.approve}</Badge> : null}
 										</>}
 									description={<span className="font-mono">{x.target}</span>}
@@ -2718,7 +2718,7 @@ function BrowserToolsSection() {
 						<FieldContent>
 							<FieldTitle>
 								Browser for the web tools
-								<Badge variant={s.browser ? "default" : "outline"} className="h-4">{`${s.browser ? "on" : "not on"} this ${computerWord(s.platform)}`}</Badge>
+								<Badge variant={s.browser ? "default" : "secondary"} className="h-4">{`${s.browser ? "on" : "not on"} this ${computerWord(s.platform)}`}</Badge>
 							</FieldTitle>
 							<FieldDescription>{s.browser ? "Pine's built-in browser is ready for agents to visit and interact with websites." : "Pine's built-in browser isn't downloaded yet (about 600 MB, downloaded once). Agents can still search the web and read pages without it."}</FieldDescription>
 							{!s.browser && s.initLines.length ? <Printed sm text={s.initLines.slice(-12).join("\n")} /> : null}
@@ -3938,7 +3938,7 @@ export function Routes({ agent }: { agent?: string }) {
 								onClick={() => openThing({ kind: "route", route: r })}
 								title={<>
 										{r.name}
-										{r.trust === "owner" ? <Badge variant="outline">counts as you</Badge> : null}
+										{r.trust === "owner" ? <Badge>counts as you</Badge> : null}
 									</>}
 								description={[
 									<><span className="font-medium text-foreground">When</span> {said.when}</>,
@@ -4353,11 +4353,11 @@ export function MachineList() {
 	const status = (h?: string) => {
 		if (state.host !== h) return null;
 		// Ready, with its agents still being loaded: the event stream may not be up yet, which is no loss.
-		if (state.status === "starting" || (state.status === "ready" && !s.opened && !s.loadError)) return <Badge variant="outline"><Pulse label="Loading" data-icon="inline-start" />connecting</Badge>;
+		if (state.status === "starting" || (state.status === "ready" && !s.opened && !s.loadError)) return <Badge variant="secondary"><Pulse label="Loading" data-icon="inline-start" />connecting</Badge>;
 		// It answered and its agents did not load: no wait to show, the Gate says why and offers Try again.
 		if (state.status === "ready" && s.loadError) return <Badge variant="destructive">not loaded</Badge>;
 		if (state.status === "error") return <Badge variant="destructive">unreachable</Badge>;
-		return <Badge variant={s.connected ? "default" : "outline"} data-state={s.connected ? "in-use" : "not-answering"}>{s.connected ? "in use" : "not answering"}</Badge>;
+		return <Badge variant={s.connected ? "default" : "secondary"} data-state={s.connected ? "in-use" : "not-answering"}>{s.connected ? "in use" : "not answering"}</Badge>;
 	};
 	/** What a row says of its machine when nothing is wrong: a local home by its path, a paired computer by its name (its id says nothing), user@host as written. */
 	const about = (h: string) =>
@@ -4382,8 +4382,8 @@ export function MachineList() {
 					{/* A machine with a name (a local home, a paired computer, one the owner renamed) is shown by it; user@host without one as written, in mono. */}
 					<span className={cn("min-w-0 wrap-anywhere", h && !isLocalHome(h) && !isPaired(h) && !h.startsWith("wsl:") && !s.prefs.names?.[h] && "font-mono")}>{h?.startsWith("wsl:") ? `${h.slice(4)} (WSL)` : h ? isLocalHome(h) || isPaired(h) || s.prefs.names?.[h] ? s.nameOf(h) : <Breakable host={h} /> : here}</span>
 					{status(h)}
-					{h && isLocalHome(h) && state.host !== h && s.isLocalDaemonRunning(h) ? <Badge variant="outline" data-slot="local-running">running</Badge> : null}
-					{h && s.otherWindowsOn(h) > 0 ? <Badge variant="outline" data-slot="in-another-window">in another window</Badge> : null}
+					{h && isLocalHome(h) && state.host !== h && s.isLocalDaemonRunning(h) ? <Badge data-slot="local-running">running</Badge> : null}
+					{h && s.otherWindowsOn(h) > 0 ? <Badge variant="secondary" data-slot="in-another-window">in another window</Badge> : null}
 				</>}
 			description={state.host === h && state.status === "error" ? state.message : h?.startsWith("wsl:") ? `Pine inside ${h.slice(4)} (a Windows Subsystem for Linux environment on this PC), which gives agents a full sandbox.` : h ? about(h) : "Pine running right on this computer, either one you already started or one this app starts for you."}
 			actions={<>
@@ -4430,8 +4430,8 @@ export function MachineList() {
 								title={
 									<>
 										<span className="min-w-0 wrap-anywhere">{s.nameOf(d.host)}</span>
-										{status(d.host) ?? <Badge variant="outline" data-slot="local-running">running</Badge>}
-										{s.otherWindowsOn(d.host) > 0 ? <Badge variant="outline" data-slot="in-another-window">in another window</Badge> : null}
+										{status(d.host) ?? <Badge data-slot="local-running">running</Badge>}
+										{s.otherWindowsOn(d.host) > 0 ? <Badge variant="secondary" data-slot="in-another-window">in another window</Badge> : null}
 									</>
 								}
 								description={state.host === d.host && state.status === "error" ? state.message : <span className="font-mono wrap-anywhere">{tilde(d.home)}</span>}
@@ -4674,7 +4674,7 @@ function OwnBrowser() {
 			<FieldContent className="min-w-0">
 				<FieldTitle>
 					Your own browser
-					{b.connected ? <Badge className="h-4">{`connected to ${b.connected.browser}`}</Badge> : b.set ? <Badge variant="outline" className="h-4">waiting for the extension</Badge> : null}
+					{b.connected ? <Badge className="h-4">{`connected to ${b.connected.browser}`}</Badge> : b.set ? <Badge variant="secondary" className="h-4">waiting for the extension</Badge> : null}
 				</FieldTitle>
 				<FieldDescription>
 					{b.connected

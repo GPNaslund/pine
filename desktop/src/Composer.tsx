@@ -697,7 +697,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 						</HoverTooltip>
 						{tainted ? (
 							<HoverTooltip>
-								<TooltipTrigger render={<Badge variant="outline" className="min-w-0 shrink" tabIndex={0} />}>
+								<TooltipTrigger render={<Badge variant="secondary" className="min-w-0 shrink" tabIndex={0} />}>
 									<EyeIcon data-icon="inline-start" />
 									<span className="truncate @max-xl/bar:hidden">outside content</span>
 								</TooltipTrigger>

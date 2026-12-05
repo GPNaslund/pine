@@ -37,7 +37,7 @@ export interface AccessActions {
 const STATUS = {
 	off: { text: "off", variant: "secondary" },
 	waiting: { text: "waiting", variant: "default" },
-	unreachable: { text: "cannot reach the service", variant: "outline" },
+	unreachable: { text: "cannot reach the service", variant: "destructive" },
 } as const;
 
 /** How a device is connected, in the owner's words. */

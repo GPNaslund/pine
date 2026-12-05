@@ -165,8 +165,10 @@ text keeps the form's font, items in a row stay apart enough to read as several.
 
 **Quiet over busy.** Nothing draws attention it has not earned: no focus ring where focus is
 always, no thick 3px translucent glow rings on focus (keyboard focus uses a crisp 1px border or
-ring in `--ring`, enforced in `src/index.css` so stock `components/ui/` stays untouched), and what
-runs all the time costs nearly nothing to draw
+ring in `--ring`, enforced in `src/index.css` so stock `components/ui/` stays untouched), no
+solid accent-filled badges shouting beside titles or log lines (badges sit on `--secondary` with
+`--primary` or `--muted-foreground` text like the sidebar's `merged` pill, keeping `StatusMark`'s
+unread dot solid), and what runs all the time costs nearly nothing to draw
 (a stepped fade rather than a shimmer that repaints every frame: measure it).
 
 **Content is not chrome.** The theme colours the app, not what the app shows: a QR code, a web

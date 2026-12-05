@@ -92,7 +92,7 @@ function Fields({ data }: { data?: Record<string, unknown> }) {
 	return (
 		<span className="flex flex-wrap gap-1">
 			{fields.map(([k, v]) => (
-				<Badge variant="outline" key={k} className="max-w-full">
+				<Badge variant="secondary" key={k} className="max-w-full">
 					<span className="truncate font-mono">{fieldText(k, v)}</span>
 				</Badge>
 			))}
@@ -137,7 +137,7 @@ export function BoardList({ view, actions }: { view: BoardView; actions: BoardAc
 											{t.by === "owner" ? " · yours" : null}
 											{about.length ? ` · ${plural(about.length, "note")}` : null}
 										</ItemDescription>
-										{t.outside ? <Badge variant="outline">from outside content</Badge> : null}
+										{t.outside ? <Badge variant="secondary">from outside content</Badge> : null}
 										<CollapsibleContent className="flex flex-col gap-1">
 											<Fields data={t.data} />
 											{result}
@@ -195,7 +195,7 @@ function Note({ note, remove }: { note: BoardItem; remove?: () => void }) {
 				<span>
 					#{note.id} · {note.by === "owner" ? "you" : note.by}
 				</span>
-				{note.outside ? <Badge variant="outline">from outside content</Badge> : null}
+				{note.outside ? <Badge variant="secondary">from outside content</Badge> : null}
 				<span className="flex-1" />
 				{remove ? (
 					<Button variant="ghost" size="xs" onClick={remove}>

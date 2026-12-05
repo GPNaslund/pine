@@ -325,7 +325,7 @@ function ModeBadge({ mode }: { mode: string }) {
 	const open = mode === "auto" || mode === "bypass";
 	return (
 		<HoverTooltip>
-			<TooltipTrigger render={<Badge variant={mode === "bypass" ? "destructive" : "outline"} />}>
+			<TooltipTrigger render={<Badge variant={mode === "bypass" ? "destructive" : "secondary"} />}>
 				{open ? <ShieldOffIcon data-icon="inline-start" /> : <ShieldIcon data-icon="inline-start" />}
 				{mode}
 			</TooltipTrigger>
