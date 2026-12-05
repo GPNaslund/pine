@@ -211,6 +211,7 @@ export interface WorktreeMade {
 	branch: string;
 	path: string;
 	base?: string;
+	repo?: string;
 	copied: string[];
 }
 

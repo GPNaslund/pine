@@ -3009,7 +3009,7 @@ export class Store extends Model {
 			if (title) this.titles.set(`${to}:${done.session}`, title);
 			this.dropTabs(agent, session);
 			// The tab that showed it shows it again, under the agent it is with now.
-			if (shown) await this.openTab(to, done.session, shown === front);
+			if (shown) await this.openTab(to, done.session, shown === front, true, shown.folder ? { folder: shown.folder, repo: shown.repo } : undefined);
 		}
 		this.clearSelection();
 		if (arrived.length) this.flash(`Moved ${plural(arrived.length, "conversation")} to ${to}.`, "muted", 4000);
@@ -3384,12 +3384,17 @@ export class Store extends Model {
 	}
 
 	/** Opens a tab on a conversation; `filled` false leaves what it holds to be asked for by the caller (the start). */
-	async openTab(agent: string, session: string, front = true, filled = true): Promise<void> {
+	async openTab(agent: string, session: string, front = true, filled = true, seed?: Pick<Tab, "folder" | "repo" | "worktree">): Promise<void> {
 		const existing = this.tabs.find((t) => t.kind === "chat" && t.agent === agent && t.session === session);
 		if (existing) return front ? this.activate(existing) : undefined;
 		if (!this.agent(agent)) this.agents = await this.askAgents().catch(() => this.agents);
 		if (!this.agent(agent)) return this.flash(`There is no agent called ${agent}.`, "bad");
 		const tab = new Tab("chat", agent, session);
+		// Seed folder/worktree before activating so the sidebar places the row under its folder immediately instead of flashing in "No folder".
+		const listed = this.conversations.get(agent)?.find((c) => c.session === session);
+		tab.folder = seed?.folder ?? listed?.folder;
+		tab.repo = seed?.repo ?? listed?.repo;
+		tab.worktree = seed?.worktree ?? listed?.worktree;
 		tab.held = [];
 		const kept = this.drafts.get(tab.key);
 		if (kept) ((tab.draft = kept.draft), (tab.attachments = kept.attachments), (tab.quotes = kept.quotes), (tab.stashes = kept.stashes ?? []), this.drafts.delete(tab.key));
@@ -3409,13 +3414,17 @@ export class Store extends Model {
 	private async fill(tab: Tab): Promise<void> {
 		const { agent, session } = tab;
 		const [folder, goal, tree, model] = await Promise.all([api.folder(agent, session).catch(() => undefined), api.goal(agent, session).catch(() => undefined), api.worktree(agent, session).catch(() => undefined), api.sessionModel(agent, session).catch(() => undefined)]);
-		tab.folder = folder?.folder;
-		tab.repo = folder?.repo;
-		tab.model = model?.override;
-		tab.modelProblem = model?.modelProblem;
-		tab.worktree = tree?.worktree ? { branch: tree.worktree.branch, base: tree.worktree.base, path: tree.worktree.path, repo: tree.worktree.repo } : undefined;
-		tab.workspace = folder?.workspace;
-		learnHome(folder?.workspace);
+		if (folder) {
+			tab.folder = folder.folder;
+			tab.repo = folder.repo;
+			tab.workspace = folder.workspace;
+			learnHome(folder.workspace);
+		}
+		if (model) {
+			tab.model = model.override;
+			tab.modelProblem = model.modelProblem;
+		}
+		if (tree) tab.worktree = tree.worktree ? { branch: tree.worktree.branch, base: tree.worktree.base, path: tree.worktree.path, repo: tree.worktree.repo } : undefined;
 		tab.goal = goal?.goal;
 		tab.swarm = (await api.swarm(agent, session).catch(() => undefined))?.swarm;
 		tab.bookmarks = await api.bookmarks(agent, session).catch(() => []);
@@ -4016,14 +4025,17 @@ export class Store extends Model {
 		// Asked of pine, which knows a folder by more than how its path was written.
 		const have = (await api.folders(agent, dir).catch(() => [] as Array<{ session: string; folder: string }>))[0];
 		// In a worktree, or asked for a new one, it is always a new conversation: one of its own, beside the others in that folder.
-		if (have && !worktree && !fresh) return this.openTab(agent, have.session);
+		if (have && !worktree && !fresh) return this.openTab(agent, have.session, true, true, { folder: have.folder });
 		const taken = new Set(["main", ...used.map((u) => u.session), ...(await api.sessions(agent).catch(() => [] as Conversation[])).map((x) => x.session)]);
 		let name = sessionName();
 		while (taken.has(name)) name = sessionName();
 		const done = await this.attempt(() => api.setFolder(agent, name, dir));
 		if (!done) return;
 		const made = worktree ? await this.attempt(() => api.makeWorktree(agent, name, typeof worktree === "string" ? worktree : undefined)) : undefined;
-		await this.openTab(agent, name);
+		const seed = made
+			? { folder: made.folder ?? done.folder, repo: true, worktree: { branch: made.branch, base: made.base ?? "", path: made.path, repo: made.repo ?? done.folder ?? dir } }
+			: { folder: done.folder, repo: done.repo };
+		await this.openTab(agent, name, true, true, seed);
 		if (made && this.active?.kind === "chat") this.active.note(worktreeNote(made));
 	}
 
@@ -4055,7 +4067,13 @@ export class Store extends Model {
 			open.map(async ({ agent, session }) => {
 				const [folder, tree] = await Promise.all([api.folder(agent, session).catch(() => undefined), api.worktree(agent, session).catch(() => undefined)]);
 				const worktree = tree?.worktree ? { branch: tree.worktree.branch, base: tree.worktree.base, path: tree.worktree.path, repo: tree.worktree.repo } : undefined;
-				for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent && t.session === session) ((t.folder = folder?.folder), (t.repo = folder?.repo), (t.worktree = worktree), t.codeTick++, t.touch());
+				for (const t of this.tabs)
+					if (t.kind === "chat" && t.agent === agent && t.session === session) {
+						if (folder) ((t.folder = folder.folder), (t.repo = folder.repo));
+						if (tree) t.worktree = worktree;
+						t.codeTick++;
+						t.touch();
+					}
 			}),
 		);
 		await Promise.all([...new Set(items.map((i) => i.agent))].map((agent) => this.refreshConversations(agent)));
@@ -4570,9 +4588,17 @@ export class Store extends Model {
 
 	/** Go on in a new conversation from message `at` of this one, or from all of it; this one stays as it is. */
 	async branch(agent: string, session: string, at?: number, worktree = false): Promise<void> {
+		const from = this.tabs.find((t) => t.kind === "chat" && t.agent === agent && t.session === session) ?? this.conversations.get(agent)?.find((c) => c.session === session);
 		const r = await this.attempt(() => api.branch(agent, session, at, worktree));
 		if (!r) return;
-		await this.openTab(agent, r.session);
+		const repo = r.worktree?.repo ?? from?.worktree?.repo ?? from?.folder;
+		const seed =
+			r.worktree && repo
+				? { folder: r.worktree.folder ?? r.worktree.path, repo: true, worktree: { branch: r.worktree.branch, base: r.worktree.base ?? "", path: r.worktree.path, repo } }
+				: from?.folder
+					? { folder: from.folder, repo: from.repo }
+					: undefined;
+		await this.openTab(agent, r.session, true, true, seed);
 		if (r.worktree && this.active?.kind === "chat") this.active.note(worktreeNote(r.worktree));
 		this.flash(`This is a branch of ${this.titleOf(agent, session)}${at !== undefined ? " from that message" : ""}. What you say here stays here.${r.outside ? " It contains outside content, like the original conversation." : ""}`, "muted", 5000);
 		void this.refreshConversations(agent);

@@ -2094,7 +2094,7 @@ export class AgentManager {
 	 * Move a conversation into a new worktree of the repository its folder lies in, from what is
 	 * committed there. What is not committed in the folder stays in the folder.
 	 */
-	async makeWorktree(agentId: string, session: string, o: { name?: string } = {}): Promise<{ folder: string; branch: string; base: string; path: string; copied: string[] }> {
+	async makeWorktree(agentId: string, session: string, o: { name?: string } = {}): Promise<{ folder: string; branch: string; base: string; path: string; repo: string; copied: string[] }> {
 		if (!this.cfg.agents[agentId]) throw new Error(`unknown agent "${agentId}"`);
 		if (session.endsWith("~u")) throw new Error("this conversation holds what came from outside; make the worktree for the conversation it belongs to");
 		const key = sessionKey(session);
@@ -2109,7 +2109,7 @@ export class AgentManager {
 		this.rememberRepo(tree.repo);
 		const { folder: now } = await this.setFolder(agentId, key, worktreeFolder(tree));
 		this.log.info(`the conversation ${key} of ${agentId} works in the worktree ${tree.branch} (${tree.path})`);
-		return { folder: now!, branch: tree.branch, base: tree.base, path: tree.path, copied };
+		return { folder: now!, branch: tree.branch, base: tree.base, path: tree.path, repo: tree.repo, copied };
 	}
 
 	/** A worktree for one task (a sub-agent, a delegated run), from the folder of the conversation that starts it. */
@@ -3120,7 +3120,7 @@ export class AgentManager {
 	 * What the owner allowed in the original, what it set up for itself (sources, servers, skills,
 	 * schedules), its goal and its pin stay with the original.
 	 */
-	async branchSession(agentId: string, session: string, at?: number, wanted?: string, o: { worktree?: boolean } = {}): Promise<{ session: string; tasks: number; outside?: string; worktree?: { branch: string; path: string; copied: string[] } }> {
+	async branchSession(agentId: string, session: string, at?: number, wanted?: string, o: { worktree?: boolean } = {}): Promise<{ session: string; tasks: number; outside?: string; worktree?: { folder: string; branch: string; base: string; path: string; repo: string; copied: string[] } }> {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
 		if (session.endsWith("~u")) throw new Error("this conversation holds what came from outside; branch the conversation it belongs to");
@@ -3178,11 +3178,10 @@ export class AgentManager {
 		this.log.info(`the conversation ${from} of ${agentId} was branched after message #${msg.id} into ${to}${marks.taint ? " (it holds outside content)" : ""}`);
 		// In a worktree of its own: the branch writes its files apart from the original's. Should that
 		// fail, the branch is there all the same, in the original's folder, and the owner is told why.
-		let worktree: { branch: string; path: string; copied: string[] } | undefined;
+		let worktree: { folder: string; branch: string; base: string; path: string; repo: string; copied: string[] } | undefined;
 		if (o.worktree) {
 			try {
-				const made = await this.makeWorktree(agentId, to);
-				worktree = { branch: made.branch, path: made.path, copied: made.copied };
+				worktree = await this.makeWorktree(agentId, to);
 			} catch (e) {
 				throw new Error(`the conversation was branched into ${to}, which works in the original's folder: no worktree could be made (${errText(e)})`);
 			}
