@@ -154,6 +154,8 @@ const NOT_ASKED = "Go on with the most reasonable assumption and say in your ans
 export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live, profile: Profile, behalf?: { asker: string }): any[] {
 	const { cfg, bus, state } = manager;
 	const tools: any[] = [];
+	const mainId = mainAgentId(cfg);
+	const isMain = agent.id === mainId;
 	// Who a question to the owner comes from: this agent, or the main agent setting something up for it.
 	const asker = behalf?.asker ?? agent.id;
 	const run = () => {
@@ -523,9 +525,10 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 		}
 	};
 
-	// Declared wherever the agent's list lets it hand work on, even while no agent is on it yet: the main
-	// agent that makes its first agent in a turn can hand that agent work in the same turn.
-	const mayDelegate = !profile.leaf && (live.trust === "untrusted" ? agent.untrusted !== false && agent.untrusted.delegates.length > 0 : agent.delegates.length > 0);
+	// On the main agent, declared wherever its list lets it hand work on even while no other agent
+	// exists yet: the main agent that makes its first agent in a turn can hand that agent work in
+	// the same turn. Other agents cannot create agents, so an empty roster gets no delegate tool.
+	const mayDelegate = isMain && live.trust === "owner" && !profile.leaf && agent.delegates.length > 0;
 	if (profile.delegates.length || mayDelegate) {
 		const roster = profile.delegates.map((id) => `${id} (${purposeOf(cfg.agents[id]) || "no purpose given"})`).join("; ") || "none yet";
 		tools.push(
@@ -545,7 +548,13 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					const r = run();
 					// The list as it is now, not as it was when the session began: an agent made in this turn is on it.
 					const targets = manager.delegatesOf(agent, live.trust);
-					if (!targets.includes(p.agent)) throw new Error(targets.length ? `cannot delegate to "${p.agent}". Available: ${targets.join(", ")}` : `cannot delegate to "${p.agent}": there is no agent you may hand work to`);
+					if (!targets.includes(p.agent)) {
+						const mainHint =
+							p.agent === mainId && !isMain && live.trust === "owner" && agent.delegates.includes("*") && !agent.delegates.includes(mainId)
+								? ` ("*" leaves out the main agent "${mainId}"; to allow it, ask your owner to add "${mainId}" to your delegates)`
+								: "";
+						throw new Error(targets.length ? `cannot delegate to "${p.agent}". Available: ${targets.join(", ")}${mainHint}` : `cannot delegate to "${p.agent}": there is no agent you may hand work to${mainHint}`);
+					}
 					const chain = [...(r.task.meta.chain ?? []), agent.id];
 					if (chain.includes(p.agent)) throw new Error(`${p.agent} is already waiting in this chain (${chain.join(" -> ")}). Answer yourself or pick another agent.`);
 					if (r.task.depth + 1 > cfg.limits.maxDelegationDepth) throw new Error(`delegation depth limit (${cfg.limits.maxDelegationDepth}) reached; do the task yourself`);
@@ -1090,8 +1099,6 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 		return s.startsWith("_t") ? "main" : s.replace(/~u$/, "");
 	};
 	const inMain = live.key === "main" || live.key.startsWith("_t");
-	const mainId = mainAgentId(cfg);
-	const isMain = agent.id === mainId;
 	const mainOnly = (what: string) => {
 		if (!isMain) throw new Error(`Only the main agent (${mainId}) can ${what} for all agents. Tell your owner; they can ask ${mainId}, or do it themselves with the pine command.`);
 	};
@@ -2019,8 +2026,9 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 					parameters: Type.Object({ name: Type.String({ description: "Name of the route, as the routes tool lists it" }) }),
 					execute: async (_id, p, signal) => {
 						run();
-						const found = cfg.routes.find((x) => x.name === p.name && (!own || x.of === own));
-						if (!found) throw new Error(`there is no route called "${p.name}". ${cfg.routes.length ? `Routes: ${cfg.routes.map((x) => x.name).join(", ")}` : "There are no routes"}. What an agent is subscribed to ends with unsubscribe, and a schedule with remove_schedule.`);
+						const mine = own ? cfg.routes.filter((x) => x.of === own) : cfg.routes;
+						const found = mine.find((x) => x.name === p.name);
+						if (!found) throw new Error(`there is no route called "${p.name}". ${mine.length ? `Routes: ${mine.map((x) => x.name).join(", ")}` : "There are no routes"}. What an agent is subscribed to ends with unsubscribe, and a schedule with remove_schedule.`);
 						const decision = await confirm("remove_route", `remove the route "${found.name}"\n${routesText({ ...cfg, routes: [found] })}`, `this takes a rule out of pine's configuration${afterOutside()}`, signal);
 						if (!decision.allow) throw new Error(`not removed (${decision.by}). Do not retry; tell your owner.`);
 						dropRoute(cfg, found.name);

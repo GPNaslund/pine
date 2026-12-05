@@ -747,7 +747,8 @@ export function ownTopics(cfg: PineConfig, own: string): string {
 export function checkRoute(cfg: PineConfig, input: RouteInput, models: string[], own?: string): { entry: Record<string, unknown>; lines: string[]; wider?: string } {
 	const name = String(input.name ?? "").trim();
 	if (!/^[a-z][a-z0-9_-]{0,39}$/.test(name)) throw new Error(`"${name}" is not a usable route name: lowercase letters, digits, - and _, starting with a letter`);
-	if (cfg.routes.some((r) => r.name === name)) throw new Error(`a route called "${name}" exists already. remove_route takes it out; then add it again with what you want changed`);
+	const existing = cfg.routes.find((r) => r.name === name);
+	if (existing) throw new Error(own && existing.of !== own ? `the name "${name}" is already in use; pick another name` : `a route called "${name}" exists already. remove_route takes it out; then add it again with what you want changed`);
 	const on = String(input.on ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 	if (!on.length) throw new Error('"on" is the topic the route listens to, for example source/house/message. The sources tool shows a source\'s topic');
 	const entry: Record<string, unknown> = { name, on: on.length === 1 ? on[0] : on };

@@ -153,7 +153,7 @@ test("delegation loops and over-deep chains are refused with a message the model
 	assert.ok(/delegation depth limit \(2\)/.test(deep.text), deep.text);
 
 	const no = await h.pine.agents.run({ agent: "b", prompt: mockMsg([{ tools: [{ name: "delegate", args: { agent: "main", task: "x" } }] }]), ...owner });
-	assert.ok(/cannot delegate to "main"/.test(no.text), no.text);
+	assert.ok(/cannot delegate to "main"/.test(no.text) && !no.text.includes('"*"'), no.text);
 	await h.close();
 });
 
@@ -164,7 +164,7 @@ test("by default every agent hands work to every other but the main one; naming 
 	});
 	const to = (agent: string) => ({ name: "delegate", args: { agent, task: `hello ${agent}` } });
 	const fromB = await h.pine.agents.run({ agent: "b", prompt: mockMsg([{ tools: [to("main"), to("a")] }]), ...owner });
-	assert.match(fromB.text, /cannot delegate to "main"\. Available: a, c/);
+	assert.match(fromB.text, /cannot delegate to "main"\. Available: a, c \("\*" leaves out the main agent "main"; to allow it, ask your owner to add "main" to your delegates\)/);
 	assert.ok(fromB.text.includes("[a] ECHO"), fromB.text);
 	const fromA = await h.pine.agents.run({ agent: "a", prompt: mockMsg([{ tools: [to("main")] }]), ...owner });
 	assert.ok(fromA.text.includes("[main] ECHO"), "named, the main agent takes work from it");
@@ -175,6 +175,13 @@ test("by default every agent hands work to every other but the main one; naming 
 	h.pine.bus.publish("hook/in", { text: "from outside" }, { source: "http" });
 	await until(() => h.pine.tasks.list({ agent: "b" }).some((t) => t.kind === "event" && t.status === "done"));
 	assert.ok(!h.toolsOffered(h.requestsFor("PERSONA-B").at(-1)).includes("delegate"), "a run from outside hands nothing on unless untrusted.delegates says so");
+	await h.close();
+});
+
+test("a non-main agent with no reachable delegate targets is not offered the delegate tool", async () => {
+	const h = await harness({ pine: { main: "main" }, agents: { main: {}, solo: {} } });
+	await h.pine.agents.run({ agent: "solo", prompt: "hi", ...owner });
+	assert.ok(!h.toolsOffered(h.requestsFor("PERSONA-SOLO").at(-1)).includes("delegate"), "default '*' excludes main, so solo has no targets and gets no delegate tool");
 	await h.close();
 });
 
