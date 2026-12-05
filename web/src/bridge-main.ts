@@ -75,6 +75,9 @@ async function main() {
 	const frame = document.createElement("iframe");
 	// Scripts and nothing else: no same origin (so no storage of the bridge's), no popups, no top navigation, no forms.
 	frame.setAttribute("sandbox", "allow-scripts");
+	// Let `<video>` players enter fullscreen on a click (requires a user gesture; never widens sandbox).
+	frame.setAttribute("allow", "fullscreen");
+	frame.allowFullscreen = true;
 	frame.title = "Pine";
 	serve(bridge, window, () => frame.contentWindow);
 	// A connection being made again is tried at once when the network is back or the tab is looked at again.

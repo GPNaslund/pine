@@ -164,3 +164,22 @@ export const VIEW_CSP = [
 	"frame-src 'none'",
 	"object-src 'none'",
 ].join("; ");
+
+/**
+ * What the system lets a page do. Two things, for the app's own main frame at its own origin alone:
+ * - `clipboard-sanitized-write`: writing text via `navigator.clipboard` (Copy buttons, Copy Last Answer, terminal).
+ * - `fullscreen`: entering HTML fullscreen on a user gesture (the fullscreen button on `<video>` players).
+ * Neither reads system data, and the page runs no script but the app's own. A view's frame (`isMainFrame` false),
+ * a tab of the agent's browser (`appWindow` false), any other origin, `automatic-fullscreen`, and every other
+ * permission (camera, microphone, geolocation, reading the clipboard, notifications, etc.) are refused.
+ */
+export function pagePermits(permission: string, opts: { appWindow: boolean; isMainFrame?: boolean; requestingUrl?: string; origin: string }): boolean {
+	if (permission !== "clipboard-sanitized-write" && permission !== "fullscreen") return false;
+	if (!opts.appWindow || !opts.isMainFrame || !opts.origin) return false;
+	try {
+		const u = new URL(opts.requestingUrl ?? "");
+		return `${u.protocol}//${u.host}` === opts.origin;
+	} catch {
+		return false;
+	}
+}

@@ -15,7 +15,7 @@ import { createAnnouncer, pairAddress } from "./access/nearby.ts";
 import { startStandIn } from "./access/stand-in.ts";
 import { fileClipboardEntries } from "./clipboard-file.ts";
 import { type Command, install, look, remove, said } from "./command.ts";
-import { callDaemon, followEvents, mediaFromDaemon, pageCsp, VIEW_CSP } from "./daemon.ts";
+import { callDaemon, followEvents, mediaFromDaemon, pageCsp, pagePermits, VIEW_CSP } from "./daemon.ts";
 import { NotificationCenter, type NotifyOptions } from "./notifications.ts";
 import { droppedHosts, notePrefs, readPrefsFile, setAside, writePrefsFile } from "./prefs-file.ts";
 import { connect, connectSsh, expandHomePath, findPine, hostOf, type Launch, listLocalDaemons, type LocalDaemon, loginEnv, onPath, pineRoot, pineVersion, readHosts, runPine, samePath, type Service, ServiceError } from "./service.ts";
@@ -891,14 +891,14 @@ function windowFromEvent(e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent)
 }
 
 /**
- * What the system lets a page do. One thing, for the app's own page alone: write text to the clipboard,
- * which its Copy buttons and Copy Last Answer do through `navigator.clipboard` (Chromium asks for
- * `clipboard-sanitized-write`, and refuses the write without it). Writing reads nothing, and the page
- * runs no script but the app's own. A view's frame, a tab of the agent's browser and every other
- * permission (the camera, the microphone, the place, reading the clipboard) are refused.
+ * What the system lets a page do (`pagePermits`): writing text to the clipboard (`clipboard-sanitized-write`,
+ * for Copy buttons, Copy Last Answer and the terminal) and user-initiated HTML fullscreen (`fullscreen`, for
+ * `<video>` players), both for the app's own main frame at its own origin alone. A view's frame, a tab of the
+ * agent's browser and every other permission (the camera, the microphone, the place, reading the clipboard,
+ * `automatic-fullscreen`) are refused.
  */
 function permits(contents: Electron.WebContents | null, permission: string, details: { isMainFrame?: boolean; requestingUrl?: string }): boolean {
-	return permission === "clipboard-sanitized-write" && Boolean(contents && byContents.has(contents.id) && details.isMainFrame) && originOf(details.requestingUrl ?? "") === ORIGIN;
+	return pagePermits(permission, { appWindow: Boolean(contents && byContents.has(contents.id)), isMainFrame: details.isMainFrame, requestingUrl: details.requestingUrl, origin: ORIGIN });
 }
 
 /** Only pages on the web open outside the app; a link in an answer never starts a program or opens a file. */
