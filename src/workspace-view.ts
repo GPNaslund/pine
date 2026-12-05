@@ -74,6 +74,32 @@ export interface GitOptions {
 	timeoutMs?: number;
 }
 
+export interface GitPrBrief {
+	/** Pull request number on GitHub. */
+	number: number;
+	/** Normalized pull request state. */
+	state: "draft" | "open" | "merged" | "closed";
+	/** Validated https://github.com/... pull request URL. */
+	url: string;
+	/** Pull request title, when available. */
+	title?: string;
+	/** Target base branch on GitHub (`baseRefName`). */
+	base?: string;
+	/** Aggregated CI check status on the PR head commit, when checks exist. */
+	ci?: "pass" | "fail" | "pending";
+}
+
+export interface GitStackBrief {
+	/** 1-based position of this branch in its stack (1 = bottom branch directly on root). */
+	index: number;
+	/** Total length of the stack through this branch (> 1). */
+	size: number;
+	/** Root base branch of the stack (e.g. "main" or "next"). */
+	root: string;
+	/** Immediate parent branch this branch targets. */
+	parent: string;
+}
+
 export interface GitBrief {
 	/** Checked-out branch name (or a short commit hash when detached). */
 	branch?: string;
@@ -93,6 +119,10 @@ export interface GitBrief {
 	merged?: boolean;
 	/** Worktree only: the checkout folder is gone from disk. */
 	gone?: boolean;
+	/** Pull request matching this branch on GitHub, when available. */
+	pr?: GitPrBrief;
+	/** Stack position when this branch is part of a branch chain of length > 1. */
+	stack?: GitStackBrief;
 }
 
 /** Parse `git diff --shortstat` output into total added and removed line counts. */

@@ -18,6 +18,7 @@ import { type AgentConfig, CLEANUP_KEYS, loadConfig, mainAgentId, ownText, PINE_
 import { login, logout, type Prompter } from "./login.ts";
 import { findServer, piMcp, serverStates } from "./mcp-config.ts";
 import { isKeyed, KEYED, searchState, signInSearch, signOutSearch } from "./search.ts";
+import { githubState, signInGitHub, signOutGitHub } from "./github.ts";
 import { addDecision, checkDecision, removeDecision, signInTypesafe, signOutTypesafe, TYPESAFE, typesafeSignedIn, usersOf, whereIs } from "./decisions.ts";
 import { addModelServer, checkServerName, listModelServers, lookAround, lookAt, modelKeys, modelRuntime, modelServerUsers, removeModelServer, serverUrl } from "./models.ts";
 import type { Router } from "./router.ts";
@@ -403,6 +404,7 @@ export class OwnerApi {
 		}
 		if (at === "mcp/states") return serverStates(cfg);
 		if (at === "search") return searchState(cfg);
+		if (at === "git/github") return githubState(cfg);
 		if (parts[0] === "models" && parts[1] === "login" && parts.length === 3) {
 			const view = this.logins.view(parts[2]);
 			if (!view) throw new Refusal(404, "there is no such sign-in (it ended a while ago, or pine was restarted). Start it again");
@@ -414,7 +416,7 @@ export class OwnerApi {
 	/** A POST request. Undefined: not one of these. `long` is called by a request that takes as long as a person does. */
 	async post(parts: string[], body: any, long: () => void = () => {}): Promise<unknown | undefined> {
 		const at = parts.join("/");
-		const mine = ["settings", "storage/tidy", "storage/clear", "storage/review", "storage/trash/restore", "storage/trash/delete", "storage/trash/empty", "worktrees/remove", "shared", "home/write", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login", "search/key", "search/key/remove"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
+		const mine = ["settings", "storage/tidy", "storage/clear", "storage/review", "storage/trash/restore", "storage/trash/delete", "storage/trash/empty", "worktrees/remove", "shared", "home/write", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login", "search/key", "search/key/remove", "git/github/key", "git/github/key/remove"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
 		if (!mine) return undefined;
 		try {
 			return await this.change(at, parts, body ?? {}, long);
@@ -750,6 +752,24 @@ export class OwnerApi {
 			}
 			await manager.refreshSessions();
 			return searchState(cfg);
+		}
+		// GitHub personal access token for PR/CI status (src/github.ts): validated, stored in .env only.
+		if (at === "git/github/key" || at === "git/github/key/remove") {
+			if (at === "git/github/key/remove") {
+				signOutGitHub(cfg);
+				manager.clearPrCache();
+			} else {
+				const key = String(body.key ?? body.token ?? "").trim();
+				if (!key) throw new Refusal(400, "the token is empty");
+				manager.sources?.keepOut([key]);
+				try {
+					await signInGitHub(cfg, key);
+				} catch (e) {
+					throw new Refusal(409, errText(e));
+				}
+				manager.triggerRemoteRefresh();
+			}
+			return githubState(cfg);
 		}
 		if (at === "decisions/typesafe/remove") {
 			signOutTypesafe(cfg);

@@ -39,6 +39,18 @@ const WORKTREES: [string, GitBrief][] = [
 	["dev:Storybook layout polish", { branch: "pine/sb-polish", base: "main", ahead: 3, behind: 0, dirty: 0, added: 184, removed: 42 }],
 ];
 
+const PR_FOLDERS: [string, GitBrief][] = [
+	[PINE, { branch: "next", base: "origin/next", ahead: 0, behind: 0, dirty: 0 }],
+	[COVRFLOW, { branch: "main", base: "origin/main", ahead: 0, behind: 71, dirty: 3, added: 48, removed: 12 }],
+	[LONG, { branch: "feat/oauth2-pkce-refresh-token-rotation", base: "origin/main", ahead: 2, behind: 0, dirty: 0, pr: { number: 312, state: "open", url: "https://github.com/org/mono/pull/312", title: "OAuth PKCE rotation", base: "main", ci: "pass" } }],
+];
+
+const PR_WORKTREES: [string, GitBrief][] = [
+	["dev:Fix auth token refresh", { branch: "pine/auth-refresh", base: "pine/auth-base", ahead: 1, behind: 0, dirty: 2, added: 48, removed: 12, pr: { number: 42, state: "open", url: "https://github.com/org/pine/pull/42", title: "Fix auth token refresh", base: "pine/auth-base", ci: "pass" }, stack: { index: 2, size: 3, root: "next", parent: "pine/auth-base" } }],
+	["dev:Sidebar git chips refactor", { branch: "pine/git-chips", base: "next", ahead: 0, behind: 0, dirty: 0, merged: true, pr: { number: 38, state: "merged", url: "https://github.com/org/pine/pull/38", title: "Sidebar git chips refactor", base: "next", ci: "pass" } }],
+	["dev:Storybook layout polish", { branch: "pine/sb-polish", base: "main", ahead: 3, behind: 0, dirty: 0, added: 184, removed: 42, pr: { number: 51, state: "draft", url: "https://github.com/org/covrflow/pull/51", title: "Storybook layout polish", base: "main", ci: "fail" }, stack: { index: 1, size: 2, root: "main", parent: "main" } }],
+];
+
 function Projects({ width = 320 }: { width?: number }) {
 	useModel(store);
 	const view = folderView(ENTRIES, { filters: [], standing: () => undefined, pins: store.lensPins });
@@ -112,5 +124,84 @@ export const MinimumWidth: Story = {
 		await expect(getComputedStyle(dirtyDot).display).not.toBe("none");
 		const rowGit = canvasElement.querySelector(`[data-session="Fix auth token refresh"] [data-slot=row-git]`)!;
 		await expect(getComputedStyle(rowGit).display).toBe("none");
+	},
+};
+
+/** 320px sidebar with PR, CI, and stack indicators: shows `#number` + CI dot, `index/size`, deferred diff, and replaces standalone merged badge on merged PRs. */
+export const WithPrAndStack: Story = {
+	args: { width: 320 },
+	beforeEach: () => {
+		store.gitFolders = new Map(PR_FOLDERS);
+		store.gitWorktrees = new Map(PR_WORKTREES);
+	},
+	play: async ({ canvasElement }) => {
+		await waitFor(() => expect(canvasElement.querySelectorAll("[data-slot=git-pr]")).toHaveLength(4));
+		const longChip = canvasElement.querySelector(`[data-folder="${CSS.escape(LONG)}"] [data-slot=project-branch]`)!;
+		await expect(longChip.textContent).toContain("#312");
+		await expect(longChip.querySelector("[data-slot=git-ci]")).not.toBeNull();
+		const authRow = canvasElement.querySelector(`[data-session="Fix auth token refresh"] [data-slot=row-git]`)!;
+		await expect(authRow.textContent).toContain("#42");
+		await expect(authRow.textContent).toContain("2/3");
+		await expect(authRow.textContent).toContain("+48");
+		await expect(authRow.querySelector("[data-slot=git-ci]")).not.toBeNull();
+		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-diff]")!).display).not.toBe("none");
+		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-stack]")!).display).not.toBe("none");
+		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-pr]")!).display).not.toBe("none");
+		// Merged PR replaces standalone "merged" badge so both never show together.
+		const mergedRow = canvasElement.querySelector(`[data-session="Sidebar git chips refactor"] [data-slot=row-git]`)!;
+		await expect(mergedRow.textContent).toContain("#38");
+		await expect(mergedRow.textContent).not.toContain("merged");
+	},
+};
+
+/** 240px sidebar (224px row): deferred diff (`@[264px]`) and stack (`@[232px]`) shed while `#number` + CI dot (`@[212px]`) and sync remain visible. */
+export const PrAndStackMidWidth: Story = {
+	args: { width: 240 },
+	beforeEach: () => {
+		store.gitFolders = new Map(PR_FOLDERS);
+		store.gitWorktrees = new Map(PR_WORKTREES);
+	},
+	play: async ({ canvasElement }) => {
+		await waitFor(() => expect(canvasElement.querySelectorAll("[data-slot=git-pr]")).toHaveLength(4));
+		const authRow = canvasElement.querySelector(`[data-session="Fix auth token refresh"] [data-slot=row-git]`)!;
+		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-diff]")!).display).toBe("none");
+		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-stack]")!).display).toBe("none");
+		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-pr]")!).display).not.toBe("none");
+		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-ci-dot]")!).display).toBe("none");
+		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-sync]")!).display).not.toBe("none");
+	},
+};
+
+/** 220px sidebar (204px row): PR sheds below 212px and folds into its collapsed CI status dot while sync (`@[200px]`) remains visible. */
+export const PrAndStackCompact: Story = {
+	args: { width: 220 },
+	beforeEach: () => {
+		store.gitFolders = new Map(PR_FOLDERS);
+		store.gitWorktrees = new Map(PR_WORKTREES);
+	},
+	play: async ({ canvasElement }) => {
+		await waitFor(() => expect(canvasElement.querySelectorAll("[data-slot=git-pr]")).toHaveLength(4));
+		const authRow = canvasElement.querySelector(`[data-session="Fix auth token refresh"] [data-slot=row-git]`)!;
+		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-pr]")!).display).toBe("none");
+		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-ci-dot]")!).display).not.toBe("none");
+		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-sync]")!).display).not.toBe("none");
+	},
+};
+
+/** 180px sidebar (`SIDE_MIN`): row git hides and folder chip with PR collapses cleanly to branch icon + CI dot. */
+export const PrAndStackMinimumWidth: Story = {
+	args: { width: 180 },
+	beforeEach: () => {
+		store.gitFolders = new Map(PR_FOLDERS);
+		store.gitWorktrees = new Map(PR_WORKTREES);
+	},
+	play: async ({ canvasElement }) => {
+		await waitFor(() => expect(canvasElement.querySelectorAll("[data-slot=project-branch]")).toHaveLength(3));
+		const longChip = canvasElement.querySelector(`[data-folder="${CSS.escape(LONG)}"] [data-slot=project-branch]`)!;
+		await expect(getComputedStyle(longChip.querySelector("[data-slot=git-branch]")!).display).toBe("none");
+		await expect(getComputedStyle(longChip.querySelector("[data-slot=git-pr]")!).display).toBe("none");
+		await expect(getComputedStyle(longChip.querySelector("[data-slot=git-ci-dot]")!).display).not.toBe("none");
+		const authRow = canvasElement.querySelector(`[data-session="Fix auth token refresh"] [data-slot=row-git]`)!;
+		await expect(getComputedStyle(authRow).display).toBe("none");
 	},
 };
