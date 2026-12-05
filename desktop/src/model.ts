@@ -9,7 +9,8 @@ import type { ToolCallsMode } from "./work-runs.ts";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
 import { type AgentInfo, api, type Notice, type Approval, type AskedQuestion, type Conversation, type CostUse, type GitBrief, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Quota, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
-import { bridge, type ChromeLayout, type Prefs, type ServiceState, type Update, type WindowAppearance, type WindowAppearanceSupport, type WindowDraft, type WindowLayout, type WindowTabRef, type WindowWidths } from "./bridge.ts";
+import { bridge, type ChromeLayout, type NotifyOptions, type Prefs, type ServiceState, type Update, type WindowAppearance, type WindowAppearanceSupport, type WindowDraft, type WindowLayout, type WindowTabRef, type WindowWidths } from "./bridge.ts";
+import { formatApprovalNotification, formatDoneNotification, formatQuestionNotification } from "../electron/notifications.ts";
 import { cleanAppearance, isTranslucentMaterial } from "../electron/window-appearance.ts";
 import { isCodeView, isNonChatTab, type ActiveTabRef, type CodeViewName, type DockItem, type NonChatTab } from "../electron/window-layout.ts";
 import { addPrinted, baseName, childKind, errText, eventBody, isGoalRound, learnHome, localAddress, MODES, oneLine, plural, short, shortcut, type Speed, speedOf, speedText, taskSummary, tilde, took, undoLines } from "./text.ts";
@@ -2782,13 +2783,21 @@ export class Store extends Model {
 		void bridge.badge(n);
 	}
 
+	/** Conversation title for a notification's secondary line, omitted for unnamed main/new conversations. */
+	private notificationContext(tab: Tab): string | undefined {
+		if (tab.kind !== "chat" || !this.hasTitle(tab.agent, tab.session)) return undefined;
+		const title = this.titleOf(tab.agent, tab.session);
+		if (!title || title === "main" || title === "new conversation") return undefined;
+		return short(oneLine(title), 48);
+	}
+
 	/**
-	 * Call for the owner while they look at something else. The words are pine's own: nothing an
-	 * agent or a web page wrote goes into a notification.
+	 * Call for the owner while they are away from the app. The main process also suppresses any
+	 * notification while another Pine window is focused.
 	 */
-	private attention(title: string, body: string, tab: Tab): void {
-		if (this.focused && this.active === tab) return;
-		if (!this.focused) void bridge.notify(title, body, tab.key);
+	private attention(title: string, body: string, tab: Tab, options?: NotifyOptions): void {
+		if (this.focused) return;
+		void bridge.notify(title, body, tab.key, { groupId: tab.key, ...options });
 	}
 
 	// ---- tabs --------------------------------------------------------------------------------------
@@ -3900,7 +3909,10 @@ export class Store extends Model {
 		if (fresh) this.endWork(tab);
 		tab.approvals.set(req.id, tab.add({ t: "approval", req, state: "open" }));
 		if (tab !== this.active) tab.unread = true;
-		if (fresh) this.attention("Pine", isPick(req) ? `${tab.agent} has a question for you` : `${tab.agent} needs your approval`, tab);
+		if (fresh) {
+			const n = formatApprovalNotification(req, this.notificationContext(tab));
+			this.attention(n.title, n.body, tab, n.options);
+		}
 		tab.touch();
 		this.touch();
 		this.badge();
@@ -5320,6 +5332,15 @@ export class Store extends Model {
 		const chat = tab?.kind === "chat" ? tab : undefined;
 		// A folder opened with the app from the Finder is this computer's.
 		if (name.startsWith("folder:")) return this.remote ? this.flash(`That folder is on this computer, but the app uses the pine on ${this.remote}. Use this ${computerWord(this.platform)}'s pine to open it.`, "warn", 7000) : this.openFolder(name.slice(7));
+		if (name.startsWith("approval:")) {
+			const id = name.slice(9);
+			const owner = this.tabs.find((t) => t.approvals.has(id));
+			if (owner) {
+				this.activate(owner);
+				this.ask(id);
+			}
+			return;
+		}
 		if (name.startsWith("focus:")) return this.activate(this.tabs.find((t) => t.key === name.slice(6)));
 		if (name.startsWith("tab-")) return this.activate(this.siblings(this.active)[Number(name.slice(4)) - 1]);
 		if (name.startsWith("code-")) {
@@ -5527,7 +5548,8 @@ export class Store extends Model {
 			const tab = this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent && t.session === p.session) ?? this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent) ?? this.active;
 			if (!tab) return;
 			if (tab !== this.active) tab.unread = true;
-			this.attention("Pine", `${String(p.agent)} has a question for you`, tab);
+			const n = formatQuestionNotification(String(p.agent), { header: typeof p.header === "string" ? p.header : undefined, question: typeof p.question === "string" ? p.question : undefined }, this.notificationContext(tab));
+			this.attention(n.title, n.body, tab, n.options);
 			this.dirty.add(tab);
 			return;
 		}
@@ -6011,7 +6033,13 @@ export class Store extends Model {
 				this.takeStats(tab, p.stats);
 				tab.programsWatchUntil = Date.now() + 6000;
 				if (tab === this.active) void this.pollPrograms();
-				if (p.status !== "cancelled" && !tab.busy) this.attention("Pine", `${tab.agent} ${p.status === "done" ? "is done" : "stopped with an error"}`, tab);
+				if (p.status !== "cancelled" && !tab.busy) {
+					const rawAnswer = typeof p.text === "string" && p.text.trim() ? p.text : item?.text || (tab.said?.task === p.task ? tab.said?.item.text : "") || "";
+					if (!(p.status === "done" && silent(rawAnswer))) {
+						const n = formatDoneNotification(tab.agent, String(p.status ?? ""), rawAnswer, typeof p.error === "string" ? p.error : undefined, this.notificationContext(tab));
+						this.attention(n.title, n.body, tab, n.options);
+					}
+				}
 				if (p.status === "done") {
 					// Streaming normally showed the answer already; this covers a missed stream.
 					if (p.text && !silent(p.text)) tab.lastAnswer = p.text;

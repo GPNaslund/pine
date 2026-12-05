@@ -16,6 +16,7 @@ import { startStandIn } from "./access/stand-in.ts";
 import { fileClipboardEntries } from "./clipboard-file.ts";
 import { type Command, install, look, remove, said } from "./command.ts";
 import { callDaemon, followEvents, mediaFromDaemon, pageCsp, VIEW_CSP } from "./daemon.ts";
+import { NotificationCenter, type NotifyOptions } from "./notifications.ts";
 import { droppedHosts, notePrefs, readPrefsFile, setAside, writePrefsFile } from "./prefs-file.ts";
 import { connect, connectSsh, expandHomePath, findPine, hostOf, type Launch, listLocalDaemons, type LocalDaemon, loginEnv, onPath, pineRoot, pineVersion, readHosts, runPine, samePath, type Service, ServiceError } from "./service.ts";
 import { localHomeLabel, localHomeOf } from "../src/machines.ts";
@@ -282,6 +283,14 @@ function focusedWindow(): ManagedWindow | undefined {
 		if (!best || w.focusedAt > best.focusedAt) best = w;
 	}
 	return best;
+}
+
+/** True when the user is currently in the Pine app (any open window is visible and focused). */
+function anyWindowFocused(): boolean {
+	for (const w of windows.values()) {
+		if (!w.win.isDestroyed() && w.win.isVisible() && w.win.isFocused()) return true;
+	}
+	return false;
 }
 
 /** All open non-destroyed windows currently viewing `host` (`undefined` = this computer). */
@@ -580,6 +589,7 @@ function ensureStream(envKey: string, s: Service): ServiceStream {
 					}
 				} else if (topic === "approval/decided" && typeof p.id === "string") {
 					if (entry.approvals.delete(p.id)) badgeChanged = true;
+					notifications.dismissApproval(envKey, p.id);
 				}
 				let recipients: ManagedWindow[];
 				if (topic === "approval/requested") {
@@ -1058,9 +1068,14 @@ function createWindow(opts: CreateWindowOptions = {}): ManagedWindow {
 		const themeKind = (w.look ?? prefs.look)?.kind ?? "dark";
 		if (nativeTheme.themeSource !== themeKind) nativeTheme.themeSource = themeKind;
 		sendTo(w, "pine:focus", true);
+		// Defer slightly so a notification click that brought this window forward still fires its click handler first.
+		setTimeout(() => {
+			if (!w.win.isDestroyed() && w.win.isFocused()) notifications.dismissWindow(w.id, w.host ?? "", w.tabKeys);
+		}, 150).unref?.();
 	});
 	win.on("blur", () => sendTo(w, "pine:focus", false));
 	win.on("closed", () => {
+		notifications.dismissWindow(w.id);
 		if (tabDrag?.from === w) ((tabDrag = undefined), broadcast("pine:tab-drag", false));
 		browsers.detach(win);
 		windows.delete(w.id);
@@ -1506,8 +1521,16 @@ function handle<T extends unknown[]>(channel: string, fn: (w: ManagedWindow, ...
 	});
 }
 
-/** Recent notification timestamps keyed by (host, tab, title, body) to suppress duplicates across windows. */
-const recentNotifs = new Map<string, number>();
+/** Live desktop notifications: tracks instances, suppresses when Pine is focused, routes approval actions, and auto-dismisses. */
+const notifications = new NotificationCenter<Notification>({
+	platform: process.platform,
+	isSupported: () => Notification.isSupported(),
+	isEnabled: () => prefs.notify,
+	isAppFocused: anyWindowFocused,
+	isApprovalPending: (envKey, approvalId) => Boolean(streams.get(envKey)?.approvals.has(approvalId)),
+	create: (spec) => new Notification(spec),
+	removeDelivered: isMac ? (id) => Notification.remove(id) : undefined,
+});
 
 function wire(): void {
 	handle("pine:state", (w) => {
@@ -1829,23 +1852,35 @@ function wire(): void {
 		const here = typeof file === "string" && d && file.startsWith("/") ? fromWsl(file, d) : file;
 		if (typeof here === "string" && path.isAbsolute(here) && fs.existsSync(here)) shell.showItemInFolder(here);
 	});
-	handle("pine:notify", (w, title: string, body: string, tab?: string) => {
-		if (!prefs.notify || !Notification.isSupported()) return;
-		// Suppress if the calling window is focused, or if any focused window on the same environment already shows this conversation.
-		if (w.win.isFocused()) return;
-		if (tab && windowsForHost(w.host).some((other) => other.win.isFocused() && other.tabKeys.has(tab))) return;
-		const now = Date.now();
-		const dedupeKey = `${w.host ?? ""}|${tab ?? ""}|${String(title).slice(0, 80)}|${String(body).slice(0, 160)}`;
-		const last = recentNotifs.get(dedupeKey);
-		if (last && now - last < 2000) return;
-		recentNotifs.set(dedupeKey, now);
-		if (recentNotifs.size > 100) for (const [k, ts] of recentNotifs) if (now - ts > 10_000) recentNotifs.delete(k);
-		const n = new Notification({ title: String(title).slice(0, 80), body: String(body).slice(0, 160), silent: false });
-		n.on("click", () => {
+	handle("pine:notify", (w, title: string, body: string, tab?: string, options?: NotifyOptions) => {
+		const envKey = w.host ?? "";
+		const approvalId = typeof options?.approvalId === "string" && options.approvalId.trim() ? options.approvalId.trim() : undefined;
+		const focusTab = () => {
 			showWindow(w);
-			if (tab) sendTo(w, "pine:menu", `focus:${tab}`);
+			if (approvalId && streams.get(envKey)?.approvals.has(approvalId)) sendTo(w, "pine:menu", `approval:${approvalId}`);
+			else if (tab) sendTo(w, "pine:menu", `focus:${tab}`);
+		};
+		notifications.show({
+			envKey,
+			windowId: w.id,
+			title: String(title ?? ""),
+			body: String(body ?? ""),
+			tab: typeof tab === "string" ? tab : undefined,
+			options,
+			onClick: focusTab,
+			onAction: (id, action) => {
+				const s = w.service ?? held.get(envKey);
+				if (!s) return focusTab();
+				void callDaemon(s, "POST", `/approvals/${encodeURIComponent(id)}`, { allow: action.allow, always: action.always === true })
+					.then((res) => {
+						const decided = Boolean((res as { decided?: unknown } | undefined)?.decided);
+						if (!decided && streams.get(envKey)?.approvals.has(id)) focusTab();
+					})
+					.catch(() => {
+						if (streams.get(envKey)?.approvals.has(id)) focusTab();
+					});
+			},
 		});
-		n.show();
 	});
 	handle("pine:badge", (w, count: number) => {
 		w.badgeCount = Math.max(0, Number(count) || 0);
@@ -2108,6 +2143,7 @@ else {
 		if (windows.size > 0) persistOpenWindows();
 		quitting = true;
 		updater?.quitting();
+		notifications.dismissAll();
 		terminals.closeAll();
 		browsers.close();
 		// Browser access closes its sockets; its daemon is one of those held, and follows them.

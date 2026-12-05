@@ -140,7 +140,7 @@ In Settings > General:
 |---|---|
 | Keep pine running after the app quits | Schedules fire, sources report and Telegram answers after you close the app; the next start attaches again |
 | Home folder | A pine home other than `~/.pine` (another home is another pine) |
-| Notifications | When an agent is done, fails, needs your approval or asks you something while the window is not in front. Always in pine's own words ("main is done"), never the agent's |
+| Notifications | When an agent is done, fails, needs your approval or asks you something while Pine is in the background (no Pine window is focused). Shows a short plain-text preview (the action summary, question, answer snippet or error); plain approvals include action buttons (**Allow once** / **Allow**, **Always here** where safe, **Deny**) so you can answer without switching windows, and dismiss automatically once decided or when you return to Pine |
 | Answer questions with a card | On by default. Off: an agent's questions get no card above the input; the conversation shows them in full and you answer by typing. Kept by the app (`prefs.json`), not a setting of pine's |
 
 On a Mac, closing the window doesn't quit the app or a daemon it started (`⌘Q` does). On Linux and
@@ -956,7 +956,7 @@ never as a page of its own.
 | A link says where it leads | The address shows beside a link whose words differ; only `http` and `https` open. A web address opens in the conversation's browser, a local one in your own browser. `⌘`-click or `⌥`-click opens any link in your own browser; the right click offers both and Copy Address |
 | Nothing is fetched because an answer contains it | The window loads nothing from the web. A picture or sound at a web address is a line to click (`Load picture · https://…`), then fetched by the daemon through its guard against local addresses |
 | What the page may ask the system for | Writing to the clipboard only: no camera, microphone, location, or reading the clipboard |
-| Notifications and the window's title | pine's own words only |
+| Notifications | Shown only while no Pine window is focused. Text is stripped of control and directionality characters and markdown; approval buttons are attached only to pending plain approvals (never inputs, sign-in flows or "Always here" on critical/outside-content requests) |
 | What the app asks the web | GitHub, for releases and updates. While browser access is on, its service, which introduces devices; conversations never pass through it |
 
 The app doesn't read any of pine's files, configuration, or tokens directly; everything it knows

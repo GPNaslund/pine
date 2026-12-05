@@ -75,6 +75,7 @@ export interface Prefs {
 	storage?: Record<string, string>;
 }
 
+export type { NotifyAction, NotifyOptions } from "../electron/notifications.ts";
 export type { Update, UpdaterState } from "../electron/updates.ts";
 export type { WindowAppearance, WindowAppearanceSupport, WindowMaterial } from "../electron/window-appearance.ts";
 export type { ChromeLayout, NewWindowOptions, WindowAttachment, WindowDraft, WindowLayout, WindowQuote, WindowTabRef, WindowWidths } from "../electron/window-layout.ts";
