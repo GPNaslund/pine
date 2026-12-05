@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { WorktreeInfo } from "../src/api.ts";
-import { commonWorktreeActions, multiWorktreePicker, singleWorktreePicker, worktreeActions } from "../src/worktree-actions.ts";
+import { commonWorktreeActions, multiWorktreePicker, parseWorktreeAction, singleWorktreePicker, worktreeActions, worktreeMenuEntries } from "../src/worktree-actions.ts";
 
 const wt = (over: Partial<WorktreeInfo> = {}): WorktreeInfo => ({
 	branch: "pine/a",
@@ -75,4 +75,50 @@ test("multiWorktreePicker marks discard safe only when every worktree is merged 
 	const dirtySingle = singleWorktreePicker(wt({ ahead: 1, behind: 2, dirty: 2, merged: false }));
 	assert.deepEqual(dirtySingle.items.map((i) => i.value), ["commit", "discard", "keep"]);
 	assert.equal(dirtySingle.items.find((i) => i.value === "discard")?.tone, "bad");
+});
+
+test("worktreeMenuEntries builds submenu items from the common denominator and parseWorktreeAction decodes them", () => {
+	assert.deepEqual(worktreeMenuEntries([]), []);
+	assert.equal(parseWorktreeAction("worktree:merge"), "merge");
+	assert.equal(parseWorktreeAction("worktree:keep"), "keep");
+	assert.equal(parseWorktreeAction("worktree:bogus"), undefined);
+	assert.equal(parseWorktreeAction("pin"), undefined);
+
+	// 2 merged worktrees behind next: Update + separator + safe Discard (no ellipsis, not danger) + Keep.
+	const merged = worktreeMenuEntries([wt({ behind: 10, merged: true }), wt({ branch: "pine/b", behind: 3, merged: true })]);
+	assert.deepEqual(
+		merged.map((m) => [m.id, m.label, Boolean(m.separator), Boolean(m.danger)]),
+		[
+			["worktree:update", "Update 2 from next", false, false],
+			["sep-worktree", "", true, false],
+			["worktree:discard", "Discard 2 Worktrees", false, false],
+			["worktree:keep", "Discard 2, Keep Branches", false, false],
+		],
+	);
+
+	// 2 clean worktrees ahead on different bases: Merge/Squash into Their Bases + separator + dangerous Discard… + Keep.
+	const ahead = worktreeMenuEntries([
+		wt({ base: "next", ahead: 1, merged: false }),
+		wt({ branch: "pine/b", base: "main", ahead: 2, merged: false }),
+	]);
+	assert.deepEqual(
+		ahead.map((m) => [m.id, m.label, Boolean(m.separator), Boolean(m.danger)]),
+		[
+			["worktree:merge", "Merge 2 into Their Bases", false, false],
+			["worktree:squash", "Squash 2 into Their Bases", false, false],
+			["sep-worktree", "", true, false],
+			["worktree:discard", "Discard 2 Worktrees…", false, true],
+			["worktree:keep", "Discard 2, Keep Branches", false, false],
+		],
+	);
+
+	// Mixed clean ahead + dirty: only Discard… (danger) and Keep, with no leading separator.
+	const mixed = worktreeMenuEntries([wt({ ahead: 1, merged: false }), wt({ branch: "pine/b", dirty: 2, merged: true })]);
+	assert.deepEqual(
+		mixed.map((m) => [m.id, m.label, Boolean(m.separator), Boolean(m.danger)]),
+		[
+			["worktree:discard", "Discard 2 Worktrees…", false, true],
+			["worktree:keep", "Discard 2, Keep Branches", false, false],
+		],
+	);
 });

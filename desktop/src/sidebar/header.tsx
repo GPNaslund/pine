@@ -15,6 +15,7 @@ import { FILTER_LABEL, FILTERS, groupByOptions, SORT_BY, SORT_LABEL } from "../l
 import { store } from "../model.ts";
 import { type AgentEdit, agentItems, agentMenu, agentPicked } from "./agent-menu.ts";
 import { LENS_VIEW } from "./index.tsx";
+import { openSelectedWorktreeMenu } from "./rows.tsx";
 import { SearchHeader } from "./search.tsx";
 
 /** Until when the picker takes the keyboard back after an agent's name was edited (a rename draws it anew). */
@@ -161,8 +162,8 @@ function SelectionBar() {
 				<span data-slot="selection-count" className="min-w-0 flex-1 truncate px-2 font-medium">{`${entries.length} selected`}</span>
 				{allWorktrees ? (
 					<HoverTooltip>
-						<TooltipTrigger render={<SidebarMenuButton data-selection-action="worktree" className="w-8 flex-none" aria-label={entries.length === 1 ? "Worktree options" : `Worktree options for ${entries.length} worktrees`} onClick={() => void s.worktreeSelected()} />}><GitBranchIcon /></TooltipTrigger>
-						<TooltipContent side="bottom">{entries.length === 1 ? "Worktree…" : `${entries.length} worktrees…`}</TooltipContent>
+						<TooltipTrigger render={<SidebarMenuButton data-selection-action="worktree" className="w-8 flex-none" aria-haspopup="menu" aria-label={entries.length === 1 ? "Worktree options" : `Worktree options for ${entries.length} worktrees`} onClick={(e) => { const at = e.currentTarget.getBoundingClientRect(); void openSelectedWorktreeMenu({ x: at.left, y: at.bottom }); }} />}><GitBranchIcon /></TooltipTrigger>
+						<TooltipContent side="bottom">{entries.length === 1 ? "Worktree" : `${entries.length} worktrees`}</TooltipContent>
 					</HoverTooltip>
 				) : null}
 				<HoverTooltip>

@@ -455,3 +455,44 @@ test("sidebar git status tracks folder branch/dirty state and worktree ahead/mer
 	await p.until(() => p.store.worktreeGit("main", wt.session)?.merged === true, "merged state reflected in sidebar store");
 	assert.equal(p.store.folderGit(folder)?.dirty, 0);
 });
+
+test("submenu flow runs merge and safe discard directly with no picker dialog, while unsafe discard still confirms", sandboxed, async (t) => {
+	const folder = repository(t);
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+
+	await p.store.openFolder(folder, "main", true);
+	const tab1 = p.tab();
+	const tree1 = worktreeOf(tab1)!.path;
+	await p.store.openFolder(folder, "main", true);
+	const tab2 = p.tab();
+	const tree2 = worktreeOf(tab2)!.path;
+
+	fs.writeFileSync(path.join(tree1, "SUB1.md"), "sub1\n");
+	gitIn(tree1, "add", "SUB1.md");
+	gitIn(tree1, "commit", "-qm", "sub1");
+	fs.writeFileSync(path.join(tree2, "SUB2.md"), "sub2\n");
+	gitIn(tree2, "add", "SUB2.md");
+	gitIn(tree2, "commit", "-qm", "sub2");
+
+	p.store.toggleSelected("main", tab1.session);
+	p.store.toggleSelected("main", tab2.session);
+
+	// Prefetched/loaded statuses directly drive submenu entries and direct merge without opening a picker.
+	const loaded1 = await p.store.loadSelectedWorktrees();
+	assert.equal(loaded1?.length, 2);
+	await p.store.runSelectedWorktreeAction("merge", loaded1!);
+	assert.equal(p.store.picker, undefined, "merging from the submenu opens no picker dialog");
+	assert.equal(fs.readFileSync(path.join(folder, "SUB1.md"), "utf8"), "sub1\n");
+	assert.equal(fs.readFileSync(path.join(folder, "SUB2.md"), "utf8"), "sub2\n");
+
+	// After merge, fresh statuses show both are merged & clean -> discarding from the submenu needs no dialog either.
+	const loaded2 = await p.store.loadSelectedWorktrees();
+	assert.equal(loaded2?.length, 2);
+	assert.ok(loaded2!.every((x) => x.w.merged && !x.w.dirty));
+	await p.store.runSelectedWorktreeAction("discard", loaded2!);
+	assert.equal(p.store.picker, undefined, "safe discard from the submenu opens no dialog");
+	assert.ok(!fs.existsSync(tree1));
+	assert.ok(!fs.existsSync(tree2));
+	assert.equal(p.store.selected.size, 0);
+});

@@ -22,7 +22,12 @@ import { applyAppearance, applyLook, cleanLook, type ThemeEntry } from "./theme.
 import * as dock from "./dock.ts";
 import { STANDING_WEIGHT, type Standing } from "./standing.ts";
 import { activity, activityFirst, type AgentBody, agentBody, agentOrder, compareBy, DEFAULT_SORT, defaultGroupBy, isSort, type Sort, conversationKey, isPinned, type AutomationLists, type AutomationSection, automationSections, type ConversationSection, conversationSections, dayOf, DEFAULT_LENS, LENSES, type Entry, FILTERS, type Filter, type FolderView, folderView, freshLensViews, GROUP_BY, type GroupBy, groupByOf, inScope, isLens, type Lens, type LensView, mostStanding, passes, projectKey, toggledIn, viewKey, viewKeyAgent, viewKeyLens, WOKE_SHOWN, wokeTargets, woken, type WorkLists, type WorkSection, workSections } from "./lenses.ts";
-import { multiWorktreePicker, singleWorktreePicker, WORKTREE_COMMIT_PROMPT, worktreeSafeToDiscard } from "./worktree-actions.ts";
+import { multiWorktreePicker, singleWorktreePicker, WORKTREE_COMMIT_PROMPT, type WorktreeAction, worktreeSafeToDiscard } from "./worktree-actions.ts";
+
+/** One selected conversation's live worktree status as read from the daemon. */
+export type LoadedWorktree = { agent: string; session: string; w: WorktreeInfo };
+
+type WorktreeCache = { key: string; at: number; pending?: Promise<LoadedWorktree[] | null | undefined>; list?: LoadedWorktree[] | null };
 
 /** The reasoning levels, each with what it means for the answer. */
 export const REASONING_ABOUT: Record<string, string> = { off: "answers at once", minimal: "a moment of thought", low: "thinks briefly", medium: "thinks it through", high: "thinks long", xhigh: "thinks very long", max: "as long as the model can" };
@@ -2818,12 +2823,16 @@ export class Store extends Model {
 		return !session.endsWith("~u");
 	}
 
+	/** Cached live worktree statuses for the current sidebar selection so context submenus open immediately. */
+	private worktreeCache?: WorktreeCache;
+
 	/** Adds a conversation to the selection, or takes it out (a click with ⌘, Ctrl elsewhere). */
 	toggleSelected(agent: string, session: string): void {
 		if (!this.selectable(session)) return;
 		const key = conversationKey(agent, session);
 		if (!this.selected.delete(key)) this.selected.add(key);
 		this.selectedFrom = key;
+		this.prefetchSelectedWorktrees();
 		this.touch();
 	}
 
@@ -2841,6 +2850,7 @@ export class Store extends Model {
 		const range = first < 0 ? [to] : order.slice(first, last + 1);
 		this.selected = new Set(range.filter((key) => this.selectable(key.slice(key.indexOf(":") + 1))));
 		this.selectedFrom = from;
+		this.prefetchSelectedWorktrees();
 		this.touch();
 	}
 
@@ -2850,7 +2860,59 @@ export class Store extends Model {
 		if (!this.selected.size && this.selectedFrom === start) return;
 		this.selected = new Set();
 		this.selectedFrom = start;
+		this.worktreeCache = undefined;
 		this.touch();
+	}
+
+	/** Starts fetching live worktree statuses in the background while all selected conversations are worktrees. */
+	prefetchSelectedWorktrees(): void {
+		if (this.service.status !== "ready") return;
+		const entries = this.selectedEntries();
+		if (!entries.length || !entries.every((e) => Boolean(e.c.worktree))) {
+			this.worktreeCache = undefined;
+			return;
+		}
+		void this.loadSelectedWorktrees();
+	}
+
+	/**
+	 * Live worktree statuses for all selected worktree conversations (reusing an in-flight or just-loaded
+	 * prefetch unless `fresh` is set). Returns the loaded list, `null` if any selected conversation is
+	 * not/no longer a worktree, or `undefined` if the daemon could not be reached.
+	 */
+	async loadSelectedWorktrees(opts?: { fresh?: boolean }): Promise<LoadedWorktree[] | null | undefined> {
+		const entries = this.selectedEntries();
+		if (!entries.length || !entries.every((e) => Boolean(e.c.worktree))) {
+			this.worktreeCache = undefined;
+			return null;
+		}
+		const key = entries.map((e) => conversationKey(e.agent, e.c.session)).sort().join("\0");
+		const cached = this.worktreeCache;
+		if (!opts?.fresh && cached && cached.key === key) {
+			if (cached.pending) return cached.pending;
+			if (cached.list !== undefined && Date.now() - cached.at < 2000) return cached.list;
+		}
+		const box: WorktreeCache = { key, at: Date.now() };
+		const pending = (async (): Promise<LoadedWorktree[] | null | undefined> => {
+			try {
+				const loaded = await Promise.all(entries.map(async (e) => ({ agent: e.agent, session: e.c.session, w: (await api.worktree(e.agent, e.c.session)).worktree })));
+				const missing = loaded.filter((x) => !x.w);
+				if (missing.length) {
+					void Promise.all([...new Set(entries.map((e) => e.agent))].map((agent) => this.refreshConversations(agent)));
+					if (this.worktreeCache === box) ((box.pending = undefined), (box.list = null), (box.at = Date.now()));
+					return null;
+				}
+				const list = loaded.map((x) => ({ agent: x.agent, session: x.session, w: x.w! }));
+				if (this.worktreeCache === box) ((box.pending = undefined), (box.list = list), (box.at = Date.now()));
+				return list;
+			} catch {
+				if (this.worktreeCache === box) this.worktreeCache = undefined;
+				return undefined;
+			}
+		})();
+		box.pending = pending;
+		this.worktreeCache = box;
+		return pending;
 	}
 
 	/** The selected conversations there still are, with whose they are; one that is gone meanwhile is forgotten. */
@@ -3980,6 +4042,7 @@ export class Store extends Model {
 
 	/** Refreshes open tabs and sidebar rows for several conversations whose worktrees changed. */
 	private async followWorktrees(items: Array<{ agent: string; session: string }>): Promise<void> {
+		this.worktreeCache = undefined;
 		const open = items.filter(({ agent, session }) => this.tabs.some((t) => t.kind === "chat" && t.agent === agent && t.session === session));
 		await Promise.all(
 			open.map(async ({ agent, session }) => {
@@ -4069,9 +4132,52 @@ export class Store extends Model {
 			return this.flash(missing.length === 1 ? `${this.titleOf(missing[0].entry.agent, missing[0].entry.c.session)} is no longer in a worktree.` : `${plural(missing.length, "selected conversation")} are no longer in a worktree.`, "bad");
 		}
 		const list = loaded.map((x) => ({ agent: x.entry.agent, session: x.entry.c.session, w: x.worktree! }));
-		const { title, items, sameBase, unsafe } = multiWorktreePicker(list.map((x) => x.w));
+		const { title, items } = multiWorktreePicker(list.map((x) => x.w));
 		const chosen = await this.pick({ title, items });
 		if (!chosen) return;
+		await this.runSelectedWorktreeAction(chosen as WorktreeAction, list);
+	}
+
+	/**
+	 * Executes one common worktree action directly across the selected worktrees (from a context submenu,
+	 * the selection bar dropdown, or the fallback picker). Only discarding unmerged/dirty worktrees asks
+	 * for confirmation.
+	 */
+	async runSelectedWorktreeAction(chosen: WorktreeAction, loaded?: LoadedWorktree[]): Promise<void> {
+		const list = loaded ?? (await this.loadSelectedWorktrees({ fresh: true }));
+		if (!list?.length) return;
+		if (list.length === 1) {
+			const [{ agent, session, w }] = list;
+			const open = this.tabs.find((t) => t.kind === "chat" && t.agent === agent && t.session === session);
+			if (chosen === "merge" || chosen === "squash") {
+				const r = await this.attempt(() => api.mergeWorktree(agent, session, chosen));
+				if (r) this.flash(`${plural(r.commits, "commit")} of ${w.branch} ${r.how === "squash" ? "squashed into" : "merged into"} ${w.base}${r.how === "ff" ? " (a fast-forward)" : ""}.`, "good");
+			} else if (chosen === "update") {
+				const r = await this.attempt(() => api.updateWorktree(agent, session));
+				if (r) this.flash("conflicts" in r ? `${w.base} and the worktree both changed ${r.conflicts.join(", ")}, so nothing was merged. Ask the agent to merge ${w.base} and resolve the conflicts.` : `The worktree now has the ${plural(r.merged, "new commit")} from ${w.base}.`, "conflicts" in r ? "bad" : "good");
+			} else if (chosen === "commit") {
+				if (open) await this.submit(open, WORKTREE_COMMIT_PROMPT, "queue", true);
+				else if (await this.attempt(() => api.prompt(agent, WORKTREE_COMMIT_PROMPT, session, undefined, "queue", undefined, undefined, !this.remote))) this.flash(`Asked ${this.titleOf(agent, session)} to commit.`, "muted", 4000);
+			} else {
+				if (chosen === "discard" && !worktreeSafeToDiscard(w)) {
+					const sure = await this.pick({ title: `Delete ${w.branch} and everything in it?`, items: [{ value: "yes", label: "Delete it", about: `${plural(w.ahead, "commit")} not merged${w.dirty ? `, ${plural(w.dirty, "changed file")}` : ""}. This cannot be undone.`, tone: "bad" }, { value: "no", label: "Cancel" }] });
+					if (sure !== "yes") return;
+				}
+				const r = await this.attempt(() => api.discardWorktree(agent, session, chosen === "keep"));
+				if (r) {
+					const text = `The worktree is removed${chosen === "keep" ? `, but the branch ${w.branch} is kept` : ""}. This conversation works in ${r.folder ? tilde(r.folder) : "the agent's workspace"} again.`;
+					if (open) open.note(text);
+					else this.flash(text, "muted", 4000);
+					this.clearSelection();
+				}
+			}
+			await this.followWorktree(agent, session);
+			this.prefetchSelectedWorktrees();
+			return;
+		}
+		const bases = [...new Set(list.map((x) => x.w.base))];
+		const sameBase = bases.length === 1 ? bases[0] : undefined;
+		const unsafe = list.map((x) => x.w).filter((w) => !worktreeSafeToDiscard(w));
 		if (chosen === "merge" || chosen === "squash") {
 			let done = 0;
 			let totalCommits = 0;
@@ -4086,6 +4192,7 @@ export class Store extends Model {
 				}
 			}
 			await this.followWorktrees(list);
+			this.prefetchSelectedWorktrees();
 			const verb = chosen === "squash" ? "Squashed" : "Merged";
 			if (!failed.length) this.flash(`${verb} ${plural(done, "worktree")}${sameBase ? ` into ${sameBase}` : ""} (${plural(totalCommits, "commit")}).`, "good");
 			else if (done) this.flash(`${verb} ${done} of ${list.length} worktrees. Failed: ${failed.map((f) => `${f.branch} (${f.error})`).join("; ")}`, "bad");
@@ -4104,6 +4211,7 @@ export class Store extends Model {
 				}
 			}
 			await this.followWorktrees(list);
+			this.prefetchSelectedWorktrees();
 			if (!conflicts.length && !failed.length) this.flash(`Updated ${plural(updated, "worktree")}${sameBase ? ` from ${sameBase}` : ""}.`, "good");
 			else {
 				const parts: string[] = [];
@@ -4126,6 +4234,7 @@ export class Store extends Model {
 				}
 			}
 			await Promise.all([...new Set(list.map((i) => i.agent))].map((agent) => this.refreshConversations(agent)));
+			this.worktreeCache = undefined;
 			if (!failed.length) this.flash(`Asked ${plural(sent, "conversation")} to commit.`, "muted", 4000);
 			else this.flash(`Asked ${sent} of ${list.length} conversations to commit. Failed: ${failed.map((f) => `${f.branch} (${f.error})`).join("; ")}`, "bad");
 		} else {
@@ -4160,6 +4269,7 @@ export class Store extends Model {
 			else if (succeeded.length) {
 				for (const item of succeeded) this.selected.delete(conversationKey(item.agent, item.session));
 				this.touch();
+				this.prefetchSelectedWorktrees();
 			}
 			if (!failed.length) this.flash(`Discarded ${plural(succeeded.length, "worktree")}${chosen === "keep" ? " (branches kept)" : ""}.`, "muted", 4000);
 			else if (succeeded.length) this.flash(`Discarded ${succeeded.length} of ${list.length} worktrees. Failed: ${failed.map((f) => `${f.branch} (${f.error})`).join("; ")}`, "bad");

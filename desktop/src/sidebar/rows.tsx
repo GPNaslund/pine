@@ -14,10 +14,14 @@ import type { Conversation as Conv } from "../api.ts";
 import { bridge } from "../bridge.ts";
 import { conversationKey, type Entry } from "../lenses.ts";
 import { LISTBOX, onPick } from "../lists.tsx";
-import { store } from "../model.ts";
+import { type LoadedWorktree, store } from "../model.ts";
 import { macKeys, shortAgo, shortElapsed, until } from "../text.ts";
+import { parseWorktreeAction, worktreeMenuEntries } from "../worktree-actions.ts";
 import { endDrag, startDrag } from "./drag.ts";
 import { GitCounts, gitTitle, hasGitCounts } from "./git.tsx";
+
+/** Guards async context menus against overlapping clicks while worktree statuses load. */
+let menuSeq = 0;
 
 /** How far a conversation's row stands in: a branch one step under the one it was made from, four steps at most. */
 export const INDENT = ["pl-2", "pl-8", "pl-14", "pl-20", "pl-26"];
@@ -82,19 +86,30 @@ async function groupPicked(agent: string, sessions: string[], picked: string): P
 /**
  * What the right click (and More) of a row offers while it is one of several selected: the row's own menu in the same
  * order, for all of them. What is done to one conversation at a time (open it, branch it, rename it) is greyed out,
- * and so is a group for conversations of several agents: a group is one agent's. Remove removes them all, after one yes.
+ * and so is a group for conversations of several agents: a group is one agent's. When every selected conversation is
+ * in a worktree and their live statuses are loaded, `<N> Worktrees` opens a submenu with only the common actions of
+ * their chips. Remove removes them all, after one yes.
  */
-export function selectionItems(): MenuEntry[] {
+export function selectionItems(loaded?: LoadedWorktree[] | null): MenuEntry[] {
 	const entries = store.selectedEntries();
 	const n = entries.length;
 	const agent = store.selectedAgent();
 	const allWorktrees = n > 0 && entries.every((e) => Boolean(e.c.worktree));
 	const anyWorktree = entries.some((e) => Boolean(e.c.worktree));
+	const worktreeEntry: MenuEntry[] = allWorktrees
+		? loaded?.length
+			? [{ id: "worktree", label: `${n} Worktrees`, items: worktreeMenuEntries(loaded.map((x) => x.w)) }]
+			: loaded === null
+				? [{ id: "worktree", label: "Worktrees", enabled: false }]
+				: [{ id: "worktree", label: `${n} Worktrees…` }]
+		: anyWorktree
+			? [{ id: "worktree", label: "Worktrees", enabled: false }]
+			: [];
 	return [
 		{ id: "open", label: "Open", enabled: false },
 		...(typeof bridge.newWindow === "function" ? [{ id: "open-in-new-window", label: "Open in New Window", enabled: false }] : []),
 		{ id: "branch", label: "Branch", enabled: false },
-		...(allWorktrees ? [{ id: "worktree", label: `${n} Worktrees…` }] : anyWorktree ? [{ id: "worktree", label: "Worktrees…", enabled: false }] : []),
+		...worktreeEntry,
 		{ id: "pin", label: entries.every((e) => e.c.pinned) ? `Unpin ${n} Conversations` : `Pin ${n} Conversations` },
 		{ id: "rename", label: "Rename…", enabled: false },
 		agent ? { id: "move", label: `Move ${n} to Group`, items: groupEntries(agent, entries.every((e) => e.c.group === entries[0].c.group) ? entries[0].c.group : undefined) } : { id: "move", label: `Move ${n} to Group`, enabled: false },
@@ -106,8 +121,10 @@ export function selectionItems(): MenuEntry[] {
 	];
 }
 
-export async function selectionPicked(picked: string | undefined | null): Promise<void> {
+export async function selectionPicked(picked: string | undefined | null, loaded?: LoadedWorktree[]): Promise<void> {
 	const s = store;
+	const action = parseWorktreeAction(picked);
+	if (action) await s.runSelectedWorktreeAction(action, loaded);
 	if (picked === "worktree") await s.worktreeSelected();
 	if (picked === "pin") await s.pinSelected();
 	if (picked?.startsWith("group:")) {
@@ -118,6 +135,19 @@ export async function selectionPicked(picked: string | undefined | null): Promis
 	if (picked?.startsWith("agent:")) await s.moveToAgent(s.selectedEntries().map((e) => ({ agent: e.agent, session: e.c.session })), picked.slice("agent:".length));
 	if (picked === "clear") s.clearSelection();
 	if (picked === "remove") await s.removeSelected();
+}
+
+/** Opens the common-denominator worktree dropdown menu at `where` (used by the selection bar's worktree button). */
+export async function openSelectedWorktreeMenu(where: { x: number; y: number }): Promise<void> {
+	const s = store;
+	const seq = ++menuSeq;
+	const loaded = await s.loadSelectedWorktrees();
+	if (seq !== menuSeq) return;
+	if (loaded === null) return;
+	if (!loaded?.length) return s.worktreeSelected();
+	const picked = await contextMenu(worktreeMenuEntries(loaded.map((x) => x.w)), where);
+	const action = parseWorktreeAction(picked);
+	if (action) await s.runSelectedWorktreeAction(action, loaded);
 }
 
 /** What a conversation's right click offers. */
@@ -231,7 +261,13 @@ function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }
 	const picked = s.selected.has(key);
 	// The menu of a row among several selected is the selection's. A row that is not selected has its own, and takes the selection's place.
 	const menu = async (where?: { x: number; y: number }) => {
-		if (picked && s.selected.size > 1) return selectionPicked(await contextMenu(selectionItems(), where));
+		const seq = ++menuSeq;
+		if (picked && s.selected.size > 1) {
+			const entries = s.selectedEntries();
+			const loaded = entries.length > 1 && entries.every((e) => Boolean(e.c.worktree)) ? await s.loadSelectedWorktrees() : undefined;
+			if (seq !== menuSeq) return;
+			return selectionPicked(await contextMenu(selectionItems(loaded), where), loaded ?? undefined);
+		}
 		if (!picked) s.clearSelection();
 		await conversationPicked(agent, c, await contextMenu(conversationItems(c, movable, agent), where));
 	};

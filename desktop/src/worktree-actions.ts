@@ -10,6 +10,23 @@ export interface WorktreePickerItem {
 	tone?: "bad";
 }
 
+export interface WorktreeMenuEntry {
+	id: string;
+	label: string;
+	enabled?: boolean;
+	separator?: boolean;
+	danger?: boolean;
+}
+
+const WORKTREE_ACTION_SET = new Set<string>(["merge", "squash", "update", "commit", "discard", "keep"]);
+
+/** Parses a menu entry id produced by `worktreeMenuEntries` (`worktree:<action>`). */
+export function parseWorktreeAction(id: string | undefined | null): WorktreeAction | undefined {
+	if (!id?.startsWith("worktree:")) return undefined;
+	const action = id.slice("worktree:".length);
+	return WORKTREE_ACTION_SET.has(action) ? (action as WorktreeAction) : undefined;
+}
+
 export const WORKTREE_COMMIT_PROMPT = "Commit what you changed in this worktree that is meant to stay, with a message that says what it does.";
 
 /** Whether discarding this worktree loses neither unmerged commits nor uncommitted changes. */
@@ -84,4 +101,29 @@ export function multiWorktreePicker(list: WorktreeInfo[]): { title: string; item
 	if (actions.includes("discard")) items.push({ value: "discard", label: `Discard ${n} worktrees…`, about: allSafe ? "Everything in them is merged" : unsafe.length === n ? "Their changes and branches are deleted" : `${unsafe.length} of ${n} have unmerged or uncommitted changes`, tone: allSafe ? undefined : "bad" });
 	if (actions.includes("keep")) items.push({ value: "keep", label: `Discard ${n}, keep their branches`, about: totalDirty ? `Deletes the folders and uncommitted files, keeps all ${n} branches in git` : `Deletes the folders but keeps all ${n} branches in git` });
 	return { title, items, sameBase, unsafe };
+}
+
+/**
+ * Clickable menu entries (for a context submenu or the selection bar's dropdown) offering strictly
+ * the common denominator of what every selected worktree's chip shows.
+ */
+export function worktreeMenuEntries(list: WorktreeInfo[]): WorktreeMenuEntry[] {
+	if (!list.length) return [];
+	const n = list.length;
+	const actions = commonWorktreeActions(list);
+	const bases = [...new Set(list.map((w) => w.base))];
+	const sameBase = bases.length === 1 ? bases[0] : undefined;
+	const allSafe = list.every((w) => worktreeSafeToDiscard(w));
+	const out: WorktreeMenuEntry[] = [];
+	if (actions.includes("merge")) out.push({ id: "worktree:merge", label: n === 1 ? `Merge into ${list[0].base}` : sameBase ? `Merge ${n} into ${sameBase}` : `Merge ${n} into Their Bases` });
+	if (actions.includes("squash")) out.push({ id: "worktree:squash", label: n === 1 ? `Squash into ${list[0].base}` : sameBase ? `Squash ${n} into ${sameBase}` : `Squash ${n} into Their Bases` });
+	if (actions.includes("update")) out.push({ id: "worktree:update", label: n === 1 ? `Update from ${list[0].base}` : sameBase ? `Update ${n} from ${sameBase}` : `Update ${n} from Their Bases` });
+	if (actions.includes("commit")) out.push({ id: "worktree:commit", label: n === 1 ? "Ask the Agent to Commit" : "Ask the Agents to Commit" });
+	if (out.length && (actions.includes("discard") || actions.includes("keep"))) out.push({ id: "sep-worktree", label: "", separator: true });
+	if (actions.includes("discard")) {
+		const label = n === 1 ? (allSafe ? "Discard Worktree" : "Discard Worktree…") : allSafe ? `Discard ${n} Worktrees` : `Discard ${n} Worktrees…`;
+		out.push({ id: "worktree:discard", label, danger: !allSafe });
+	}
+	if (actions.includes("keep")) out.push({ id: "worktree:keep", label: n === 1 ? "Discard, Keep Branch" : `Discard ${n}, Keep Branches` });
+	return out;
 }
