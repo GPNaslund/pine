@@ -1,4 +1,4 @@
-import { FolderPlusIcon, PaletteIcon, PencilLineIcon, SettingsIcon, StarIcon, StarOffIcon, Trash2Icon, XIcon } from "lucide-react";
+import { FolderPlusIcon, GitBranchIcon, PaletteIcon, PencilLineIcon, SettingsIcon, StarIcon, StarOffIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { CommandGroup, CommandItem } from "@/components/ui/command";
 import { Kbd } from "@/components/ui/kbd";
@@ -144,6 +144,7 @@ function SelectionBar() {
 	const s = store;
 	const entries = s.selectedEntries();
 	const unpin = entries.length > 0 && entries.every((e) => e.c.pinned);
+	const allWorktrees = entries.length > 0 && entries.every((e) => Boolean(e.c.worktree));
 	useEffect(() => {
 		const key = (e: KeyboardEvent) => {
 			// Escape belongs to whatever is open over the page first: a menu, a dialog, a field being typed in.
@@ -158,6 +159,12 @@ function SelectionBar() {
 		<SidebarMenu>
 			<SidebarMenuItem data-slot="selection-bar" className="flex items-center gap-1">
 				<span data-slot="selection-count" className="min-w-0 flex-1 truncate px-2 font-medium">{`${entries.length} selected`}</span>
+				{allWorktrees ? (
+					<HoverTooltip>
+						<TooltipTrigger render={<SidebarMenuButton data-selection-action="worktree" className="w-8 flex-none" aria-label={entries.length === 1 ? "Worktree options" : `Worktree options for ${entries.length} worktrees`} onClick={() => void s.worktreeSelected()} />}><GitBranchIcon /></TooltipTrigger>
+						<TooltipContent side="bottom">{entries.length === 1 ? "Worktree…" : `${entries.length} worktrees…`}</TooltipContent>
+					</HoverTooltip>
+				) : null}
 				<HoverTooltip>
 					<TooltipTrigger render={<SidebarMenuButton data-selection-action="pin" className="w-8 flex-none" aria-label={unpin ? "Unpin the selected conversations" : "Pin the selected conversations"} onClick={() => void s.pinSelected()} />}>{unpin ? <StarOffIcon /> : <StarIcon />}</TooltipTrigger>
 					<TooltipContent side="bottom">{unpin ? "Unpin them" : "Pin them"}</TooltipContent>

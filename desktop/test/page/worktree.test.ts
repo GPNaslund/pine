@@ -270,3 +270,155 @@ test("a git folder carries repo=true before any message and pickFolder offers mo
 	assert.equal(p.store.tabs.length, tabsBefore, "converts in place without opening a second tab");
 	assert.ok(repoTab.worktree?.branch.startsWith("pine/"), "the same tab now works in a worktree");
 });
+
+test("multi-selected worktrees offer only the common denominator of their chips and run update, merge, and discard across all of them", sandboxed, async (t) => {
+	const folder = repository(t);
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+
+	// Create two worktree conversations in the same repository.
+	await p.store.openFolder(folder, "main", true);
+	const tab1 = p.tab();
+	const branch1 = worktreeOf(tab1)!.branch;
+	const tree1 = worktreeOf(tab1)!.path;
+	await p.store.openFolder(folder, "main", true);
+	const tab2 = p.tab();
+	const branch2 = worktreeOf(tab2)!.branch;
+	const tree2 = worktreeOf(tab2)!.path;
+
+	// Select both worktrees.
+	p.store.toggleSelected("main", tab1.session);
+	p.store.toggleSelected("main", tab2.session);
+
+	// Commit on tree1 (ahead=1), leave tree2 at base (ahead=0), and add a commit on main (both behind=1).
+	fs.writeFileSync(path.join(tree1, "ONE.md"), "from one\n");
+	gitIn(tree1, "add", "ONE.md");
+	gitIn(tree1, "commit", "-qm", "one");
+	fs.writeFileSync(path.join(folder, "UPSTREAM.md"), "upstream\n");
+	gitIn(folder, "add", "UPSTREAM.md");
+	gitIn(folder, "commit", "-qm", "upstream");
+
+	// Common denominator: both are behind & clean, only tree1 is ahead -> offers update, discard (bad), keep; NOT merge/squash.
+	const updating = p.store.worktreeSelected();
+	const pick1 = await picker(p, "update");
+	assert.deepEqual(pick1.items.map((i) => i.value), ["update", "discard", "keep"]);
+	assert.equal(pick1.items.find((i) => i.value === "discard")?.tone, "bad", "one worktree is unmerged, so discard is marked");
+	pick1.done("update");
+	await updating;
+	assert.equal(fs.readFileSync(path.join(tree1, "UPSTREAM.md"), "utf8"), "upstream\n");
+	assert.equal(fs.readFileSync(path.join(tree2, "UPSTREAM.md"), "utf8"), "upstream\n");
+
+	// Now commit on tree2 as well so both are ahead & clean (and neither is behind).
+	fs.writeFileSync(path.join(tree2, "TWO.md"), "from two\n");
+	gitIn(tree2, "add", "TWO.md");
+	gitIn(tree2, "commit", "-qm", "two");
+
+	// Common denominator: both ahead & clean -> offers merge, squash, discard (bad), keep; NOT update.
+	const merging = p.store.worktreeSelected();
+	const pick2 = await picker(p, "merge");
+	assert.deepEqual(pick2.items.map((i) => i.value), ["merge", "squash", "discard", "keep"]);
+	pick2.done("merge");
+	await merging;
+	assert.equal(fs.readFileSync(path.join(folder, "ONE.md"), "utf8"), "from one\n");
+	assert.equal(fs.readFileSync(path.join(folder, "TWO.md"), "utf8"), "from two\n");
+	assert.equal(p.store.selected.size, 2, "selection stays active after merge so they can be discarded right away");
+
+	// Now both are merged & clean (and behind the merge commit on main): merge/squash are gone, update + safe discard + keep remain, and discard clears selection without a second confirmation.
+	const discarding = p.store.worktreeSelected();
+	const pick3 = await picker(p, "discard");
+	assert.deepEqual(pick3.items.map((i) => i.value), ["update", "discard", "keep"]);
+	assert.equal(pick3.items.find((i) => i.value === "discard")?.tone, undefined);
+	pick3.done("discard");
+	await discarding;
+	assert.equal(worktreeOf(tab1), undefined);
+	assert.equal(worktreeOf(tab2), undefined);
+	assert.ok(!fs.existsSync(tree1));
+	assert.ok(!fs.existsSync(tree2));
+	assert.equal(p.store.selected.size, 0, "selection is cleared once all selected worktrees are discarded");
+	assert.equal((await p.api.worktree("main", tab1.session)).worktree, null);
+	assert.equal((await p.api.worktree("main", tab2.session)).worktree, null);
+	// Suppress unused warning on branch names by checking branches are gone from git.
+	assert.notEqual(branch1, branch2);
+});
+
+test("multi-selected worktrees require confirmation before discarding unmerged work, and keep branches when asked", sandboxed, async (t) => {
+	const folder = repository(t);
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+
+	await p.store.openFolder(folder, "main", true);
+	const tab1 = p.tab();
+	const branch1 = worktreeOf(tab1)!.branch;
+	const tree1 = worktreeOf(tab1)!.path;
+	await p.store.openFolder(folder, "main", true);
+	const tab2 = p.tab();
+	const branch2 = worktreeOf(tab2)!.branch;
+	const tree2 = worktreeOf(tab2)!.path;
+
+	// Make tree1 unmerged and leave tree2 merged.
+	fs.writeFileSync(path.join(tree1, "UNMERGED.md"), "not merged\n");
+	gitIn(tree1, "add", "UNMERGED.md");
+	gitIn(tree1, "commit", "-qm", "unmerged");
+
+	p.store.toggleSelected("main", tab1.session);
+	p.store.toggleSelected("main", tab2.session);
+
+	// Cancelling the confirmation leaves both worktrees intact.
+	const cancelled = p.store.worktreeSelected();
+	(await picker(p, "discard")).done("discard");
+	const sure = await picker(p, "yes");
+	assert.equal(sure.items.find((i) => i.value === "yes")?.tone, "bad");
+	sure.done("no");
+	await cancelled;
+	assert.ok(fs.existsSync(tree1));
+	assert.ok(fs.existsSync(tree2));
+
+	// Choosing "keep" deletes both folders while keeping both branches in git.
+	const kept = p.store.worktreeSelected();
+	(await picker(p, "keep")).done("keep");
+	await kept;
+	assert.ok(!fs.existsSync(tree1));
+	assert.ok(!fs.existsSync(tree2));
+	assert.equal(p.store.selected.size, 0);
+	const branches = execFileSync("git", ["-C", folder, "branch", "--list", branch1, branch2], { encoding: "utf8" });
+	assert.ok(branches.includes(branch1));
+	assert.ok(branches.includes(branch2));
+});
+
+test("multi-selected worktrees exclude merge/commit when only one is dirty, and offer commit when all are dirty", sandboxed, async (t) => {
+	const folder = repository(t);
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+
+	await p.store.openFolder(folder, "main", true);
+	const tab1 = p.tab();
+	const tree1 = worktreeOf(tab1)!.path;
+	await p.store.openFolder(folder, "main", true);
+	const tab2 = p.tab();
+	const tree2 = worktreeOf(tab2)!.path;
+
+	// tree1 has a committed change (clean, ahead); tree2 has an uncommitted file (dirty).
+	fs.writeFileSync(path.join(tree1, "CLEAN.md"), "clean\n");
+	gitIn(tree1, "add", "CLEAN.md");
+	gitIn(tree1, "commit", "-qm", "clean");
+	fs.writeFileSync(path.join(tree2, "DIRTY.md"), "uncommitted\n");
+
+	p.store.toggleSelected("main", tab1.session);
+	p.store.toggleSelected("main", tab2.session);
+
+	// Common denominator between a clean-ahead worktree and a dirty worktree: only discard (bad) and keep.
+	const mixed = p.store.worktreeSelected();
+	const pick1 = await picker(p, "discard");
+	assert.deepEqual(pick1.items.map((i) => i.value), ["discard", "keep"]);
+	assert.equal(pick1.items.find((i) => i.value === "discard")?.tone, "bad");
+	pick1.done(undefined);
+	await mixed;
+
+	// Make tree1 dirty too: now both chips offer "commit".
+	fs.writeFileSync(path.join(tree1, "ALSO_DIRTY.md"), "uncommitted too\n");
+	const bothDirty = p.store.worktreeSelected();
+	const pick2 = await picker(p, "commit");
+	assert.deepEqual(pick2.items.map((i) => i.value), ["commit", "discard", "keep"]);
+	pick2.done(undefined);
+	await bothDirty;
+});

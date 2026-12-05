@@ -241,9 +241,11 @@ conversations for good.
 
 **Several at once.** `⌘`-click a conversation to select it or take it out; click one, then
 `⇧`-click another, to select all between, as in an editor's file list. The toolbar's place then
-says how many, with Pin, Remove and `✕` (`esc`). The right click of a selected row is for all of
-them: Pin, Move to Group, Move to Agent, and Remove, which asks once and removes them all; what is
-for one conversation is greyed out.
+says how many, with Worktrees (when all selected are in worktrees), Pin, Remove and `✕` (`esc`).
+The right click of a selected row is for all of them: Worktrees… (offering only the actions common
+to every selected worktree's chip: merge, squash, update, ask to commit, discard), Pin, Move to
+Group, Move to Agent, and Remove, which asks once and removes them all; what is for one
+conversation is greyed out.
 
 **Dragging.** Drag a conversation, the selection, or a group by its line (which moves its
 conversations with it) onto a group of the same agent, onto the agent's line to remove them from

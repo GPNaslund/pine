@@ -83,14 +83,17 @@ async function groupPicked(agent: string, sessions: string[], picked: string): P
  * order, for all of them. What is done to one conversation at a time (open it, branch it, rename it) is greyed out,
  * and so is a group for conversations of several agents: a group is one agent's. Remove removes them all, after one yes.
  */
-function selectionItems(): MenuEntry[] {
+export function selectionItems(): MenuEntry[] {
 	const entries = store.selectedEntries();
 	const n = entries.length;
 	const agent = store.selectedAgent();
+	const allWorktrees = n > 0 && entries.every((e) => Boolean(e.c.worktree));
+	const anyWorktree = entries.some((e) => Boolean(e.c.worktree));
 	return [
 		{ id: "open", label: "Open", enabled: false },
 		...(typeof bridge.newWindow === "function" ? [{ id: "open-in-new-window", label: "Open in New Window", enabled: false }] : []),
 		{ id: "branch", label: "Branch", enabled: false },
+		...(allWorktrees ? [{ id: "worktree", label: `${n} Worktrees…` }] : anyWorktree ? [{ id: "worktree", label: "Worktrees…", enabled: false }] : []),
 		{ id: "pin", label: entries.every((e) => e.c.pinned) ? `Unpin ${n} Conversations` : `Pin ${n} Conversations` },
 		{ id: "rename", label: "Rename…", enabled: false },
 		agent ? { id: "move", label: `Move ${n} to Group`, items: groupEntries(agent, entries.every((e) => e.c.group === entries[0].c.group) ? entries[0].c.group : undefined) } : { id: "move", label: `Move ${n} to Group`, enabled: false },
@@ -102,8 +105,9 @@ function selectionItems(): MenuEntry[] {
 	];
 }
 
-async function selectionPicked(picked: string | undefined | null): Promise<void> {
+export async function selectionPicked(picked: string | undefined | null): Promise<void> {
 	const s = store;
+	if (picked === "worktree") await s.worktreeSelected();
 	if (picked === "pin") await s.pinSelected();
 	if (picked?.startsWith("group:")) {
 		const agent = s.selectedAgent();

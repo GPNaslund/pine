@@ -1,0 +1,87 @@
+import type { WorktreeInfo } from "./api.ts";
+import { plural } from "./text.ts";
+
+export type WorktreeAction = "merge" | "squash" | "update" | "commit" | "discard" | "keep";
+
+export interface WorktreePickerItem {
+	value: WorktreeAction;
+	label: string;
+	about?: string;
+	tone?: "bad";
+}
+
+export const WORKTREE_COMMIT_PROMPT = "Commit what you changed in this worktree that is meant to stay, with a message that says what it does.";
+
+/** Whether discarding this worktree loses neither unmerged commits nor uncommitted changes. */
+export const worktreeSafeToDiscard = (w: WorktreeInfo): boolean => Boolean(w.merged && !w.dirty);
+
+/**
+ * The actions a single worktree's chip offers right now, matching what the daemon accepts for it:
+ * merging and updating need a clean worktree (and update needs the folder on disk); committing needs
+ * uncommitted changes on disk; discarding is always available.
+ */
+export function worktreeActions(w: WorktreeInfo): WorktreeAction[] {
+	const out: WorktreeAction[] = [];
+	if (w.mergeable && w.ahead && !w.dirty) out.push("merge", "squash");
+	if (w.behind && !w.dirty && !w.gone) out.push("update");
+	if (w.dirty && !w.gone) out.push("commit");
+	out.push("discard", "keep");
+	return out;
+}
+
+/** Actions offered by every worktree's chip in `list` (their intersection, in chip order). */
+export function commonWorktreeActions(list: WorktreeInfo[]): WorktreeAction[] {
+	if (!list.length) return [];
+	const [first, ...rest] = list.map((w) => worktreeActions(w));
+	const sets = rest.map((a) => new Set(a));
+	return first.filter((a) => sets.every((s) => s.has(a)));
+}
+
+/** The picker title and items for one worktree's chip. */
+export function singleWorktreePicker(w: WorktreeInfo): { title: string; items: WorktreePickerItem[] } {
+	const actions = worktreeActions(w);
+	const stand = `${plural(w.ahead, "commit")} ahead of ${w.base}${w.behind ? `, ${w.behind} behind` : ""}${w.dirty ? `, ${plural(w.dirty, "file")} not committed` : ""}`;
+	const safe = worktreeSafeToDiscard(w);
+	const items: WorktreePickerItem[] = [];
+	if (actions.includes("merge")) items.push({ value: "merge", label: `Merge into ${w.base}`, about: stand });
+	if (actions.includes("squash")) items.push({ value: "squash", label: `Squash into ${w.base}`, about: "All of it as one commit" });
+	if (actions.includes("update")) items.push({ value: "update", label: `Update from ${w.base}`, about: `Bring the ${plural(w.behind, "new commit")} from ${w.base} into the worktree` });
+	if (actions.includes("commit")) items.push({ value: "commit", label: "Ask the agent to commit", about: "A merge only includes committed changes" });
+	if (actions.includes("discard")) items.push({ value: "discard", label: "Discard the worktree…", about: safe ? "Everything in it is merged" : "The worktree's changes and branch are deleted", tone: safe ? undefined : "bad" });
+	if (actions.includes("keep")) items.push({ value: "keep", label: "Discard, keep the branch", about: `Deletes the folder but keeps ${w.branch} in git` });
+	return { title: `${w.branch} · ${stand}`, items };
+}
+
+/**
+ * The picker title and items for several selected worktrees: strictly the common denominator of what
+ * each worktree's chip offers, and discarding is marked safe only when every worktree is merged and clean.
+ */
+export function multiWorktreePicker(list: WorktreeInfo[]): { title: string; items: WorktreePickerItem[]; sameBase?: string; unsafe: WorktreeInfo[] } {
+	const n = list.length;
+	const actions = commonWorktreeActions(list);
+	const bases = [...new Set(list.map((w) => w.base))];
+	const sameBase = bases.length === 1 ? bases[0] : undefined;
+	const aheadCount = list.filter((w) => w.ahead > 0).length;
+	const behindCount = list.filter((w) => w.behind > 0).length;
+	const dirtyCount = list.filter((w) => w.dirty > 0).length;
+	const goneCount = list.filter((w) => w.gone).length;
+	const parts: string[] = [];
+	if (aheadCount) parts.push(aheadCount === n ? "all ahead" : `${aheadCount} ahead`);
+	if (behindCount) parts.push(behindCount === n ? "all behind" : `${behindCount} behind`);
+	if (dirtyCount) parts.push(dirtyCount === n ? "all with uncommitted changes" : `${dirtyCount} with uncommitted changes`);
+	if (goneCount) parts.push(`${goneCount} missing folder`);
+	if (!parts.length) parts.push("all up to date");
+	const title = `${plural(n, "worktree")}${sameBase ? ` on ${sameBase}` : ""} · ${parts.join(", ")}`;
+	const unsafe = list.filter((w) => !worktreeSafeToDiscard(w));
+	const allSafe = unsafe.length === 0;
+	const totalCommits = list.reduce((sum, w) => sum + w.ahead, 0);
+	const totalDirty = list.reduce((sum, w) => sum + w.dirty, 0);
+	const items: WorktreePickerItem[] = [];
+	if (actions.includes("merge")) items.push({ value: "merge", label: sameBase ? `Merge ${n} worktrees into ${sameBase}` : `Merge ${n} worktrees into their bases`, about: `${plural(totalCommits, "commit")} across ${n} worktrees` });
+	if (actions.includes("squash")) items.push({ value: "squash", label: sameBase ? `Squash ${n} worktrees into ${sameBase}` : `Squash ${n} worktrees into their bases`, about: "Each worktree as one commit" });
+	if (actions.includes("update")) items.push({ value: "update", label: sameBase ? `Update ${n} worktrees from ${sameBase}` : `Update ${n} worktrees from their bases`, about: sameBase ? `Bring new commits from ${sameBase} into each worktree` : "Bring new commits from each base into its worktree" });
+	if (actions.includes("commit")) items.push({ value: "commit", label: "Ask the agents to commit", about: `${plural(totalDirty, "file")} not committed · a merge only includes committed changes` });
+	if (actions.includes("discard")) items.push({ value: "discard", label: `Discard ${n} worktrees…`, about: allSafe ? "Everything in them is merged" : unsafe.length === n ? "Their changes and branches are deleted" : `${unsafe.length} of ${n} have unmerged or uncommitted changes`, tone: allSafe ? undefined : "bad" });
+	if (actions.includes("keep")) items.push({ value: "keep", label: `Discard ${n}, keep their branches`, about: totalDirty ? `Deletes the folders and uncommitted files, keeps all ${n} branches in git` : `Deletes the folders but keeps all ${n} branches in git` });
+	return { title, items, sameBase, unsafe };
+}

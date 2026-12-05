@@ -22,6 +22,7 @@ import { applyAppearance, applyLook, cleanLook, type ThemeEntry } from "./theme.
 import * as dock from "./dock.ts";
 import { STANDING_WEIGHT, type Standing } from "./standing.ts";
 import { activity, activityFirst, type AgentBody, agentBody, agentOrder, compareBy, DEFAULT_SORT, defaultGroupBy, isSort, type Sort, conversationKey, isPinned, type AutomationLists, type AutomationSection, automationSections, type ConversationSection, conversationSections, dayOf, DEFAULT_LENS, LENSES, type Entry, FILTERS, type Filter, type FolderView, folderView, freshLensViews, GROUP_BY, type GroupBy, groupByOf, inScope, isLens, type Lens, type LensView, mostStanding, passes, projectKey, toggledIn, viewKey, viewKeyAgent, viewKeyLens, WOKE_SHOWN, wokeTargets, woken, type WorkLists, type WorkSection, workSections } from "./lenses.ts";
+import { multiWorktreePicker, singleWorktreePicker, WORKTREE_COMMIT_PROMPT, worktreeSafeToDiscard } from "./worktree-actions.ts";
 
 /** The reasoning levels, each with what it means for the answer. */
 export const REASONING_ABOUT: Record<string, string> = { off: "answers at once", minimal: "a moment of thought", low: "thinks briefly", medium: "thinks it through", high: "thinks long", xhigh: "thinks very long", max: "as long as the model can" };
@@ -3962,10 +3963,20 @@ export class Store extends Model {
 
 	/** What a conversation's tabs and the side bar show of its folder and worktree, as the daemon says now. */
 	private async followWorktree(agent: string, session: string): Promise<void> {
-		const [folder, tree] = await Promise.all([api.folder(agent, session).catch(() => undefined), api.worktree(agent, session).catch(() => undefined)]);
-		const worktree = tree?.worktree ? { branch: tree.worktree.branch, base: tree.worktree.base, path: tree.worktree.path, repo: tree.worktree.repo } : undefined;
-		for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent && t.session === session) ((t.folder = folder?.folder), (t.repo = folder?.repo), (t.worktree = worktree), t.codeTick++, t.touch());
-		await this.refreshConversations(agent);
+		await this.followWorktrees([{ agent, session }]);
+	}
+
+	/** Refreshes open tabs and sidebar rows for several conversations whose worktrees changed. */
+	private async followWorktrees(items: Array<{ agent: string; session: string }>): Promise<void> {
+		const open = items.filter(({ agent, session }) => this.tabs.some((t) => t.kind === "chat" && t.agent === agent && t.session === session));
+		await Promise.all(
+			open.map(async ({ agent, session }) => {
+				const [folder, tree] = await Promise.all([api.folder(agent, session).catch(() => undefined), api.worktree(agent, session).catch(() => undefined)]);
+				const worktree = tree?.worktree ? { branch: tree.worktree.branch, base: tree.worktree.base, path: tree.worktree.path, repo: tree.worktree.repo } : undefined;
+				for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent && t.session === session) ((t.folder = folder?.folder), (t.repo = folder?.repo), (t.worktree = worktree), t.codeTick++, t.touch());
+			}),
+		);
+		await Promise.all([...new Set(items.map((i) => i.agent))].map((agent) => this.refreshConversations(agent)));
 	}
 
 	/** Move a conversation into a worktree of its folder's repository. */
@@ -3987,32 +3998,160 @@ export class Store extends Model {
 			const make = await this.pick({ title: "Work in a worktree?", items: [{ value: "make", label: "Make a worktree of this folder", about: "A separate checkout of the repository on a branch pine/<name>. Files of other conversations are not touched, and you merge it back when the work is done." }, { value: "no", label: "Cancel" }] });
 			return make === "make" ? this.makeWorktree(tab) : undefined;
 		}
-		const stand = `${plural(w.ahead, "commit")} ahead of ${w.base}${w.behind ? `, ${w.behind} behind` : ""}${w.dirty ? `, ${plural(w.dirty, "file")} not committed` : ""}`;
-		const items: Array<{ value: string; label: string; about?: string; tone?: "bad" }> = [];
-		if (w.mergeable && w.ahead) items.push({ value: "merge", label: `Merge into ${w.base}`, about: stand }, { value: "squash", label: `Squash into ${w.base}`, about: "All of it as one commit" });
-		if (w.behind) items.push({ value: "update", label: `Update from ${w.base}`, about: `Bring the ${plural(w.behind, "new commit")} from ${w.base} into the worktree` });
-		if (w.dirty) items.push({ value: "commit", label: "Ask the agent to commit", about: "A merge only includes committed changes" });
-		items.push({ value: "discard", label: "Discard the worktree…", about: w.merged && !w.dirty ? "Everything in it is merged" : "The worktree's changes and branch are deleted", tone: w.merged && !w.dirty ? undefined : "bad" });
-		items.push({ value: "keep", label: "Discard, keep the branch", about: `Deletes the folder but keeps ${w.branch} in git` });
-		const chosen = await this.pick({ title: `${w.branch} · ${stand}`, items });
+		await this.runWorktreeMenu(tab.agent, tab.session, w, tab);
+	}
+
+	private async runWorktreeMenu(agent: string, session: string, w: WorktreeInfo, tab?: Tab): Promise<void> {
+		const chosen = await this.pick(singleWorktreePicker(w));
 		if (!chosen) return;
 		if (chosen === "merge" || chosen === "squash") {
-			const r = await this.attempt(() => api.mergeWorktree(tab.agent, tab.session, chosen));
+			const r = await this.attempt(() => api.mergeWorktree(agent, session, chosen));
 			if (r) this.flash(`${plural(r.commits, "commit")} of ${w.branch} ${r.how === "squash" ? "squashed into" : "merged into"} ${w.base}${r.how === "ff" ? " (a fast-forward)" : ""}.`, "good");
 		} else if (chosen === "update") {
-			const r = await this.attempt(() => api.updateWorktree(tab.agent, tab.session));
+			const r = await this.attempt(() => api.updateWorktree(agent, session));
 			if (r) this.flash("conflicts" in r ? `${w.base} and the worktree both changed ${r.conflicts.join(", ")}, so nothing was merged. Ask the agent to merge ${w.base} and resolve the conflicts.` : `The worktree now has the ${plural(r.merged, "new commit")} from ${w.base}.`, "conflicts" in r ? "bad" : "good");
 		} else if (chosen === "commit") {
-			await this.submit(tab, "Commit what you changed in this worktree that is meant to stay, with a message that says what it does.", "queue");
+			if (tab) await this.submit(tab, WORKTREE_COMMIT_PROMPT, "queue", true);
+			else if (await this.attempt(() => api.prompt(agent, WORKTREE_COMMIT_PROMPT, session, undefined, "queue", undefined, undefined, !this.remote))) this.flash(`Asked ${this.titleOf(agent, session)} to commit.`, "muted", 4000);
 		} else {
-			if (chosen === "discard" && !(w.merged && !w.dirty)) {
+			if (chosen === "discard" && !worktreeSafeToDiscard(w)) {
 				const sure = await this.pick({ title: `Delete ${w.branch} and everything in it?`, items: [{ value: "yes", label: "Delete it", about: `${plural(w.ahead, "commit")} not merged${w.dirty ? `, ${plural(w.dirty, "changed file")}` : ""}. This cannot be undone.`, tone: "bad" }, { value: "no", label: "Cancel" }] });
 				if (sure !== "yes") return;
 			}
-			const r = await this.attempt(() => api.discardWorktree(tab.agent, tab.session, chosen === "keep"));
-			if (r) tab.note(`The worktree is removed${chosen === "keep" ? `, but the branch ${w.branch} is kept` : ""}. This conversation works in ${r.folder ? tilde(r.folder) : "the agent's workspace"} again.`);
+			const r = await this.attempt(() => api.discardWorktree(agent, session, chosen === "keep"));
+			if (r) {
+				const text = `The worktree is removed${chosen === "keep" ? `, but the branch ${w.branch} is kept` : ""}. This conversation works in ${r.folder ? tilde(r.folder) : "the agent's workspace"} again.`;
+				if (tab) tab.note(text);
+				else this.flash(text, "muted", 4000);
+			}
 		}
-		await this.followWorktree(tab.agent, tab.session);
+		await this.followWorktree(agent, session);
+	}
+
+	/**
+	 * Worktree actions for all selected worktree conversations: only the common denominator of what
+	 * each selected worktree's chip offers. Operations run sequentially so merges/discards in the
+	 * same repository do not race on git refs or locks.
+	 */
+	async worktreeSelected(): Promise<void> {
+		const entries = this.selectedEntries();
+		if (!entries.length || !entries.every((e) => Boolean(e.c.worktree))) return;
+		if (entries.length === 1) {
+			const [{ agent, c }] = entries;
+			const open = this.tabs.find((t) => t.kind === "chat" && t.agent === agent && t.session === c.session);
+			if (open) return this.worktreeMenu(open);
+			const w = (await this.loadPick(`Worktree of ${agent} · ${c.session}`, () => api.worktree(agent, c.session)))?.worktree;
+			if (w === undefined) return;
+			if (!w) {
+				await this.refreshConversations(agent);
+				return this.flash(`${this.titleOf(agent, c.session)} is no longer in a worktree.`, "bad");
+			}
+			return this.runWorktreeMenu(agent, c.session, w);
+		}
+		const loaded = await this.loadPick(plural(entries.length, "worktree"), () => Promise.all(entries.map(async (e) => ({ entry: e, worktree: (await api.worktree(e.agent, e.c.session)).worktree }))));
+		if (!loaded) return;
+		const missing = loaded.filter((x) => !x.worktree);
+		if (missing.length) {
+			await Promise.all([...new Set(entries.map((e) => e.agent))].map((agent) => this.refreshConversations(agent)));
+			return this.flash(missing.length === 1 ? `${this.titleOf(missing[0].entry.agent, missing[0].entry.c.session)} is no longer in a worktree.` : `${plural(missing.length, "selected conversation")} are no longer in a worktree.`, "bad");
+		}
+		const list = loaded.map((x) => ({ agent: x.entry.agent, session: x.entry.c.session, w: x.worktree! }));
+		const { title, items, sameBase, unsafe } = multiWorktreePicker(list.map((x) => x.w));
+		const chosen = await this.pick({ title, items });
+		if (!chosen) return;
+		if (chosen === "merge" || chosen === "squash") {
+			let done = 0;
+			let totalCommits = 0;
+			const failed: Array<{ branch: string; error: string }> = [];
+			for (const item of list) {
+				try {
+					const r = await api.mergeWorktree(item.agent, item.session, chosen);
+					done++;
+					totalCommits += r.commits;
+				} catch (e) {
+					failed.push({ branch: item.w.branch, error: errText(e) });
+				}
+			}
+			await this.followWorktrees(list);
+			const verb = chosen === "squash" ? "Squashed" : "Merged";
+			if (!failed.length) this.flash(`${verb} ${plural(done, "worktree")}${sameBase ? ` into ${sameBase}` : ""} (${plural(totalCommits, "commit")}).`, "good");
+			else if (done) this.flash(`${verb} ${done} of ${list.length} worktrees. Failed: ${failed.map((f) => `${f.branch} (${f.error})`).join("; ")}`, "bad");
+			else this.flash(`Could not ${chosen} the selected worktrees: ${failed.map((f) => `${f.branch} (${f.error})`).join("; ")}`, "bad");
+		} else if (chosen === "update") {
+			let updated = 0;
+			const conflicts: Array<{ branch: string; files: string[] }> = [];
+			const failed: Array<{ branch: string; error: string }> = [];
+			for (const item of list) {
+				try {
+					const r = await api.updateWorktree(item.agent, item.session);
+					if ("conflicts" in r) conflicts.push({ branch: item.w.branch, files: r.conflicts });
+					else updated++;
+				} catch (e) {
+					failed.push({ branch: item.w.branch, error: errText(e) });
+				}
+			}
+			await this.followWorktrees(list);
+			if (!conflicts.length && !failed.length) this.flash(`Updated ${plural(updated, "worktree")}${sameBase ? ` from ${sameBase}` : ""}.`, "good");
+			else {
+				const parts: string[] = [];
+				if (updated) parts.push(`Updated ${updated} of ${list.length} worktrees`);
+				if (conflicts.length) parts.push(`Conflicts in ${conflicts.map((c) => `${c.branch} (${c.files.join(", ")})`).join("; ")}`);
+				if (failed.length) parts.push(`Failed: ${failed.map((f) => `${f.branch} (${f.error})`).join("; ")}`);
+				this.flash(`${parts.join(". ")}.`, "bad");
+			}
+		} else if (chosen === "commit") {
+			let sent = 0;
+			const failed: Array<{ branch: string; error: string }> = [];
+			for (const item of list) {
+				const open = this.tabs.find((t) => t.kind === "chat" && t.agent === item.agent && t.session === item.session);
+				try {
+					if (open) await this.submit(open, WORKTREE_COMMIT_PROMPT, "queue", true);
+					else await api.prompt(item.agent, WORKTREE_COMMIT_PROMPT, item.session, undefined, "queue", undefined, undefined, !this.remote);
+					sent++;
+				} catch (e) {
+					failed.push({ branch: item.w.branch, error: errText(e) });
+				}
+			}
+			await Promise.all([...new Set(list.map((i) => i.agent))].map((agent) => this.refreshConversations(agent)));
+			if (!failed.length) this.flash(`Asked ${plural(sent, "conversation")} to commit.`, "muted", 4000);
+			else this.flash(`Asked ${sent} of ${list.length} conversations to commit. Failed: ${failed.map((f) => `${f.branch} (${f.error})`).join("; ")}`, "bad");
+		} else {
+			if (chosen === "discard" && unsafe.length) {
+				const totalAhead = unsafe.reduce((s, w) => s + w.ahead, 0);
+				const totalDirty = unsafe.reduce((s, w) => s + w.dirty, 0);
+				const detail = [totalAhead ? `${plural(totalAhead, "commit")} not merged` : "", totalDirty ? plural(totalDirty, "changed file") : ""].filter(Boolean).join(", ");
+				const about = detail ? `${detail} across ${plural(unsafe.length, "worktree")}. This cannot be undone.` : `${plural(unsafe.length, "worktree")} may have unmerged work. This cannot be undone.`;
+				const sure = await this.pick({
+					title: `Delete ${plural(list.length, "worktree")} and everything in them?`,
+					items: [
+						{ value: "yes", label: `Delete ${plural(list.length, "worktree")}`, about, tone: "bad" },
+						{ value: "no", label: "Cancel" },
+					],
+				});
+				if (sure !== "yes") return;
+			}
+			const succeeded: Array<{ agent: string; session: string }> = [];
+			const failed: Array<{ branch: string; error: string }> = [];
+			for (const item of list) {
+				try {
+					const r = await api.discardWorktree(item.agent, item.session, chosen === "keep");
+					succeeded.push({ agent: item.agent, session: item.session });
+					const open = this.tabs.find((t) => t.kind === "chat" && t.agent === item.agent && t.session === item.session);
+					if (open) open.note(`The worktree is removed${chosen === "keep" ? `, but the branch ${item.w.branch} is kept` : ""}. This conversation works in ${r.folder ? tilde(r.folder) : "the agent's workspace"} again.`);
+				} catch (e) {
+					failed.push({ branch: item.w.branch, error: errText(e) });
+				}
+			}
+			await this.followWorktrees(list);
+			if (!failed.length) this.clearSelection();
+			else if (succeeded.length) {
+				for (const item of succeeded) this.selected.delete(conversationKey(item.agent, item.session));
+				this.touch();
+			}
+			if (!failed.length) this.flash(`Discarded ${plural(succeeded.length, "worktree")}${chosen === "keep" ? " (branches kept)" : ""}.`, "muted", 4000);
+			else if (succeeded.length) this.flash(`Discarded ${succeeded.length} of ${list.length} worktrees. Failed: ${failed.map((f) => `${f.branch} (${f.error})`).join("; ")}`, "bad");
+			else this.flash(`Could not discard the selected worktrees: ${failed.map((f) => `${f.branch} (${f.error})`).join("; ")}`, "bad");
+		}
 	}
 
 	async refreshConversations(agent?: string): Promise<void> {
