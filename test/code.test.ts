@@ -7,6 +7,7 @@ import { after, test } from "node:test";
 import { PineTui } from "../src/tui/app.ts";
 import { Client } from "../src/tui/client.ts";
 import { diffLines } from "../src/tui/code-pane.ts";
+import { highlightCode } from "../src/tui/highlight.ts";
 import { harness, MCP_STUB, mockMsg, notesOf, rawTextOf, sleep, until, refused } from "./support/harness.ts";
 import { FakeTerminal } from "./support/terminal.ts";
 import { sandboxAvailable } from "../src/security.ts";
@@ -237,8 +238,14 @@ test("home files: a picture, a video or a sound in pine's home is served as what
 });
 
 test("code pane: diff lines are colored and the lines that only name the file are left out", () => {
-	const lines = diffLines("diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-old\n+new\n same\n\\ No newline at end of file\n");
+	const sample = "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-old\n+new\n same\n\\ No newline at end of file\n";
+	const lines = diffLines(sample);
 	assert.deepEqual(lines.map((l) => l.replace(/\x1b\[[0-9;]*m/g, "")), ["@@ -1,2 +1,2 @@", "-old", "+new", " same", "\\ No newline at end of file"]);
+	// Markdown diff blocks in the TUI use the same hunk/add/remove colors as the code pane.
+	const md = highlightCode(sample, "diff");
+	assert.ok(md.some((l) => l.includes("\x1b[36m@@ -1,2 +1,2 @@")), "hunk header is cyan");
+	assert.ok(md.some((l) => l.includes("\x1b[32m+new")), "added line is green");
+	assert.ok(md.some((l) => l.includes("\x1b[31m-old")), "removed line is red");
 });
 
 test("tui: the code pane shows changes, files and tool output; the folder is set from the bar and with pine <folder>", mac, async (t) => {

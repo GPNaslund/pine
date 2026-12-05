@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { isResolved, parseJsonc, resolveTheme, ROLE_NAMES } from "../src/theme-colors.ts";
+import { chroma, contrast, isResolved, parseHex, parseJsonc, resolveTheme, ROLE_NAMES } from "../src/theme-colors.ts";
 import { listThemes, seedThemes, themeInForce } from "../src/themes.ts";
 import { assertPrivate, type Harness, harness, until } from "./support/harness.ts";
 
@@ -24,12 +24,18 @@ test("bundled themes resolve into every role as valid colors across dark and lig
 	for (const f of files) {
 		const t = resolveTheme(parseJsonc(fs.readFileSync(path.join(BUNDLED, f), "utf8")), f);
 		assert.ok(isResolved(t), `${f} resolves every role as a color`);
+		const bg = parseHex(t.colors.bg)!;
+		const add = parseHex(t.colors.add)!;
+		const del = parseHex(t.colors.del)!;
+		assert.ok(chroma(add) >= 0.07 && contrast(add, bg) >= 2.9, `${f} add (${t.colors.add}) is colorful and readable`);
+		assert.ok(chroma(del) >= 0.07 && contrast(del, bg) >= 2.9, `${f} del (${t.colors.del}) is colorful and readable`);
 		kinds.add(t.kind);
 	}
 	assert.deepEqual([...kinds].sort(), ["dark", "light"]);
 	const pmndre = resolveTheme(parseJsonc(fs.readFileSync(path.join(BUNDLED, "pmndre.json"), "utf8")), "pmndre");
 	assert.equal(pmndre.name, "pmndre");
 	assert.equal(pmndre.kind, "dark");
+	assert.equal(pmndre.colors["code-inserted"], pmndre.colors.add, "pmndre code-inserted matches add (green)");
 	assert.ok(isResolved(pmndre));
 });
 

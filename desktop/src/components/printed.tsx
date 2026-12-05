@@ -46,7 +46,7 @@ function PrintedText({ text, failed = false, sm = false, capped = sm, className,
 		</CodeBlockContent>
 	);
 	return (
-		<CodeBlock variant={failed ? "destructive" : "default"} size={sm ? "sm" : "default"} className={cn(capped && SCROLLER_FOCUS, className)} data-status={failed ? "fail" : "ok"}>
+		<CodeBlock variant={failed ? "destructive" : "default"} size={sm ? "sm" : "default"} className={cn("select-text", capped && SCROLLER_FOCUS, className)} data-status={failed ? "fail" : "ok"}>
 			<CodeBlockActions>
 				<CodeBlockCopyButton value={text} />
 			</CodeBlockActions>

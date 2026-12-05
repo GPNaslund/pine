@@ -18,7 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
-import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
+import { Printed } from "@/components/printed";
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
@@ -156,13 +156,7 @@ function Call({ tool, subject, status, ms, depth = 0, output, error, images }: {
 		<TraceCollapsible {...root}>
 			<TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
 			<TraceCollapsibleContent className="flex flex-col gap-2">
-				{output || error ? (
-					<CodeBlock size="sm" variant={error ? "destructive" : "default"}>
-						<CodeBlockContent wrap className="max-h-64 select-text">
-							{error ?? output}
-						</CodeBlockContent>
-					</CodeBlock>
-				) : null}
+				{output || error ? <Printed sm text={(error ?? output)!} failed={Boolean(error)} /> : null}
 				{(images ?? []).map((id) => {
 					const url = media.tool(id);
 					return (

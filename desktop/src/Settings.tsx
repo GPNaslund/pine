@@ -39,6 +39,7 @@ import { ago, commaList, errText, MODES, newApp, plural, REASONING, sameList, SC
 import type { DialogRootActions } from "@base-ui/react/dialog";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "@/components/ui/code-block";
+import { Printed } from "@/components/printed";
 import { ScrollContent } from "@/components/scroll-content";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -1632,11 +1633,7 @@ function SignIn({ provider, type, reload }: { provider: string; type?: "api_key"
 			<ScrollArea className="-mx-4 flex max-h-[50vh] min-w-0 wrap-break-word min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 				<ScrollContent className="flex flex-col gap-3 px-4 select-text">
 					{error || state?.error ? <Alert id={`${field}-error`} variant="destructive"><TriangleAlertIcon /><AlertDescription>{error ?? state?.error}</AlertDescription></Alert> : null}
-					{state?.lines.length ? (
-						<CodeBlock size="sm">
-							<CodeBlockContent wrap className="max-h-60 select-text">{state.lines.join("\n")}</CodeBlockContent>
-						</CodeBlock>
-					) : null}
+					{state?.lines.length ? <Printed sm text={state.lines.join("\n")} /> : null}
 					{state?.url && !state.done ? <div className="flex items-center gap-2"><Button variant="outline" onClick={() => void bridge.open(state.url!)}><ExternalLinkIcon data-icon="inline-start" />Open the sign-in page again</Button>{state.code ? <span>Code: <code className="cursor-auto font-semibold">{state.code}</code></span> : null}</div> : null}
 					{q && !state?.done ? (
 						q.options?.length ? (
@@ -2580,9 +2577,7 @@ function McpList({ agent }: { agent?: string }) {
 					</Listed>
 					{out ? (
 						<div className="border-t p-4">
-							<CodeBlock size="sm">
-								<CodeBlockContent wrap className="max-h-60 select-text">{out}</CodeBlockContent>
-							</CodeBlock>
+							<Printed sm text={out} />
 						</div>
 					) : null}
 				</>
@@ -2726,11 +2721,7 @@ function BrowserToolsSection() {
 								<Badge variant={s.browser ? "default" : "outline"} className="h-4">{`${s.browser ? "on" : "not on"} this ${computerWord(s.platform)}`}</Badge>
 							</FieldTitle>
 							<FieldDescription>{s.browser ? "Pine's built-in browser is ready for agents to visit and interact with websites." : "Pine's built-in browser isn't downloaded yet (about 600 MB, downloaded once). Agents can still search the web and read pages without it."}</FieldDescription>
-							{!s.browser && s.initLines.length ? (
-								<CodeBlock size="sm">
-									<CodeBlockContent wrap className="max-h-60 select-text">{s.initLines.slice(-12).join("\n")}</CodeBlockContent>
-								</CodeBlock>
-							) : null}
+							{!s.browser && s.initLines.length ? <Printed sm text={s.initLines.slice(-12).join("\n")} /> : null}
 						</FieldContent>
 						{s.browser ? null : (
 							<Control>
@@ -3901,7 +3892,10 @@ function RouteAsIs({ route: r, made }: { route: Route; made: () => void }) {
 					<p><span className="font-medium">When</span> {said.when}</p>
 					<p><span className="font-medium">Then</span> {said.then}</p>
 					<CodeBlock size="sm">
-						<CodeBlockContent wrap>{JSON.stringify(rest, null, 2)}</CodeBlockContent>
+						<CodeBlockActions>
+							<CodeBlockCopyButton value={JSON.stringify(rest, null, 2)} />
+						</CodeBlockActions>
+						<CodeBlockContent wrap className="select-text">{JSON.stringify(rest, null, 2)}</CodeBlockContent>
 					</CodeBlock>
 				</ScrollContent>
 			</ScrollArea>

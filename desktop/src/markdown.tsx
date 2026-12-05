@@ -33,6 +33,8 @@ export { CLEAN };
 import type { HighlightResult } from "@streamdown/code";
 import { defaultComponents, Streamdown, useIsCodeFenceIncomplete, type Components, type ControlsConfig, type ExtraProps } from "streamdown";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockLine, CodeBlockTitle } from "@/components/ui/code-block";
+import { DiffBlock } from "@/components/diff-block";
+import { PINE_CODE_THEME } from "@/lib/code-theme";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -329,13 +331,21 @@ function useCodeLines(code: string, language: string, incomplete: boolean): Reac
 	const now = known ? PLUGINS.code.highlight({ code, language: language as never, themes: CODE_THEMES, isIncomplete: incomplete }, (tokens) => setLate({ code, tokens })) : null;
 	const tokens = now ?? (late?.code === code ? late.tokens : undefined);
 	if (!tokens) return code.split("\n");
-	// With two themes, a token's look is in its htmlStyle: its color, and its font style as a variable,
-	// which is read here since both themes are pine's.
+	// With two themes, a token's look is in its htmlStyle: its color, and its font style/weight as
+	// variables, which are read here since both themes are pine's.
 	return tokens.tokens.map((line) =>
 		line.map((token, i) => {
 			const style = (token.htmlStyle ?? {}) as Record<string, string>;
 			return (
-				<span key={i} style={{ color: style.color, fontStyle: style["--shiki-dark-font-style"] }}>
+				<span
+					key={i}
+					style={{
+						color: style.color,
+						fontStyle: style["--shiki-dark-font-style"] ?? style["font-style"],
+						fontWeight: style["--shiki-dark-font-weight"] ?? style["font-weight"],
+						textDecoration: style["--shiki-dark-text-decoration"] ?? style["text-decoration"],
+					}}
+				>
 					{token.content}
 				</span>
 			);
@@ -344,12 +354,18 @@ function useCodeLines(code: string, language: string, incomplete: boolean): Reac
 }
 
 /**
- * A block of code in an answer: the stock Code Block, its language in the header beside the copy button.
- * A block of shell commands in a conversation also has a Run button, which runs it in a terminal of this
- * computer: where the app uses another machine's pine, there is none, and while the block is still
- * being written it waits.
+ * A block of code in an answer: unified diffs share `DiffBlock` with the Changes panel, and every
+ * other language uses the stock Code Block with pine's highlighter theme (`PINE_CODE_THEME`).
+ * A block of shell commands in a conversation also has a Run button, which runs it in a terminal of
+ * this computer: where the app uses another machine's pine, there is none, and while the block is
+ * still being written it waits.
  */
 function AnswerCode({ code, language, file }: { code: string; language: string; file?: string }) {
+	if (language === "diff" || language === "patch") return <DiffBlock text={code} language={language} file={file} />;
+	return <HighlightedCode code={code} language={language} file={file} />;
+}
+
+function HighlightedCode({ code, language, file }: { code: string; language: string; file?: string }) {
 	const where = useContext(WhereContext);
 	const incomplete = useIsCodeFenceIncomplete();
 	const lines = useCodeLines(code, language, incomplete);
@@ -516,47 +532,7 @@ const COMPONENTS: Components = {
 	td: AnswerCell,
 	caption: bare(TableCaption),
 };
-/**
- * The highlighter's theme for code in answers: every color is a `--code-*` variable of index.css, the
- * ones the code editor reads, so that code in an answer and in the code pane look the same and both
- * follow pine's theme (theme.ts). The variables change with the theme, so one highlighter theme serves
- * them all. Scopes are TextMate's, mapped to the editor's kinds.
- */
-const v = (name: string) => `var(--code-${name})`;
-const CODE_THEME = {
-	name: "pine-code",
-	type: "dark" as const,
-	fg: v("text"),
-	bg: "transparent",
-	colors: { "editor.foreground": v("text"), "editor.background": "transparent" },
-	settings: [
-		{ settings: { foreground: v("text") } },
-		{ scope: ["comment", "punctuation.definition.comment"], settings: { foreground: v("comment"), fontStyle: "italic" } },
-		{ scope: ["meta.decorator", "meta.preprocessor"], settings: { foreground: v("meta") } },
-		{ scope: ["keyword", "storage"], settings: { foreground: v("keyword") } },
-		{ scope: ["storage.type"], settings: { foreground: v("definition") } },
-		{ scope: ["keyword.control"], settings: { foreground: v("control") } },
-		{ scope: ["storage.modifier", "keyword.operator.new", "keyword.operator.expression", "variable.language.this", "variable.language.self"], settings: { foreground: v("modifier") } },
-		{ scope: ["string", "punctuation.definition.string"], settings: { foreground: v("string") } },
-		{ scope: ["string.regexp", "constant.character.escape"], settings: { foreground: v("regexp") } },
-		{ scope: ["constant.numeric", "constant.language.boolean", "constant.other", "markup.underline.link"], settings: { foreground: v("literal") } },
-		{ scope: ["constant.language.null", "constant.language.undefined", "constant.language.nil"], settings: { foreground: v("null") } },
-		{ scope: ["variable", "variable.other.property", "meta.object-literal.key", "support.type.property-name"], settings: { foreground: v("name") } },
-		{ scope: ["entity.other.attribute-name"], settings: { foreground: v("attribute") } },
-		{ scope: ["entity.name.function", "support.function", "meta.function-call entity.name.function"], settings: { foreground: v("call") } },
-		{ scope: ["meta.definition.function entity.name.function", "meta.function entity.name.function", "entity.name.class", "entity.name.type.class"], settings: { foreground: v("function") } },
-		{ scope: ["entity.name.type", "support.type", "support.class"], settings: { foreground: v("type") } },
-		{ scope: ["entity.name.namespace", "entity.name.module"], settings: { foreground: v("namespace") } },
-		{ scope: ["entity.name.tag"], settings: { foreground: v("tag") } },
-		{ scope: ["markup.heading", "entity.name.section"], settings: { foreground: v("heading"), fontStyle: "bold" } },
-		{ scope: ["markup.italic", "markup.bold"], settings: { foreground: v("emphasis") } },
-		{ scope: ["markup.inserted"], settings: { foreground: v("inserted") } },
-		{ scope: ["markup.deleted"], settings: { foreground: v("deleted") } },
-		{ scope: ["punctuation"], settings: { foreground: v("punctuation") } },
-		{ scope: ["keyword.operator"], settings: { foreground: v("operator") } },
-	],
-};
-const CODE_THEMES: [typeof CODE_THEME, typeof CODE_THEME] = [CODE_THEME, CODE_THEME];
+const CODE_THEMES: [typeof PINE_CODE_THEME, typeof PINE_CODE_THEME] = [PINE_CODE_THEME, PINE_CODE_THEME];
 const PLUGINS = { code: createCodePlugin({ themes: CODE_THEMES }) };
 const CONTROLS: ControlsConfig = { code: { copy: true, download: false }, table: false, mermaid: false, image: false };
 

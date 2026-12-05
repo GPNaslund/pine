@@ -11,7 +11,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useMediaQuery } from "usehooks-ts";
-import { CodeBlock, CodeBlockContent, CodeBlockLine } from "@/components/ui/code-block";
+import { DiffBlock } from "@/components/diff-block";
 import { Printed } from "@/components/printed";
 import { SideSheet } from "@/components/side-sheet";
 import { api, type Change, media, type TranscriptEntry } from "./api.ts";
@@ -53,7 +53,7 @@ import { ScrollContent } from "@/components/scroll-content";
 // be wider than the panel. Inside, a flex column at least its height, for an Empty centred with `m-auto`.
 export const SUB = "flex min-h-9 flex-none items-center gap-1.5 border-b border-line-soft px-2.5 py-1.5 text-sm text-muted-foreground";
 const PICTURE = "block max-h-80 max-w-full rounded-lg border sm:max-w-md";
-const STATUS: Record<string, string> = { M: "text-warn", A: "text-add", "?": "text-add", D: "text-del", R: "text-info" };
+const STATUS: Record<string, string> = { M: "text-warn", A: "text-add", "?": "text-add", C: "text-add", D: "text-del", U: "text-del", R: "text-info" };
 
 /**
  * The color git gives a path of the folder, for its icon in the tree and the search: a file by its
@@ -77,28 +77,9 @@ function gitTones(data?: { root: string; top?: string; files: Change[] }): (path
 	};
 }
 
-// What a line of a unified diff is: a change is drawn by the stock line variants, which put the
-// sign in front themselves, so its own sign is taken off; a hunk header is highlighted; the
-// lines about the file itself are muted. The stock variants mark a line by its sign and a tint
-// (added is the neutral muted one), so pine's diff colors are laid over them.
-const META = ["+++", "---", "diff ", "index ", "new file", "deleted file", "similarity", "rename "];
-
-/** A unified diff, colored line by line. */
+/** A unified diff, colored line by line (shared with markdown diffs in chat and the manual). */
 export function Diff({ text }: { text: string }) {
-	const lines = text.split("\n");
-	return (
-		<CodeBlock className="m-2 w-auto select-text">
-			<CodeBlockContent className={CODE_LINES}>
-				{lines.map((l, i) => {
-					if (l.startsWith("@@")) return <CodeBlockLine key={i} variant="highlighted">{l}</CodeBlockLine>;
-					if (META.some((m) => l.startsWith(m))) return <CodeBlockLine key={i} className="text-muted-foreground">{l}</CodeBlockLine>;
-					if (l.startsWith("+")) return <CodeBlockLine key={i} variant="added">{l.slice(1)}</CodeBlockLine>;
-					if (l.startsWith("-")) return <CodeBlockLine key={i} variant="removed">{l.slice(1)}</CodeBlockLine>;
-					return <CodeBlockLine key={i}>{l.startsWith(" ") ? l.slice(1) : l}</CodeBlockLine>;
-				})}
-			</CodeBlockContent>
-		</CodeBlock>
-	);
+	return <DiffBlock text={text} className="m-2 w-auto" />;
 }
 
 /** A path in the folder, a crumb per folder and the file last. */

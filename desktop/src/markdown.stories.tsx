@@ -63,6 +63,25 @@ export const CodeBlocks: Story = {
 	},
 };
 
+/** Unified diffs in markdown share `DiffBlock` with the Changes panel. */
+export const Diff: Story = {
+	args: {
+		text: [
+			"```diff",
+			"diff --git a/src/util.ts b/src/util.ts",
+			"index f1718749..92e4f246 100644",
+			"--- a/src/util.ts",
+			"+++ b/src/util.ts",
+			"@@ -4,3 +4,4 @@ import path from \"node:path\";",
+			" ",
+			"-export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));",
+			"+export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.max(0, ms)));",
+			"+export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));",
+			"```",
+		].join("\n"),
+	},
+};
+
 /** The rest of an answer's text: headings on the answer's scale, a quote, tasks as read-only boxes, keys, bold, a separator. */
 export const Text: Story = {
 	args: {

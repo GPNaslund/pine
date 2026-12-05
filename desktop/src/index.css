@@ -67,7 +67,7 @@
 	--code-heading: #5de4c7;
 	--code-emphasis: #7390aa;
 	--code-link: #add7ff;
-	--code-inserted: #add7ff;
+	--code-inserted: #5de4c7;
 	--code-deleted: #d0679d;
 	--code-punctuation: #a6accd;
 	--code-operator: #91b4d5;
@@ -378,6 +378,50 @@ html[data-translucent="true"] [data-slot="avatar-group"] {
    with a hardcoded #000 behind it. Clear it so the terminal inherits the panel's surface. */
 .xterm .xterm-viewport {
 	background-color: transparent;
+}
+
+/* Diff lines: stock CodeBlockLine marks added/highlighted with neutral bg-muted and places the
+   +/- sign inside px-3 where it crowds the code. Give every diff variant pine's semantic roles
+   (--add, --del, --info) with a left accent stripe, tinted row, and a clean sign gutter so diffs
+   look identical and sharp in the Changes panel, chat markdown, and the manual. Outside any layer
+   so it wins over stock components/ui/code-block.tsx utilities without modifying ui/. */
+[data-slot="code-block"][data-diff] [data-slot="code-block-line"] {
+	padding-inline-start: 1.75rem;
+}
+[data-slot="code-block"][data-diff] [data-slot="code-block-line"]::after {
+	inset-inline-start: 0.5rem;
+	font-weight: 600;
+}
+[data-slot="code-block"][data-diff] [data-slot="code-block-line"][data-variant="default"] {
+	color: var(--code-text);
+}
+[data-slot="code-block-line"][data-variant="added"] {
+	background-color: color-mix(in srgb, var(--add) 14%, transparent);
+	color: color-mix(in srgb, var(--add) 80%, var(--foreground));
+	box-shadow: inset 2px 0 0 var(--add);
+}
+[data-slot="code-block-line"][data-variant="added"]::after {
+	color: var(--add);
+}
+[data-slot="code-block-line"][data-variant="removed"] {
+	background-color: color-mix(in srgb, var(--del) 14%, transparent);
+	color: color-mix(in srgb, var(--del) 80%, var(--foreground));
+	box-shadow: inset 2px 0 0 var(--del);
+}
+[data-slot="code-block-line"][data-variant="removed"]::after {
+	color: var(--del);
+}
+[data-slot="code-block-line"][data-variant="highlighted"] {
+	background-color: color-mix(in srgb, var(--info) 11%, transparent);
+	color: var(--info);
+	box-shadow: inset 2px 0 0 color-mix(in srgb, var(--info) 65%, transparent);
+}
+[data-slot="code-block"][data-diff] [data-slot="code-block-line"][data-diff-kind="file"] {
+	color: var(--muted-foreground);
+	font-weight: 500;
+}
+[data-slot="code-block"][data-diff] [data-slot="code-block-line"][data-diff-kind="meta"] {
+	color: var(--faint);
 }
 
 /* No thick 3px translucent glow halos on focus: bordered controls already show keyboard focus with
