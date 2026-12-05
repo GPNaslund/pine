@@ -127,7 +127,7 @@ export const MinimumWidth: Story = {
 	},
 };
 
-/** 320px sidebar with PR, CI, and stack indicators: shows `#number` + CI dot, `index/size`, deferred diff, and replaces standalone merged badge on merged PRs. */
+/** 320px sidebar with PR, CI, and stack indicators: unified secondary chips with `#number ● index/size`, deferred diff (`@[340px]/row`), and merged PR replacing standalone merged badge. */
 export const WithPrAndStack: Story = {
 	args: { width: 320 },
 	beforeEach: () => {
@@ -142,19 +142,23 @@ export const WithPrAndStack: Story = {
 		const authRow = canvasElement.querySelector(`[data-session="Fix auth token refresh"] [data-slot=row-git]`)!;
 		await expect(authRow.textContent).toContain("#42");
 		await expect(authRow.textContent).toContain("2/3");
-		await expect(authRow.textContent).toContain("+48");
 		await expect(authRow.querySelector("[data-slot=git-ci]")).not.toBeNull();
-		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-diff]")!).display).not.toBe("none");
+		// Diff stays deferred until wide rows (`@[340px]/row`) when PR/stack is present so titles stay legible at 320px.
+		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-diff]")!).display).toBe("none");
 		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-stack]")!).display).not.toBe("none");
 		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-pr]")!).display).not.toBe("none");
 		// Merged PR replaces standalone "merged" badge so both never show together.
 		const mergedRow = canvasElement.querySelector(`[data-session="Sidebar git chips refactor"] [data-slot=row-git]`)!;
 		await expect(mergedRow.textContent).toContain("#38");
 		await expect(mergedRow.textContent).not.toContain("merged");
+		// No chip may clip its own icons or counters inside overflow-hidden.
+		for (const chip of canvasElement.querySelectorAll<HTMLElement>("[data-slot=project-branch], [data-slot=row-git]")) {
+			await expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1);
+		}
 	},
 };
 
-/** 240px sidebar (224px row): deferred diff (`@[264px]`) and stack (`@[232px]`) shed while `#number` + CI dot (`@[212px]`) and sync remain visible. */
+/** 240px sidebar (224px row): folder PR chips shed branch+sync so `[⎇ #312 ●]` never clips, and worktree rows shed stack (`@[232px]`) while keeping `[#42 ●]`. */
 export const PrAndStackMidWidth: Story = {
 	args: { width: 240 },
 	beforeEach: () => {
@@ -163,16 +167,21 @@ export const PrAndStackMidWidth: Story = {
 	},
 	play: async ({ canvasElement }) => {
 		await waitFor(() => expect(canvasElement.querySelectorAll("[data-slot=git-pr]")).toHaveLength(4));
+		const longChip = canvasElement.querySelector<HTMLElement>(`[data-folder="${CSS.escape(LONG)}"] [data-slot=project-branch]`)!;
+		await expect(getComputedStyle(longChip.querySelector("[data-slot=git-branch]")!).display).toBe("none");
+		await expect(getComputedStyle(longChip.querySelector("[data-slot=git-pr]")!).display).not.toBe("none");
 		const authRow = canvasElement.querySelector(`[data-session="Fix auth token refresh"] [data-slot=row-git]`)!;
 		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-diff]")!).display).toBe("none");
 		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-stack]")!).display).toBe("none");
 		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-pr]")!).display).not.toBe("none");
 		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-ci-dot]")!).display).toBe("none");
-		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-sync]")!).display).not.toBe("none");
+		for (const chip of canvasElement.querySelectorAll<HTMLElement>("[data-slot=project-branch], [data-slot=row-git]")) {
+			await expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1);
+		}
 	},
 };
 
-/** 220px sidebar (204px row): PR sheds below 212px and folds into its collapsed CI status dot while sync (`@[200px]`) remains visible. */
+/** 220px sidebar (204px row): PR sheds below 212px and folds into its collapsed CI status dot (`[●]`) without clipping. */
 export const PrAndStackCompact: Story = {
 	args: { width: 220 },
 	beforeEach: () => {
@@ -184,7 +193,9 @@ export const PrAndStackCompact: Story = {
 		const authRow = canvasElement.querySelector(`[data-session="Fix auth token refresh"] [data-slot=row-git]`)!;
 		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-pr]")!).display).toBe("none");
 		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-ci-dot]")!).display).not.toBe("none");
-		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-sync]")!).display).not.toBe("none");
+		for (const chip of canvasElement.querySelectorAll<HTMLElement>("[data-slot=project-branch], [data-slot=row-git]")) {
+			await expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1);
+		}
 	},
 };
 
@@ -203,5 +214,8 @@ export const PrAndStackMinimumWidth: Story = {
 		await expect(getComputedStyle(longChip.querySelector("[data-slot=git-ci-dot]")!).display).not.toBe("none");
 		const authRow = canvasElement.querySelector(`[data-session="Fix auth token refresh"] [data-slot=row-git]`)!;
 		await expect(getComputedStyle(authRow).display).toBe("none");
+		for (const chip of canvasElement.querySelectorAll<HTMLElement>("[data-slot=project-branch]")) {
+			await expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1);
+		}
 	},
 };

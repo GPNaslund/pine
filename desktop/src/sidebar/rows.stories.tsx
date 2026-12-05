@@ -159,14 +159,15 @@ export const WithPrAndStack: Story = {
 		const activeEl = gitEls[1]!;
 		await expect(activeEl.textContent).toContain("#24");
 		await expect(activeEl.textContent).toContain("2/3");
-		await expect(activeEl.textContent).toContain("+214");
+		await expect(activeEl.textContent).toContain("↓1");
+		await expect(getComputedStyle(activeEl.querySelector("[data-slot=git-diff]")!).display).toBe("none");
 		await expect(activeEl.querySelector("[data-slot=git-ci]")).not.toBeNull();
 		const gitRights = gitEls.map((el) => Math.round(el.getBoundingClientRect().right));
 		await expect(new Set(gitRights).size).toBe(1);
 	},
 };
 
-/** At 256px (`w-64`, 240px row), deferred diff (`@[264px]`) sheds when PR/stack is present while stack `index/size` (`@[232px]`) and `#number` (`@[212px]`) stay visible without starving `row-title`. */
+/** At 256px (`w-64`, 240px row), deferred diff (`@[340px]`) stays hidden when PR/stack is present while stack `index/size` (`@[232px]`) and `#number` (`@[212px]`) stay visible without starving `row-title`. */
 export const WithPrAndStackDeferredDiff: Story = {
 	beforeEach: () => {
 		store.scope = ["scout"];
