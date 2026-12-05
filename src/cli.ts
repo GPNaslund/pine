@@ -24,7 +24,7 @@ Start here
   pine login <provider>           sign in to a model provider (OpenCode, Claude, ChatGPT, ...);
                                   brave or keenable: a key for the agents' web search
   pine logout <provider>
-  pine model add <name> <address> [--context tokens] [--reasoning | --no-reasoning]
+  pine model add <name> <address> [--context tokens] [--images | --no-images] [--reasoning | --no-reasoning]
                                   add a model server of your own (llama.cpp, vLLM, LM Studio, ...): pine asks
                                   the server which models it has, and for a key if it wants one
   pine model list | pine model remove <name>
@@ -140,7 +140,7 @@ function parseArgs(argv: string[]) {
 		const a = argv[i];
 		if (a === "-f") flags.follow = true;
 		else if (a.startsWith("--no-")) flags[a.slice(5)] = false;
-		else if (a.startsWith("--")) flags[a.slice(2)] = argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") && !["follow", "json", "api-key", "oauth", "taints", "offline", "always", "separate", "fresh", "global", "yes", "keep-files", "network", "keep", "detach-stdin", "next", "release", "check"].includes(a.slice(2)) ? argv[++i] : true;
+		else if (a.startsWith("--")) flags[a.slice(2)] = argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") && !["follow", "json", "api-key", "oauth", "taints", "offline", "always", "separate", "fresh", "global", "yes", "keep-files", "network", "keep", "detach-stdin", "next", "release", "check", "images", "reasoning"].includes(a.slice(2)) ? argv[++i] : true;
 		else rest.push(a);
 	}
 	return { flags, rest };
@@ -771,7 +771,7 @@ async function main(): Promise<void> {
 		}
 		if (sub === "add") {
 			const [name, address] = rest;
-			if (!name || !address) throw new Error("usage: pine model add <name> <address> [--context tokens] [--reasoning | --no-reasoning]\n       for example: pine model add studio http://127.0.0.1:8080");
+			if (!name || !address) throw new Error("usage: pine model add <name> <address> [--context tokens] [--images | --no-images] [--reasoning | --no-reasoning]\n       for example: pine model add studio http://127.0.0.1:8080");
 			const baseUrl = serverUrl(address);
 			const { knownProviders, readSecret } = await import("./login.ts");
 			checkServerName(name, await knownProviders(cfg));
@@ -785,7 +785,7 @@ async function main(): Promise<void> {
 				if (look.locked) throw new Error("the server did not accept that key; nothing was added");
 			}
 			const context = flags.context === undefined ? undefined : Number(flags.context);
-			const models = addModelServer(cfg.home, { name, baseUrl, key, models: look.models, context, reasoning: typeof flags.reasoning === "boolean" ? flags.reasoning : undefined });
+			const models = addModelServer(cfg.home, { name, baseUrl, key, models: look.models, context, images: typeof flags.images === "boolean" ? flags.images : undefined, reasoning: typeof flags.reasoning === "boolean" ? flags.reasoning : undefined });
 			const live = await refreshed();
 			out(`Added "${name}" at ${baseUrl}`);
 			for (const m of listModelServers(cfg.home).find((s) => s.name === name)?.models ?? []) out(`    ${name}/${m.id}  ${sized(m)}`);

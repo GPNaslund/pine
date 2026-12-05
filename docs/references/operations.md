@@ -94,8 +94,9 @@ pine model add studio http://127.0.0.1:8080
 
 pine asks the server for its models, their context and whether they read pictures, and writes them
 into `models.json`. A key the server wants goes into `.env`. `--context <tokens>` sets the context
-where the server does not report it (llama.cpp does). `--reasoning` and `--no-reasoning` override
-what it says about thinking; on llama.cpp pine also maps thinking levels
+where the server does not report it (llama.cpp does). `--images` and `--no-images` override whether
+models read pictures, and `--reasoning` and `--no-reasoning` override what the server says about
+thinking; on llama.cpp pine also maps thinking levels
 ([configuration.md](configuration.md), "Thinking levels"). `pine model list` shows the servers, and
 `pine model remove <name>` removes one with its key unless an agent uses it. The main agent does
 both when asked ([setup.md](setup.md), "Adding a model server").
