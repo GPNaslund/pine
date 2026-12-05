@@ -84,6 +84,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
 		term.current = xterm;
 		let gone = false;
 		let open = false;
+		let replaying = false;
 		setState({});
 		// Off a Mac the app's shortcuts are Ctrl chords, as the shell's own keys are (Ctrl-W, Ctrl-K, Ctrl-R...): while the
 		// terminal has the keyboard, the main process leaves those to the shell (`shellKeeps` in electron/terminal.ts).
@@ -105,7 +106,11 @@ export function TerminalView({ tab }: { tab: Tab }) {
 				return e.code !== "KeyV";
 			});
 		}
-		const typed = xterm.onData((data) => void bridge.termWrite(id, data));
+		// Replaying buffered output (`r.kept`) re-runs any OSC 10/11/12, DSR, or DA queries in it; drop xterm's
+		// replies until the replay has been parsed so they are not typed into the live prompt.
+		const typed = xterm.onData((data) => {
+			if (!replaying) void bridge.termWrite(id, data);
+		});
 		const sized = xterm.onResize(({ cols, rows }) => void bridge.termResize(id, cols, rows));
 		const stopData = bridge.onTermData((which: string, data: string) => which === id && xterm.write(data));
 		const stopExit = bridge.onTermExit((which: string, code: number) => which === id && setState((s) => ({ ...s, ended: code })));
@@ -125,11 +130,20 @@ export function TerminalView({ tab }: { tab: Tab }) {
 			.termOpen(id, tab.folder ?? tab.workspace, xterm.cols, xterm.rows)
 			.then((r) => {
 				if (gone) return;
-				if (r.kept) xterm.write(r.kept);
-				open = true;
-				setState({ cwd: r.cwd });
-				drain();
-				xterm.focus();
+				const ready = () => {
+					replaying = false;
+					if (gone) return;
+					open = true;
+					setState({ cwd: r.cwd });
+					drain();
+					xterm.focus();
+				};
+				if (r.kept) {
+					replaying = true;
+					xterm.write(r.kept, ready);
+				} else {
+					ready();
+				}
 			})
 			.catch((e) => !gone && setState({ error: errText(e) }));
 		// Code the owner ran from an answer, once the shell is there. The main process types it and follows it to its end.

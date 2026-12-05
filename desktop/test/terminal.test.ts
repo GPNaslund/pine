@@ -161,6 +161,50 @@ for (const shell of ["/bin/bash", "/bin/zsh"].filter((s) => fs.existsSync(s))) {
 			w.done();
 		}
 	});
+
+	test(`terminal (${name}): stray OSC 10/11/12, CPR, and DA replies are dropped while idle and passed through when busy`, async () => {
+		const w = world(shell, 5000);
+		try {
+			await w.terms.open("main:q", w.dir, 80, 24);
+			await w.until(() => (w.out.get("main:q") ?? "").includes("\x1b]133;A\x07"));
+			// Stray replies at an idle prompt must not leak into the command line before run().
+			w.terms.write("main:q", "\x1b]10;rgb:ffff/ffff/ffff\x07");
+			w.terms.write("main:q", "\x1b]11;rgb:1b1b/1e1e/2828\x07");
+			w.terms.write("main:q", "\x1b]11;rgb:1b1b/1e1e/2828\x1b\\");
+			w.terms.write("main:q", "\x1b]12;rgb:aaaa/bbbb/cccc\x07");
+			w.terms.write("main:q", "\x1b[12;34R");
+			w.terms.write("main:q", "\x1b[?62;22c");
+			w.terms.write("main:q", "\x1b[>0;276;0c");
+			await w.terms.run("main:q", "echo clean-run");
+			await w.until(() => w.runs.some((r) => r.state === "ended"));
+			assert.equal(w.runs[0].code, 0);
+			assert.match(w.runs[0].output, /clean-run/);
+			assert.doesNotMatch(w.runs[0].output, /rgb:|12;34R|62;22c/);
+
+			// Mixed input at an idle prompt strips only the query replies and keeps user text.
+			const afterFirst = (w.out.get("main:q") ?? "").length;
+			w.terms.write("main:q", "\x1b]11;rgb:1111/2222/3333\x07\x1b[5;6Recho mixed-ok\r");
+			await w.until(() => /mixed-ok[\s\S]*\x1b\]133;D;0\x07[\s\S]*\x1b\]133;A\x07/.test((w.out.get("main:q") ?? "").slice(afterFirst)));
+
+			// While a command is running (busy), replies pass straight through to interactive TUIs.
+			const beforeBusy = (w.out.get("main:q") ?? "").length;
+			const reader = `'process.stdin.setRawMode(true);let s="";process.stdin.on("data",b=>{s+=b.toString();if(s.includes("END")){console.log("GOT:"+JSON.stringify(s));process.exit(0);}});console.log("READY");'`;
+			await w.terms.run("main:q", `"${process.execPath}" -e ${reader}`);
+			await w.until(() => (w.out.get("main:q") ?? "").slice(beforeBusy).includes("READY"));
+			w.terms.write("main:q", "\x1b]11;rgb:1b1b/1e1e/2828\x07");
+			w.terms.write("main:q", "\x1b[12;34R");
+			w.terms.write("main:q", "\x1b[?62;22c");
+			w.terms.write("main:q", "END");
+			await w.until(() => w.runs.filter((r) => r.state === "ended").length === 2);
+			const busyRun = w.runs.filter((r) => r.state === "ended")[1];
+			assert.equal(busyRun.code, 0);
+			assert.ok(busyRun.output.includes("\\u001b]11;rgb:1b1b/1e1e/2828\\u0007"), `expected OSC 11 reply in ${busyRun.output}`);
+			assert.ok(busyRun.output.includes("\\u001b[12;34R"), `expected CPR reply in ${busyRun.output}`);
+			assert.ok(busyRun.output.includes("\\u001b[?62;22c"), `expected DA reply in ${busyRun.output}`);
+		} finally {
+			w.done();
+		}
+	});
 }
 
 test("terminal: a shell without the hooks runs the block and says it will not report", { skip: posix }, async () => {
@@ -212,6 +256,45 @@ for (const [kind, mark] of [["WezTerm's D;<code>;aid=<pid>", "%{\\e]133;D;%?;aid
 		}
 	});
 }
+
+test("terminal (zsh): precmd emits 133;D with the command's exit code before user precmd hooks and 133;A after them", { skip: !fs.existsSync("/bin/zsh") && "no zsh" }, async () => {
+	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-terminal-")));
+	fs.writeFileSync(path.join(dir, ".zshrc"), "__user_precmd() { printf 'USER_PRECMD_DONE'; return 9; }\nprecmd_functions+=(__user_precmd)\nPS1='$ '\n");
+	let out = "";
+	const runs: RunReport[] = [];
+	const terms = new Terminals(
+		{ data: (_id, data) => (out += data), exit: () => {}, run: (_id, r) => runs.push(r) },
+		{ env: async () => ({ ...process.env, SHELL: "/bin/zsh", HOME: dir, ZDOTDIR: dir, WEZTERM_SHELL_SKIP_ALL: "1" }), hooks: path.join(dir, ".hooks"), stillRunningMs: 5000 },
+	);
+	const until = async (what: () => boolean, ms = 5000) => {
+		const end = Date.now() + ms * Math.max(1, Number(process.env.PINE_TEST_PATIENCE) || 1);
+		while (!what()) {
+			if (Date.now() > end) throw new Error(`waited in vain; output: ${JSON.stringify(out)}`);
+			await new Promise((r) => setTimeout(r, 20));
+		}
+	};
+	try {
+		await terms.open("main:order", dir, 80, 24);
+		await until(() => out.includes("\x1b]133;A\x07"));
+		// On startup, user precmd hooks finish before 133;A signals prompt readiness.
+		const firstUser = out.indexOf("USER_PRECMD_DONE");
+		const firstA = out.indexOf("\x1b]133;A\x07");
+		assert.ok(firstUser >= 0 && firstUser < firstA, `expected USER_PRECMD_DONE before first 133;A: ${JSON.stringify(out)}`);
+		// After a command, 133;D;<exit code> comes first, then user precmd, then 133;A.
+		const before = out.length;
+		await terms.run("main:order", "(exit 7)");
+		await until(() => runs.some((r) => r.state === "ended") && out.indexOf("\x1b]133;A\x07", before) >= 0);
+		assert.equal(runs[0].code, 7);
+		const tail = out.slice(before);
+		const dAt = tail.indexOf("\x1b]133;D;7\x07");
+		const userAt = tail.indexOf("USER_PRECMD_DONE", dAt);
+		const aAt = tail.indexOf("\x1b]133;A\x07", userAt);
+		assert.ok(dAt >= 0 && userAt > dAt && aAt > userAt, `expected 133;D;7 -> USER_PRECMD_DONE -> 133;A: ${JSON.stringify(tail)}`);
+	} finally {
+		terms.closeAll();
+		fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+	}
+});
 
 test("marks: where a prompt ends (PowerShell's B) is read and is no output", () => {
 	const r = new MarkReader();
