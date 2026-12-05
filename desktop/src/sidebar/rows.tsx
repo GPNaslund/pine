@@ -287,6 +287,7 @@ function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }
 		// The row is the stock menu button drawn as the list's option, so the list keeps its one tab stop and its arrows.
 		<SidebarMenuItem
 			role="none"
+			className="@container/row"
 			data-agent={agent}
 			data-session={c.session}
 			data-branch-of={c.branch?.from}

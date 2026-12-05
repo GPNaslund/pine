@@ -14,9 +14,9 @@ export interface GitBrief {
 	behind: number;
 	/** Uncommitted or untracked files. */
 	dirty: number;
-	/** Uncommitted added lines (tracked diff + untracked text files), present when > 0. */
+	/** Added lines (uncommitted for a folder; total branch + uncommitted vs base for a worktree), present when > 0. */
 	added?: number;
-	/** Uncommitted deleted lines (tracked diff), present when > 0. */
+	/** Deleted lines (uncommitted for a folder; total branch + uncommitted vs base for a worktree), present when > 0. */
 	removed?: number;
 	/** Worktree only: nothing remains to merge into its base. */
 	merged?: boolean;

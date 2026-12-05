@@ -55,7 +55,7 @@ import { Snapshots } from "./snapshots.ts";
 import * as worktrees from "./worktrees.ts";
 import { caches, capCaches, clearCaches, deleteFromTrash, emptyAllTrash, emptyTrash, listTrash, listWorkspace, nameIn, removeAll, removeOld, restoreFromTrash, scanMinutes, scanned, type Size, sizeOf, sizeText, toTrash, type TrashEntry, type WorkspaceEntry } from "./cleanup.ts";
 import type { Notices } from "./notices.ts";
-import { type GitBrief, gitBrief, homePath, uncommittedDiffStat } from "./workspace-view.ts";
+import { type GitBrief, gitBrief, homePath, uncommittedDiffStat, worktreeDiffStat } from "./workspace-view.ts";
 import { branchFile, onBranch, onBranchEntries, ownerMessage, redoMessage, sessionFile, standingBefore, Turns, type TurnView, type UndoHost, undoMessage, type UndoResult, undoTo } from "./undo.ts";
 import { maybeSilent, silent } from "./silent.ts";
 import { ACP_PREFIX, AcpHost, type Conversation as AcpConversation, cannotRun as acpCannotRun } from "./acp.ts";
@@ -2226,7 +2226,13 @@ export class AgentManager {
 			...records.map((r) => async () => {
 				const s = await worktrees.status(r.tree).catch(() => undefined);
 				if (!s) return;
-				const stat = s.dirty > 0 && !s.gone ? await uncommittedDiffStat(r.tree.path).catch(() => undefined) : undefined;
+				const stat = s.gone
+					? undefined
+					: s.ahead > 0
+						? await worktreeDiffStat(r.tree.path, r.tree.base, r.tree.from, s.dirty > 0).catch(() => undefined)
+						: s.dirty > 0
+							? await uncommittedDiffStat(r.tree.path).catch(() => undefined)
+							: undefined;
 				trees[`${r.agent}:${r.session}`] = {
 					branch: r.tree.branch,
 					base: r.tree.base,

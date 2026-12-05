@@ -490,6 +490,18 @@ test("gitBrief and GET /git/status report branch, dirty line counts, and worktre
 	assert.equal(res.status, 200);
 	const body = (await res.json()) as { folders: Record<string, any>; worktrees: Record<string, any> };
 	assert.deepEqual(body.folders[dir], { branch: "main", base: "origin/main", ahead: 1, behind: 0, dirty: 2, added: 3, removed: 3 });
-	// src/app.ts: -1 +2, untracked.txt: +1 -> added: 3, removed: 1
+	// src/app.ts vs merge-base(main, HEAD): -1 +2, untracked.txt: +1 -> added: 3, removed: 1
 	assert.deepEqual(body.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 1, behind: 0, dirty: 2, added: 3, removed: 1 });
+
+	// Commit everything in the worktree and advance main with an unrelated commit: total branch diff
+	// vs merge-base stays visible (dirty: 0) and is not polluted by commits added later to main.
+	execFileSync("git", ["-C", made.path, "add", "src/app.ts", "untracked.txt"], { stdio: "pipe" });
+	commitIn(made.path, "commit remaining");
+	fs.writeFileSync(path.join(dir, "main-only.txt"), "one\ntwo\nthree\nfour\nfive\n");
+	execFileSync("git", ["-C", dir, "add", "main-only.txt"], { stdio: "pipe" });
+	commitIn(dir, "advance main");
+	const resClean = await fetch(`http://127.0.0.1:${h.pine.http!.port}/git/status?fresh=1`, { headers: { authorization: `Bearer ${h.pine.token}` } });
+	assert.equal(resClean.status, 200);
+	const bodyClean = (await resClean.json()) as { folders: Record<string, any>; worktrees: Record<string, any> };
+	assert.deepEqual(bodyClean.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 2, behind: 1, dirty: 0, added: 3, removed: 1 });
 });
