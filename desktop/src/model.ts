@@ -8,7 +8,7 @@
 import type { ToolCallsMode } from "./work-runs.ts";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
-import { type AgentInfo, api, type Notice, type Approval, type AskedQuestion, type Conversation, type CostUse, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Quota, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
+import { type AgentInfo, api, type Notice, type Approval, type AskedQuestion, type Conversation, type CostUse, type GitBrief, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Quota, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
 import { bridge, type ChromeLayout, type Prefs, type ServiceState, type Update, type WindowAppearance, type WindowAppearanceSupport, type WindowDraft, type WindowLayout, type WindowTabRef, type WindowWidths } from "./bridge.ts";
 import { cleanAppearance, isTranslucentMaterial } from "../electron/window-appearance.ts";
 import { isCodeView, isNonChatTab, type ActiveTabRef, type CodeViewName, type DockItem, type NonChatTab } from "../electron/window-layout.ts";
@@ -609,6 +609,14 @@ export class Store extends Model {
 	choosingFolder = false;
 	/** Conversations in which an agent is at work right now, whether a tab shows them or not: "agent:session". */
 	busy = new Map<string, Set<number>>();
+	/** When the current turn of each busy conversation started (ms since epoch): "agent:session". */
+	busySince = new Map<string, number>();
+	/** Git summary per repository folder path, for the side bar. */
+	gitFolders = new Map<string, GitBrief>();
+	/** Git summary per worktree conversation ("agent:session"), compared against its base branch. */
+	gitWorktrees = new Map<string, GitBrief>();
+	private gitAsked = 0;
+	private gitPending?: Promise<void>;
 	/**
 	 * What a conversation's last run left that the owner has not looked at, open in a tab or not: an answer
 	 * (`unread`) or an error (`failed`). "agent:session"; it goes when that conversation is brought to the front.
@@ -819,6 +827,7 @@ export class Store extends Model {
 			window.addEventListener("pagehide", () => {
 				if (this.layoutSoon) this.saveTabs();
 			});
+			window.addEventListener("focus", () => this.diskChanged());
 		}
 		// Whether the event stream is up: a page loaded anew is not told it by an event.
 		this.connected = first.connected === true;
@@ -1326,6 +1335,9 @@ export class Store extends Model {
 		this.sessionModes = new Map();
 		this.pins = new Set();
 		this.busy = new Map();
+		this.busySince = new Map();
+		this.gitFolders = new Map();
+		this.gitWorktrees = new Map();
 		this.ended = new Map();
 		// A wait for the end of the work was for that pine's work: the next one's would install in the middle of it.
 		this.updateWhenDone = false;
@@ -3977,6 +3989,7 @@ export class Store extends Model {
 			}),
 		);
 		await Promise.all([...new Set(items.map((i) => i.agent))].map((agent) => this.refreshConversations(agent)));
+		void this.refreshGit(true);
 	}
 
 	/** Move a conversation into a worktree of its folder's repository. */
@@ -4172,6 +4185,55 @@ export class Store extends Model {
 			}),
 		);
 		this.touch();
+		if (this.hasGit()) void this.refreshGit();
+	}
+
+	folderGit(folder: string): GitBrief | undefined {
+		return this.gitFolders.get(folder);
+	}
+
+	worktreeGit(agent: string, session: string): GitBrief | undefined {
+		return this.gitWorktrees.get(`${agent}:${session}`);
+	}
+
+	private hasGit(): boolean {
+		for (const list of this.conversations.values()) if (list.some((c) => c.repo || c.worktree)) return true;
+		for (const t of this.tabs) if (t.kind === "chat" && (t.repo || t.worktree)) return true;
+		return false;
+	}
+
+	/** Refresh cached git summaries for repository folders and worktrees shown in the side bar. */
+	async refreshGit(fresh = false): Promise<void> {
+		if (this.service.status !== "ready") return;
+		if (!this.hasGit()) {
+			if (this.gitFolders.size || this.gitWorktrees.size) {
+				this.gitFolders.clear();
+				this.gitWorktrees.clear();
+				this.touch();
+			}
+			return;
+		}
+		const asked = ++this.gitAsked;
+		const run = (async () => {
+			const res = await api.gitStatus(fresh).catch(() => undefined);
+			if (!res || asked !== this.gitAsked) return;
+			const nextFolders = new Map(Object.entries(res.folders ?? {}));
+			const nextWorktrees = new Map(Object.entries(res.worktrees ?? {}));
+			const sameBrief = (a: GitBrief | undefined, b: GitBrief | undefined) =>
+				a === b || (Boolean(a && b) && a!.branch === b!.branch && a!.base === b!.base && a!.ahead === b!.ahead && a!.behind === b!.behind && a!.dirty === b!.dirty && a!.merged === b!.merged && a!.gone === b!.gone);
+			const sameMap = (a: Map<string, GitBrief>, b: Map<string, GitBrief>) => {
+				if (a.size !== b.size) return false;
+				for (const [k, v] of a) if (!sameBrief(v, b.get(k))) return false;
+				return true;
+			};
+			if (sameMap(this.gitFolders, nextFolders) && sameMap(this.gitWorktrees, nextWorktrees)) return;
+			this.gitFolders = nextFolders;
+			this.gitWorktrees = nextWorktrees;
+			this.touch();
+		})();
+		this.gitPending = run;
+		await run;
+		if (this.gitPending && this.gitPending !== run) await this.gitPending;
 	}
 
 	async refreshTaints(): Promise<void> {
@@ -4181,12 +4243,19 @@ export class Store extends Model {
 			this.sessionModes.clear();
 			this.bypassWhenTainted = s.bypassWhenTainted === true;
 			// What is at work right now, as the daemon has it: events only tell what happened since this window opened.
-			for (const [key, tasks] of this.busy) if (!s.running.some((r) => `${r.agent}:${r.session}` === key && tasks.has(r.task))) this.busy.delete(key);
+			for (const [key, tasks] of this.busy) {
+				if (!s.running.some((r) => `${r.agent}:${r.session}` === key && tasks.has(r.task))) {
+					this.busy.delete(key);
+					this.busySince.delete(key);
+				}
+			}
 			for (const r of s.running) {
 				if (r.kind === "subagent" || r.kind === "delegate" && String(r.session).startsWith("_t")) continue;
 				const key = `${r.agent}:${r.session}`;
 				if (!this.busy.has(key)) this.busy.set(key, new Set());
 				this.busy.get(key)!.add(r.task);
+				if (typeof r.started === "number") this.busySince.set(key, r.started);
+				else if (!this.busySince.has(key)) this.busySince.set(key, Date.now());
 			}
 			this.installWhenDone();
 			for (const x of s.sessions) {
@@ -5266,6 +5335,7 @@ export class Store extends Model {
 			this.diskTimer = undefined;
 			this.diskTick++;
 			this.touch();
+			if (this.hasGit()) void this.refreshGit();
 		}, 300);
 		(this.diskTimer as { unref?: () => void }).unref?.();
 	}
@@ -5349,6 +5419,7 @@ export class Store extends Model {
 			if (kind === "started") {
 				if (!this.busy.has(key)) this.busy.set(key, new Set());
 				this.busy.get(key)!.add(p.task);
+				if (!this.busySince.has(key)) this.busySince.set(key, typeof p.started === "number" ? p.started : e.ts || Date.now());
 				if (p.kind === "prompt" && !p.compact && !this.titles.has(key)) {
 					const conv = this.conversations.get(p.agent)?.find((c) => c.session === p.session);
 					const rawText = typeof p.body === "string" && p.body.trim() ? p.body : typeof p.prompt === "string" ? p.prompt : "";
@@ -5357,7 +5428,13 @@ export class Store extends Model {
 				}
 				this.dirty.add(this);
 			} else if (kind === "done" || kind === "failed") {
-				for (const tasks of this.busy.values()) tasks.delete(p.task);
+				for (const [bKey, tasks] of this.busy) {
+					tasks.delete(p.task);
+					if (!tasks.size) {
+						this.busy.delete(bKey);
+						this.busySince.delete(bKey);
+					}
+				}
 				// What the run left stays marked on its conversation, also one no tab shows, until the owner looks at it.
 				const status = typeof p.status === "string" ? p.status : kind;
 				const front = this.active?.kind === "chat" && this.active.agent === p.agent && this.active.session === p.session;

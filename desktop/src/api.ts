@@ -3,6 +3,14 @@ import { bridge, MEDIA_BASE } from "./bridge.ts";
 import type { ThemeEntry } from "./theme.ts";
 import type { SentQuote } from "../../src/quotes.ts";
 import type { Bookmark, NewBookmark } from "../../src/bookmarks.ts";
+import type { GitBrief } from "../../src/workspace-view.ts";
+
+export type { GitBrief };
+
+export interface GitStatus {
+	folders: Record<string, GitBrief>;
+	worktrees: Record<string, GitBrief>;
+}
 
 export class ApiError extends Error {
 	status: number;
@@ -759,7 +767,7 @@ export interface UnreadSkill {
 
 export interface Status {
 	limiter: Record<string, unknown>;
-	running: Array<{ task: number; agent: string; session: string; kind: string }>;
+	running: Array<{ task: number; agent: string; session: string; kind: string; started?: number }>;
 	sessions: Array<{ agent: string; session: string; busy: boolean; tainted?: string; trust: string; mode: string; context?: { percent?: number; window?: number; tokens?: number }; cost?: CostUse; quota?: Quota }>;
 	modes: Record<string, Mode>;
 	agents: string[];
@@ -889,6 +897,14 @@ export const api = {
 	branch: (agent: string, session: string, at?: number, worktree = false) => post<{ session: string; tasks: number; outside?: string; worktree?: WorktreeMade }>(`${a(agent)}/branch`, { session, ...(at !== undefined ? { at } : {}), ...(worktree ? { worktree } : {}) }),
 	/** A conversation's worktree: where it stands; make one; merge it into its base; bring its base in; discard it. */
 	worktree: (agent: string, session: string) => get<{ worktree: WorktreeInfo | null }>(`${a(agent)}/worktree${s(session)}`),
+	gitStatus: async (fresh = false): Promise<GitStatus> => {
+		try {
+			return await get<GitStatus>(`/git/status${fresh ? "?fresh=1" : ""}`);
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 404) return { folders: {}, worktrees: {} };
+			throw e;
+		}
+	},
 	makeWorktree: (agent: string, session: string, name?: string) => post<WorktreeMade>(`${a(agent)}/worktree`, { session, ...(name ? { name } : {}) }),
 	mergeWorktree: (agent: string, session: string, how: "merge" | "squash" = "merge") => post<{ how: string; commit: string; commits: number; updated?: string }>(`${a(agent)}/worktree/merge`, { session, how }),
 	updateWorktree: (agent: string, session: string) => post<{ merged: number } | { conflicts: string[] }>(`${a(agent)}/worktree/update`, { session }),

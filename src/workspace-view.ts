@@ -74,6 +74,64 @@ export interface GitOptions {
 	timeoutMs?: number;
 }
 
+export interface GitBrief {
+	/** Checked-out branch name (or a short commit hash when detached). */
+	branch?: string;
+	/** Upstream tracking branch, or the base branch a worktree compares against. */
+	base?: string;
+	/** Commits ahead of upstream (or ahead of base for a worktree). */
+	ahead: number;
+	/** Commits behind upstream (or behind base for a worktree). */
+	behind: number;
+	/** Uncommitted or untracked files. */
+	dirty: number;
+	/** Worktree only: nothing remains to merge into its base. */
+	merged?: boolean;
+	/** Worktree only: the checkout folder is gone from disk. */
+	gone?: boolean;
+}
+
+/** Parse `git status --porcelain=v2 --branch -z` output into a single-line git summary. */
+export function parsePorcelainV2(out: string): GitBrief {
+	let head: string | undefined;
+	let oid: string | undefined;
+	let base: string | undefined;
+	let ahead = 0;
+	let behind = 0;
+	let dirty = 0;
+	const parts = out.split("\0");
+	for (let i = 0; i < parts.length; i++) {
+		const entry = parts[i];
+		if (!entry) continue;
+		if (entry.startsWith("# ")) {
+			if (entry.startsWith("# branch.head ")) head = entry.slice(14);
+			else if (entry.startsWith("# branch.oid ")) oid = entry.slice(13);
+			else if (entry.startsWith("# branch.upstream ")) base = entry.slice(18);
+			else if (entry.startsWith("# branch.ab ")) {
+				const m = /^\+(\d+)\s+-(\d+)$/.exec(entry.slice(12));
+				if (m) [ahead, behind] = [Number(m[1]), Number(m[2])];
+			}
+			continue;
+		}
+		// A rename/copy entry is followed by a second NUL-terminated token for the original path.
+		if (entry.startsWith("2 ")) {
+			dirty++;
+			i++;
+		} else if (entry.startsWith("1 ") || entry.startsWith("u ") || entry.startsWith("? ")) {
+			dirty++;
+		}
+	}
+	const branch = head && head !== "(detached)" ? head : oid && oid !== "(initial)" ? oid.slice(0, 7) : undefined;
+	return { ...(branch ? { branch } : {}), ...(base ? { base } : {}), ahead, behind, dirty };
+}
+
+/** One-call git summary of a folder (branch, upstream ahead/behind, dirty count), or undefined outside a repo. */
+export async function gitBrief(root: string): Promise<GitBrief | undefined> {
+	const r = await git(root, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"]);
+	if (r.code !== 0) return undefined;
+	return parsePorcelainV2(r.out);
+}
+
 /** The repository a folder lies in, if any: its top folder and the branch that is checked out. */
 async function repository(root: string): Promise<{ top: string; branch: string } | undefined> {
 	const top = await git(root, ["rev-parse", "--show-toplevel"]);

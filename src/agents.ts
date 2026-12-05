@@ -55,7 +55,7 @@ import { Snapshots } from "./snapshots.ts";
 import * as worktrees from "./worktrees.ts";
 import { caches, capCaches, clearCaches, deleteFromTrash, emptyAllTrash, emptyTrash, listTrash, listWorkspace, nameIn, removeAll, removeOld, restoreFromTrash, scanMinutes, scanned, type Size, sizeOf, sizeText, toTrash, type TrashEntry, type WorkspaceEntry } from "./cleanup.ts";
 import type { Notices } from "./notices.ts";
-import { homePath } from "./workspace-view.ts";
+import { type GitBrief, gitBrief, homePath } from "./workspace-view.ts";
 import { branchFile, onBranch, onBranchEntries, ownerMessage, redoMessage, sessionFile, standingBefore, Turns, type TurnView, type UndoHost, undoMessage, type UndoResult, undoTo } from "./undo.ts";
 import { maybeSilent, silent } from "./silent.ts";
 import { ACP_PREFIX, AcpHost, type Conversation as AcpConversation, cannotRun as acpCannotRun } from "./acp.ts";
@@ -1776,7 +1776,7 @@ export class AgentManager {
 			limiter: this.limiter.stats,
 			// The models with a queue of their own, each with how many run and wait there.
 			models: Object.fromEntries(Object.keys(this.cfg.limits.models).map((ref) => [ref, this.limiterOf(ref).stats])),
-			running: [...this.running.values()].map((r) => ({ task: r.task.id, agent: r.task.agent, session: r.task.session, kind: r.task.kind })),
+			running: [...this.running.values()].map((r) => ({ task: r.task.id, agent: r.task.agent, session: r.task.session, kind: r.task.kind, ...(r.task.started !== undefined ? { started: r.task.started } : {}) })),
 			sessions: [...this.lives.values()].map((l) => ({ agent: l.agent.id, session: l.key, busy: Boolean(l.current), tainted: l.tainted, trust: l.trust, mode: l.mode(), context: contextOf(l.session, this.acp), cost: sessionCostOf(l.session, this.acp), quota: this.quotas.get(l.session?.model?.provider) })),
 			modes: Object.fromEntries(Object.values(this.cfg.agents).map((a) => [a.id, a.mode])),
 		};
@@ -1991,6 +1991,7 @@ export class AgentManager {
 		const tree = this.worktreeOf(agentId, key);
 		if (tree && !(folder && isInside(tree.path, folder))) throw new Error(`the conversation ${session} works in the worktree ${tree.branch}. Merge it or discard it first (/worktree), or branch the conversation to work elsewhere`);
 		this.kv.set(`folder:${agentId}:${key}`, folder ?? null);
+		this.gitCache = undefined;
 		// The session is made anew with the next message: another place to start, another sandbox, other instruction files.
 		for (const live of [...this.lives.values()]) if (live.agent.id === agentId && live.perm === `${agentId}:${key}` && !live.current) await this.dispose(live);
 		this.log.info(folder ? `the conversation ${session} of ${agentId} works in ${folder}` : `the conversation ${session} of ${agentId} works in the agent's own workspace again`);
@@ -2107,6 +2108,7 @@ export class AgentManager {
 		if (busy.length) throw new Error(`${busy.join(", ")} ${busy.length === 1 ? "works" : "work"} in ${tree.repo} right now; merge when ${busy.length === 1 ? "it is" : "they are"} done`);
 		const tip = (await worktrees.status(tree)).head;
 		const r = await worktrees.merge(tree, how, message);
+		this.gitCache = undefined;
 		if (r.how === "squash") this.kv.set(`worktree:${agentId}:${key}`, { ...tree, squashed: tip });
 		this.log.info(`${tree.branch} of the conversation ${key} of ${agentId} was merged into ${tree.base} (${r.how}, ${r.commits} commit${r.commits === 1 ? "" : "s"})`);
 		return r;
@@ -2116,7 +2118,9 @@ export class AgentManager {
 	async updateWorktree(agentId: string, session: string): Promise<{ merged: number } | { conflicts: string[] }> {
 		const { key, tree } = this.needWorktree(agentId, session);
 		this.notWorking(agentId, key, "update the worktree");
-		return worktrees.update(tree);
+		const out = await worktrees.update(tree);
+		this.gitCache = undefined;
+		return out;
 	}
 
 	/**
@@ -2143,6 +2147,7 @@ export class AgentManager {
 		const tree = this.worktreeOf(agentId, key);
 		if (!tree) return undefined;
 		this.kv.set(`worktree:${agentId}:${key}`, null);
+		this.gitCache = undefined;
 		try {
 			const s = await worktrees.status(tree);
 			if (s.gone || (s.merged && !s.dirty)) {
@@ -2175,6 +2180,62 @@ export class AgentManager {
 	/** At start: a record whose worktree's folder is gone is forgotten. */
 	sweepWorktrees(): void {
 		for (const r of this.worktreeRecords()) if (!fs.existsSync(r.tree.path)) this.kv.set(`worktree:${r.agent}:${r.session}`, null);
+	}
+
+	private gitCache?: { at: number; value: { folders: Record<string, GitBrief>; worktrees: Record<string, GitBrief> } };
+	private gitPending?: Promise<{ folders: Record<string, GitBrief>; worktrees: Record<string, GitBrief> }>;
+
+	/**
+	 * Git status for every repository folder and worktree conversations currently use, cached briefly so rapid UI
+	 * refreshes share one batch of read-only git calls.
+	 */
+	async gitStatus(fresh = false): Promise<{ folders: Record<string, GitBrief>; worktrees: Record<string, GitBrief> }> {
+		if (!fresh && this.gitCache && Date.now() - this.gitCache.at < 2000) return this.gitCache.value;
+		if (!fresh && this.gitPending) return this.gitPending;
+		if (fresh) this.gitCache = undefined;
+		const run = this.collectGitStatus();
+		this.gitPending = run;
+		try {
+			const value = await run;
+			if (this.gitPending === run) this.gitCache = { at: Date.now(), value };
+			return value;
+		} finally {
+			if (this.gitPending === run) this.gitPending = undefined;
+		}
+	}
+
+	private async collectGitStatus(): Promise<{ folders: Record<string, GitBrief>; worktrees: Record<string, GitBrief> }> {
+		const folders: Record<string, GitBrief> = {};
+		const trees: Record<string, GitBrief> = {};
+		const records = this.worktreeRecords().filter((r) => Boolean(this.cfg.agents[r.agent])).slice(0, 50);
+		const treeKeys = new Set(records.map((r) => `${r.agent}:${r.session}`));
+		const repoFolders = new Set<string>();
+		for (const r of records) if (fs.existsSync(r.tree.repo)) repoFolders.add(r.tree.repo);
+		for (const key of this.kv.keys("folder:")) {
+			const [, agent, ...rest] = key.split(":");
+			const session = rest.join(":");
+			if (!this.cfg.agents[agent] || treeKeys.has(`${agent}:${session}`)) continue;
+			const dir = this.folderOf(agent, session);
+			if (dir && worktrees.inRepo(dir)) repoFolders.add(dir);
+		}
+		const jobs: Array<() => Promise<void>> = [
+			...[...repoFolders].slice(0, 30).map((dir) => async () => {
+				const s = await gitBrief(dir).catch(() => undefined);
+				if (s) folders[dir] = s;
+			}),
+			...records.map((r) => async () => {
+				const s = await worktrees.status(r.tree).catch(() => undefined);
+				if (s) trees[`${r.agent}:${r.session}`] = { branch: r.tree.branch, base: r.tree.base, ahead: s.ahead, behind: s.behind, dirty: s.dirty, ...(s.merged ? { merged: true } : {}), ...(s.gone ? { gone: true } : {}) };
+			}),
+		];
+		const limit = Math.min(4, jobs.length);
+		let at = 0;
+		await Promise.all(
+			Array.from({ length: limit }, async () => {
+				while (at < jobs.length) await jobs[at++]();
+			}),
+		);
+		return { folders, worktrees: trees };
 	}
 
 	// ---- conversations ---------------------------------------------------------------------------

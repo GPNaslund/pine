@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { sandboxAvailable } from "../src/security.ts";
 import { Conflict, finish, inRepo, inspect, listed, make, merge, remove, status, update, worktreeName } from "../src/worktrees.ts";
+import { gitBrief, parsePorcelainV2 } from "../src/workspace-view.ts";
 import { harness, mockMsg, refused } from "./support/harness.ts";
 
 // Everything pine does to a repository it does through git in its helper sandbox, so it needs one.
@@ -432,4 +433,52 @@ test("tui: a folder opened and a worktree made for a conversation by another han
 	const folders = told.filter((p) => p.change === "folder");
 	assert.ok(folders.length >= 4, JSON.stringify(told));
 	for (const p of folders) assert.deepEqual(p, { change: "folder", agent: "main", session: "main" });
+});
+
+test("parsePorcelainV2 extracts branch, upstream ahead/behind, detached HEAD, and dirty counts (including renames)", () => {
+	const clean = parsePorcelainV2("# branch.oid abcdef1234567890\0# branch.head next\0# branch.upstream origin/next\0# branch.ab +3 -1\0");
+	assert.deepEqual(clean, { branch: "next", base: "origin/next", ahead: 3, behind: 1, dirty: 0 });
+
+	const dirty = parsePorcelainV2(
+		[
+			"# branch.oid 1234567890abcdef",
+			"# branch.head (detached)",
+			"1 .M N... 100644 100644 100644 a a src/a.ts",
+			"2 R. N... 100644 100644 100644 a a R100 src/new.ts",
+			"src/old.ts",
+			"? untracked.txt",
+			"",
+		].join("\0"),
+	);
+	assert.deepEqual(dirty, { branch: "1234567", ahead: 0, behind: 0, dirty: 3 });
+});
+
+test("gitBrief and GET /git/status report branch, dirty count, and worktree ahead/behind/merged", boxed, async (t) => {
+	const { dir, git } = repository(t);
+	const bare = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), ".pine-test-remote-")));
+	t.after(() => fs.rmSync(bare, { recursive: true, force: true }));
+	execFileSync("git", ["init", "--bare", "-q", bare], { stdio: "pipe" });
+	git("remote", "add", "origin", bare);
+	git("push", "-q", "-u", "origin", "main");
+	// One commit ahead of origin/main + one uncommitted change in the main checkout.
+	fs.writeFileSync(path.join(dir, "a.txt"), "one\ntwo\nthree\nfour\n");
+	commitIn(dir, "local commit");
+	fs.writeFileSync(path.join(dir, "dirty.txt"), "wip\n");
+
+	const brief = await gitBrief(dir);
+	assert.deepEqual(brief, { branch: "main", base: "origin/main", ahead: 1, behind: 0, dirty: 1 });
+
+	const h = await harness({ pine: { main: "main", http: { port: 0 } }, agents: { main: {} } });
+	t.after(() => h.close());
+	await h.pine.agents.setFolder("main", "wt", dir);
+	const made = await h.pine.agents.makeWorktree("main", "wt");
+	fs.writeFileSync(path.join(made.path, "src", "app.ts"), "export const answer = 42;\n");
+	commitIn(made.path, "wt commit");
+	fs.writeFileSync(path.join(made.path, "untracked.txt"), "draft\n");
+
+	const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}/git/status?fresh=1`, { headers: { authorization: `Bearer ${h.pine.token}` } });
+	assert.equal(res.status, 200);
+	const body = (await res.json()) as { folders: Record<string, any>; worktrees: Record<string, any> };
+	assert.deepEqual(body.folders[dir], { branch: "main", base: "origin/main", ahead: 1, behind: 0, dirty: 1 });
+	assert.deepEqual(body.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 1, behind: 0, dirty: 1 });
 });

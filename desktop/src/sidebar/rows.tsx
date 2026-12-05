@@ -1,6 +1,6 @@
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
 import { EllipsisIcon, GitBranchIcon, type LucideIcon, MessageSquareIcon, StarIcon } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { cn } from "cn";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
@@ -15,8 +15,9 @@ import { bridge } from "../bridge.ts";
 import { conversationKey, type Entry } from "../lenses.ts";
 import { LISTBOX, onPick } from "../lists.tsx";
 import { store } from "../model.ts";
-import { macKeys, shortAgo, until } from "../text.ts";
+import { macKeys, shortAgo, shortElapsed, until } from "../text.ts";
 import { endDrag, startDrag } from "./drag.ts";
+import { GitCounts, gitTitle, hasGitCounts } from "./git.tsx";
 
 /** How far a conversation's row stands in: a branch one step under the one it was made from, four steps at most. */
 export const INDENT = ["pl-2", "pl-8", "pl-14", "pl-20", "pl-26"];
@@ -208,6 +209,18 @@ export function ConversationRow(props: ConversationRowProps) {
 	return <Row {...props} />;
 }
 
+/** Live elapsed timer for a running turn: ticks once a second only while active. */
+function useElapsed(started: number | undefined): string | undefined {
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (started === undefined) return;
+		setNow(Date.now());
+		const id = window.setInterval(() => setNow(Date.now()), 1000);
+		return () => window.clearInterval(id);
+	}, [started]);
+	return started === undefined ? undefined : shortElapsed(started, now);
+}
+
 function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }: { agent: string; c: Conv; depth?: number; inset?: number; wide?: boolean; showAgent?: boolean }) {
 	const s = store;
 	// A conversation is moved with its branches: a branch shown under its original is not moved by itself.
@@ -228,8 +241,26 @@ function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }
 	const kept = c.pinned ? "pinned" : c.group ? `kept in the group ${c.group}` : c.open ? "open in a tab" : c.expires ? `removed ${until(c.expires)}` : "kept";
 	const standing = s.standing(agent, [c.session]);
 	const on = Boolean(tab && tab === s.active);
-	const time = c.tasks ? shortAgo(c.last) : undefined;
-	const pad = time ? (showAgent ? "pr-22 group-has-data-[sidebar=menu-action]/menu-item:pr-22" : "pr-16 group-has-data-[sidebar=menu-action]/menu-item:pr-16") : showAgent ? "pr-8" : undefined;
+	const elapsed = useElapsed(standing === "working" ? s.busySince.get(key) : undefined);
+	const time = elapsed ?? (c.tasks ? shortAgo(c.last) : undefined);
+	const git = c.worktree ? s.worktreeGit(agent, c.session) : undefined;
+	const showGit = hasGitCounts(git);
+	const gitSummary = git ? gitTitle(git, "worktree") : "";
+	const pad = showGit
+		? time
+			? showAgent
+				? "pr-36 group-has-data-[sidebar=menu-action]/menu-item:pr-36"
+				: "pr-28 group-has-data-[sidebar=menu-action]/menu-item:pr-28"
+			: showAgent
+				? "pr-24 group-has-data-[sidebar=menu-action]/menu-item:pr-24"
+				: "pr-18 group-has-data-[sidebar=menu-action]/menu-item:pr-18"
+		: time
+			? showAgent
+				? "pr-22 group-has-data-[sidebar=menu-action]/menu-item:pr-22"
+				: "pr-16 group-has-data-[sidebar=menu-action]/menu-item:pr-16"
+			: showAgent
+				? "pr-8"
+				: undefined;
 	return (
 		// The row is the stock menu button drawn as the list's option, so the list keeps its one tab stop and its arrows.
 		<SidebarMenuItem
@@ -254,15 +285,16 @@ function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }
 			onDragEnd={endDrag}
 		>
 			{/* The badge is drawn over the button, so the button keeps its room (stock pr-8 fits an action or avatar alone; the same selector as stock, so a wider pad takes the place of its pr-8). */}
-			<SidebarMenuButton isActive={on} data-agent={agent} data-session={c.session} data-pinned={c.pinned || undefined} data-picked={picked || undefined} onClick={() => (setOpenMobile(false), s.clearSelection({ agent, session: c.session }))} className={cn(indent(depth + inset, wide), pad, "data-[picked]:bg-select")} render={<ListboxItem value={conversationKey(agent, c.session)} label={s.titleOf(agent, c.session)} title={`${agent} · ${s.titleOf(agent, c.session)} · ${kept}${c.branch ? ` · a branch of ${c.branch.from}` : ""}${c.worktree ? ` · in the worktree ${c.worktree.branch} of ${c.worktree.repo}` : c.folder ? ` · works in ${c.folder}` : ""}`} />}>
+			<SidebarMenuButton isActive={on} data-agent={agent} data-session={c.session} data-pinned={c.pinned || undefined} data-picked={picked || undefined} onClick={() => (setOpenMobile(false), s.clearSelection({ agent, session: c.session }))} className={cn(indent(depth + inset, wide), pad, "data-[picked]:bg-select")} render={<ListboxItem value={conversationKey(agent, c.session)} label={s.titleOf(agent, c.session)} title={`${agent} · ${s.titleOf(agent, c.session)} · ${kept}${c.branch ? ` · a branch of ${c.branch.from}` : ""}${c.worktree ? ` · in the worktree ${c.worktree.branch} of ${c.worktree.repo}${gitSummary ? ` (${gitSummary})` : ""}` : c.folder ? ` · works in ${c.folder}` : ""}`} />}>
 				{/* Directly under a wide line, the icon stands in a slot of that line's icon. */}
 				<span className={slot(wide && depth + inset === 0)}>{standing ? <StatusMark standing={standing} /> : c.pinned ? <StarIcon className="text-faint" /> : depth || c.worktree ? <GitBranchIcon className="text-faint" /> : <MessageSquareIcon className="text-faint" />}</span>
 				<span className="min-w-0 flex-1 truncate"><Title agent={agent} session={c.session} /></span>
 			</SidebarMenuButton>
 			{/* The avatar stands last, aligned on the More button's own 20px slot (`right-1` + `pr-0.5` = 6px inset, the same center as a 16px icon inside `SidebarMenuAction`); with the pointer or the keyboard on the row, More takes the last place. */}
-			{time || showAgent ? (
+			{showGit || time || showAgent ? (
 				<SidebarMenuBadge className={cn("gap-2", showAgent && "pr-0.5")}>
-					{time ? <span data-slot="row-time" className={cn("whitespace-nowrap tabular-nums", !showAgent && UNDER_ACTIONS)}>{time}</span> : null}
+					{showGit && git ? <GitCounts git={git} className={!showAgent && !time ? UNDER_ACTIONS : undefined} /> : null}
+					{time ? <span data-slot="row-time" className={cn("whitespace-nowrap tabular-nums", elapsed && "font-mono text-add", !showAgent && UNDER_ACTIONS)}>{time}</span> : null}
 					{showAgent ? <AgentAvatar agent={s.agent(agent) ?? { id: agent }} size="xs" className={UNDER_ACTIONS} aria-label={agent} /> : null}
 				</SidebarMenuBadge>
 			) : null}

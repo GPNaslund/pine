@@ -290,6 +290,7 @@ export class HttpServer {
 					return send(200, { worktree: (await this.manager.worktreeStatus(parts[1], q.get("session") ?? "main")) ?? null });
 				}
 				if (url.pathname === "/worktrees") return send(200, await this.manager.listWorktrees());
+				if (url.pathname === "/git/status") return send(200, await this.manager.gitStatus(q.get("fresh") === "1"));
 				if (parts[0] === "agents" && parts[2] === "bookmarks" && parts.length === 3) {
 					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
 					return send(200, this.manager.bookmarksOf(parts[1], q.get("session") ?? "main"));

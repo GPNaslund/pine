@@ -422,3 +422,36 @@ test("multi-selected worktrees exclude merge/commit when only one is dirty, and 
 	pick2.done(undefined);
 	await bothDirty;
 });
+
+test("sidebar git status tracks folder branch/dirty state and worktree ahead/merged state", sandboxed, async (t) => {
+	const folder = repository(t);
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+
+	const tab = await inFolder(p, folder);
+	await p.until(() => p.store.folderGit(folder)?.branch === "main", "folder git summary loaded");
+	assert.equal(p.store.folderGit(folder)?.dirty, 1, "uncommitted change in repo checkout is counted");
+
+	// Move into a worktree, make a commit there, and verify worktreeGit reports 1 ahead.
+	await p.store.openFolder(folder, "main", true);
+	const wt = p.tab();
+	const wtPath = wt.worktree!.path;
+	fs.writeFileSync(path.join(wtPath, "src", "index.ts"), "export const answer = 99;\n");
+	gitIn(wtPath, "commit", "-qam", "worktree edit");
+	await p.store.refreshGit(true);
+	const beforeMerge = p.store.worktreeGit("main", wt.session);
+	assert.equal(beforeMerge?.branch, wt.worktree!.branch);
+	assert.equal(beforeMerge?.base, "main");
+	assert.equal(beforeMerge?.ahead, 1);
+	assert.equal(beforeMerge?.behind, 0);
+	assert.equal(beforeMerge?.dirty, 0);
+	assert.ok(!beforeMerge?.merged);
+
+	// Clean the main checkout and merge the worktree: worktreeGit updates to merged.
+	gitIn(folder, "checkout", "--", "src/index.ts");
+	const merging = p.store.worktreeMenu(wt);
+	(await picker(p, "merge")).done("merge");
+	await merging;
+	await p.until(() => p.store.worktreeGit("main", wt.session)?.merged === true, "merged state reflected in sidebar store");
+	assert.equal(p.store.folderGit(folder)?.dirty, 0);
+});

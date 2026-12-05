@@ -39,14 +39,17 @@ const meta = {
 	component: Rows,
 	parameters: { layout: "centered" },
 	beforeEach: () => {
-		const { agents, titled, scope, lens, lensViews, busy } = store;
+		const { agents, titled, scope, lens, lensViews, busy, busySince, gitFolders, gitWorktrees } = store;
 		store.agents = AGENTS;
 		store.titled = true;
 		store.scope = [];
 		store.lens = "all";
 		store.lensViews = { ...freshLensViews(), all: { group: "time", filters: [] } };
 		store.busy = new Map([["books:vat 2026", new Set([1])]]);
-		return () => void Object.assign(store, { agents, titled, scope, lens, lensViews, busy });
+		store.busySince = new Map();
+		store.gitFolders = new Map();
+		store.gitWorktrees = new Map();
+		return () => void Object.assign(store, { agents, titled, scope, lens, lensViews, busy, busySince, gitFolders, gitWorktrees });
 	},
 } satisfies Meta<typeof Rows>;
 export default meta;
@@ -100,5 +103,28 @@ export const OneAgent: Story = {
 		await expect(new Set(timeRights).size).toBe(1);
 		const rowRight = Math.round(canvasElement.querySelector("[data-slot=sidebar-menu-item]")!.getBoundingClientRect().right);
 		await expect(rowRight - timeRights[0]!).toBeLessThanOrEqual(12);
+	},
+};
+
+/** Worktree rows with inline ahead/behind/dirty git status and a live turn elapsed timer. */
+export const WithGitStatus: Story = {
+	beforeEach: () => {
+		store.scope = ["scout"];
+		store.lensViews = { ...freshLensViews(), all: { group: "folder", filters: [] } };
+		store.busy = new Map([["scout:manifest v3 perms", new Set([7])]]);
+		store.busySince = new Map([["scout:manifest v3 perms", Date.now() - 84_000]]);
+		store.gitWorktrees = new Map([["scout:manifest v3 perms", { branch: "pine/mv3-perms", base: "main", ahead: 3, behind: 1, dirty: 2 }]]);
+	},
+	play: async ({ canvasElement }) => {
+		await waitFor(() => expect(canvasElement.querySelectorAll("[data-slot=row-git]")).toHaveLength(1));
+		const gitEl = canvasElement.querySelector("[data-slot=row-git]")!;
+		await expect(gitEl.textContent).toContain("↑3");
+		await expect(gitEl.textContent).toContain("↓1");
+		const row = gitEl.closest("[data-slot=sidebar-menu-item]")!;
+		const titleRect = row.querySelector("[data-sidebar=menu-button] > span:last-child")!.getBoundingClientRect();
+		const gitRect = gitEl.getBoundingClientRect();
+		const timeRect = row.querySelector("[data-slot=row-time]")!.getBoundingClientRect();
+		await expect(titleRect.right).toBeLessThanOrEqual(gitRect.left);
+		await expect(gitRect.right).toBeLessThanOrEqual(timeRect.left);
 	},
 };

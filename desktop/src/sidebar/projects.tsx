@@ -1,5 +1,6 @@
-import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderIcon, GitBranchPlusIcon, PlusIcon, StarIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderIcon, GitBranchIcon, GitBranchPlusIcon, PlusIcon, StarIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { SidebarGroup, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -10,6 +11,7 @@ import { type FolderView, type Project, projectEntries, projectKey, sectionStand
 import { store } from "../model.ts";
 import { baseName, plural, tilde } from "../text.ts";
 import { agentEntries, oneAgent, StartWith } from "./add-menu.tsx";
+import { GitCounts, gitTitle } from "./git.tsx";
 import { EntryRows } from "./rows.tsx";
 import { LensSection } from "./section.tsx";
 
@@ -31,6 +33,8 @@ function ProjectLine({ project }: { project: Project }) {
 	const mark = sectionStanding(s.entriesStanding(projectEntries(project)), open);
 	const Icon = pinned ? StarIcon : FolderIcon;
 	const isRepo = project.entries.some((e) => e.c.repo || e.c.worktree);
+	const git = s.folderGit(project.folder);
+	const gitSummary = git ? gitTitle(git, "folder") : "";
 	const fresh = (agent: string) => s.openFolder(project.folder, agent, false, true);
 	const inWorktree = (agent: string) => s.openFolder(project.folder, agent, true);
 	const menu = async (where?: { x: number; y: number }) => {
@@ -58,14 +62,22 @@ function ProjectLine({ project }: { project: Project }) {
 			<SidebarMenu>
 				<SidebarMenuItem onContextMenu={(e) => (e.preventDefault(), void menu())}>
 					{/* Room for its buttons with the pointer or the keyboard on the line (see the agent's line). */}
-					<CollapsibleTrigger render={<SidebarMenuButton data-slot="project-line" className={isRepo ? "group-hover/menu-item:pr-20! group-focus-within/menu-item:pr-20! max-md:pr-20!" : "group-hover/menu-item:pr-14! group-focus-within/menu-item:pr-14! max-md:pr-14!"} title={`${project.folder}: ${plural(project.count, "conversation")}`} />}>
+					<CollapsibleTrigger render={<SidebarMenuButton data-slot="project-line" className={isRepo ? "group-hover/menu-item:pr-20! group-focus-within/menu-item:pr-20! max-md:pr-20!" : "group-hover/menu-item:pr-14! group-focus-within/menu-item:pr-14! max-md:pr-14!"} title={`${project.folder}: ${plural(project.count, "conversation")}${gitSummary ? ` · ${gitSummary}` : ""}`} />}>
 						{open ? <ChevronDownIcon className="text-faint" /> : <ChevronRightIcon className="text-faint" />}
 						{/* The icon stands where an agent's avatar stands, so that names start at the same place in both lists. */}
 						<span className="grid size-6 flex-none place-items-center"><Icon className="text-faint" /></span>
-						<span className="flex min-w-0 flex-1 items-baseline gap-2">
+						<span className="flex min-w-0 flex-1 items-center gap-2">
 							<span data-slot="project-name" className="min-w-0 flex-initial truncate font-semibold">{name}</span>
-							{within ? <span className="min-w-0 flex-1 truncate text-xs text-faint">{within}</span> : null}
+							{git?.branch ? (
+								<Badge variant="secondary" data-slot="project-branch" className="min-w-0 max-w-24">
+									<GitBranchIcon data-icon="inline-start" />
+									<span className="truncate font-mono">{git.branch}</span>
+								</Badge>
+							) : within ? (
+								<span className="min-w-0 flex-1 truncate text-xs text-faint">{within}</span>
+							) : null}
 						</span>
+						{git ? <GitCounts git={git} /> : null}
 						{mark ? <StatusMark standing={mark} /> : null}
 					</CollapsibleTrigger>
 					<HoverTooltip><TooltipTrigger render={<SidebarMenuAction showOnHover className={isRepo ? "right-13" : "right-7"} data-project-action="more" aria-haspopup="menu" aria-label={`More for ${name}`} onClick={(e) => { const at = e.currentTarget.getBoundingClientRect(); void menu({ x: at.left, y: at.bottom }); }} />}><EllipsisIcon /></TooltipTrigger><TooltipContent>{`Rename ${name}, pin it and more`}</TooltipContent></HoverTooltip>

@@ -100,6 +100,13 @@ export function shortAgo(ts: number, now = Date.now()): string {
 	return d < 30 ? `${d} d` : new Date(ts).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+/** Elapsed time of a running turn in a narrow side-bar row: "0:08", "1:24", then "1h 02m". */
+export function shortElapsed(started: number, now = Date.now()): string {
+	const s = Math.max(0, Math.floor((now - started) / 1000));
+	if (s < 3600) return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+	return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+}
+
 /** When a usage window starts again, to the minute under a day and to the hour above: "in 2h 14m", "in 3d 4h". */
 export function resetsIn(ts: number, now = Date.now()): string {
 	const m = Math.round((ts - now) / 60_000);
