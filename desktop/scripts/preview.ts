@@ -359,7 +359,7 @@ function previewServer(service: Service, nonce: string): Plugin {
 					return json(res, 200, { folder });
 				}
 				if (route.startsWith("/media/")) {
-					const media = await mediaFromDaemon(service, req.method ?? "GET", route.slice("/media".length), url.search);
+					const media = await mediaFromDaemon(service, req.method ?? "GET", route.slice("/media".length), url.search, req.headers.range);
 					res.writeHead(media.status, Object.fromEntries(media.headers));
 					// The daemon can drop the answer halfway: that ends this one response, not the preview.
 					if (media.body) await pipeline(Readable.fromWeb(media.body as any), res).catch(() => res.destroy());

@@ -3,7 +3,7 @@ import type { Stats, UndoResult } from "./api.ts";
 
 export const short = (text: string, n: number) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 export const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
-export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
 /**
  * A line a program printed, added to the lines kept of it. A download's progress comes as a line for every
  * tenth, each with a bar eighty characters wide (Playwright's installer, where there is no terminal): the

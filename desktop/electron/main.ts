@@ -711,7 +711,7 @@ async function media(request: Request): Promise<Response> {
 	const url = new URL(request.url);
 	const m = /^window-(.+)$/.exec(url.host);
 	const w = m ? windows.get(m[1]) : focusedWindow();
-	return mediaFromDaemon(w?.service, request.method, url.pathname, url.search);
+	return mediaFromDaemon(w?.service, request.method, url.pathname, url.search, request.headers.get("range") ?? undefined, request.signal);
 }
 
 // ---- browser access ----------------------------------------------------------------------------

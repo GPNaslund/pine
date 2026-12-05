@@ -123,6 +123,11 @@ test("downloading: allowed endpoints stream single files and ZIPs through the tu
 	assert.equal(c.downloaded[1][0], "bundle.zip");
 	assert.equal(c.downloaded[1][2], "application/zip");
 	await assert.rejects(c.page.download!("/agents/main/view/download", { tooBig: true }), /selection too large/);
+	// Older remote daemon without /view/download: single media file falls back to /image, multi-select asks to update pine.
+	assert.equal(await c.page.download!("/agents/main/view/download", { session: "s1", paths: ["clip.mp4"], legacy: true }, "clip.mp4"), "clip.mp4");
+	assert.equal(c.downloaded[2][0], "clip.mp4");
+	assert.equal(new TextDecoder().decode(c.downloaded[2][1]), "not really a video");
+	await assert.rejects(c.page.download!("/agents/main/view/download", { session: "s1", paths: ["a.txt", "b.txt"], legacy: true }, "files.zip"), /pine update/i);
 	const before = daemon.seen.length;
 	for (const bad of ["/agents", "/home/file", "/agents/../home/download", "/agents/main/view/download?x=1"]) {
 		await assert.rejects(c.page.download!(bad, {}), bad);

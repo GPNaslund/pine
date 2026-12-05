@@ -316,7 +316,9 @@ export async function downloadOf(daemon: Daemon, target: string, body: unknown, 
 				if (typeof parsed.error === "string" && parsed.error) msg = parsed.error;
 			} catch {}
 		}
-		throw new Error(msg);
+		const err = new Error(msg) as Error & { status?: number };
+		err.status = status;
+		throw err;
 	}
 	if (!type.startsWith("application/octet-stream") && !type.startsWith("application/zip")) {
 		throw new Error("the daemon did not return a downloadable file");

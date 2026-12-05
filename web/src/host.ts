@@ -631,10 +631,53 @@ export function webBridge(deps: WebBridgeDeps) {
 			const daemon = state.status === "ready" ? current?.daemon : undefined;
 			if (!daemon) throw new Error("pine is not connected. Wait until it is, or choose a machine in Settings > Environments.");
 			if (!deps.saveBytes) throw new Error("This browser cannot download files.");
-			const res = await downloadOf(daemon, url, body);
-			const named = dispositionName(res.disposition) ?? cleanDownloadName(suggestedName);
-			deps.saveBytes(named, res.bytes, res.type);
-			return named;
+			try {
+				const res = await downloadOf(daemon, url, body);
+				const named = dispositionName(res.disposition) ?? cleanDownloadName(suggestedName);
+				deps.saveBytes(named, res.bytes, res.type);
+				return named;
+			} catch (e) {
+				const err = e as Error & { status?: number };
+				if (err?.status !== 404 || err.message !== "not found") throw e;
+				// Older remote daemons predate /view/download and /home/download: fall back for single media or text files.
+				const rec = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+				const agentMatch = /^\/agents\/([^/]+)\/view\/download$/.exec(url);
+				let mediaUrl: string | undefined;
+				let fileUrl: string | undefined;
+				let singlePath: string | undefined;
+				if (agentMatch) {
+					const paths = Array.isArray(rec.paths) ? rec.paths.filter((p): p is string => typeof p === "string" && p.length > 0) : [];
+					if (paths.length === 1) {
+						singlePath = paths[0];
+						const session = typeof rec.session === "string" && rec.session ? rec.session : "main";
+						const qs = `path=${encodeURIComponent(singlePath)}&session=${encodeURIComponent(session)}`;
+						mediaUrl = `/agents/${agentMatch[1]}/image?${qs}`;
+						fileUrl = `/agents/${agentMatch[1]}/view/file?${qs}&max=2000000`;
+					}
+				} else if (url === "/home/download" && typeof rec.path === "string" && rec.path) {
+					singlePath = rec.path;
+					const qs = `path=${encodeURIComponent(singlePath)}`;
+					mediaUrl = `/home/media?${qs}`;
+					fileUrl = `/home/file?${qs}&max=2000000`;
+				}
+				if (singlePath && mediaUrl && fileUrl) {
+					const named = cleanDownloadName(singlePath);
+					const media = await mediaOf(daemon, mediaUrl).catch(() => undefined);
+					if (media) {
+						deps.saveBytes(named, media.bytes, media.type);
+						return named;
+					}
+					const textRes = await callDaemon(daemon, "GET", fileUrl);
+					if (textRes.ok && textRes.data) {
+						if (textRes.data.secret) throw new Error(`${singlePath} holds secrets and is not downloaded`);
+						if (!textRes.data.binary && !textRes.data.truncated && typeof textRes.data.text === "string") {
+							deps.saveBytes(named, new TextEncoder().encode(textRes.data.text), "application/octet-stream");
+							return named;
+						}
+					}
+				}
+				throw new Error("The remote pine daemon is older and does not support this download yet. Update pine on that machine (`pine update`) and reconnect.");
+			}
 		},
 		deviceKey: () => keyLine(),
 		copyKey: async () => deps.clipboard(await keyLine()),

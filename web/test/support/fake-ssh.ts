@@ -28,6 +28,7 @@ export async function startDaemon(token = "t0ken-of-the-daemon"): Promise<Daemon
 			if (req.url === "/media/tool/drawing") return void res.writeHead(200, { "content-type": "image/svg+xml" }).end("<svg/>");
 			if (req.url === "/agents/main/view/download" && req.method === "POST") {
 				const parsed = JSON.parse(body || "{}");
+				if (parsed.legacy) return void res.writeHead(404, { "content-type": "application/json" }).end('{"error":"not found"}');
 				if (parsed.tooBig) return void res.writeHead(413, { "content-type": "application/json" }).end('{"error":"selection too large"}');
 				if (Array.isArray(parsed.paths) && parsed.paths.length > 1) {
 					return void res.writeHead(200, { "content-type": "application/zip", "content-disposition": 'attachment; filename="bundle.zip"' }).end(Buffer.from([0x50, 0x4b, 0x05, 0x06]));

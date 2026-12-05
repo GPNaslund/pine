@@ -97,6 +97,60 @@ export function dispositionName(header: string | null | undefined): string | und
 	return raw ? cleanDownloadName(raw) : undefined;
 }
 
+const OLDER_DAEMON_DOWNLOAD = "The remote pine daemon is older and does not support this download yet. Update pine on that machine (`pine update`) and reconnect.";
+
+/** Fallback for older remote daemons that predate `/view/download` and `/home/download`: single media or text files still download cleanly. */
+async function fallbackDownload(daemon: Daemon, url: string, body: unknown): Promise<{ response: Response; filename?: string; contentType: string }> {
+	const rec = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+	const auth = { authorization: `Bearer ${daemon.token}` };
+	const agentMatch = /^\/agents\/([^/]+)\/view\/download$/.exec(url);
+	let mediaUrl: string | undefined;
+	let fileUrl: string | undefined;
+	let singlePath: string | undefined;
+
+	if (agentMatch) {
+		const paths = Array.isArray(rec.paths) ? rec.paths.filter((p): p is string => typeof p === "string" && p.length > 0) : [];
+		if (paths.length === 1) {
+			singlePath = paths[0];
+			const session = typeof rec.session === "string" && rec.session ? rec.session : "main";
+			const qs = `path=${encodeURIComponent(singlePath)}&session=${encodeURIComponent(session)}`;
+			mediaUrl = `/agents/${agentMatch[1]}/image?${qs}`;
+			fileUrl = `/agents/${agentMatch[1]}/view/file?${qs}&max=2000000`;
+		}
+	} else if (url === "/home/download" && typeof rec.path === "string" && rec.path) {
+		singlePath = rec.path;
+		const qs = `path=${encodeURIComponent(singlePath)}`;
+		mediaUrl = `/home/media?${qs}`;
+		fileUrl = `/home/file?${qs}&max=2000000`;
+	}
+
+	if (singlePath && mediaUrl && fileUrl) {
+		const filename = cleanDownloadName(singlePath);
+		const mediaRes = await fetch(daemon.base + mediaUrl, { headers: auth });
+		if (mediaRes.ok) {
+			const type = mediaRes.headers.get("content-type") ?? "application/octet-stream";
+			if (/^(image|video|audio)\//.test(type) && !type.startsWith("image/svg")) {
+				return { response: mediaRes, filename, contentType: type };
+			}
+			void mediaRes.body?.cancel().catch(() => {});
+		} else {
+			void mediaRes.body?.cancel().catch(() => {});
+		}
+		const textRes = await fetch(daemon.base + fileUrl, { headers: auth });
+		if (textRes.ok && (textRes.headers.get("content-type") ?? "").startsWith("application/json")) {
+			const data = (await textRes.json().catch(() => ({}))) as { text?: unknown; binary?: boolean; truncated?: boolean; secret?: boolean };
+			if (data.secret) throw new Error(`${singlePath} holds secrets and is not downloaded`);
+			if (!data.binary && !data.truncated && typeof data.text === "string") {
+				return { response: new Response(data.text, { status: 200, headers: { "content-type": "application/octet-stream" } }), filename, contentType: "application/octet-stream" };
+			}
+		} else {
+			void textRes.body?.cancel().catch(() => {});
+		}
+	}
+
+	throw new Error(OLDER_DAEMON_DOWNLOAD);
+}
+
 /** Stream a file or ZIP archive from an allowed daemon download endpoint. */
 export async function downloadFromDaemon(daemon: Daemon | undefined, url: string, body: unknown): Promise<{ response: Response; filename?: string; contentType: string }> {
 	if (!daemon) throw new Error("pine is not running yet");
@@ -113,6 +167,7 @@ export async function downloadFromDaemon(daemon: Daemon | undefined, url: string
 			const data = (await res.json().catch(() => ({}))) as { error?: unknown };
 			if (typeof data.error === "string" && data.error) msg = data.error;
 		}
+		if (res.status === 404 && msg === "not found") return fallbackDownload(daemon, url, body);
 		throw new Error(msg);
 	}
 	if (!contentType.startsWith("application/octet-stream") && !contentType.startsWith("application/zip")) {
@@ -122,17 +177,59 @@ export async function downloadFromDaemon(daemon: Daemon | undefined, url: string
 }
 
 /** One of the daemon's media, by its path on the daemon (and the query that goes with it). */
-export async function mediaFromDaemon(daemon: Daemon | undefined, method: string, pathname: string, search: string): Promise<Response> {
-	if (!daemon || method !== "GET" || !MEDIA.some((m) => m.test(pathname))) return new Response("not found", { status: 404 });
+export async function mediaFromDaemon(
+	daemon: Daemon | undefined,
+	method: string,
+	pathname: string,
+	search: string,
+	range?: string,
+	signal?: AbortSignal,
+): Promise<Response> {
+	if (!daemon || (method !== "GET" && method !== "HEAD") || !MEDIA.some((m) => m.test(pathname))) return new Response("not found", { status: 404 });
 	try {
-		const res = await fetch(daemon.base + pathname + search, { headers: { authorization: `Bearer ${daemon.token}` } });
+		const headers: Record<string, string> = { authorization: `Bearer ${daemon.token}` };
+		if (range) headers.range = range;
+		const res = await fetch(daemon.base + pathname + search, { headers, ...(signal ? { signal } : {}) });
+		if (res.status === 416) {
+			const contentRange = res.headers.get("content-range");
+			void res.body?.cancel().catch(() => {});
+			return new Response(null, {
+				status: 416,
+				headers: {
+					"accept-ranges": "bytes",
+					...(contentRange ? { "content-range": contentRange } : {}),
+					"cache-control": "no-store",
+					"x-content-type-options": "nosniff",
+				},
+			});
+		}
 		if (!res.ok) return new Response("not found", { status: 404 });
 		const type = res.headers.get("content-type") ?? "application/octet-stream";
 		// Only what is drawn or played. A page of HTML or a script under this name would be content from outside.
-		if (!/^(image|video|audio)\//.test(type) || type.startsWith("image/svg")) return new Response("not shown", { status: 415 });
-		// With its size: a player is told by it how long a video or a sound runs.
+		if (!/^(image|video|audio)\//.test(type) || type.startsWith("image/svg")) {
+			void res.body?.cancel().catch(() => {});
+			return new Response("not shown", { status: 415 });
+		}
+		// Forward byte-range headers (`206`, `Accept-Ranges`, `Content-Range`, `Content-Length`) so `<video>`
+		// and `<audio>` play and seek cleanly over `pine-media://` (`stream: true`) without re-fetching from 0.
+		const outHeaders: Record<string, string> = {
+			"content-type": type,
+			"cache-control": "no-store",
+			"x-content-type-options": "nosniff",
+		};
+		const acceptRanges = res.headers.get("accept-ranges");
+		if (acceptRanges) outHeaders["accept-ranges"] = acceptRanges;
+		const contentRange = res.headers.get("content-range");
+		const partial = res.status === 206 && Boolean(contentRange);
+		if (partial && contentRange) outHeaders["content-range"] = contentRange;
 		const size = res.headers.get("content-length");
-		return new Response(res.body, { status: 200, headers: { "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff", ...(size ? { "content-length": size } : {}) } });
+		if (size) outHeaders["content-length"] = size;
+		const status = partial ? 206 : 200;
+		if (method === "HEAD") {
+			void res.body?.cancel().catch(() => {});
+			return new Response(null, { status, headers: outHeaders });
+		}
+		return new Response(res.body, { status, headers: outHeaders });
 	} catch {
 		return new Response("not found", { status: 404 });
 	}
