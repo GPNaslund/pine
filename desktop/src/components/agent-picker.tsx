@@ -1,4 +1,5 @@
-import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { useResizeObserver } from "usehooks-ts";
 import { ChevronsUpDownIcon, PlusIcon, SquareCheckIcon, SquareIcon } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -111,20 +112,66 @@ function Shown({ picked }: { picked: Agent[] }) {
 			</>
 		);
 	}
-	const several = picked.length > 1;
+	if (picked.length > 1) return <PickedGroup picked={picked} />;
 	return (
 		<>
-			{several ? (
-				<AvatarGroup>
-					{(picked.length === 2 ? picked : picked.slice(0, 1)).map((a) => <AgentAvatar key={a.id} agent={a} size="sm" />)}
-					{picked.length > 2 ? <AvatarGroupCount>{`+${picked.length - 1}`}</AvatarGroupCount> : null}
-				</AvatarGroup>
-			) : (
-				<Avatar size="sm"><AvatarFallback><BotsIcon /></AvatarFallback></Avatar>
-			)}
-			<span data-slot="agent-name" className="min-w-0 flex-1 truncate font-medium">{several ? plural(picked.length, "agent") : "All agents"}</span>
+			<Avatar size="sm"><AvatarFallback><BotsIcon /></AvatarFallback></Avatar>
+			<span data-slot="agent-name" className="min-w-0 flex-1 truncate font-medium">All agents</span>
 		</>
 	);
+}
+
+/**
+ * Several picked agents as overlapping circles beside their count: every picked agent shows while there is room, and
+ * only once space runs out do the excess agents fold into `+X`.
+ */
+function PickedGroup({ picked }: { picked: Agent[] }) {
+	const row = useRef<HTMLSpanElement>(null);
+	const label = useRef<HTMLSpanElement>(null);
+	const { width } = useResizeObserver({ ref: row as RefObject<HTMLSpanElement> });
+	// Re-measure synchronously when the count label's digit count changes (e.g. "9 agents" -> "10 agents").
+	const [, setLabelW] = useState(0);
+	useLayoutEffect(() => {
+		setLabelW(label.current ? Math.ceil(label.current.getBoundingClientRect().width) : 0);
+	}, [picked.length]);
+	const visible = fittingAvatars(row.current, label.current, width, picked.length);
+	const rest = picked.length - visible;
+	return (
+		<span ref={row} className="flex min-w-0 flex-1 items-center gap-2">
+			<AvatarGroup>
+				{picked.slice(0, visible).map((a) => <AgentAvatar key={a.id} agent={a} size="sm" />)}
+				{rest ? <AvatarGroupCount>{`+${rest}`}</AvatarGroupCount> : null}
+			</AvatarGroup>
+			<span data-slot="agent-name" className="min-w-0 flex-1 truncate font-medium">
+				<span ref={label}>{plural(picked.length, "agent")}</span>
+			</span>
+		</span>
+	);
+}
+
+/**
+ * How many overlapping avatars fit beside the count label (`"N agents"`) in `row`. Always shows both when two agents
+ * are picked (one avatar plus `+1` takes the same width as two avatars), and otherwise shows as many as fit before
+ * folding the rest into `+X`.
+ */
+function fittingAvatars(row: HTMLElement | null, label: HTMLElement | null, width: number | undefined, count: number): number {
+	if (count <= 2) return count;
+	const group = row?.firstElementChild;
+	const first = group?.firstElementChild;
+	const second = first?.nextElementSibling;
+	if (!row || !label || !width || !(first instanceof HTMLElement) || !(second instanceof HTMLElement)) {
+		return Math.min(count, 2);
+	}
+	const firstRect = first.getBoundingClientRect();
+	const avatarW = firstRect.width;
+	const step = Math.abs(second.getBoundingClientRect().left - firstRect.left);
+	if (!avatarW || step <= 0) return Math.min(count, 2);
+	const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
+	const labelW = Math.ceil(label.getBoundingClientRect().width);
+	const avail = width - labelW - gap;
+	if (avatarW + (count - 1) * step <= avail) return count;
+	const slots = Math.floor((avail - avatarW) / step) + 1;
+	return Math.max(1, Math.min(count - 2, slots - 1));
 }
 
 /**

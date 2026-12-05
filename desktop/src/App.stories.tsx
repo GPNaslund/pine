@@ -296,13 +296,15 @@ function Side({ conversations, working = [], lens = "all", view = { scope: ["mai
 
 const side = { args: { local: true }, parameters: { layout: "centered" } } as const;
 
-/** The main agent, with one conversation: the picker names it, and the activity row says that another agent is at work. */
+/** The main agent, with one conversation: the picker names it, and the top bar's activity row says that another agent is at work while leaving drag space beside the collapse button. */
 export const OneAgentShown: Story = {
 	...side,
 	render: () => <Side conversations={{ main: [said("main", 2)], scout: [said("main", 0)] }} working={["scout:main"]} />,
 	play: async () => {
 		await waitFor(() => expect(document.querySelector("[data-slot=agent-picker]")).toHaveAttribute("data-scope", "main"));
-		await expect(document.querySelector("[data-slot=activity-row] [data-activity=scout]")).toHaveAttribute("data-standing", "working");
+		const topBar = document.querySelector("[data-slot=sidebar-header]");
+		await expect(topBar?.querySelector("[data-slot=activity-row] [data-activity=scout]")).toHaveAttribute("data-standing", "working");
+		await expect(topBar?.querySelector<HTMLElement>("[data-slot=drag-space]")?.offsetWidth).toBeGreaterThanOrEqual(40);
 		await expect(document.querySelectorAll("[data-slot=lens-list] [data-slot=sidebar-menu-item][data-session]")).toHaveLength(1);
 	},
 };

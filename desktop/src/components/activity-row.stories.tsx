@@ -6,7 +6,7 @@ import { SidebarProvider } from "@/components/ui/sidebar";
 import type { Standing } from "../standing.ts";
 import { ActivityRow as Row } from "./activity-row.tsx";
 
-// The agents that call for something, a line of avatars under the agent picker, in a side bar 256 px wide.
+// The agents that call for something, a line of avatars in the sidebar's top bar, in a 256 px width.
 const calling = (list: Array<[string, Standing, string?]>) => list.map(([id, standing, color]) => ({ agent: { id, color }, standing }));
 
 /** Twelve agents call: two need the owner, more than fit at 256 px. */

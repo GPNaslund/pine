@@ -43,6 +43,7 @@ import { LISTBOX, onPick } from "./lists.tsx";
 import { Logo } from "@/components/logo";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ActivityRow } from "@/components/activity-row";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { LensBar } from "@/components/lens-bar";
 import { LensHeader } from "./sidebar/header.tsx";
@@ -262,6 +263,12 @@ export function Sidebar() {
 	const update = s.updatePhase;
 	const older = s.service.status === "ready" && s.service.olderThan ? s.service : undefined;
 	const { isMobile } = useSidebar();
+	const [picking, setPicking] = useState(false);
+	const calling = s.activity();
+	const openPicker = () => {
+		if (s.lens === "search") s.setLens("all");
+		setPicking(true);
+	};
 	const { Body } = LENS_VIEW[s.lens];
 	const sideScroll = useRef<HTMLDivElement>(null);
 	const sideRestored = useRef(false);
@@ -325,12 +332,15 @@ export function Sidebar() {
 	// same button and key.
 	return (
 		<SidebarRoot collapsible={isMobile ? "offcanvas" : "none"} className="w-full min-w-0 bg-transparent text-sm">
-			<SidebarHeader className={cn("h-11 flex-none flex-row items-center justify-end gap-1 py-0 pr-2 pl-window-buttons", !isMobile && "[-webkit-app-region:drag]")}>
+			<SidebarHeader className={cn("h-11 flex-none flex-row items-center gap-1 py-0 pr-2 pl-window-buttons", !isMobile && "[-webkit-app-region:drag]")}>
+				<ActivityRow calling={calling} onOpen={(id) => void s.openCalling(id)} onMore={openPicker} noDrag={!isMobile} className="flex-1" />
+				{/* Keep a dedicated drag handle beside the collapse button even when active agents overflow. */}
+				<span data-slot="drag-space" className={cn("h-full", calling.length ? (!isMobile && s.local ? "w-12 flex-none" : "hidden") : "min-w-0 flex-1")} />
 				<HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className={cn("flex-none", !isMobile && "[-webkit-app-region:no-drag]")} aria-label="Hide the sidebar" />} /><TooltipContent side="bottom">Hide the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>
 			</SidebarHeader>
 			<SidebarHeader className="pt-0">
 				<LensBar lens={s.lens} onChange={(lens) => (lens === "search" ? s.openSearch() : s.setLens(lens))} />
-				<LensHeader />
+				<LensHeader picking={picking} setPicking={setPicking} />
 			</SidebarHeader>
 			<SidebarContent ref={sideScroll}>
 				<ScrollArea className="flex min-h-0 min-w-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade *:data-[slot=scroll-area-scrollbar]:pointer-events-none *:data-[slot=scroll-area-scrollbar]:opacity-0 *:data-[slot=scroll-area-scrollbar]:transition-opacity *:data-[slot=scroll-area-scrollbar]:data-hovering:pointer-events-auto *:data-[slot=scroll-area-scrollbar]:data-hovering:opacity-100 *:data-[slot=scroll-area-scrollbar]:data-scrolling:pointer-events-auto *:data-[slot=scroll-area-scrollbar]:data-scrolling:opacity-100">

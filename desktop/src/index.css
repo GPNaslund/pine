@@ -248,6 +248,11 @@ html[data-translucent="true"] [data-slot="message-scroller-button"] {
 	background-color: var(--popover);
 }
 
+/* Keep overlapping avatars and their +N counter opaque over the circles behind them when --muted is thinned. */
+html[data-translucent="true"] [data-slot="avatar-group"] {
+	--muted: var(--sunk);
+}
+
 @layer base {
 	* {
 		@apply border-border outline-ring/50;

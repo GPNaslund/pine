@@ -4,7 +4,6 @@ import { CommandGroup, CommandItem } from "@/components/ui/command";
 import { Kbd } from "@/components/ui/kbd";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ActivityRow } from "@/components/activity-row";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { AgentAvatarPicker, AgentNameInput } from "@/components/agent-identity";
 import { AgentPicker } from "@/components/agent-picker";
@@ -21,15 +20,13 @@ import { SearchHeader } from "./search.tsx";
 /** Until when the picker takes the keyboard back after an agent's name was edited (a rename draws it anew). */
 let focusPickerUntil = 0;
 
-/** What every lens has at its top: which agents it shows beside its actions, the agents that call for something, and the selection bar when rows are picked. */
-export function LensHeader() {
+/** What every lens has at its top: which agents it shows beside its actions, and the selection bar when rows are picked. */
+export function LensHeader({ picking, setPicking }: { picking: boolean; setPicking: (open: boolean) => void }) {
 	const s = store;
-	const [picking, setPicking] = useState(false);
 	if (s.lens === "search") return <SearchHeader />;
 	return (
 		<>
 			<AgentToolbar picking={picking} setPicking={setPicking} />
-			<ActivityRow calling={s.activity()} onOpen={(id) => void s.openCalling(id)} onMore={() => setPicking(true)} />
 			{s.selected.size ? <SelectionBar /> : null}
 		</>
 	);

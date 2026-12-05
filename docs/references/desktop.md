@@ -158,11 +158,14 @@ The menu button (☰) at the right of the tab bar opens the side panel, View, Ev
 type `Pine <folder>` in a terminal, for a conversation that works in it. The icon's badge counts
 conversations that wait for you.
 
-**The side bar.** At the top sits an open drag bar with the collapse button (`⌘B`) at its upper right.
-Below it sit the lens bar (Agents, Work, Automations, Search) and each lens's header: in Agents, Work and Automations, the agent picker, the activity row, and a toolbar with its primary
-action plus a menu to group, sort, and filter the list (Group by, Sort by, Show, Reset to
-defaults); in Search, a search box for agents, conversations, open tabs and projects. The footer stays the same across lenses, showing pine's status, version, and active machine (adapting to the side bar's width).
-Drag the right edge to resize.
+**The side bar.** At the top sits a drag bar holding the activity row (active agents beside the
+window buttons, as many as fit while keeping drag space next to the collapse button) and the
+collapse button (`⌘B`) at its upper right. Below it sit the lens bar (Agents, Work, Automations,
+Search) and each lens's header: in Agents, Work and Automations, the agent picker and a toolbar
+with its primary action plus a menu to group, sort, and filter the list (Group by, Sort by, Show,
+Reset to defaults); in Search, a search box for agents, conversations, open tabs and projects. The
+footer stays the same across lenses, showing pine's status, version, and active machine (adapting
+to the side bar's width). Drag the right edge to resize.
 
 **Lenses.** The lens bar picks what the side bar lists. A window starts in `Agents` and keeps its
 lens. The agents shown in the picker hold in both. The agents shown, each lens's grouping and
@@ -260,9 +263,9 @@ Move to New Window, Pin or Unpin. Closing a tab keeps the conversation and your 
 side bar. With no tab open, `⌘W` closes the window. Close Others and the like keep a tab that waits
 for your answer, and an approval with no tab open opens the agent's main conversation.
 
-**With the keyboard.** In the side bar, Tab moves through the top line (in the lens bar arrows move,
-Enter or Space picks a lens), the agent picker, the activity row, the toolbar, then
-the list: each line or title, then its rows. Arrows move and Enter opens. A row of tabs is one Tab stop (arrows, then Enter or Space). A row's
+**With the keyboard.** In the side bar, Tab moves through the top bar (the activity row and the
+collapse button), the lens bar (arrows move, Enter or Space picks a lens), the agent picker, the
+toolbar, then the list: each line or title, then its rows. Arrows move and Enter opens. A row of tabs is one Tab stop (arrows, then Enter or Space). A row's
 buttons (`⋯`, the folder button) show on hover or keyboard focus, always in a narrow window, and are
 Tab stops after their row. The toolbar always shows.
 

@@ -63,8 +63,27 @@ export const AgentPickerOne: Story = { args: { scope: ["scout"] } };
 /** Two picked: both avatars beside the count. */
 export const AgentPickerTwo: Story = { args: { scope: ["main", "scout"] } };
 
-/** Several picked: the first avatar, how many more, and the count, with every name in the tooltip. */
-export const AgentPickerSeveral: Story = { args: { scope: ["main", "scout", "books", "coder"] } };
+/** Several picked: overlapping avatars fill the available width beside the count, with no "+X" while they all fit. */
+export const AgentPickerSeveral: Story = {
+	args: { scope: ["main", "scout", "books", "coder"] },
+	play: async ({ canvasElement }) => {
+		await waitFor(() => expect(canvasElement.querySelectorAll("[data-slot=avatar-group] [data-slot=avatar]")).toHaveLength(4));
+		await expect(canvasElement.querySelector("[data-slot=avatar-group-count]")).toBeNull();
+	},
+};
+
+/** More picked than fit beside the count: as many overlapping avatars as fit, then "+X" for the rest. */
+export const AgentPickerOverflow: Story = {
+	args: { agents: MANY, scope: MANY.slice(0, 12).map((a) => a.id) },
+	play: async ({ canvasElement }) => {
+		await waitFor(() => expect(canvasElement.querySelector("[data-slot=avatar-group-count]")).not.toBeNull());
+		const shown = canvasElement.querySelectorAll("[data-slot=avatar-group] [data-slot=avatar]").length;
+		const rest = Number(canvasElement.querySelector("[data-slot=avatar-group-count]")?.textContent?.replace("+", ""));
+		await expect(shown).toBeGreaterThan(1);
+		await expect(rest).toBeGreaterThanOrEqual(2);
+		await expect(shown + rest).toBe(12);
+	},
+};
 
 /** Open: All agents, then every agent with what it calls for, the picked one checked, its actions, New agent. */
 export const AgentPickerOpen: Story = {
