@@ -3,6 +3,7 @@ import path from "node:path";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { sizeText } from "./cleanup.ts";
 import { type AgentConfig, agentSkillsDir, conversationsDir, globalSkillsDir, type PineConfig } from "./config.ts";
+import { listExtensions } from "./extensions.ts";
 import { isInside, realish, skillFolders } from "./security.ts";
 import { safeName, truncate } from "./util.ts";
 
@@ -42,6 +43,8 @@ export interface SkillInfo {
 	own?: boolean;
 	/** The skill folder it is in, when it is in one. */
 	folder?: string;
+	/** The installed extension that brought this skill, when it came from an extension package. */
+	fromExtension?: string;
 }
 
 const MAX_TEXT = 40_000;
@@ -173,6 +176,42 @@ export function allSkills(cfg: PineConfig): Array<SkillInfo & { agent?: string; 
 		...(fs.existsSync(conversationsDir(a)) ? fs.readdirSync(conversationsDir(a)) : []).flatMap((session) => read(path.join(conversationsDir(a), session, "skills"), "local", true).map((s) => ({ ...s, agent: a.id, session }))),
 	]);
 	return [...global, ...perAgent];
+}
+
+/** Skills brought by installed extensions: for one agent, or for the whole setup when `agent` is omitted. */
+export async function extensionSkills(cfg: PineConfig, agent?: AgentConfig): Promise<Array<SkillInfo & { agent?: string }>> {
+	const exts = (await listExtensions(cfg)).filter((x) => !x.problem && x.load.skills.length && (!agent || x.scope === "global" || x.agent === agent.id));
+	// Agent-scoped extensions before global ones, matching local -> agent -> global precedence.
+	exts.sort((a, b) => (a.scope === b.scope ? 0 : a.scope === "agent" ? -1 : 1));
+	const out: Array<SkillInfo & { agent?: string }> = [];
+	for (const x of exts) {
+		for (const p of x.load.skills) {
+			if (!fs.existsSync(p)) continue;
+			const isFile = fs.statSync(p).isFile();
+			const found = isFile
+				? loadSkillsFromDir({ dir: path.dirname(p), source: x.scope }).skills.filter((s) => realish(s.filePath) === realish(p))
+				: loadSkillsFromDir({ dir: p, source: x.scope }).skills;
+			for (const s of found) {
+				out.push({ name: s.name, description: s.description, scope: x.scope, dir: isFile ? s.filePath : s.baseDir, managed: false, fromExtension: x.name, ...(x.agent ? { agent: x.agent } : {}) });
+			}
+		}
+	}
+	return out;
+}
+
+/** The skills one conversation of an agent has, including those brought by installed extensions. */
+export async function listAllSkills(cfg: PineConfig, agent: AgentConfig, session: string): Promise<SkillInfo[]> {
+	const out = [...listSkills(cfg, agent, session), ...(await extensionSkills(cfg, agent))];
+	return out.filter((s, i) => out.findIndex((x) => x.name === s.name) === i);
+}
+
+/** Every skill there is, including those brought by installed extensions, with whom each is for. */
+export async function allSkillsWithExtensions(cfg: PineConfig): Promise<Array<SkillInfo & { agent?: string; session?: string }>> {
+	const base = allSkills(cfg);
+	const ext = await extensionSkills(cfg);
+	const same = (a: SkillInfo & { agent?: string; session?: string }, b: SkillInfo & { agent?: string; session?: string }) =>
+		a.name === b.name && a.scope === b.scope && (a.agent ?? "") === (b.agent ?? "") && (a.session ?? "") === (b.session ?? "");
+	return [...base, ...ext.filter((e, i) => !base.some((b) => same(b, e)) && ext.findIndex((x) => same(x, e)) === i)];
 }
 
 /** A folder that is to become a skill folder of an agent, checked: where it is, how it is written into agent.json, and what is in it now. */

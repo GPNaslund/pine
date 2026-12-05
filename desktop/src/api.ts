@@ -536,6 +536,8 @@ export interface Skill {
 	/** In a skill folder of the agent's: a file in the agent's workspace, which the agent edits itself. */
 	own?: boolean;
 	folder?: string;
+	/** The installed extension that brought this skill. */
+	fromExtension?: string;
 	agent?: string;
 	session?: string;
 	instructions?: string;

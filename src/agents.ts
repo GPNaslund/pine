@@ -5131,6 +5131,13 @@ export class AgentManager {
 		fs.mkdirSync(sessionDir, { recursive: true });
 		const profile = this.profileFor(agent, trust, task);
 		const roots = rootsFor(cfg, agent);
+		// Extensions installed into pine's home (src/extensions.ts), and the skills their packages bring.
+		// Open only the skill folders read-only in the sandbox, never the rest of packages/ or another agent's packages.
+		const installed = await loadedFor(cfg, agent);
+		for (const dir of installed.skills.map(realish)) {
+			if (!roots.ownedRead.includes(dir)) roots.ownedRead.push(dir);
+			if (!roots.read.includes(dir)) roots.read.push(dir);
+		}
 		if (folder) {
 			roots.cwd = roots.folder = folder;
 			roots.read.push(folder);
@@ -5238,8 +5245,6 @@ export class AgentManager {
 		const moreSkills = skillDirs(cfg, agent, conversation);
 		// What another conversation of this agent set up for itself lies in the agent's folder too, and is not this one's.
 		const others = realish(conversationsDir(agent));
-		// Extensions installed into pine's home (src/extensions.ts), and the skills their packages bring.
-		const installed = await loadedFor(cfg, agent);
 		const owned = [realish(agent.dir), ...cfg.skills.map(realish), ...agent.skills.map(realish), ...moreSkills.map(realish), ...installed.skills.map(realish), ...(agent.trustWorkspace ? [roots.workspace] : [])];
 		const isOwned = (file: string) => owned.some((r) => isInside(r, file)) && (!isInside(others, file) || moreSkills.some((d) => isInside(realish(d), file)));
 		const createRuntime = async (o: any) => {
