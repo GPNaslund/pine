@@ -78,9 +78,9 @@ export interface Prefs {
 export type { NotifyAction, NotifyOptions } from "../electron/notifications.ts";
 export type { Update, UpdaterState } from "../electron/updates.ts";
 export type { WindowAppearance, WindowAppearanceSupport, WindowMaterial } from "../electron/window-appearance.ts";
-export type { ChromeLayout, NewWindowOptions, WindowAttachment, WindowDraft, WindowLayout, WindowQuote, WindowTabRef, WindowWidths } from "../electron/window-layout.ts";
+export type { ChromeLayout, EnvSidebar, NewWindowOptions, WindowAttachment, WindowDraft, WindowLayout, WindowQuote, WindowTabRef, WindowWidths } from "../electron/window-layout.ts";
 import type { WindowAppearance, WindowAppearanceSupport } from "../electron/window-appearance.ts";
-import type { ChromeLayout, WindowDraft, WindowLayout, WindowTabRef } from "../electron/window-layout.ts";
+import type { ChromeLayout, EnvSidebar, WindowDraft, WindowLayout, WindowTabRef } from "../electron/window-layout.ts";
 
 /** What the bridge's `state()` answers when the page starts. */
 export interface AppState {
@@ -142,6 +142,8 @@ export interface AppState {
 	windowLayout?: WindowLayout;
 	/** Desktop-only: fallback chrome layout (sidebar, aside, view, order, widths, folded) for a newly opened window. */
 	chromeLayout?: ChromeLayout;
+	/** Desktop-only: saved per-environment sidebar configs (`host ?? ""` -> `EnvSidebar`), restored when switching environments. */
+	envSidebars?: Record<string, EnvSidebar>;
 	/** Desktop-only: open on the NoTab screen instead of loading the daemon's /ui/tabs. */
 	noTab?: boolean;
 	/** Desktop-only: open directly with this single conversation tab. */

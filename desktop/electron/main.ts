@@ -29,7 +29,7 @@ import { makeUpdater } from "./updater.ts";
 import { ahead, DOWNLOADS, LATEST, lookForUpdate, type Update } from "./updates.ts";
 import { cleanLook, type Look } from "../src/theme.ts";
 import { applyLiveAppearance, cleanAppearance, defaultAppearance, isTranslucentMaterial, windowInitAppearance, type WindowAppearance } from "./window-appearance.ts";
-import { cascadeBounds, chromeOf, cleanBounds, cleanChromeLayout, cleanNewWindowOptions, cleanTabDrag, cleanTabDragEnd, cleanWindowLayout, cleanWindows, fitBounds, insideRect, MAX_WINDOWS, tearOffBounds, type ChromeLayout, type TabDrag, type NewWindowOptions, type WindowBounds, type WindowDraft, type WindowLayout, type WindowSnapshot, type WindowTabRef } from "./window-layout.ts";
+import { cascadeBounds, chromeOf, cleanBounds, cleanChromeLayout, cleanEnvSidebars, cleanNewWindowOptions, cleanTabDrag, cleanTabDragEnd, cleanWindowLayout, cleanWindows, fitBounds, insideRect, MAX_WINDOWS, sidebarOf, tearOffBounds, withEnvSidebar, type ChromeLayout, type EnvSidebar, type TabDrag, type NewWindowOptions, type WindowBounds, type WindowDraft, type WindowLayout, type WindowSnapshot, type WindowTabRef } from "./window-layout.ts";
 
 // `pine` in a terminal, from an AppImage (command.ts): the link in the PATH leads to the AppImage
 // itself, whose folder under /tmp is another one at every start, and its runtime says by which name
@@ -117,6 +117,8 @@ interface Prefs {
 	bounds?: WindowBounds;
 	/** Fallback chrome layout (sidebar, aside, view, order, widths, folded) used when reopening from zero windows. */
 	layout?: ChromeLayout;
+	/** Per-environment sidebar configuration (`host ?? ""` -> `EnvSidebar`), kept across environment switches and restarts. */
+	envSidebars?: Record<string, EnvSidebar>;
 	/** Open desktop windows persisted on quit and during normal operation, restored on next launch. */
 	windows?: WindowSnapshot[];
 	/** Browser access: on or off, the service's address, open at login (access/control.ts). The host key and the devices are a file of their own beside this one. */
@@ -127,7 +129,7 @@ const prefsFile = () => path.join(app.getPath("userData"), "prefs.json");
 let prefs: Prefs = { keepRunning: false, hosts: [], notify: true, questionCards: true, updates: true, autoUpdate: true, commandTried: false, appearance: defaultAppearance(process.platform), access: readAccessPrefs(undefined) };
 
 /** Preferences shape exposed to renderer pages (omits main-process window geometry and snapshots). */
-const publicPrefs = () => ({ ...prefs, bounds: undefined, layout: undefined, windows: undefined });
+const publicPrefs = () => ({ ...prefs, bounds: undefined, layout: undefined, envSidebars: undefined, windows: undefined });
 
 /**
  * Whether prefs.json may be written: not before it was read (what is in memory then is the defaults,
@@ -160,6 +162,7 @@ function loadPrefs(): void {
 			appearance: cleanAppearance(raw.appearance, process.platform),
 			bounds: cleanBounds(raw.bounds),
 			layout: cleanChromeLayout(raw.layout),
+			envSidebars: cleanEnvSidebars(raw.envSidebars, hosts),
 			windows: cleanWindows(raw.windows, hosts),
 			access: readAccessPrefs(raw.access),
 		};
@@ -537,10 +540,13 @@ async function letGo(s: Service | undefined): Promise<void> {
 async function useInWindow(w: ManagedWindow, host: string | undefined): Promise<void> {
 	if (!isKnownHost(host)) throw new Error("That environment is not in the list. Add it in Settings > Environments.");
 	if (host === w.host && w.service) return;
+	const prevHost = w.host;
 	const wasPrimary = !w.host;
 	const wasLocal = isLocalEnv(w.host);
+	if (w.layout) prefs.envSidebars = { ...prefs.envSidebars, [prevHost ?? ""]: sidebarOf(w.layout) };
 	w.host = host;
 	w.layout = undefined;
+	if (w.chromeLayout) w.chromeLayout = withEnvSidebar(w.chromeLayout, prefs.envSidebars?.[host ?? ""]);
 	w.tabKeys.clear();
 	w.badgeCount = 0;
 	if (!host || prefs.hosts.includes(host)) prefs.use = host;
@@ -1046,8 +1052,10 @@ function createWindow(opts: CreateWindowOptions = {}): ManagedWindow {
 			captureBounds(w);
 			if (!w.host || prefs.hosts.includes(w.host)) prefs.use = w.host;
 			if (w.bounds) prefs.bounds = w.bounds;
-			if (w.layout) prefs.layout = chromeOf(w.layout);
-			else if (w.chromeLayout) prefs.layout = w.chromeLayout;
+			if (w.layout) {
+				prefs.layout = chromeOf(w.layout);
+				prefs.envSidebars = { ...prefs.envSidebars, [w.host ?? ""]: sidebarOf(w.layout) };
+			} else if (w.chromeLayout) prefs.layout = w.chromeLayout;
 			const wasLast = windows.size === 1 && windows.has(w.id);
 			const lastSnap = wasLast ? snapshotWindow(w) : undefined;
 			windows.delete(w.id);
@@ -1107,7 +1115,16 @@ function openNewWindow(options?: NewWindowOptions, caller?: ManagedWindow, bound
 	if (!isKnownHost(host)) throw new Error("That environment is not in the list. Add it in Settings > Environments.");
 	const envAlreadyOpen = windowsForHost(host).length > 0;
 	const hasTab = Boolean(options?.tab);
-	const chrome = caller?.layout ? chromeOf(caller.layout) : caller?.chromeLayout ?? prefs.layout;
+	const baseChrome = caller?.layout ? chromeOf(caller.layout) : caller?.chromeLayout ?? prefs.layout;
+	const sameEnv = caller !== undefined && (caller.host ?? "") === (host ?? "");
+	const envSidebar = prefs.envSidebars?.[host ?? ""];
+	const chrome = baseChrome
+		? sameEnv
+			? baseChrome
+			: withEnvSidebar(baseChrome, envSidebar)
+		: envSidebar
+			? withEnvSidebar({ sidebar: true, aside: false, view: false, widths: {}, folded: [] }, envSidebar)
+			: undefined;
 	const created = createWindow({
 		host,
 		bounds,
@@ -1140,7 +1157,7 @@ function reopenSavedWindows(): ManagedWindow {
 	return createWindow({
 		host: prefs.use,
 		bounds: prefs.bounds,
-		chromeLayout: prefs.layout,
+		chromeLayout: prefs.layout ? withEnvSidebar(prefs.layout, prefs.envSidebars?.[prefs.use ?? ""]) : undefined,
 	});
 }
 
@@ -1167,7 +1184,7 @@ function ensureLocalWindow(): ManagedWindow {
 		const savedLocal = (prefs.windows ?? []).find((snap) => !snap.host);
 		if (savedLocal) return showWindow(createWindow({ host: undefined, bounds: savedLocal.bounds, layout: savedLocal.layout }));
 	}
-	const w = createWindow({ host: undefined, cascadeFrom: focusedWindow(), chromeLayout: prefs.layout });
+	const w = createWindow({ host: undefined, cascadeFrom: focusedWindow(), chromeLayout: prefs.layout ? withEnvSidebar(prefs.layout, prefs.envSidebars?.[""]) : undefined });
 	return showWindow(w);
 }
 
@@ -1560,6 +1577,7 @@ function wire(): void {
 			windowId: w.id,
 			windowLayout: w.layout,
 			chromeLayout: w.chromeLayout,
+			...(prefs.envSidebars ? { envSidebars: { ...prefs.envSidebars } } : {}),
 			noTab,
 			initialTab,
 			initialDraft,
@@ -1667,6 +1685,7 @@ function wire(): void {
 		if ((layout.host ?? "") !== (w.host ?? "")) return;
 		w.layout = layout;
 		w.chromeLayout = chromeOf(layout);
+		prefs.envSidebars = { ...prefs.envSidebars, [w.host ?? ""]: sidebarOf(layout) };
 		w.tabKeys = new Set(layout.tabs.map((t) => `${t.agent}:${t.session}`));
 		if (!quitting) persistOpenWindows();
 		await syncDaemonTabs(w.host, w);
@@ -1694,6 +1713,10 @@ function wire(): void {
 		if (prefs.hosts.includes(host)) notePrefs(prefsFile(), `machine ${host} left the list: forgotten in Settings > Environments`);
 		prefs.hosts = prefs.hosts.filter((h) => h !== host);
 		if (prefs.use === host) prefs.use = undefined;
+		if (prefs.envSidebars && host in prefs.envSidebars) {
+			const { [host]: _, ...rest } = prefs.envSidebars;
+			prefs.envSidebars = Object.keys(rest).length ? rest : undefined;
+		}
 		for (const other of using) if (!other.win.isDestroyed()) other.win.close();
 		savePrefs();
 		// Its connection ends, and a pine it started there with it.

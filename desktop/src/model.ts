@@ -12,7 +12,7 @@ import { type AgentInfo, api, type Notice, type Approval, type AskedQuestion, ty
 import { bridge, type ChromeLayout, type NotifyOptions, type Prefs, type ServiceState, type Update, type WindowAppearance, type WindowAppearanceSupport, type WindowDraft, type WindowLayout, type WindowTabRef, type WindowWidths } from "./bridge.ts";
 import { formatApprovalNotification, formatDoneNotification, formatQuestionNotification } from "../electron/notifications.ts";
 import { cleanAppearance, isTranslucentMaterial } from "../electron/window-appearance.ts";
-import { isCodeView, isNonChatTab, type ActiveTabRef, type CodeViewName, type DockItem, type NonChatTab } from "../electron/window-layout.ts";
+import { cleanEnvSidebar, isCodeView, isNonChatTab, sidebarOf, type ActiveTabRef, type CodeViewName, type DockItem, type EnvSidebar, type NonChatTab } from "../electron/window-layout.ts";
 import { addPrinted, baseName, childKind, errText, eventBody, isConversationTurn, isGoalRound, learnHome, localAddress, MODES, oneLine, plural, short, shortcut, type Speed, speedOf, speedText, taskSummary, threadFrom, tilde, took, undoLines } from "./text.ts";
 import { runnable } from "./runnable.ts";
 import { type QuoteSource, type SentQuote, withQuotes } from "../../src/quotes.ts";
@@ -523,6 +523,14 @@ const isStringRecord = (v: unknown): v is Record<string, string> => isPlainObjec
 /** What a page outside the app (the web client, the phone) kept of the side bar's view. */
 const storedSideView = (): SideView => localJson("pine.sideView", {} as SideView, (v): v is SideView => isPlainObject(v));
 
+const ENV_SIDEBARS_KEY = "pine.envSidebars";
+const MAX_ENV_SIDEBARS_BYTES = 12_000;
+
+/** Per-environment sidebar configs kept in localStorage outside desktop Electron (`host ?? ""` -> `EnvSidebar`). */
+const storedEnvSidebars = (): Record<string, unknown> => localJson(ENV_SIDEBARS_KEY, {} as Record<string, unknown>, isPlainObject);
+
+type KeptDraft = { draft: string; attachments: Attachment[]; quotes: Quote[]; stashes?: Stash[] };
+
 /** The app as a whole. */
 export class Store extends Model {
 	service: ServiceState = { status: "starting" };
@@ -706,8 +714,12 @@ export class Store extends Model {
 	private badged = -1;
 	/** The tabs of last time are open (there may be none): until then the window shows that pine is starting. */
 	opened = false;
-	/** What was typed into a conversation's input and not sent when its tab closed, given back when it opens again. */
-	private drafts = new Map<string, { draft: string; attachments: Attachment[]; quotes: Quote[]; stashes?: Stash[] }>();
+	/** Unsent composer drafts and stashes, kept per environment (`host ?? ""`) then conversation key (`agent:session`). */
+	private drafts = new Map<string, Map<string, KeptDraft>>();
+	/** Per-environment sidebar configurations (`host ?? ""` -> `EnvSidebar`), kept across environment switches. */
+	private envSidebars = new Map<string, EnvSidebar>();
+	/** The environment key (`host ?? ""`) currently loaded into this store, once initialized. */
+	private activeEnv?: string;
 	asked = new Set<string>();
 	initLines: string[] = [];
 	initRunning = false;
@@ -757,6 +769,85 @@ export class Store extends Model {
 	/** Saved width in pixels for a panel in this window, if set. */
 	widthOf(panel: keyof WindowWidths): number | undefined {
 		return this.widths[panel];
+	}
+
+	private envKey(host: string | undefined = this.service.host): string {
+		return host ?? "";
+	}
+
+	private envDrafts(env = this.activeEnv ?? this.envKey()): Map<string, KeptDraft> {
+		let map = this.drafts.get(env);
+		if (!map) this.drafts.set(env, (map = new Map()));
+		return map;
+	}
+
+	private saveOpenDrafts(env = this.activeEnv ?? this.envKey()): void {
+		const kept = this.envDrafts(env);
+		for (const tab of this.tabs) {
+			if (tab.kind !== "chat") continue;
+			if (tab.drafted || tab.stashes.length) kept.set(tab.key, { draft: tab.draft, attachments: tab.attachments, quotes: tab.quotes, stashes: tab.stashes });
+			else kept.delete(tab.key);
+		}
+	}
+
+	private captureSidebar(): EnvSidebar {
+		return {
+			lens: this.lens,
+			folded: [...this.folded],
+			...(this.lensPins.size ? { pinned: [...this.lensPins] } : {}),
+			...(this.projectNames.size ? { named: Object.fromEntries(this.projectNames) } : {}),
+			...this.sideView(),
+		};
+	}
+
+	private applySidebar(saved?: EnvSidebar): void {
+		this.lens = saved?.lens ? storedLens(saved.lens) : DEFAULT_LENS;
+		this.scope = [...(saved?.shown ?? [])];
+		this.lensViews = storedLensViews(saved);
+		this.folded = new Set(saved?.folded ?? []);
+		this.lensPins = new Set(saved?.pinned ?? []);
+		this.projectNames = new Map(Object.entries(saved?.named ?? {}));
+	}
+
+	private syncFlatSidebarStorage(): void {
+		try {
+			localStorage.setItem("pine.lens", this.lens);
+			localStorage.setItem("pine.sideView", JSON.stringify(this.sideView()));
+			localStorage.setItem("pine.folded", JSON.stringify([...this.folded]));
+			localStorage.setItem("pine.lensPins", JSON.stringify([...this.lensPins]));
+			localStorage.setItem("pine.projectNames", JSON.stringify(Object.fromEntries(this.projectNames)));
+		} catch {
+			// No writable storage here (e.g. private browsing).
+		}
+	}
+
+	private persistEnvSidebars(): void {
+		try {
+			const entries = [...this.envSidebars.entries()].slice(-20);
+			while (entries.length > 0) {
+				const raw = JSON.stringify(Object.fromEntries(entries));
+				if (raw.length <= MAX_ENV_SIDEBARS_BYTES || entries.length === 1) {
+					localStorage.setItem(ENV_SIDEBARS_KEY, raw);
+					return;
+				}
+				entries.shift();
+			}
+			localStorage.removeItem(ENV_SIDEBARS_KEY);
+		} catch {
+			// No writable storage here.
+		}
+	}
+
+	private keepSidebar(report = true): void {
+		const env = this.activeEnv ?? this.envKey();
+		// Re-insert so the most recently touched environment stays newest if localStorage ever trims oldest entries.
+		this.envSidebars.delete(env);
+		this.envSidebars.set(env, this.captureSidebar());
+		if (typeof bridge.windowLayout !== "function") {
+			this.syncFlatSidebarStorage();
+			this.persistEnvSidebars();
+		}
+		if (report) this.reportLayout();
 	}
 
 	/** Updates a panel's width in pixels for this window and persists it. */
@@ -827,19 +918,31 @@ export class Store extends Model {
 		this.startNoTab = first.noTab === true;
 		this.initialTab = first.initialTab;
 		this.initialDraft = first.initialDraft;
+		this.envSidebars.clear();
+		if (first.envSidebars) {
+			for (const [key, raw] of Object.entries(first.envSidebars)) {
+				const cleaned = cleanEnvSidebar(raw);
+				if (cleaned) this.envSidebars.set(key, cleaned);
+			}
+		} else if (typeof bridge.windowLayout !== "function") {
+			for (const [key, raw] of Object.entries(storedEnvSidebars())) {
+				const cleaned = cleanEnvSidebar(raw);
+				if (cleaned) this.envSidebars.set(key, cleaned);
+			}
+		}
+		const initialEnv = first.state.host ?? "";
 		const chrome: ChromeLayout | undefined = first.windowLayout ?? first.chromeLayout;
 		this.chromeView = chrome?.view === true;
 		if (chrome) {
 			this.sidebar = chrome.sidebar !== false;
 			this.widths = { ...chrome.widths };
-			this.folded = new Set(chrome.folded);
-			this.lensPins = new Set(chrome.pinned ?? []);
-			this.projectNames = new Map(Object.entries(chrome.named ?? {}));
-			this.lensViews = storedLensViews(chrome);
-			this.scope = [...(chrome.shown ?? [])];
-			this.lens = storedLens(chrome.lens);
+			this.applySidebar(first.windowLayout ? sidebarOf(first.windowLayout) : (this.envSidebars.get(initialEnv) ?? sidebarOf(chrome)));
 			if (chrome.codeView && isCodeView(chrome.codeView)) this.codeView = chrome.codeView;
+		} else if (this.envSidebars.has(initialEnv)) {
+			this.applySidebar(this.envSidebars.get(initialEnv));
 		}
+		this.envSidebars.set(initialEnv, this.captureSidebar());
+		this.activeEnv = initialEnv;
 		if (first.windowLayout) {
 			if (first.windowLayout.codeFiles) this.codeFiles = new Map(Object.entries(first.windowLayout.codeFiles));
 			if (first.windowLayout.scroll) this.scrolls = new Map(Object.entries(first.windowLayout.scroll));
@@ -965,9 +1068,11 @@ export class Store extends Model {
 		if (this.settingsAgent === id) this.settingsAgent = undefined;
 		for (const key of [...this.codeFiles.keys()]) if (key.startsWith(`${id}:`)) this.codeFiles.delete(key);
 		for (const key of [...this.scrolls.keys()]) if (key.startsWith(`chat:${id}:`) || key.startsWith(`file:${id}:`)) this.scrolls.delete(key);
+		const drafts = this.envDrafts();
+		for (const key of [...drafts.keys()]) if (key.startsWith(`${id}:`)) drafts.delete(key);
 		this.scope = this.scope.filter((x) => x !== id);
 		this.dropAgentViews((agent) => agent === id);
-		this.keepSideView();
+		this.keepSidebar(false);
 		this.saveTabs();
 		if (!this.tabs.length && this.agents[0]) await this.openTab((this.agents.find((a) => a.main) ?? this.agents[0]).id, "main", false);
 		this.conversations.delete(id);
@@ -987,7 +1092,7 @@ export class Store extends Model {
 		if (!done) return false;
 		const moved = (key: string) => (key === from ? to : key.startsWith(`${from}:`) ? `${to}${key.slice(from.length)}` : /^section:[a-z]+:agent:/.test(key) && key.endsWith(`:agent:${from}`) ? `${key.slice(0, -from.length)}${to}` : key);
 		for (const t of this.tabs) if (t.kind === "chat" && t.agent === from) ((t.agent = to), t.touch());
-		for (const map of [this.conversations, this.groups, this.placed, this.taints, this.sessionModes, this.busy, this.ended, this.titles, this.codeFiles] as Array<Map<string, unknown>>) {
+		for (const map of [this.conversations, this.groups, this.placed, this.taints, this.sessionModes, this.busy, this.ended, this.titles, this.codeFiles, this.envDrafts()] as Array<Map<string, unknown>>) {
 			for (const [key, value] of [...map]) {
 				if (moved(key) === key) continue;
 				map.delete(key);
@@ -1005,13 +1110,12 @@ export class Store extends Model {
 			this.scrolls.set(next, value);
 		}
 		for (const set of [this.pins, this.folded]) for (const key of [...set]) if (moved(key) !== key) set.delete(key), set.add(moved(key));
-		if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.folded", JSON.stringify([...this.folded]));
 		if (this.settingsAgent === from) this.settingsAgent = to;
 		// Renamed here first, so that the side bar finds the agent it shows under its new name before the daemon's list comes.
 		this.agents = this.agents.map((a) => (a.id === from ? { ...a, id: to } : a));
 		this.scope = this.scope.map((x) => (x === from ? to : x));
 		this.renameAgentViews(from, to);
-		this.keepSideView();
+		this.keepSidebar(false);
 		this.saveTabs();
 		this.agents = await this.askAgents().catch(() => this.agents);
 		void this.refreshConversations(to);
@@ -1152,9 +1256,12 @@ export class Store extends Model {
 
 	private async onService(s: ServiceState): Promise<void> {
 		const was = this.service.status;
-		// Another pine than before (another machine was picked): nothing of the last one is kept, not even what an agent of the same name was doing.
-		const moved = s.host !== this.service.host || s.status !== was;
-		if (s.host !== this.service.host) this.forgetPine();
+		const nextEnv = s.host ?? "";
+		const switched = this.activeEnv !== undefined && nextEnv !== this.activeEnv;
+		// Another pine than before (another machine was picked): save its drafts and sidebar config aside, then switch to the next environment's.
+		const moved = switched || s.host !== this.service.host || s.status !== was;
+		if (switched) this.forgetPine(nextEnv);
+		else if (this.activeEnv === undefined) this.activeEnv = nextEnv;
 		let ended = pairingEnded(this.service, s);
 		// Ended by the owner's Cancel: neither a failure to say nor a pairing to welcome.
 		if (ended && this.pairCancelled) {
@@ -1283,7 +1390,13 @@ export class Store extends Model {
 			if (sure !== "forget") return;
 		}
 		const prefs = await this.attempt(() => (options ? bridge.forgetHost(host, options) : bridge.forgetHost(host)));
-		if (prefs) (this.prefs = prefs), this.touch();
+		if (prefs) {
+			this.drafts.delete(host);
+			this.envSidebars.delete(host);
+			if (typeof bridge.windowLayout !== "function") this.persistEnvSidebars();
+			this.prefs = prefs;
+			this.touch();
+		}
 	}
 
 	/** Whether this bridge supports opening additional desktop windows. */
@@ -1334,8 +1447,16 @@ export class Store extends Model {
 	/** Monotonic epoch incremented on environment reset/load so stale async loads cannot overwrite a newer environment. */
 	private loadEpoch = 0;
 
-	/** What the page knew of the pine it used, let go of when it uses another. */
-	private forgetPine(): void {
+	/** What the page knew of the pine it used, let go of when it uses another (keeping its drafts and sidebar config aside for when the owner returns). */
+	private forgetPine(nextEnv: string): void {
+		const prevEnv = this.activeEnv ?? this.envKey();
+		this.saveOpenDrafts(prevEnv);
+		if (this.opened || !this.envSidebars.has(prevEnv)) {
+			this.envSidebars.delete(prevEnv);
+			this.envSidebars.set(prevEnv, this.captureSidebar());
+			if (typeof bridge.windowLayout !== "function") this.persistEnvSidebars();
+		}
+		this.activeEnv = nextEnv;
 		this.loadEpoch++;
 		this.loadingHost = undefined;
 		this.opened = false;
@@ -1346,14 +1467,13 @@ export class Store extends Model {
 		this.dock = dock.group();
 		this.focus = undefined;
 		this.chatLast = undefined;
-		this.scope = [];
-		// The All-agents grouping the owner chose is theirs, whatever pine the window shows; per-agent views and filters belonged to the last pine.
-		this.lensViews = Object.fromEntries(LENSES.map((lens) => [lens, { group: this.lensViews[lens]?.group, filters: [] }]));
+		this.selected = new Set();
+		this.applySidebar(this.envSidebars.get(nextEnv));
+		if (typeof bridge.windowLayout !== "function") this.syncFlatSidebarStorage();
 		this.pendingProjectReveal = undefined;
-		this.keepSideView();
 		this.conversations = new Map();
-		// What was typed in that pine's tabs was for its conversations: another pine's of the same name never gets it.
-		this.drafts.clear();
+		this.groups = new Map();
+		this.placed = new Map();
 		this.taints = new Map();
 		this.sessionModes = new Map();
 		this.pins = new Set();
@@ -1548,7 +1668,7 @@ export class Store extends Model {
 
 		// A daemon that was started again: what the tabs showed is asked for anew. What was typed in them is not
 		// the daemon's to give back, so it is kept as a closed tab keeps it (`shut`), and `openTab` takes it up again.
-		for (const tab of this.tabs) if (tab.kind === "chat" && (tab.drafted || tab.stashes.length)) this.drafts.set(tab.key, { draft: tab.draft, attachments: tab.attachments, quotes: tab.quotes, stashes: tab.stashes });
+		this.saveOpenDrafts();
 		this.tabs = [];
 		this.recentTabs = [];
 		this.active = undefined;
@@ -1567,7 +1687,7 @@ export class Store extends Model {
 			if (initialTab) {
 				if (this.agent(initialTab.agent)) {
 					if (initialDraft) {
-						this.drafts.set(`${initialTab.agent}:${initialTab.session}`, {
+						this.envDrafts().set(`${initialTab.agent}:${initialTab.session}`, {
 							draft: initialDraft.draft,
 							attachments: initialDraft.attachments,
 							quotes: initialDraft.quotes ?? [],
@@ -1908,8 +2028,7 @@ export class Store extends Model {
 	toggleFold(key: string): void {
 		if (this.folded.has(key)) this.folded.delete(key);
 		else this.folded.add(key);
-		if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.folded", JSON.stringify([...this.folded]));
-		this.reportLayout();
+		this.keepSidebar();
 		this.touch();
 	}
 
@@ -1940,8 +2059,7 @@ export class Store extends Model {
 		if (lens === this.lens) return;
 		this.lens = lens;
 		this.selected = new Set();
-		if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.lens", lens);
-		this.reportLayout();
+		this.keepSidebar();
 		this.touch();
 	}
 
@@ -2037,8 +2155,7 @@ export class Store extends Model {
 
 	/** Keeps the side bar's view with the window, after a change to it. */
 	private keepSideView(): void {
-		if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.sideView", JSON.stringify(this.sideView()));
-		this.reportLayout();
+		this.keepSidebar();
 	}
 
 	/** Drops per-agent lens views matching `gone`. Returns whether anything was removed. */
@@ -2238,8 +2355,7 @@ export class Store extends Model {
 		const to = name?.trim().slice(0, 60);
 		if (to && to !== baseName(folder)) this.projectNames.set(folder, to);
 		else this.projectNames.delete(folder);
-		if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.projectNames", JSON.stringify(Object.fromEntries(this.projectNames)));
-		this.reportLayout();
+		this.keepSidebar();
 		this.touch();
 	}
 
@@ -2309,8 +2425,7 @@ export class Store extends Model {
 	toggleLensPin(key: string): void {
 		if (this.lensPins.has(key)) this.lensPins.delete(key);
 		else this.lensPins.add(key);
-		if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.lensPins", JSON.stringify([...this.lensPins]));
-		this.reportLayout();
+		this.keepSidebar();
 		this.touch();
 	}
 
@@ -2319,11 +2434,10 @@ export class Store extends Model {
 		this.sidebar = true;
 		this.scope = [];
 		this.lensViews = { ...this.lensViews, all: { ...this.lensView("all", []), group: "folder", filters: [] } };
-		this.keepSideView();
 		this.folded.delete(sectionFold("all", projectKey(folder)));
+		this.keepSideView();
 		this.pendingProjectReveal = folder;
 		if (this.lens === "all") {
-			this.reportLayout();
 			this.touch();
 		} else {
 			this.setLens("all");
@@ -3134,8 +3248,7 @@ export class Store extends Model {
 						? [section(dayOf(c?.last ?? 0, Date.now()))]
 						: [];
 		if (holders.filter((key) => this.folded.delete(key)).length) {
-			if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.folded", JSON.stringify([...this.folded]));
-			this.reportLayout();
+			this.keepSidebar();
 		}
 		this.revealed = { agent, session, n: (this.revealed?.n ?? 0) + 1 };
 		this.touch();
@@ -3433,8 +3546,9 @@ export class Store extends Model {
 		tab.repo = seed?.repo ?? listed?.repo;
 		tab.worktree = seed?.worktree ?? listed?.worktree;
 		tab.held = [];
-		const kept = this.drafts.get(tab.key);
-		if (kept) ((tab.draft = kept.draft), (tab.attachments = kept.attachments), (tab.quotes = kept.quotes), (tab.stashes = kept.stashes ?? []), this.drafts.delete(tab.key));
+		const drafts = this.envDrafts();
+		const kept = drafts.get(tab.key);
+		if (kept) ((tab.draft = kept.draft), (tab.attachments = kept.attachments), (tab.quotes = kept.quotes), (tab.stashes = kept.stashes ?? []), drafts.delete(tab.key));
 		this.tabs.push(tab);
 		if (front) this.activate(tab);
 		else {
@@ -3842,7 +3956,7 @@ export class Store extends Model {
 			// Open here already: the draft comes along only where this one has none.
 			if (draft && !(tab.draft.trim() || tab.attachments.length || tab.quotes.length)) ((tab.draft = draft.draft), (tab.attachments = draft.attachments), (tab.quotes = draft.quotes ?? []), tab.touch());
 		} else {
-			if (draft) this.drafts.set(key, { draft: draft.draft, attachments: draft.attachments, quotes: draft.quotes ?? [] });
+			if (draft) this.envDrafts().set(key, { draft: draft.draft, attachments: draft.attachments, quotes: draft.quotes ?? [] });
 			await this.openTab(agent, session, true, false);
 			tab = this.tabs.find((t) => t.kind === "chat" && t.key === key);
 			if (!tab) return;
@@ -3921,7 +4035,7 @@ export class Store extends Model {
 		for (const tab of tabs) {
 			if (tab.kind !== "chat") continue;
 			if (!detach) {
-				if (tab.drafted || tab.stashes.length) this.drafts.set(tab.key, { draft: tab.draft, attachments: tab.attachments, quotes: tab.quotes, stashes: tab.stashes });
+				if (tab.drafted || tab.stashes.length) this.envDrafts().set(tab.key, { draft: tab.draft, attachments: tab.attachments, quotes: tab.quotes, stashes: tab.stashes });
 				// The conversation's terminal ends with its last tab.
 				if (!this.tabs.some((t) => t.kind === "chat" && t.key === tab.key)) void bridge.termClose(tab.key).catch(() => {});
 				// What a conversation was subscribed to on its own ends when its tab closes (not for an agent's main one).
@@ -4054,8 +4168,7 @@ export class Store extends Model {
 		const folded = `${agent}:group:${name}`;
 		if (this.folded.delete(folded)) {
 			this.folded.add(`${agent}:group:${done.group}`);
-			if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.folded", JSON.stringify([...this.folded]));
-			this.reportLayout();
+			this.keepSidebar();
 		}
 		for (const [key, value] of this.placed) if (key.startsWith(`${agent}:`) && value === name) this.placed.set(key, done.group);
 		await this.refreshConversations(agent);
@@ -4076,8 +4189,7 @@ export class Store extends Model {
 		}
 		for (const session of gone.removed) this.dropTabs(agent, session);
 		if (this.folded.delete(`${agent}:group:${name}`)) {
-			if (typeof bridge.windowLayout !== "function") localStorage.setItem("pine.folded", JSON.stringify([...this.folded]));
-			this.reportLayout();
+			this.keepSidebar();
 		}
 		this.flash(`Removed the group ${name}${gone.removed.length ? ` with ${plural(gone.removed.length, "conversation")}` : ""}.`, "muted", 4000);
 		await this.refreshConversations(agent);
@@ -5044,7 +5156,7 @@ export class Store extends Model {
 			tab.approvals.clear();
 		}
 		if (!newer) {
-			this.drafts.delete(key);
+			this.envDrafts().delete(key);
 			void bridge.termClose(key).catch(() => {});
 		}
 		if (this.active && showing.includes(this.active)) {
