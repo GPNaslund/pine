@@ -3,7 +3,7 @@
 // The parts are shadcn's chat components, composed the way its AI Elements pages show: the thread
 // is Message Scroller, a turn is Message (and Bubble for the owner's), the work of a turn is Trace
 // (Task, Tool, Reasoning, Subagent and Plan), a request is an Item (Confirmation), a note is a Marker.
-import { ArrowUpRightIcon, BookmarkIcon, BrainIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CircleCheckIcon, CircleDotIcon, CircleIcon, ClockIcon, FolderIcon, GitBranchIcon, InfoIcon, ListChecksIcon, type LucideIcon, MessageCircleQuestionIcon, PaperclipIcon, PlayIcon, QuoteIcon, ReplyIcon, SearchIcon, SettingsIcon, SquareIcon, StarIcon, TargetIcon, TriangleAlertIcon, CopyIcon, Undo2Icon, UsersIcon, XIcon, ZapIcon } from "lucide-react";
+import { ArrowUpRightIcon, BookmarkIcon, BrainIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CircleCheckIcon, CircleDotIcon, CircleIcon, ClockIcon, FolderIcon, GitBranchIcon, InfoIcon, ListChecksIcon, type LucideIcon, MessageCircleQuestionIcon, PaperclipIcon, PencilIcon, PlayIcon, QuoteIcon, ReplyIcon, SearchIcon, SettingsIcon, SquareIcon, StarIcon, TargetIcon, TriangleAlertIcon, CopyIcon, Undo2Icon, UsersIcon, XIcon, ZapIcon } from "lucide-react";
 import { Fragment, memo, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Sound } from "@/components/sound";
 import { contextMenu } from "@/components/page-menu";
@@ -405,19 +405,60 @@ export function OwnerActions({ at, text, last, onRewind, onBranch }: { at?: numb
 
 /**
  * Under a message that was given to running work: whether that work has read it. Until it has, it
- * can be sent now, which stops the step the work is on (a long command, say) so that it reads it.
+ * can be sent now (stopping the step under way), pulled back into the input box to edit, or cancelled.
  */
 function SteerLine({ tab, steer }: { tab: Tab; steer: Steer }) {
-	if (steer.read) return <span data-slot="steer" data-state="read">read {new Date(steer.read).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>;
+	if (steer.read) return <span data-slot="steer" data-state="read" className="font-normal">read {new Date(steer.read).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>;
 	// Work that ended without reading it: it is answered on its own, next.
 	if (!tab.running.has(steer.into)) return null;
+	// Muted status beside a compact outline Send now button and quiet ghost icon actions (as OwnerActions).
 	return (
-		<span data-slot="steer" data-state="unread" className="flex items-center gap-1">
-			not read yet ·
-			<HoverTooltip>
-				<TooltipTrigger render={<Button variant="link" size="xs" data-action="send-now" onClick={() => void store.sendNow(tab, steer)} />}>send now</TooltipTrigger>
-				<TooltipContent>Interrupts the agent, hands it this message, and lets it continue</TooltipContent>
-			</HoverTooltip>
+		<span data-slot="steer" data-state="unread" className="flex flex-wrap items-center justify-end gap-1.5">
+			<span className="font-normal">not read yet</span>
+			<span className="flex items-center gap-0.5">
+				<HoverTooltip>
+					<TooltipTrigger render={<Button variant="outline" size="xs" data-action="send-now" onClick={() => void store.sendNow(tab, steer)} />}>Send now</TooltipTrigger>
+					<TooltipContent>Interrupts the agent, hands it this message, and lets it continue</TooltipContent>
+				</HoverTooltip>
+				<span className="flex">
+					<HoverTooltip>
+						<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="edit-waiting" aria-label="Edit message" onClick={() => void store.withdrawWaiting(tab, steer.task, true)} />}>
+							<PencilIcon />
+						</TooltipTrigger>
+						<TooltipContent>Edit: pulls this message back into the input box before the agent reads it</TooltipContent>
+					</HoverTooltip>
+					<HoverTooltip>
+						<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="cancel-waiting" aria-label="Cancel message" onClick={() => void store.withdrawWaiting(tab, steer.task, false)} />}>
+							<XIcon />
+						</TooltipTrigger>
+						<TooltipContent>Cancel: removes this message before the agent reads it</TooltipContent>
+					</HoverTooltip>
+				</span>
+			</span>
+		</span>
+	);
+}
+
+/** Under a message queued for after the current work (⌥↩): pull it back to edit, or cancel it. */
+function QueuedLine({ tab, task, editable }: { tab: Tab; task: number; editable: boolean }) {
+	if (!editable) return <span data-slot="queued" className="font-normal">queued, after the current work</span>;
+	return (
+		<span data-slot="queued" className="flex flex-wrap items-center justify-end gap-1">
+			<span className="font-normal">queued, after the current work</span>
+			<span className="flex">
+				<HoverTooltip>
+					<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="edit-waiting" aria-label="Edit queued message" onClick={() => void store.withdrawWaiting(tab, task, true)} />}>
+						<PencilIcon />
+					</TooltipTrigger>
+					<TooltipContent>Edit: pulls this message back into the input box before it starts</TooltipContent>
+				</HoverTooltip>
+				<HoverTooltip>
+					<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="cancel-waiting" aria-label="Cancel queued message" onClick={() => void store.withdrawWaiting(tab, task, false)} />}>
+						<XIcon />
+					</TooltipTrigger>
+					<TooltipContent>Cancel: removes this queued message before it starts</TooltipContent>
+				</HoverTooltip>
+			</span>
 		</span>
 	);
 }
@@ -728,7 +769,7 @@ export const Row = memo(function Row({ item, tab, last }: { item: Item; v: numbe
 		case "user": {
 			const task = tab.kind === "chat" ? item.task : undefined;
 			const steer = tab.kind === "chat" ? item.steer : undefined;
-			return <OwnerTurn text={item.text} from={item.from} files={item.files} quotes={item.quotes} quoteTask={task ?? steer?.task} onQuote={tab.kind === "chat" ? (q) => q.source && store.showQuote(tab.key, q.source) : undefined} menu={task === undefined ? undefined : () => void branchMenu(tab, task)} footer={steer ? <SteerLine tab={tab} steer={steer} /> : typeof item.waits === "number" ? <span data-slot="queued">queued, after the current work</span> : undefined} actions={task === undefined ? undefined : <OwnerActions at={item.at} text={item.text} last={last} onRewind={() => void store.undo(tab, false, task)} onBranch={() => void (tab.folder ? branchMenu(tab, task) : store.branch(tab.agent, tab.session, task))} />} />;
+			return <OwnerTurn text={item.text} from={item.from} files={item.files} quotes={item.quotes} quoteTask={task ?? steer?.task} onQuote={tab.kind === "chat" ? (q) => q.source && store.showQuote(tab.key, q.source) : undefined} menu={task === undefined ? undefined : () => void branchMenu(tab, task)} footer={steer ? <SteerLine tab={tab} steer={steer} /> : typeof item.waits === "number" ? <QueuedLine tab={tab} task={item.waits} editable={task !== undefined} /> : undefined} actions={task === undefined ? undefined : <OwnerActions at={item.at} text={item.text} last={last} onRewind={() => void store.undo(tab, false, task)} onBranch={() => void (tab.folder ? branchMenu(tab, task) : store.branch(tab.agent, tab.session, task))} />} />;
 		}
 		case "answer":
 			return (
