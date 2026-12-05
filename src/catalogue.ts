@@ -72,8 +72,8 @@ const GROUPS: Array<[id: string, name: string, about: string, tools: string[]]> 
 	[
 		"conversations",
 		"pine_conversations",
-		"Conversations, yours and the other agents': your owner's tabs, each agent's list and groups. Which there are, pine_list says (conversations).",
-		["read_conversation", "set_conversation", "remove_conversation", "rename_group", "remove_group"],
+		"Other conversations — yours and those of agents you may hand work to (for the main agent, all agents): read what was said, send a message to an existing conversation and get its answer back, or (main agent) manage tabs and groups. Which there are, pine_list says (conversations).",
+		["read_conversation", "ask_conversation", "set_conversation", "remove_conversation", "rename_group", "remove_group"],
 	],
 ];
 
@@ -153,8 +153,9 @@ const BRIEF: Record<string, string> = {
 	board_remove: "remove a board when the work on it is finished, or with id one task or note; a board others use only with your owner's yes",
 	state_get: "read shared state (facts agents and devices keep)",
 	state_set: "store a fact in shared state",
-	conversations: "the conversations of every agent: which are pinned, in a group, open in a tab or working, and when each was last used; and each agent's groups",
+	conversations: "the conversations you can reach (yours and agents you may hand work to; for main, every agent): which are pinned, in a group, open in a tab or working, their folder/worktree, and when each was last used; and each agent's groups",
 	read_conversation: "what was said in a conversation, the newest last; of tools only which were used, not what they returned. One that has read outside content marks yours too",
+	ask_conversation: "send a message to an existing conversation (another of yours or of an agent you may hand work to) so it runs there with its own history and folder and brings its answer back; use read_conversation to only peek, delegate for a fresh one-off task to another agent",
 	set_conversation: "pin a conversation or take the pin off, open or close the tab on your owner's screen, rename it, put it into a group or take it out; give only what changes. A new name with tab: true opens a new, empty one",
 	rename_group: "give a group of conversations another name; the conversations stay in it",
 	remove_group: "remove a group and every conversation in it for good; your owner confirms. A main conversation in it stays",
@@ -273,6 +274,11 @@ const ARG_HINT: Record<string, string> = {
 	"remove_model.model": "server/model, as the models list names it",
 	"read_conversation.name": "the conversation's name",
 	"read_conversation.agent": "whose it is; leave out for your own",
+	"ask_conversation.name": "the conversation's name, as conversations lists it",
+	"ask_conversation.message": "what to ask or tell that conversation, self-contained",
+	"ask_conversation.agent": "whose it is; leave out for your own",
+	"ask_conversation.wait": "false: do not wait; the answer arrives later as a separate message. Default true",
+	"ask_conversation.files": "paths of files to copy to another agent's conversation (omit for your own)",
 	"set_conversation.name": "the conversation's name",
 	"set_conversation.agent": "whose it is; leave out for your own",
 	"remove_conversation.name": "the conversation's name",

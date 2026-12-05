@@ -272,9 +272,9 @@ export class TaskStore {
 		return this.db.prepare(sql).all(...args, Math.min(q.limit ?? 50, 1000)).map((r) => this.fromRow(r));
 	}
 
-	/** The latest turn of each conversation, or of one conversation: its latest top-level task that is not a message steered into running work. */
+	/** The latest turn of each conversation, or of one conversation: its latest top-level task (or message from another conversation) that is not steered into running work. */
 	latestTurns(agent?: string, session?: string): Task[] {
-		const where = ["parent IS NULL", "json_extract(meta, '$.steered') IS NULL", ...(agent ? ["agent = ?"] : []), ...(session ? ["session = ?"] : [])];
+		const where = ["(parent IS NULL OR kind = 'thread')", "json_extract(meta, '$.steered') IS NULL", ...(agent ? ["agent = ?"] : []), ...(session ? ["session = ?"] : [])];
 		const args = [...(agent ? [agent] : []), ...(session ? [session] : [])];
 		return this.db
 			.prepare(`SELECT * FROM tasks WHERE id IN (SELECT MAX(id) FROM tasks WHERE ${where.join(" AND ")} GROUP BY agent, session)`)
@@ -317,11 +317,11 @@ export class TaskStore {
 		});
 	}
 
-	/** Delete everything said in these conversations of an agent, with all the work they started. */
+	/** Delete everything said in these conversations of an agent, with all the work they started (except messages sent into other named conversations). */
 	forget(agent: string, sessions: string[]): number {
 		if (!sessions.length) return 0;
 		const marks = sessions.map(() => "?").join(", ");
-		const sql = `WITH RECURSIVE gone(id) AS (SELECT id FROM tasks WHERE agent = ? AND session IN (${marks}) UNION SELECT t.id FROM tasks t JOIN gone g ON t.parent = g.id) DELETE FROM tasks WHERE id IN (SELECT id FROM gone)`;
+		const sql = `WITH RECURSIVE gone(id) AS (SELECT id FROM tasks WHERE agent = ? AND session IN (${marks}) UNION SELECT t.id FROM tasks t JOIN gone g ON t.parent = g.id WHERE t.kind != 'thread') DELETE FROM tasks WHERE id IN (SELECT id FROM gone)`;
 		return Number(this.db.prepare(sql).run(agent, ...sessions).changes);
 	}
 
@@ -338,9 +338,9 @@ export class TaskStore {
 		return Number(this.db.prepare(sql).run(agent, ...sessions).changes);
 	}
 
-	/** Delete everything an agent was ever asked, with all the work that started: for an agent that is removed. */
+	/** Delete everything an agent was ever asked, with all the work that started (except messages sent into other agents' named conversations): for an agent that is removed. */
 	forgetAgent(agent: string): number {
-		const sql = "WITH RECURSIVE gone(id) AS (SELECT id FROM tasks WHERE agent = ? UNION SELECT t.id FROM tasks t JOIN gone g ON t.parent = g.id) DELETE FROM tasks WHERE id IN (SELECT id FROM gone)";
+		const sql = "WITH RECURSIVE gone(id) AS (SELECT id FROM tasks WHERE agent = ? UNION SELECT t.id FROM tasks t JOIN gone g ON t.parent = g.id WHERE t.kind != 'thread') DELETE FROM tasks WHERE id IN (SELECT id FROM gone)";
 		return Number(this.db.prepare(sql).run(agent).changes);
 	}
 

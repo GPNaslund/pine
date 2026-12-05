@@ -310,6 +310,83 @@ test("a message queued while work goes on stays below that work, also after a lo
 	assert.deepEqual(order(loaded.tab()), order(again));
 });
 
+test("an unread steered message stays below ongoing work (also after a load) until read, and lands ahead of queued messages", async (t) => {
+	let p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const tab = p.tab();
+	await p.until(() => tab.loaded, "the conversation to be read");
+	let go1 = false;
+	let go2 = false;
+	t.after(() => {
+		go1 = true;
+		go2 = true;
+	});
+	// First step runs a tool before pi reads the steered message; the steered message triggers a second tool and final answer.
+	p.h.mock.state.scripts.held = [{ until: () => go1, tools: [call("bash", { command: "echo BEFORE-READ" })] }, { text: "UNUSED" }];
+	p.h.mock.state.scripts.after = [{ until: () => go2, tools: [call("bash", { command: "echo AFTER-READ" })] }, { text: "STEER-DONE" }];
+	const asked = p.h.mock.state.requests.length;
+	await p.store.submit(tab, "@@REF:held@@ first");
+	await p.until(() => tab.busy && p.h.mock.state.requests.length > asked, "the work to be with the model");
+
+	// Queue one message first (⌥↩), then steer another (↩): both wait below the running work.
+	await p.store.submit(tab, "QUEUED-AFTER", "queue");
+	await p.store.submit(tab, "@@REF:after@@ STEER-ME");
+	const byText = (t: Tab, text: string) => t.items.find((i): i is Of<"user"> => i.t === "user" && i.text === text);
+	await p.until(() => typeof byText(tab, "QUEUED-AFTER")?.waits === "number" && typeof byText(tab, "@@REF:after@@ STEER-ME")?.waits === "number" && byText(tab, "@@REF:after@@ STEER-ME")?.steer !== undefined, "both waiting messages to be recorded");
+	assert.equal(byText(tab, "@@REF:after@@ STEER-ME")?.steer?.read, undefined, "not read yet");
+
+	// Reload while still unread: the steered message stays waiting below the running work.
+	p = await p.reload();
+	const again = p.tab();
+	await p.until(() => again.loaded && again.busy, "reloaded tab still running");
+	assert.equal(typeof byText(again, "@@REF:after@@ STEER-ME")?.waits, "number", "unread steered message still waits after reload");
+	assert.equal(typeof byText(again, "QUEUED-AFTER")?.waits, "number", "queued message still waits after reload");
+
+	// Release step 1: its tool runs above the unread steered message, then pi reads STEER-ME before step 2.
+	go1 = true;
+	await p.until(() => typeof byText(again, "@@REF:after@@ STEER-ME")?.steer?.read === "number", "steered message to be read");
+	const steerItem = byText(again, "@@REF:after@@ STEER-ME")!;
+	const queuedItem = byText(again, "QUEUED-AFTER")!;
+	assert.equal(steerItem.waits, undefined, "steered message unwaits once read");
+	assert.equal(typeof queuedItem.waits, "number", "queued message still waits");
+	const firstWork = again.items.findIndex((i) => i.t === "work");
+	assert.ok(firstWork >= 0 && firstWork < again.items.indexOf(steerItem), "work before read stayed above the steered message");
+	assert.ok(again.items.indexOf(steerItem) < again.items.indexOf(queuedItem), "read steered message moved ahead of the queued message");
+
+	// Release step 2: work after read and the turn's answer land below STEER-ME and above QUEUED-AFTER.
+	go2 = true;
+	await p.until(() => p.answers(again).includes("ECHO[QUEUED-AFTER]") && !again.busy, "both turns to finish");
+	const kinds = again.items.flatMap((i) => (i.t === "user" ? [`you:${i.text}`] : i.t === "work" ? ["work"] : i.t === "answer" ? [`answer:${i.text}`] : []));
+	assert.deepEqual(kinds, ["you:@@REF:held@@ first", "work", "you:@@REF:after@@ STEER-ME", "work", "answer:STEER-DONE", "you:QUEUED-AFTER", "answer:ECHO[QUEUED-AFTER]"]);
+});
+
+test("an unread steered message stays waiting until its requeued turn starts when the running turn stops without reading it", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const tab = p.tab();
+	await p.until(() => tab.loaded, "the conversation to be read");
+	let go = false;
+	t.after(() => void (go = true));
+	p.h.mock.state.scripts.held = [{ until: () => go, text: "NEVER-FINISHED" }];
+	const asked = p.h.mock.state.requests.length;
+	await p.store.submit(tab, "@@REF:held@@ first");
+	await p.until(() => tab.busy && p.h.mock.state.requests.length > asked, "the work to be with the model");
+
+	await p.store.submit(tab, "QUEUED-AFTER", "queue");
+	await p.store.submit(tab, "STEER-REQUEUED");
+	const byText = (text: string) => tab.items.find((i): i is Of<"user"> => i.t === "user" && i.text === text);
+	await p.until(() => typeof byText("QUEUED-AFTER")?.waits === "number" && typeof byText("STEER-REQUEUED")?.waits === "number" && byText("STEER-REQUEUED")?.steer !== undefined, "both waiting");
+
+	// Stop the running turn: QUEUED-AFTER runs first, then the requeued STEER-REQUEUED unwaits right above its own answer.
+	await p.store.stop(tab);
+	go = true;
+	await p.until(() => p.answers(tab).includes("ECHO[STEER-REQUEUED]") && p.answers(tab).includes("ECHO[QUEUED-AFTER]") && !tab.busy, "requeued and queued turns to finish");
+	assert.equal(byText("STEER-REQUEUED")?.waits, undefined, "unwaited when its requeued turn started");
+	assert.equal(byText("STEER-REQUEUED")?.steer?.read, undefined, "was never read by the stopped turn");
+	const summary = tab.items.flatMap((i) => (i.t === "user" ? [`you:${i.text}`] : i.t === "note" ? [`note:${i.text}`] : i.t === "answer" ? [`answer:${i.text}`] : []));
+	assert.deepEqual(summary, ["you:@@REF:held@@ first", "note:Stopped", "you:QUEUED-AFTER", "answer:ECHO[QUEUED-AFTER]", "you:STEER-REQUEUED", "answer:ECHO[STEER-REQUEUED]"]);
+});
+
 test("pictures attached by the owner stay on the owner's message (when sent, after reload, and when sent from elsewhere)", async (t) => {
 	const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 	let p = await openPage({ agents: { main: {} } });
@@ -343,4 +420,50 @@ test("pictures attached by the owner stay on the owner's message (when sent, aft
 	const remote = again.items.filter((i): i is Of<"user"> => i.t === "user")[1];
 	assert.equal(remote.from, "elsewhere");
 	assert.equal(remote.images?.length, 1);
+});
+
+test("ask_conversation shows a child row in the caller tab and a live turn (from caller) in the target tab, surviving reload", async (t) => {
+	let p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const tabA = p.tab();
+	await p.until(() => tabA.loaded, "tab A loaded");
+	await p.store.submit(tabA, "setup A");
+	await p.until(() => p.answers(tabA).length === 1 && !tabA.busy, "A ready");
+
+	// Open sibling conversation B and send an initial turn so it exists.
+	await p.store.openTab("main", "backend");
+	const tabB = p.store.tabs.find((x) => x.kind === "chat" && x.session === "backend")!;
+	await p.until(() => tabB.loaded, "tab B loaded");
+	await p.store.submit(tabB, "setup B");
+	await p.until(() => p.answers(tabB).length === 1 && !tabB.busy, "B ready");
+
+	// Switch back to A and call ask_conversation targeting backend.
+	p.store.activate(tabA);
+	p.h.mock.state.scripts.replyB = [{ text: "ANSWER-FROM-BACKEND" }];
+	p.h.mock.state.scripts.askB = [
+		{ tools: [{ name: "ask_conversation", args: { name: "backend", message: "@@REF:replyB@@ What is the schema?" } }] },
+		{ text: "GOT-IT-FROM-BACKEND" },
+	];
+	await p.store.submit(tabA, "@@REF:askB@@ ask backend");
+	await p.until(() => p.answers(tabA).includes("GOT-IT-FROM-BACKEND") && !tabA.busy && !tabB.busy, "both tabs finished");
+
+	// Caller tab A shows a child row of kind "thread" (rendered via childKind as "conversation") inside its work block.
+	const childParts = tabA.items.flatMap((i) => (i.t === "work" ? i.parts.filter((pt) => pt.p === "child") : []));
+	assert.ok(childParts.some((pt) => pt.p === "child" && pt.kind === "thread" && pt.status === "done"), "caller tab shows completed conversation child row");
+
+	// Target tab B shows the incoming message with `from main` and its live answer.
+	const usersB = tabB.items.filter((i): i is Of<"user"> => i.t === "user");
+	assert.equal(usersB.length, 2);
+	assert.equal(usersB[1].from, "from main");
+	assert.ok(usersB[1].text.includes("What is the schema?"));
+	assert.ok(p.answers(tabB).includes("ANSWER-FROM-BACKEND"));
+
+	// Reloading preserves the thread turn and its `from` attribution in tab B.
+	p = await p.reload();
+	const reloadedB = p.store.tabs.find((x) => x.kind === "chat" && x.session === "backend")!;
+	await p.until(() => reloadedB.loaded, "tab B reloaded");
+	const reloadedUsers = reloadedB.items.filter((i): i is Of<"user"> => i.t === "user");
+	assert.equal(reloadedUsers.length, 2);
+	assert.equal(reloadedUsers[1].from, "from main");
+	assert.ok(p.answers(reloadedB).includes("ANSWER-FROM-BACKEND"));
 });

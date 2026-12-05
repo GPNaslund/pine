@@ -70,7 +70,9 @@ const SYNONYMS: string[][] = [
 	["search", "google", "googling", "lookup", "engine", "websearch", "serp", "duckduckgo", "keenable", "brave"],
 	["approve", "approval", "permission", "confirm", "consent", "ask", "allow", "deny", "dialog", "prompt", "question"],
 	["sandbox", "isolation", "confine", "restrict", "jail", "permission", "access", "bubblewrap", "bwrap", "seccomp", "apparmor"],
-	["conversation", "session", "tab", "chat", "thread"],
+	["conversation", "session", "tab", "chat", "thread", "sibling"],
+	// Thread-to-thread communication: what somebody asks who has not read "ask_conversation".
+	["ask_conversation", "communicate", "collaborate", "coordinate", "sync"],
 	["quote", "quotes", "quoting", "quoted", "cite", "excerpt", "passage", "sentence", "selection", "select", "selected", "highlight"],
 	["group", "groups", "folders", "organise", "organize", "categorise", "categorize", "categories", "sort", "tidy", "order", "arrange"],
 	["theme", "colour", "color", "colorscheme", "appearance", "skin", "dark", "light"],
@@ -342,7 +344,7 @@ interface Indexed {
 }
 
 /** The names of the tools pine gives its agents, as the manual writes them. */
-const TOOL = /^(?:(?:add|remove)_[a-z_]+|subscribe|unsubscribe|send|schedules|sources|manual|create_agent|update_agent|set_setting|agents|settings|routes|delegate|subagent|request_access|publish_event|state_[gs]et)$/;
+const TOOL = /^(?:(?:add|remove)_[a-z_]+|subscribe|unsubscribe|send|schedules|sources|manual|create_agent|update_agent|set_setting|agents|settings|routes|delegate|subagent|conversations|read_conversation|ask_conversation|set_conversation|request_access|publish_event|state_[gs]et)$/;
 
 /** title, the headings above, code terms, text: how much a hit in each counts, and how strongly its length is held against it. */
 const FIELDS = [

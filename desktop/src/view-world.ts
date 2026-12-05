@@ -433,7 +433,7 @@ export class World {
 	 * Recent tasks, as `/tasks` lists them, newest first: the work that was there before the view
 	 * opened. What the live events already said about a task is kept.
 	 */
-	seed(tasks: Array<{ id: number; agent: string; session: string; kind: string; prompt: string; status: string; created: number; started?: number; finished?: number; parent?: number; depth: number; error?: string; event?: number; meta: { label?: string; chain?: string[]; root?: number; stats?: { tools: string[] }; asked?: Array<{ when?: number }>; steered?: number } }>): void {
+	seed(tasks: Array<{ id: number; agent: string; session: string; kind: string; prompt: string; status: string; created: number; started?: number; finished?: number; parent?: number; depth: number; error?: string; event?: number; meta: { label?: string; chain?: string[]; from?: { agent: string; session: string; label?: string }; root?: number; stats?: { tools: string[] }; asked?: Array<{ when?: number }>; steered?: number } }>): void {
 		for (const t of [...tasks].sort((a, b) => a.id - b.id)) {
 			if (this.jobs.has(t.id) || t.status === "pending") continue;
 			const parent = t.parent !== undefined ? this.jobs.get(t.parent) : undefined;
@@ -447,8 +447,8 @@ export class World {
 				root: t.meta.root ?? parent?.root ?? t.id,
 				parent: t.parent,
 				depth: t.depth,
-				label: label(t.meta.label || t.prompt.replace(/^\[task from agent [^\]]+\]\s*/, "")),
-				from: this.fromOf(t.kind, t.agent, t.prompt, t.parent, t.event, t.depth, t.meta.chain),
+				label: label(t.meta.label || t.prompt.replace(/^\[(?:task from agent|message from [^\]]+) [^\]]*\]\s*/, "")),
+				from: this.fromOf(t.kind, t.agent, t.prompt, t.parent, t.event, t.depth, t.meta.chain, t.meta.from),
 				doing,
 				waitingOn: [],
 				started: t.started ?? t.created,
@@ -472,7 +472,7 @@ export class World {
 		this.touch();
 	}
 
-	private fromOf(kind: string, agent: string, prompt: string, parent?: number, cause?: number, depth = 0, chain?: string[]): From {
+	private fromOf(kind: string, agent: string, prompt: string, parent?: number, cause?: number, depth = 0, chain?: string[], threadFrom?: { agent: string; session: string; label?: string }): From {
 		if (kind === "subagent") return { k: "copy", id: agent };
 		if (kind === "delegate") {
 			const p = parent !== undefined ? this.jobs.get(parent) : undefined;
@@ -480,9 +480,17 @@ export class World {
 			const id = p?.agent ?? chain?.at(-1) ?? named;
 			return id ? { k: "agent", id } : { k: "pine" };
 		}
+		if (kind === "thread") {
+			const p = parent !== undefined ? this.jobs.get(parent) : undefined;
+			const id = threadFrom?.agent ?? p?.agent ?? chain?.at(-1);
+			if (id === agent) return { k: "copy", id: agent };
+			return id ? { k: "agent", id } : { k: "pine" };
+		}
 		if (kind === "notify") {
 			const answer = /^\[answer to task #\d+ that you handed to agent ([^\]\s]+)\]/.exec(prompt)?.[1];
-			return answer ? { k: "agent", id: answer } : { k: "pine" };
+			const conv = /^\[answer from conversation "[^"]+" \(([^:\s)]+):/.exec(prompt)?.[1];
+			const id = answer ?? conv;
+			return id ? { k: "agent", id } : { k: "pine" };
 		}
 		if (kind === "event") return (cause !== undefined ? this.causes.get(cause) : undefined) ?? { k: "outside", name: "an event" };
 		return depth === 0 ? { k: "you" } : { k: "pine" };
@@ -602,7 +610,7 @@ export class World {
 
 		if (kind === "started") {
 			const parent = p.parent !== undefined ? this.jobs.get(p.parent) : undefined;
-			const from = this.fromOf(String(p.kind), agent, String(p.prompt ?? ""), p.parent, e.cause, p.depth ?? 0);
+			const from = this.fromOf(String(p.kind), agent, String(p.prompt ?? ""), p.parent, e.cause, p.depth ?? 0, undefined, p.from);
 			const job: Job = {
 				id: p.task,
 				agent,
@@ -630,6 +638,8 @@ export class World {
 			this.pulse(nodeOf(from, agent), to, kindOf, at, job.id);
 			if (from.k === "source" && e.cause !== undefined) this.say(at, `${from.name} triggered ${agent}`, { agent, job: job.id });
 			else if (from.k === "agent" && job.kind === "delegate") this.say(at, `${from.id} delegated a task to ${agent}: ${job.label}`, { agent, job: job.id });
+			else if (from.k === "agent" && job.kind === "thread") this.say(at, `${from.id} messaged ${agent}'s conversation: ${job.label}`, { agent, job: job.id });
+			else if (from.k === "copy" && job.kind === "thread") this.say(at, `${agent} messaged another conversation: ${job.label}`, { agent, job: job.id });
 			else if (from.k === "agent") this.say(at, `${from.id}'s answer reached ${agent}`, { agent, job: job.id, tone: "good" });
 			else if (from.k === "copy") this.say(at, `${agent} started a sub-agent: ${job.label}`, { agent, job: job.id });
 			else if (from.k === "you") this.say(at, `you asked ${agent}: ${job.label}`, { agent, job: job.id });

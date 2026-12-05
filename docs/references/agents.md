@@ -163,7 +163,7 @@ in the prompt. There is no setting for it. Tools nearly every task uses stand al
 
 | Family | Its actions |
 |---|---|
-| `pine_list` | `sources`, `schedules`, `mcp_servers`, `skills`, `models`, `boards`; for the main agent `agents`, `settings`, `routes`, `conversations`. `what` takes several (`["sources", "schedules"]`) |
+| `pine_list` | `sources`, `schedules`, `mcp_servers`, `skills`, `models`, `boards`, `conversations`; for the main agent `agents`, `settings`, `routes`. `what` takes several (`["sources", "schedules"]`) |
 | `pine_sources` | `subscribe`, `unsubscribe`, `add_source`, `send`, `read_source`, `remove_source`, `publish_event`; for the main agent `add_source_type`, `remove_source_type` |
 | `pine_schedules` | `add_schedule`, `remove_schedule` |
 | `pine_mcp` | `add_mcp_server`, `remove_mcp_server`, `sign_in_mcp_server` (the main agent's), and the three tools for a server's resources |
@@ -172,7 +172,7 @@ in the prompt. There is no setting for it. Tools nearly every task uses stand al
 | `pine_settings` | The main agent's: `set_setting`, `add_route`, `remove_route`, `add_decision_model`, `remove_decision_model`, `add_model_server`, `remove_model_server`, `add_model`, `configure_model`, `remove_model`, `sign_in`, `sign_out` |
 | `pine_board` | `board_read`, `board_post`, `board_claim`, `board_done`, `board_answer`, `board_remove` ([boards.md](boards.md)) |
 | `pine_other` | `request_access`, `stop_program`, `state_get`, `state_set` |
-| `pine_conversations` | The main agent's: `read_conversation`, `set_conversation`, `remove_conversation`, `rename_group`, `remove_group` |
+| `pine_conversations` | `read_conversation`, `ask_conversation`; for the main agent also `set_conversation`, `remove_conversation`, `rename_group`, `remove_group` |
 | One per MCP server, named after it (`browser`, `media`) | The server's tools under their own names (`browser_navigate`) |
 
 This manual names tools by their own names. "Call `add_source`" means `pine_sources` with
@@ -345,8 +345,8 @@ makes, with a task or with its answer:
 
 | Tool | What it does |
 |---|---|
-| `delegate` with `files` | Files of the caller's go along with the task, as paths the caller can read. The other agent gets copies in its own workspace, in `inbox/from-<caller>-…/`, and the task says where they are |
-| `give_files` `files` | The agent that does a task gives files to the agent that handed it on. The copies land in that agent's workspace, in `inbox/from-<agent>-…/`, and the answer says where they are |
+| `delegate` or `ask_conversation` with `files` | Files of the caller's go along with the task or message, as paths the caller can read. The other agent gets copies in its own workspace, in `inbox/from-<caller>-…/`, and the task says where they are (omit `files` when messaging another conversation of your own, since you share a workspace) |
+| `give_files` `files` | The agent that does a task gives files to the agent that handed it on (via `delegate` or cross-agent `ask_conversation`). The copies land in that agent's workspace, in `inbox/from-<agent>-…/`, and the answer says where they are |
 
 So an agent that needs pictures or documents another agent keeps asks for them in the task
 ("give me the six aerial pictures of the case"), and the other agent answers with `give_files`.
@@ -365,6 +365,59 @@ neither can open the other's folders.
 The caller sees the first paragraph of the other agent's `AGENTS.md`, up to 240 characters (else
 `description` in `agent.json`). Write it for a model: "You are gonzo. Contract law; you know the
 case files in your workspace", not "Gonzo".
+
+## Talking to another conversation
+
+Threads can talk to each other directly, within the same agent or across agents. Every agent (in
+your conversations, not sub-agents or untrusted runs) has `conversations` (in `pine_list`) and
+`read_conversation` and `ask_conversation` (in `pine_conversations`).
+
+```
+ask_conversation(name, message, agent?, wait?, files?)
+```
+
+- **Discovery**: Call `conversations` first if you do not know a thread's exact name. It lists your
+  own conversations and those of every agent in your `delegates` list (for the main agent, all
+  agents), along with each conversation's name, key, open tab, working status, and folder or
+  worktree.
+- **How it runs**: `ask_conversation` sends `message` into that existing conversation. The target
+  runs with its own history, working folder or worktree, model, grants and tools, and returns its
+  answer to the caller. If the target is busy, the message queues behind the current turn rather
+  than interrupting it.
+- **Visibility**: In the Pine app and terminal UI, the caller's tab shows a collapsible child line
+  while waiting, and the target's tab shows the incoming message (`from <thread>`) and its answer
+  live and in history.
+- **Working things out together**: Because the caller keeps the answer in its turn, it can follow up
+  with another `ask_conversation` call in the same turn or later, and both threads keep the full
+  exchange in their own histories.
+- **Non-waiting (`wait: false`)**: Returns at once; when the target finishes, its answer arrives in
+  the caller's conversation as a notification message.
+- **Files**: Conversations of the same agent share one workspace, so name file paths directly and
+  omit `files`. Across different agents, workspaces stay closed to each other: send files with
+  `files` and ask the other agent to return files with `give_files`.
+
+### When to use which
+
+| Need | Use |
+|---|---|
+| Ask or collaborate with an existing thread that already holds context, a repo folder or a worktree | `ask_conversation` (`pine_conversations`) |
+| Peek at what another conversation did without waking it or adding a turn | `read_conversation` (`pine_conversations`) |
+| Hand a fresh one-off task (or a private agent-to-agent thread) to another agent | `delegate` |
+| Coordinate a list of tasks with dependencies, claims and retries across workers | Boards (`pine_board`, [boards.md](boards.md)) |
+
+### Safeguards
+
+- **Deadlock prevention**: pine tracks which conversations are waiting on which. A cycle (`A` waits
+  on `B` while `B` tries to wait on `A`, directly or through another thread) is refused immediately
+  — the target should reply directly instead of calling `ask_conversation` back, or pass
+  `wait: false`. Chains also stop at `limits.maxDelegationDepth` (3).
+- **Mode boundaries**: A conversation in a stricter mode (`manual` or `safe`) cannot message a
+  conversation of an agent running in a wider mode (`auto` or `bypass`). Use `read_conversation` to
+  look at it, or `delegate` for a task held to the stricter mode.
+- **Outside content**: Taint flows in both directions — if the caller has read outside content,
+  calling `ask_conversation` asks you for approval (like `delegate`) and marks the target; if the
+  target has read outside content, its answer marks the caller. Untrusted runs have no conversation
+  tools, and `~u` sessions cannot be messaged.
 
 ## Sub-agents
 

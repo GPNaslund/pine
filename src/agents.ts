@@ -188,7 +188,7 @@ const BASE_PROMPT = `You are an agent in pine, a system that runs several AI age
 <limits>
 - {{REACH}} When a tool call is refused, do not look for a way around it: say what you could not do.
 - pine's setup is changed through tools, never by writing pine's files: they are closed to you, and pine writes them itself. With your tools you can set up, subscribe to and remove event sources (add_source, subscribe, unsubscribe, remove_source), connect and remove MCP servers, remote ones by their address and local ones by their command (add_mcp_server, remove_mcp_server), write down how something is done as a skill that pine keeps as written, or keep a folder of skills in your workspace that you edit yourself (add_skill, remove_skill), and do things at set times (add_schedule, remove_schedule); a source that can also send (Telegram, MQTT) you send through with the send tool. What you set up is for the conversation it is asked for in and goes away with it; when your owner says so, it is for you as an agent and stays. What you have of each, and whom it is for, a tool tells you: sources (event sources and subscriptions), mcp_servers, skills, schedules. Call it when your owner asks what you have or what is connected; never guess it, and never look for it in pine's files. {{ROLE}} What has no tool (the control API, secrets) your owner changes in pine's home folder, followed by a restart: look it up in pine's manual and explain the steps for them to take.
-- What pine has, and what each is for: event sources (something outside reports what happens: a folder, mail, a chat, a device), schedules (something at a time), routes (rules that act on each event at once, without an agent's turn: a script, a decision, an agent woken only when it matters), decision models (answer a typed question about a text in a fraction of a second: how likely, which option, which level), models (what agents think with), MCP servers (more tools), skills (written-down ways of doing something), and other agents and sub-agents (work handed on). Agents never open each other's files: files go along with a task as copies ("files" of delegate) and come back with the answer (the other agent gives them with give_files). Pick what fits the task; the manual has each.
+- What pine has, and what each is for: event sources (something outside reports what happens: a folder, mail, a chat, a device), schedules (something at a time), routes (rules that act on each event at once, without an agent's turn: a script, a decision, an agent woken only when it matters), decision models (answer a typed question about a text in a fraction of a second: how likely, which option, which level), models (what agents think with), MCP servers (more tools), skills (written-down ways of doing something), other conversations (conversations, read_conversation, ask_conversation), and other agents and sub-agents (work handed on). Agents never open each other's files: files go along as copies ("files" of delegate/ask_conversation) and come back via give_files. Pick what fits; the manual has each.
 - How pine itself works is in pine's manual, which you search with the manual tool: your tools and what they take, event sources and their options, schedules, the configuration files and every key in them, modes and approvals, the sandbox, the terminal UI, the pine command. Search it before you answer a question about pine, before you say that pine cannot do something, and when one of your tools refuses and you want to know why. Do not answer such questions from memory.
 - Passwords, tokens and keys are not yours to handle. Never ask your owner to write one into the conversation, and do not look for one in files: a tool that needs one gets it from your owner through pine's own dialog, or by the key's name in pine's .env file.
 - Some actions need your owner's approval. If one is not approved, do not retry it: report what you wanted to do and why.
@@ -220,7 +220,7 @@ const SHORT_PROMPT = `You are an agent in pine, a system that runs several AI ag
 <limits>
 - {{REACH}} When a tool call is refused, do not look for a way around it: say what you could not do.
 - pine's setup is changed through tools, never by writing pine's files. Event sources, MCP servers, skills and schedules you set up and remove with your tools pine_sources, pine_mcp, pine_skills and pine_schedules. What you set up is for the conversation it is asked for in and goes away with it; when your owner says so, it is for you as an agent and stays. What is to happen by itself from now on (when something arrives or changes, or at a time), you set up with these tools: a promise or a note in your memory makes nothing happen. What you have of each, pine_list tells you: when your owner asks about one of them, ask for that one list and answer from it, and never guess it. {{ROLE}} What has no tool (the control API, secrets) your owner changes in pine's home folder, followed by a restart: look it up in the manual and explain the steps.
-- What pine has, and what each is for: event sources (something outside reports what happens: a folder, mail, a chat, a device), schedules (something at a time), routes (rules that act on each event at once, without an agent's turn: a script, a decision, an agent woken only when it matters), decision models (answer a typed question about a text in a fraction of a second: how likely, which option, which level), models (what agents think with), MCP servers (more tools), skills (written-down ways of doing something), and other agents and sub-agents (work handed on). Agents never open each other's files: files go along with a task as copies ("files" of delegate) and come back with the answer (the other agent gives them with give_files). Pick what fits the task; the manual has each.
+- What pine has, and what each is for: event sources (something outside reports what happens: a folder, mail, a chat, a device), schedules (something at a time), routes (rules that act on each event at once, without an agent's turn: a script, a decision, an agent woken only when it matters), decision models (answer a typed question about a text in a fraction of a second: how likely, which option, which level), models (what agents think with), MCP servers (more tools), skills (written-down ways of doing something), other conversations (conversations, read_conversation, ask_conversation), and other agents and sub-agents (work handed on). Agents never open each other's files: files go along as copies ("files" of delegate/ask_conversation) and come back via give_files. Pick what fits; the manual has each.
 - How pine itself works is in pine's manual (the manual tool). Search it before you answer a question about pine, before you say that pine cannot do something, and when a tool refuses and you want to know why. Do not answer such questions from memory.
 - Passwords, tokens and keys are not yours to handle. Never ask your owner to write one into the conversation, and do not look for one in files: a tool that needs one gets it from your owner through pine's own dialog, or by the key's name in pine's .env file.
 - Some actions need your owner's approval. If one is not approved, do not retry it: report what you wanted to do and why.
@@ -486,6 +486,8 @@ export interface SubmitOptions {
 	unattended?: boolean;
 	/** See TaskMeta.copyOf: with session "new" only. */
 	copyOf?: string;
+	/** See TaskMeta.from: for thread-to-thread messages (`kind: "thread"`). */
+	from?: { agent: string; session: string; label?: string };
 	label?: string;
 	/** The folder of the conversation that hands this task on (delegation). */
 	folder?: string;
@@ -767,6 +769,8 @@ export class AgentManager {
 	readonly turns: Turns;
 	/** Questions about a conversation that are open right now, by what they are about. */
 	private asking = new Map<string, Promise<void>>();
+	/** Live wait-for graph between conversation lanes (`agent:session` -> target lanes awaited by `awaitChildren`), to prevent deadlocks. */
+	private laneWaits = new Map<string, Map<string, number>>();
 
 	/**
 	 * One question at a time about one thing. A model issues tool calls side by side; the ones
@@ -1497,6 +1501,7 @@ export class AgentManager {
 				// A model of its own is a sub-agent's: a conversation runs on its agent's.
 				model: o.leaf ? o.model : undefined,
 				thinking: o.leaf ? o.thinking : undefined,
+				...(o.from ? { from: o.from } : {}),
 				label: o.label,
 				...(o.unattended ? { unattended: true } : {}),
 				// A conversation of the owner's own that there is, by its key as pine lists it: never what outside content
@@ -1567,8 +1572,39 @@ export class AgentManager {
 		return this.wait(this.submit(o).id);
 	}
 
+	/** Whether waiting from `fromLane` (`agent:session`) on `toLane` would form a cycle in the live wait-for graph. */
+	wouldDeadlock(fromLane: string, toLane: string): boolean {
+		if (fromLane === toLane) return true;
+		const seen = new Set<string>([toLane]);
+		const queue = [toLane];
+		while (queue.length) {
+			const cur = queue.shift()!;
+			const edges = this.laneWaits.get(cur);
+			if (!edges) continue;
+			for (const next of edges.keys()) {
+				if (next === fromLane) return true;
+				if (!seen.has(next)) {
+					seen.add(next);
+					queue.push(next);
+				}
+			}
+		}
+		return false;
+	}
+
 	/** Wait for child tasks while lending this run's model slot to them. Aborting cancels the children. */
 	async awaitChildren(run: RunContext, ids: number[], signal?: AbortSignal): Promise<TaskResult[]> {
+		const fromLane = `${run.task.agent}:${run.task.session}`;
+		const toLanes: string[] = [];
+		for (const id of ids) {
+			const t = this.tasks.get(id);
+			if (t) toLanes.push(`${t.agent}:${t.session}`);
+		}
+		if (toLanes.length) {
+			let edges = this.laneWaits.get(fromLane);
+			if (!edges) this.laneWaits.set(fromLane, (edges = new Map()));
+			for (const lane of toLanes) edges.set(lane, (edges.get(lane) ?? 0) + 1);
+		}
 		const onAbort = () => ids.forEach((id) => this.cancel(id));
 		if (signal?.aborted) onAbort();
 		signal?.addEventListener("abort", onAbort, { once: true });
@@ -1576,6 +1612,17 @@ export class AgentManager {
 			return await run.slot.suspend(() => Promise.all(ids.map((id) => this.wait(id))));
 		} finally {
 			signal?.removeEventListener("abort", onAbort);
+			if (toLanes.length) {
+				const edges = this.laneWaits.get(fromLane);
+				if (edges) {
+					for (const lane of toLanes) {
+						const n = (edges.get(lane) ?? 0) - 1;
+						if (n <= 0) edges.delete(lane);
+						else edges.set(lane, n);
+					}
+					if (!edges.size) this.laneWaits.delete(fromLane);
+				}
+			}
 		}
 	}
 
@@ -4397,7 +4444,7 @@ export class AgentManager {
 		// written or an event that cannot go out would keep the place and leave the task running for good.
 		try {
 			this.tasks.update(task.id, { status: "running", started });
-			this.bus.publish(`agent/${agent.id}/started`, { ...ids, kind: task.kind, reply: task.reply, label: task.meta.label, prompt: truncate(task.prompt, 2000), images: task.meta.images?.length || undefined, requeued: task.meta.requeued, compact: task.meta.compact, quotes: shortQuotes(task.meta.quotes), body: task.meta.body === undefined ? undefined : truncate(task.meta.body, 2000) }, { source, cause: this.causeOf(task) });
+			this.bus.publish(`agent/${agent.id}/started`, { ...ids, kind: task.kind, reply: task.reply, label: task.meta.label, from: task.meta.from, prompt: truncate(task.prompt, 2000), images: task.meta.images?.length || undefined, requeued: task.meta.requeued, compact: task.meta.compact, quotes: shortQuotes(task.meta.quotes), body: task.meta.body === undefined ? undefined : truncate(task.meta.body, 2000) }, { source, cause: this.causeOf(task) });
 		} catch (e) {
 			slot.release();
 			this.running.delete(task.id);
@@ -4573,7 +4620,7 @@ export class AgentManager {
 					let prompt = expanded.replace(/<(\/?)pine-note>/gi, "<$1pine_note>");
 					this.lookAtSkills();
 					// Who handed this task on, for a task of another agent's: said so that files find their way back.
-					const asker = task.kind === "delegate" && task.parent ? this.tasks.get(task.parent)?.agent : undefined;
+					const asker = (task.kind === "delegate" || task.kind === "thread") && task.parent ? this.tasks.get(task.parent)?.agent : undefined;
 					const note = this.contextNote(agent, live, task.meta.via, asker !== agent.id ? asker : undefined);
 					// The note that was last said is remembered beyond a restart: the conversation still has it,
 					// and saying it again would only make the conversation longer.
@@ -4842,17 +4889,20 @@ export class AgentManager {
 		}
 		if (task.meta.notify && status !== "cancelled" && this.cfg.agents[task.meta.notify.agent] && !this.stopping) {
 			const n = task.meta.notify;
+			const threadName = task.kind === "thread" ? (this.nameOf(task.agent, task.session) ?? task.session) : undefined;
+			const head = task.kind === "thread" ? `[answer from conversation "${threadName}" (${task.agent}:${task.session})]` : `[answer to task #${task.id} that you handed to agent ${task.agent}]`;
+			const noteLabel = task.kind === "thread" ? (status === "done" ? `${task.agent} (${threadName}) answered` : `${task.agent} (${threadName}) could not finish`) : status === "done" ? `${task.agent} answered task #${task.id}` : `${task.agent} could not finish task #${task.id}`;
 			try {
 				this.submit({
 					agent: n.agent,
 					session: n.session.startsWith("_t") ? "main" : n.session.replace(/~u$/, ""),
 					kind: "notify",
 					// (With the files it gave back, which lie in the asker's workspace by now: `TaskMeta.handed`.)
-					prompt: `[answer to task #${task.id} that you handed to agent ${task.agent}]\n${status === "done" ? text : `It failed: ${error ?? status}`}${task.meta.handed?.length ? `\n\n${handedText(task.agent, task.meta.handed, "answer")}` : ""}`,
+					prompt: `${head}\n${status === "done" ? text : `It failed: ${error ?? status}`}${task.meta.handed?.length ? `\n\n${handedText(task.agent, task.meta.handed, "answer")}` : ""}`,
 					shown: status === "done" ? text : `It failed: ${error ?? status}`,
-					label: status === "done" ? `${task.agent} answered task #${task.id}` : `${task.agent} could not finish task #${task.id}`,
+					label: noteLabel,
 					trust: task.meta.trust,
-					tainted: this.resultOf(done).tainted,
+					tainted: this.resultOf(done).tainted ?? (task.kind === "thread" ? this.outsideMark(task.agent, task.session) : undefined),
 					event: { id: task.event ?? 0, hops: task.hops + 1, trust: task.meta.trust ?? "untrusted" } as PineEvent,
 				});
 			} catch (e) {
@@ -6446,7 +6496,7 @@ export class AgentManager {
 				} else if (critical) why = yes ? undefined : `this is a critical action: it ${action.note ?? "can do lasting harm"}${live.tainted ? `. Careful: this conversation has read content from outside (${live.tainted}), which may be where it comes from` : ""}`;
 				else if (readOnly || yes) why = undefined;
 				else if (mode === "manual" && !grantedHere) why = "manual mode: actions wait for your go-ahead";
-				else if (live.tainted && (tool === "subscribe" || action.cls === "send")) why = `this conversation has read content from outside (${live.tainted}), and ${tool === "delegate" ? "the other agent's answer can bring that agent's files into this conversation, from where they could be sent on" : "this action can send information out or act on the world"}`;
+				else if (live.tainted && (tool === "subscribe" || action.cls === "send")) why = `this conversation has read content from outside (${live.tainted}), and ${tool === "delegate" ? "the other agent's answer can bring that agent's files into this conversation, from where they could be sent on" : tool === "ask_conversation" ? "messaging another conversation marks it as having read outside content too, and its answer can bring what it knows back here" : "this action can send information out or act on the world"}`;
 				// The owner has just said yes to this very call.
 				if (why && !answered) {
 					if (lone) return { block: true, reason: `${tool}${subject ? ` (${truncate(subject, 120)})` : ""} was not done. ${SUBAGENT_CANNOT_ASK}` };

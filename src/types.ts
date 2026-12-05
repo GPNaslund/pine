@@ -43,7 +43,7 @@ export interface PublishOptions {
 }
 
 export type TaskStatus = "pending" | "running" | "done" | "failed" | "cancelled";
-export type TaskKind = "event" | "prompt" | "delegate" | "subagent" | "notify";
+export type TaskKind = "event" | "prompt" | "delegate" | "thread" | "subagent" | "notify";
 
 export interface ImageRef {
 	/** Absolute file path, or base64 data when `data` is set. */
@@ -91,6 +91,8 @@ export interface TaskMeta {
 	/** A sub-agent that does not run on its agent's model or at its reasoning level: what the conversation that started it chose. */
 	model?: string;
 	thinking?: string;
+	/** Who sent a thread-to-thread message (`kind: "thread"`), so the target tab shows where it came from. */
+	from?: { agent: string; session: string; label?: string };
 	label?: string;
 	/** A run pine started by itself, with nobody there to answer (the weekly tidying): nothing in it asks the owner. */
 	unattended?: boolean;

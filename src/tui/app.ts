@@ -804,7 +804,14 @@ const SCOPE_HELP: Record<string, string> = { local: "only this conversation, unt
 
 const PANE_HELP: Record<string, string> = { changes: "what git says changed in the folder, with the diff of each file", files: "the files of the folder", output: "what the agent's tool calls printed", running: "servers and other programs the agent left running, each with a way to stop it", board: "the conversation's boards: the tasks a job is split into, who has each, what came of it", turn: "what your last message changed in the folder (what /undo would restore)", off: "close the pane" };
 
-const childKind = (kind: string) => (kind === "subagent" ? "sub-agent" : kind === "delegate" ? "delegated task" : kind);
+const childKind = (kind: string) => (kind === "subagent" ? "sub-agent" : kind === "delegate" ? "delegated task" : kind === "thread" ? "conversation" : kind);
+const isConversationTurn = (t: { depth?: number; kind?: string; session?: string }) =>
+	(t.depth ?? 0) === 0 || (t.kind === "thread" && !String(t.session ?? "").startsWith("_t"));
+const threadFrom = (from: { agent: string; session: string; label?: string } | undefined, targetAgent: string): string => {
+	if (!from) return "conversation";
+	const name = from.label || from.session;
+	return from.agent === targetAgent ? `from ${name}` : `from ${from.agent} (${name})`;
+};
 
 /** A list to choose from, opened over the conversation. Type to narrow it down. */
 class Picker implements Component {
@@ -1765,7 +1772,7 @@ export class PineTui {
 		tab.swarm = (await this.client.swarm(agent, session).catch(() => undefined))?.swarm;
 		this.say(tab, c.gray(`${c.bold(agent)}${info?.description ? ` · ${info.description}` : ""}\nsession ${session} · model ${this.modelOf(tab) ?? "?"}${tab.folder ? ` · works in ${tilde(tab.folder)}` : ""}${tab.worktree ? ` (worktree ${tab.worktree.branch} of ${tab.worktree.base})` : ""} · type a message, / for commands, or click the bar below`));
 		try {
-			const history = (await this.client.history(agent, session)).filter((t) => t.depth === 0).reverse();
+			const history = (await this.client.history(agent, session)).filter((t) => isConversationTurn(t)).reverse();
 			// The main agent's main conversation begins with pine's welcome while nothing was said in it: in a terminal it
 			// would stand between the line above and what was said, every time. pine's home is where the main agent's
 			// folder lies (agents/main/workspace).
@@ -1804,7 +1811,7 @@ export class PineTui {
 		tab.baseDepth = task.depth;
 		tab.roots.add(id);
 		this.activate(tab);
-		const who = task.kind === "subagent" ? `sub-agent of ${task.agent}` : task.kind === "delegate" ? `${task.agent}, on a task from ${task.meta.chain?.at(-1) ?? "another agent"}` : task.agent;
+		const who = task.kind === "subagent" ? `sub-agent of ${task.agent}` : task.kind === "delegate" ? `${task.agent}, on a task from ${task.meta.chain?.at(-1) ?? "another agent"}` : task.kind === "thread" ? `${task.agent} (${task.session}), ${threadFrom(task.meta.from, task.agent)}` : task.agent;
 		const live = task.status === "running" || task.status === "pending";
 		this.say(tab, c.gray(`${c.bold(who)} · task #${id}${task.parent !== undefined ? ` · started by task #${task.parent}` : ""} · ${task.status}\nsession ${task.session} · this tab shows the work and takes no messages${live ? " · esc stops this task" : ""}`));
 		if (entries.length) for (const e of entries) this.renderEntry(tab, e);
@@ -2308,7 +2315,7 @@ export class PineTui {
 		tab.awaiting = [];
 		tab.thinking = false;
 		this.endWork(tab);
-		const history = (await this.client.history(tab.agent, tab.session).catch(() => [] as Task[])).filter((t) => t.depth === 0).reverse();
+		const history = (await this.client.history(tab.agent, tab.session).catch(() => [] as Task[])).filter((t) => isConversationTurn(t)).reverse();
 		if (history.length) this.say(tab, c.gray(`── earlier in this session (${history.length}) ──`));
 		tab.asks = undefined;
 		this.renderHistory(tab, history);
@@ -2385,7 +2392,7 @@ export class PineTui {
 		if (t.kind === "event" && t.meta?.label) this.eventLine(tab, t.meta.label, t.prompt);
 		else if (isGoalRound(t.kind, t.meta?.label)) this.say(tab, c.gray(`↻ ${t.meta.label}`));
 		else if (t.kind === "notify") this.pineLine(tab, t.meta?.label, t.meta?.body);
-		else this.user(tab, ownerWords(t.prompt, t.meta), t.kind === "prompt" ? undefined : t.kind);
+		else this.user(tab, ownerWords(t.prompt, t.meta), t.kind === "prompt" ? undefined : t.kind === "thread" ? threadFrom(t.meta?.from, t.agent) : t.kind);
 		(t.meta?.images ?? []).forEach((_, i) => this.picture(tab, `attached picture ${i + 1}`, () => this.client.taskImage(t.id, i)));
 		// It was read by work that was already running; the answer is that work's.
 		if (t.meta?.steered !== undefined) return;
@@ -2903,7 +2910,7 @@ export class PineTui {
 	 * and which tools it called, read from each task's record.
 	 */
 	private async markdownOf(tab: Tab, full: boolean): Promise<string> {
-		const tasks = (await this.client.history(tab.agent, tab.session, 500)).filter((t) => t.depth === 0).reverse();
+		const tasks = (await this.client.history(tab.agent, tab.session, 500)).filter((t) => isConversationTurn(t)).reverse();
 		const out = [`# ${tab.agent} · ${tab.session}`, "", `Exported from pine on ${new Date().toLocaleString("sv-SE")}.`];
 		for (const t of tasks) {
 			if (t.meta?.compact) {
@@ -3642,55 +3649,61 @@ export class PineTui {
 			return;
 		}
 
-		if (kind === "started" && p.depth === 0) {
+		if (kind === "started" && isConversationTurn(p)) {
 			if (p.kind === "prompt" && !p.compact && typeof p.agent === "string" && typeof p.session === "string") {
 				const titleKey = `${p.agent}:${p.session}`;
 				const topic = promptTopic(typeof p.body === "string" && p.body.trim() ? p.body : String(p.prompt ?? ""));
 				if (topic && !this.names.has(titleKey) && !this.topics.has(titleKey)) this.topics.set(titleKey, topic);
 			}
-			// A top-level task: ours (sent from a tab) or someone else's in a session a tab shows.
-			let tab = this.tabFor(p) ?? this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent && t.session === p.session);
-			if (!tab) {
-				// An event woke the agent in a conversation nobody is looking at: say so where that agent is on screen.
-				const home = p.kind === "event" ? this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent) : undefined;
-				if (home) this.button(home, `${c.yellow("⚡")} ${c.gray(`an event woke ${p.agent} in the conversation`)} ${c.bold(String(p.session))} ${c.accent("▸ open")}`, () => void this.openTab(p.agent, String(p.session)), true);
-				return;
-			}
-			const i = tab.awaiting.findIndex((a) => String(p.prompt ?? "").startsWith(a));
-			if (i >= 0) {
-				tab.awaiting.splice(i, 1);
-				// It waited behind work that esc just stopped: the next esc is not meant for it.
-				if (tab.stopped && tab.stopped.waiting > 0 && Date.now() - tab.stopped.at < STOP_GRACE) {
-					tab.stopped.waiting--;
-					tab.stopped.spared.add(p.task);
+			// A top-level task (or a message sent from another conversation into this one): shown in its own tab.
+			const own = p.depth === 0 ? (this.tabFor(p) ?? this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent && t.session === p.session)) : this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent && t.session === p.session);
+			const caller = (p.depth ?? 0) > 0 ? this.tabFor(p) : undefined;
+			if (!own) {
+				if (p.depth === 0) {
+					// An event woke the agent in a conversation nobody is looking at: say so where that agent is on screen.
+					const home = p.kind === "event" ? this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent) : undefined;
+					if (home) this.button(home, `${c.yellow("⚡")} ${c.gray(`an event woke ${p.agent} in the conversation`)} ${c.bold(String(p.session))} ${c.accent("▸ open")}`, () => void this.openTab(p.agent, String(p.session)), true);
 				}
-			} else if (p.compact) {
-				this.say(tab, c.gray("⟲ shortening the conversation: the earlier part becomes a summary…"));
-			} else if (p.requeued) {
-				// A message that was given to work which ended, or was stopped, before reading it. It is on
-				// screen already and is answered now; an esc pressed for the old work is not meant for it.
-				if (tab.stopped && Date.now() - tab.stopped.at < STOP_GRACE) tab.stopped.spared.add(p.task);
-			} else if (!tab.roots.has(p.task)) {
-				if (p.kind === "event" && p.label) this.eventLine(tab, String(p.label), String(p.prompt ?? ""));
-				// A round of a goal was announced by the goal's own line; its text is the same every round.
-				else if (p.kind === "notify") {
-					if (!isGoalRound(p.kind, p.label)) this.pineLine(tab, p.label, p.body);
-				} else this.user(tab, ownerWords(p.prompt, p), p.kind === "prompt" ? "elsewhere" : p.kind);
-				// What came with it and was not typed here: a photo sent on Telegram, a picture a camera saved.
-				for (let n = 0; n < Number(p.images ?? 0); n++) this.picture(tab, `picture ${n + 1}`, () => this.client.taskImage(p.task, n));
+			} else {
+				const i = own.awaiting.findIndex((a) => String(p.prompt ?? "").startsWith(a));
+				if (i >= 0) {
+					own.awaiting.splice(i, 1);
+					// It waited behind work that esc just stopped: the next esc is not meant for it.
+					if (own.stopped && own.stopped.waiting > 0 && Date.now() - own.stopped.at < STOP_GRACE) {
+						own.stopped.waiting--;
+						own.stopped.spared.add(p.task);
+					}
+				} else if (p.compact) {
+					this.say(own, c.gray("⟲ shortening the conversation: the earlier part becomes a summary…"));
+				} else if (p.requeued) {
+					// A message that was given to work which ended, or was stopped, before reading it. It is on
+					// screen already and is answered now; an esc pressed for the old work is not meant for it.
+					if (own.stopped && Date.now() - own.stopped.at < STOP_GRACE) own.stopped.spared.add(p.task);
+				} else if (!own.roots.has(p.task)) {
+					if (p.kind === "event" && p.label) this.eventLine(own, String(p.label), String(p.prompt ?? ""));
+					// A round of a goal was announced by the goal's own line; its text is the same every round.
+					else if (p.kind === "notify") {
+						if (!isGoalRound(p.kind, p.label)) this.pineLine(own, p.label, p.body);
+					} else this.user(own, ownerWords(p.prompt, p), p.kind === "prompt" ? "elsewhere" : p.kind === "thread" ? threadFrom(p.from, p.agent) : p.kind);
+					// What came with it and was not typed here: a photo sent on Telegram, a picture a camera saved.
+					for (let n = 0; n < Number(p.images ?? 0); n++) this.picture(own, `picture ${n + 1}`, () => this.client.taskImage(p.task, n));
+				}
+				own.roots.add(p.task);
+				own.running.add(p.task);
+				if (own.running.size === 1) {
+					own.startedAt = Date.now();
+					own.toolCalls = 0;
+					own.tokens = { input: 0, output: 0, cached: 0 };
+				}
+				this.tui.requestRender();
 			}
-			tab.roots.add(p.task);
-			tab.running.add(p.task);
-			if (tab.running.size === 1) {
-				tab.startedAt = Date.now();
-				tab.toolCalls = 0;
-				tab.tokens = { input: 0, output: 0, cached: 0 };
-			}
-			this.tui.requestRender();
+			if (caller && caller !== own) this.live(caller, kind, p, p.depth ?? 0);
 			return;
 		}
-		const tab = this.tabFor(p);
-		if (tab) this.live(tab, kind, p, p.depth ?? 0);
+		const own = this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent && t.session === p.session && t.roots.has(p.task));
+		if (own) this.live(own, kind, p, 0);
+		const caller = this.tabFor(p);
+		if (caller && caller !== own) this.live(caller, kind, p, p.depth ?? 0);
 	}
 
 	// ---- goal mode ---------------------------------------------------------------------------------

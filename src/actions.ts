@@ -268,6 +268,9 @@ export function classify(tool: string, input: any, ctx: ActionContext): Action {
 	// What another agent hands back can carry its files into this conversation, and one that read
 	// outside content could send them on: after outside content every delegation is put to the owner.
 	if (tool === "delegate") return { cls: "send", note: "hands a task to another agent, whose answer can bring that agent's files back" };
+	// Messaging another conversation wakes that conversation (with its own tools, folder and history)
+	// and brings its answer back: after outside content it is put to the owner like delegate.
+	if (tool === "ask_conversation") return { cls: "send", note: "messages another conversation, which runs there and brings its answer back" };
 	// Files for the agent whose task this is: copies, made by pine, into that agent's workspace. Nothing leaves pine.
 	if (tool === "give_files") return { cls: "local", note: "gives copies of files to the agent that handed this task on" };
 	return { cls: "local" };

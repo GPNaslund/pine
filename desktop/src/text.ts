@@ -148,7 +148,14 @@ export function formatCost(amount: number, currency = "USD"): string {
 	return `${prefix}${n.toFixed(decimals)}`;
 }
 
-export const childKind = (kind: string) => (kind === "subagent" ? "sub-agent" : kind === "delegate" ? "delegated task" : kind);
+export const childKind = (kind: string) => (kind === "subagent" ? "sub-agent" : kind === "delegate" ? "delegated task" : kind === "thread" ? "conversation" : kind);
+export const isConversationTurn = (t: { depth?: number; kind?: string; session?: string }) =>
+	(t.depth ?? 0) === 0 || (t.kind === "thread" && !String(t.session ?? "").startsWith("_t"));
+export const threadFrom = (from: { agent: string; session: string; label?: string } | undefined, targetAgent: string): string => {
+	if (!from) return "conversation";
+	const name = from.label || from.session;
+	return from.agent === targetAgent ? `from ${name}` : `from ${from.agent} (${name})`;
+};
 export const isGoalRound = (kind: unknown, label: unknown) => kind === "notify" && typeof label === "string" && (label.startsWith("goal: ") || label.startsWith("swarm: "));
 
 /** What an event that woke the agent reported, without the frame pine put around it for the model. */

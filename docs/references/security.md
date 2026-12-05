@@ -74,8 +74,8 @@ Only calls that look run. The rest is refused without a question:
 
 | In plan mode | Examples |
 |---|---|
-| Runs | `read`, `grep`, `find`, `ls`; shell commands that only read (`ls`, `cat`, `git status`, `git diff`); web search and page reading; read-only MCP tools; `manual`, `state_get`, `sources`, `schedules`, `mcp_servers`, `skills`; `question`, `todo`; the conversation's own board (`board_read`, and `board_post`, `board_claim`, `board_done`, `board_answer` without a board's name); `stop_program`; looking at an app (after your yes) |
-| Refused | `write`, `edit`, every other shell command (a redirect such as `> file` and every command in the background included), `download`, `send`, `publish_event`, `state_set`, board tools with a board's name, `board_remove`, `delegate`, `subagent`, `request_access`, the setup tools (`add_...`, `remove_...`, `subscribe`), MCP tools not declared read-only (opening a page in the browser, a `commands` server's tools), acting in an app |
+| Runs | `read`, `grep`, `find`, `ls`; shell commands that only read (`ls`, `cat`, `git status`, `git diff`); web search and page reading; read-only MCP tools; `manual`, `state_get`, `sources`, `schedules`, `mcp_servers`, `skills`, `conversations`, `read_conversation`; `question`, `todo`; the conversation's own board (`board_read`, and `board_post`, `board_claim`, `board_done`, `board_answer` without a board's name); `stop_program`; looking at an app (after your yes) |
+| Refused | `write`, `edit`, every other shell command (a redirect such as `> file` and every command in the background included), `download`, `send`, `publish_event`, `state_set`, board tools with a board's name, `board_remove`, `delegate`, `ask_conversation`, `subagent`, `request_access`, the setup tools (`add_...`, `remove_...`, `subscribe`), MCP tools not declared read-only (opening a page in the browser, a `commands` server's tools), acting in an app |
 
 The agent answers with a plan and is told when you switch plan mode off. A run started from outside
 is held to it too. Plan mode is no security boundary: a shell command counts as looking by its

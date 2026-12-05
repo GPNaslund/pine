@@ -279,20 +279,23 @@ triggered it the agent's full tools; the dialog warns you about this. `reply`, `
 
 ## Conversations and tabs
 
-Ask the main agent things like "which conversations are there?", "what did the books agent say
-about the invoice?", "pin that one", "open it in a tab", "close the tab", or "put the okapi
-conversations into a group Okapi". It handles all of these for any agent, just as you would in the
-list ([tui.md](tui.md)). To open or close a tab for your owner on a conversation, use
-`set_conversation` with `tab`.
+Every agent (in your conversations, not sub-agents or untrusted runs) can list, read and message its
+own conversations and those of agents it may delegate to ([agents.md](agents.md), "Talking to
+another conversation"). The main agent sees every agent and also manages tabs, pins, names and
+groups: ask it things like "which conversations are there?", "what did the books agent say about the
+invoice?", "pin that one", "open it in a tab", "close the tab", or "put the okapi conversations into
+a group Okapi". To open or close a tab for your owner on a conversation, use `set_conversation` with
+`tab`.
 
 | Tool | Does |
 |---|---|
-| `conversations` [`agent`] | Lists conversations with group, pin, tab, activity, messages, last use, removal date and outside-content mark |
+| `conversations` [`agent`] | Lists reachable conversations (every agent for main) with group, pin, tab, activity, folder or worktree, messages, last use, removal date and outside-content mark |
 | `read_conversation` `name` [`agent`] [`last`] [`before`] | Messages and answers, newest last (`last`: 10, at most 30; `before`: further back). Tool calls show only name and subject |
-| `set_conversation` `name` [`agent`] [`pinned`] [`tab`] [`rename`] [`group`] | Pins, opens or closes a tab, renames, or sets a group (made if missing; `""` removes it). A new name with `tab: true` opens a new conversation |
-| `remove_conversation` `name` [`agent`] | Removes a conversation for good, with what was set up for it alone. You confirm every time |
-| `rename_group` `name` `to` [`agent`] | Renames a group. Asks only in manual mode |
-| `remove_group` `name` [`agent`] | Removes a group and its conversations for good. You confirm every time ([agents.md](agents.md), "Groups of conversations") |
+| `ask_conversation` `name` `message` [`agent`] [`wait`] [`files`] | Sends a message to an existing conversation so it runs there with its own history and folder and brings its answer back ([agents.md](agents.md), "Talking to another conversation") |
+| `set_conversation` `name` [`agent`] [`pinned`] [`tab`] [`rename`] [`group`] | Main agent only. Pins, opens or closes a tab, renames, or sets a group (made if missing; `""` removes it). A new name with `tab: true` opens a new conversation |
+| `remove_conversation` `name` [`agent`] | Main agent only. Removes a conversation for good, with what was set up for it alone. You confirm every time |
+| `rename_group` `name` `to` [`agent`] | Main agent only. Renames a group. Asks only in manual mode |
+| `remove_group` `name` [`agent`] | Main agent only. Removes a group and its conversations for good. You confirm every time ([agents.md](agents.md), "Groups of conversations") |
 
 - Renaming a conversation keeps its history, pin, tab, group, and local setup, and grouping a
   conversation brings its branches along. Names accept any text, with spaces and emoji ("Login fix
@@ -302,8 +305,11 @@ list ([tui.md](tui.md)). To open or close a tab for your owner on a conversation
   subscriptions (after asking you) while keeping the conversation.
 - `read_conversation` omits tool results, so it can't bypass another agent's sandbox. Reading a
   conversation with outside content (or one ending in `~u`) marks the reader too.
-- No tool can remove or rename the agent's own conversation or any agent's `main`, set a folder or
-  goal, or put work into a conversation.
+- `ask_conversation` works only on existing conversations (never `~u` sessions), keeps the target's
+  own folder and worktree, prevents circular waits, propagates outside-content taint both ways, and
+  refuses calls from a stricter mode into a wider agent.
+- No tool can remove or rename the agent's own conversation or any agent's `main`, or set a
+  conversation's folder or goal.
 
 ## What an agent has
 
@@ -364,7 +370,8 @@ settings, routes, and conversations are in the sections above.
 | `stop_program` [`id`] | Stops a program the conversation's commands left running or started with `background: true`; without `id`, lists them. Never asks. Only with `bash` ([coding.md](coding.md)) |
 | `request_access` [`path`] [`write`] [`network`] `reason` | Asks you for a path outside the workspace (`write: true` to change it) or the network, until reset or restart ([security.md](security.md), "When a call needs something outside: pine asks you") |
 | `delegate` `agent` `task` [`wait`] [`thread`] [`worktree`] [`files`] | Hands a task to another agent; `files` are files of the caller's that go along as copies ([agents.md](agents.md), "Handing work to another agent") |
-| `give_files` `files` | In a task another agent handed on: gives that agent copies of files, in its own workspace. How a picture or a document gets from one agent to another ([agents.md](agents.md), "Files between agents") |
+| `conversations` [`agent`], `read_conversation` `name` [`agent`] [`last`] [`before`], `ask_conversation` `name` `message` [`agent`] [`wait`] [`files`] | Lists reachable conversations, peeks at what was said, or sends a message to an existing conversation so it answers from its own history and folder ([agents.md](agents.md), "Talking to another conversation") |
+| `give_files` `files` | In a task another agent handed on (`delegate` or cross-agent `ask_conversation`): gives that agent copies of files, in its own workspace. How a picture or a document gets from one agent to another ([agents.md](agents.md), "Files between agents") |
 | `subagent` `tasks` [`stages`] [`model`] [`thinking`] [`worktree`] [`pool`] [`ids`] [`note`] [`check`] [`verify`] | Runs copies of the agent side by side ([agents.md](agents.md), "Sub-agents"; [boards.md](boards.md)) |
 | `download` `url` `path` | Fetches a file from the web into the workspace ([mcp.md](mcp.md), "Files and pictures from a remote server") |
 | `boards`, `board_read`, `board_post`, `board_claim`, `board_done`, `board_answer`, `board_remove` | Tasks and notes of a job several agents share ([boards.md](boards.md)) |
