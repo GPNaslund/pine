@@ -299,6 +299,31 @@ test("worktrees: the owner merges one into main, renaming keeps it, and a remove
 	assert.doesNotMatch(git("branch", "--list", "pine/*"), /pine\/d\b/);
 });
 
+test("worktrees: moving a conversation into a worktree and back keeps its history", boxed, async (t) => {
+	const { dir } = repository(t);
+	fs.writeFileSync(path.join(dir, "AGENTS.md"), "REPO-RULES\n");
+	const h = await harness({ agents: { main: {} } });
+	t.after(() => h.close());
+	const seen = () => JSON.stringify(h.mock.state.requests.at(-1).body.messages);
+
+	await h.pine.agents.setFolder("main", "s", dir);
+	await h.pine.agents.run({ agent: "main", prompt: `QUESTION-BEFORE-WORKTREE ${mockMsg([{ text: "SUGGESTED-FIX" }])}`, session: "s", trust: "owner" });
+
+	const made = await h.pine.agents.makeWorktree("main", "s");
+	await h.pine.agents.run({ agent: "main", prompt: `let's do it ${mockMsg([{ tools: [bash("pwd")] }, { text: "done" }])}`, session: "s", trust: "owner" });
+	assert.match(seen(), /QUESTION-BEFORE-WORKTREE/, "keeps the earlier question after moving into a worktree");
+	assert.match(seen(), /SUGGESTED-FIX/, "keeps the earlier answer after moving into a worktree");
+	assert.ok(h.toolResults().at(-1)!.includes(made.path), `tools run in the worktree: ${h.toolResults().at(-1)}`);
+	const sessionFiles = fs.readdirSync(path.join(h.pine.cfg.agents.main.dir, "sessions", "s")).filter((f) => f.endsWith(".jsonl"));
+	assert.equal(sessionFiles.length, 1, "continues the same session file instead of creating a fresh one");
+
+	await h.pine.agents.discardWorktree("main", "s");
+	await h.pine.agents.run({ agent: "main", prompt: `BACK-IN-REPO ${mockMsg([{ tools: [bash("pwd")] }, { text: "back" }])}`, session: "s", trust: "owner" });
+	assert.match(seen(), /QUESTION-BEFORE-WORKTREE/, "still keeps earlier history after discarding the worktree");
+	assert.match(seen(), /let's do it/, "keeps worktree-turn history after discarding the worktree");
+	assert.ok(h.toolResults().at(-1)!.includes(dir) && !h.toolResults().at(-1)!.includes(made.path), `tools run back in the repo: ${h.toolResults().at(-1)}`);
+});
+
 test("worktrees: a conversation is branched into a worktree of its own", boxed, async (t) => {
 	const { dir } = repository(t);
 	const h = await harness({ agents: { main: {} } });
@@ -310,6 +335,12 @@ test("worktrees: a conversation is branched into a worktree of its own", boxed, 
 	assert.equal(b.worktree?.branch, "pine/s-branch");
 	assert.equal(h.pine.agents.folderOf("main", "s-branch"), b.worktree!.path);
 	assert.equal(h.pine.agents.folderOf("main", "s"), dir, "the original stays where it was");
+
+	await h.pine.agents.run({ agent: "main", prompt: `continue-branch ${mockMsg([{ tools: [bash("pwd")] }, { text: "branched-done" }])}`, session: b.session, trust: "owner" });
+	const seen = JSON.stringify(h.mock.state.requests.at(-1).body.messages);
+	assert.match(seen, /start/, "branched worktree conversation keeps history from before the branch");
+	assert.match(seen, /ok/, "branched worktree conversation keeps earlier answers");
+	assert.ok(h.toolResults().at(-1)!.includes(b.worktree!.path), `branched worktree runs in its worktree: ${h.toolResults().at(-1)}`);
 });
 
 test("worktrees: sub-agents with worktree:true change the same file apart, and their work comes back as branches", boxed, async (t) => {

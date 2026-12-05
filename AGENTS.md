@@ -239,6 +239,7 @@ Re-check with `npm run baseline` and `npm test` after upgrading pi.
 | `prompt()` resolves on model error | `execute()` inspects last assistant message |
 | `branch()` moves in memory only | `rewind()` in `undo.ts` appends `pine-undo` on closed session |
 | Session writes via stored `sessionDir`/`sessionFile` | `renameNow` in `agents.ts` updates both (`test/rename-busy.test.ts`) |
+| `SessionManager.continueRecent(cwd, sessionDir)` filters by header `cwd` | `continueSession()` in `agents.ts` opens the newest file with `SessionManager.open(..., cwd)` (`test/worktrees.test.ts`) |
 | `tools: [...]` hides extension tools | Use `excludeTools` for built-ins instead |
 | Provider-specific tool declaration shapes | `withDeclarations()` in `src/catalogue.ts` handles OpenAI/Anthropic/Gemini/Bedrock (`test/catalogue.test.ts`) |
 | Default system prompt describes pi CLI | `systemPromptOverride` supplies `BASE_PROMPT`/`SHORT_PROMPT` |

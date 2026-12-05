@@ -46,17 +46,18 @@ test("folder: a conversation that is given a folder works there; no other conver
 	const run = (steps: any[], session: string, trust: "owner" | "untrusted" = "owner") => h.pine.agents.run({ agent: "main", prompt: mockMsg(steps), session, trust });
 	const look = [{ tools: [call("bash", { command: `pwd; cat ${dir}/notes.txt` })] }];
 
-	await run(look, "proj");
+	await run([{ tools: [call("bash", { command: `pwd; cat ${dir}/notes.txt` })] }, { text: "BEFORE-FOLDER" }], "proj");
 	assert.match(h.toolResults().at(-1)!, refused, "closed before it is opened");
 
 	assert.deepEqual(await h.pine.agents.setFolder("main", "proj", dir), { folder: dir });
-	await run([{ tools: [call("bash", { command: "pwd; cat notes.txt; echo made-here > made.txt" }), call("read", { path: "notes.txt" }), call("write", { path: "src/new.ts", content: "export {};\n" })] }], "proj");
+	await run([{ tools: [call("bash", { command: "pwd; cat notes.txt; echo made-here > made.txt" }), call("read", { path: "notes.txt" }), call("write", { path: "src/new.ts", content: "export {};\n" })] }, { text: "IN-FOLDER" }], "proj");
 	const out = h.toolResults().slice(-3);
 	assert.ok(out[0].includes(dir) && out[0].includes("PROJECT-NOTES"), `its tools start in the folder: ${out[0]}`);
 	assert.ok(out[1].includes("PROJECT-NOTES"), out[1]);
 	assert.equal(fs.readFileSync(path.join(dir, "made.txt"), "utf8"), "made-here\n");
 	assert.equal(fs.readFileSync(path.join(dir, "src", "new.ts"), "utf8"), "export {};\n");
 	const req = h.mock.state.requests.at(-1);
+	assert.ok(JSON.stringify(req.body.messages).includes("BEFORE-FOLDER"), "opening a folder keeps the conversation's earlier history");
 	assert.ok(notesOf(req).join("\n").includes(`Your owner opened the folder ${dir}`), "the agent is told where it works");
 	assert.ok(h.system(req).includes("FOLDER-RULES") && h.system(req).includes("PERSONA-MAIN"), "the folder's instruction file applies, and the agent's own still does");
 
@@ -82,6 +83,7 @@ test("folder: a conversation that is given a folder works there; no other conver
 	await h.pine.agents.setFolder("main", "work", null);
 	await run(look, "work");
 	assert.match(h.toolResults().at(-1)!, refused, "closed again from the next message on");
+	assert.ok(JSON.stringify(h.mock.state.requests.at(-1).body.messages).includes("IN-FOLDER"), "closing a folder keeps the conversation's earlier history");
 	await h.pine.agents.setFolder("main", "work", dir);
 	await h.pine.agents.removeSession("main", "work");
 	assert.deepEqual(h.pine.agents.folders("main"), []);

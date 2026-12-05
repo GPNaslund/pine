@@ -2129,7 +2129,10 @@ export class AgentManager {
 		}
 		const tree = this.worktreeOf(agentId, key);
 		if (tree && !(folder && isInside(tree.path, folder))) throw new Error(`the conversation ${session} works in the worktree ${tree.branch}. Merge it or discard it first (/worktree), or branch the conversation to work elsewhere`);
+		const prev = this.kv.get<string>(`folder:${agentId}:${key}`) ?? undefined;
 		this.kv.set(`folder:${agentId}:${key}`, folder ?? null);
+		// Another folder can carry its own AGENTS.md and cwd, so steady() takes the opening instructions anew on the next turn.
+		if (prev !== folder) this.kv.set(`prefix:${agentId}:${key}`, null);
 		this.gitCache = undefined;
 		// The session is made anew with the next message: another place to start, another sandbox, other instruction files.
 		for (const live of [...this.lives.values()]) if (live.agent.id === agentId && live.perm === `${agentId}:${key}` && !live.current) await this.dispose(live);
@@ -5376,7 +5379,7 @@ export class AgentManager {
 		const copied = ephemeral && task.meta.copyOf ? branchFile(sessionFile(path.join(agent.dir, "sessions", task.meta.copyOf)), undefined, sessionDir, cwd) : undefined;
 		// Without what was said there it would answer for a conversation it knows nothing of: it does not answer.
 		if (task.meta.copyOf && !copied) throw new Error(`the conversation ${task.meta.copyOf} of ${agent.id} has no history pine could copy`);
-		const sessionManager = ephemeral && !copied ? SessionManager.create(cwd, sessionDir) : SessionManager.continueRecent(cwd, sessionDir);
+		const sessionManager = copied ? SessionManager.open(copied, sessionDir, cwd) : ephemeral ? SessionManager.create(cwd, sessionDir) : continueSession(cwd, sessionDir);
 		const runtime = await createAgentSessionRuntime(createRuntime as any, { cwd, agentDir: agent.dir, sessionManager });
 		await runtime.session.bindExtensions({ onError: (e: any) => this.log.warn(`extension error in ${agent.id} (${e.event ?? "?"})`, String(e.error ?? e)) });
 		// The built-in tools are the ones this profile lists, and no other. Said here every time:
@@ -7138,6 +7141,43 @@ export class AgentManager {
 			this.log.warn(`closing session ${id} failed`, errText(e));
 		}
 	}
+}
+
+/**
+ * Continue a conversation's newest valid session file in `sessionDir`, or start a fresh one.
+ *
+ * Each conversation in pine has its own `sessionDir`. pi's `SessionManager.continueRecent(cwd, sessionDir)`
+ * filters files by their header `cwd` when `sessionDir` is not pi's default per-cwd directory, which would
+ * discard the conversation's history whenever its folder changes (opening/changing a folder, or moving into
+ * or out of a worktree). Opening the file with `cwd` as `cwdOverride` keeps the history and runs in the new folder.
+ */
+function continueSession(cwd: string, sessionDir: string): SessionManager {
+	let files: Array<{ full: string; name: string; mtime: number }> = [];
+	try {
+		files = fs
+			.readdirSync(sessionDir)
+			.filter((f) => f.endsWith(".jsonl"))
+			.flatMap((name) => {
+				const full = path.join(sessionDir, name);
+				try {
+					const st = fs.statSync(full);
+					return st.size > 0 ? [{ full, name, mtime: st.mtimeMs }] : [];
+				} catch {
+					return [];
+				}
+			})
+			.sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
+	} catch {
+		files = [];
+	}
+	for (const { full } of files) {
+		try {
+			return SessionManager.open(full, sessionDir, cwd);
+		} catch {
+			// Skip unreadable or corrupt session files, as pi's continueRecent does.
+		}
+	}
+	return SessionManager.create(cwd, sessionDir);
 }
 
 /** After this many tool calls without a word about its list of steps, a conversation with open steps is reminded of it. */
