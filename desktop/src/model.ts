@@ -2666,7 +2666,7 @@ export class Store extends Model {
 		const now = loaded.settings.find((x) => x.key === "defaults.model")?.now;
 		const model = await this.pick({ title, items: models.map((m) => ({ value: m, label: m })), current: now, placeholder: "Search models" });
 		if (!model) return;
-		if (model === now) return model;
+		if (model === now && this.hasModel) return model;
 		return (await this.setDefaultModel(model)) ? model : undefined;
 	}
 
@@ -2674,6 +2674,13 @@ export class Store extends Model {
 	async setDefaultModel(model: string): Promise<boolean> {
 		if (!(await this.attempt(() => api.setSetting("defaults.model", model)))) return false;
 		await this.refreshAgents();
+		// If the main agent still cannot answer because it has its own broken model override, clear
+		// that override so main uses the default model just chosen and Onboarding can advance.
+		const main = this.agents.find((a) => a.main);
+		if (main?.modelProblem && main.model !== model) {
+			if (!(await this.attempt(() => api.updateAgent(main.id, { model: "default" })))) return false;
+			await this.refreshAgents();
+		}
 		this.flash(`Your agents now run on ${model}. Agents with their own model keep it.`, "good", 6000);
 		return true;
 	}

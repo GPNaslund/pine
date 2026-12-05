@@ -928,11 +928,16 @@ function WelcomeCard({ tab }: { tab: Tab }) {
 	// The main agent without a model that answers: said once in a toast that stays, with the way to "Onboarding".
 	const problem = info?.main && !tab.model ? info.modelProblem : undefined;
 	const tabProblem = store.modelProblemOf(tab);
+	const othersWork = Boolean(problem) && store.agents.some((a) => !a.modelProblem);
 	useEffect(() => {
 		if (!problem) return;
 		// Short, for the stock toast's row: its action says the rest.
-		store.noModelNotice({ title: "Connect a model first", description: "Your agents can't answer you yet." });
-	}, [problem]);
+		store.noModelNotice(
+			othersWork
+				? { title: `${info!.id} needs a model`, description: info!.model ? `${info!.model} can't answer right now.` : "It can't answer you yet." }
+				: { title: "Connect a model first", description: "Your agents can't answer you yet." },
+		);
+	}, [problem, othersWork, info?.id, info?.model]);
 	const h = has?.holdings;
 	const counts: Array<[string, number]> = h ? [["skill", h.skills.length], ["event source", h.sources.length], ["schedule", h.schedules.length], ["MCP server", h.servers.length], ["conversation", h.conversations.length]] : [];
 	return (
