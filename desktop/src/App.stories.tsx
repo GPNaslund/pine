@@ -1,10 +1,11 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, waitFor, within } from "storybook/test";
 import { useEffect } from "react";
+import { cn } from "cn";
 import { SidebarFooter, SidebarMenu, SidebarProvider, useSidebar } from "@/components/ui/sidebar";
 import type { AgentInfo, Conversation } from "./api.ts";
 import { freshLensViews, type Lens, type LensView, viewKey } from "./lenses.ts";
-import { AgentConversations, ConversationRow, Machines, Sidebar, TitleBar } from "./App.tsx";
+import { AgentConversations, ConversationRow, Machines, SIDE_MIN, Sidebar, TitleBar } from "./App.tsx";
 import { store, Tab } from "./model.ts";
 
 // The foot of the side bar, open on its list of machines, without a daemon: the store is set as
@@ -269,7 +270,7 @@ function Opened() {
 }
 
 /** The side bar on a lens; `view` sets the side bar's scope (one agent, main, by default) and that lens's group-by and filters, `folded` its folded sections ("<lens>:<key>"). */
-function Side({ conversations, working = [], lens = "all", view = { scope: ["main"], filters: [] }, folded = [], editing }: { conversations: Record<string, Conversation[]>; working?: string[]; lens?: Lens; view?: LensView & { scope: string[] }; folded?: string[]; editing?: typeof store.editingAgent }) {
+function Side({ conversations, working = [], lens = "all", view = { scope: ["main"], filters: [] }, folded = [], editing, width }: { conversations: Record<string, Conversation[]>; working?: string[]; lens?: Lens; view?: LensView & { scope: string[] }; folded?: string[]; editing?: typeof store.editingAgent; width?: number }) {
 	const { scope, ...lensView } = view;
 	store.local = true;
 	store.service = { status: "ready", mode: "started here", started: true, home: "~/.pine", version: "0.23.0" } as typeof store.service;
@@ -287,7 +288,7 @@ function Side({ conversations, working = [], lens = "all", view = { scope: ["mai
 	store.lensPins = new Set();
 	store.editingAgent = editing;
 	return (
-		<SidebarProvider className="h-140 min-h-0 w-72 rounded-lg border bg-sidebar">
+		<SidebarProvider className={cn("h-140 min-h-0 rounded-lg border bg-sidebar", !width && "w-72")} style={width ? { width } : undefined}>
 			<Opened />
 			<Sidebar />
 		</SidebarProvider>
@@ -616,6 +617,33 @@ export const SearchLens: Story = {
 		await waitFor(() => expect(document.activeElement).toBe(input));
 		await userEvent.type(input, "vat");
 		await waitFor(() => expect(document.querySelector("[data-search-result='conv:books:vat 2026']")).toBeVisible());
+	},
+};
+
+/** At its minimum resizable width with multiple agents picked and a filter active, the picker's chevron and toolbar actions all remain visible without overlapping. */
+export const SidebarAtMinWidth: Story = {
+	...side,
+	render: () => (
+		<Side
+			width={SIDE_MIN}
+			view={{ scope: ["main", "scout", "books"], filters: ["pinned"] }}
+			conversations={{
+				main: [said("main", 2, { pinned: true })],
+				scout: [said("main", 1, { pinned: true })],
+				books: [said("main", 5, { pinned: true })],
+			}}
+		/>
+	),
+	play: async () => {
+		const picker = await waitFor(() => document.querySelector<HTMLElement>("[data-slot=agent-picker]")!);
+		const group = await waitFor(() => picker.querySelector<HTMLElement>("[data-slot=avatar-group]")!);
+		const chevron = picker.querySelector<SVGElement>("svg:last-of-type")!;
+		const pickerRect = picker.getBoundingClientRect();
+		const groupRect = group.getBoundingClientRect();
+		const chevronRect = chevron.getBoundingClientRect();
+		await expect(chevronRect.width).toBeGreaterThan(0);
+		await expect(chevronRect.left).toBeGreaterThanOrEqual(groupRect.right);
+		await expect(chevronRect.right).toBeLessThanOrEqual(pickerRect.right);
 	},
 };
 

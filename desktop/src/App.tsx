@@ -1425,8 +1425,9 @@ function StartNotice({ notice }: { notice: Notice }) {
 
 const SIDE_KEY = "pine.sidebar.width";
 const SIDE_WIDTH = 280;
-// Room for the Mac's window buttons, a drag handle beside them, and the collapse button.
-const SIDE_MIN = 180;
+// Room for the Mac's window buttons and top bar, and the toolbar's agent picker (overlapping avatars + chevron) beside its action buttons.
+export const SIDE_MIN = 240;
+const SIDE_MAX = 460;
 
 const PANEL_WIDTH_KEYS = { "sidebar-panel": "sidebar" } as const;
 
@@ -1485,7 +1486,7 @@ export function App() {
 					<ResizablePanelGroup orientation="horizontal" onLayoutChanged={(layout, meta) => meta.isUserInteraction && keepWidth(layout, "sidebar-panel", SIDE_KEY)}>
 						{column ? (
 							<>
-								<ResizablePanel id="sidebar-panel" className="flex" panelRef={side} defaultSize={store.widthOf("sidebar") ?? (Number(localStorage.getItem(SIDE_KEY)) || SIDE_WIDTH)} minSize={SIDE_MIN} maxSize={460} groupResizeBehavior="preserve-pixel-size">
+								<ResizablePanel id="sidebar-panel" className="flex" panelRef={side} defaultSize={Math.min(SIDE_MAX, Math.max(SIDE_MIN, store.widthOf("sidebar") ?? (Number(localStorage.getItem(SIDE_KEY)) || SIDE_WIDTH)))} minSize={SIDE_MIN} maxSize={SIDE_MAX} groupResizeBehavior="preserve-pixel-size">
 									<Sidebar />
 								</ResizablePanel>
 								<ResizableHandle className="bg-transparent" disableDoubleClick onDoubleClick={() => (side.current?.resize(SIDE_WIDTH), store.setPanelWidth("sidebar", SIDE_WIDTH), typeof bridge.windowLayout !== "function" && localStorage.setItem(SIDE_KEY, String(SIDE_WIDTH)))} title="Drag to resize the sidebar" />
