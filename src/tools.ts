@@ -1859,7 +1859,7 @@ What is a fact rather than a way of doing something belongs into your MEMORY.md 
 					if (live.tainted || scope === "global" || (scope === "agent" && !inMain) || live.mode() === "manual") {
 						const summary = `${replaces ? "replace" : "add"} the skill "${skill.name}" for ${whoIs(scope)}
 ${skill.description}${skill.copy.length ? `
-With ${skill.copy.length} file${skill.copy.length === 1 ? "" : "s"} from ${p.files}` : ""}
+With ${skill.copy.length} file${skill.copy.length === 1 ? "" : "s"} (${sizeText(skill.bytes)}) from ${p.files}` : ""}
 Instructions:
 ${truncate(skill.instructions, 1200)}`;
 						const decision = await confirm("add_skill", summary, `a skill becomes part of what ${scope === "global" ? "every agent" : "this agent"} is told, in ${scope === "local" ? "this conversation" : "all of the agent's conversations"}${careful()}`, signal);
@@ -1867,7 +1867,7 @@ ${truncate(skill.instructions, 1200)}`;
 					}
 					writeSkill(dir, skill);
 					await manager.refreshSessions(scope === "global" ? undefined : [agent.id]);
-					return ok(`${replaces ? "Replaced" : "Added"} the skill "${skill.name}" for ${whose(scope)}. It is at ${path.join(dir, "SKILL.md")}${skill.copy.length ? `, with ${skill.copy.length} file${skill.copy.length === 1 ? "" : "s"} beside it` : ""}. From your next message on it is listed among your skills; read that file when a task calls for it.`);
+					return ok(`${replaces ? "Replaced" : "Added"} the skill "${skill.name}" for ${whose(scope)}. It is at ${path.join(dir, "SKILL.md")}${skill.copy.length ? `, with ${skill.copy.length} file${skill.copy.length === 1 ? "" : "s"} (${sizeText(skill.bytes)}) beside it` : ""}. From your next message on it is listed among your skills; read that file when a task calls for it.`);
 				},
 			}),
 			defineTool({

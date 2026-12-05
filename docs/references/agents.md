@@ -575,7 +575,7 @@ their tools, and cannot edit them. A folder of skills elsewhere is listed under 
 as if `add_skill` had made it. Any other the agents read and cannot change.
 
 Names: lowercase letters, digits and single hyphens, at most 64 characters; `pine` is taken.
-Description up to 1024 characters, instructions 40 000, files at most 200 and 4 MB, no links.
+Description up to 1024 characters, instructions 40 000, files at most 2000 and 256 MB, no links.
 `pine skills` lists every skill; an agent lists its own with `skills`.
 
 ### A skill that cannot be loaded
