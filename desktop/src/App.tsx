@@ -1,9 +1,8 @@
 // The window: the list of agents and conversations at the side, the tabs along the top, one
 // conversation in the middle with its panel, and whatever lies over them for a moment (a list
 // to pick from, a question, the palette).
-import { ArrowUpIcon, AudioLinesIcon, BookOpenIcon, DownloadIcon, HourglassIcon, RotateCwIcon, CheckIcon, RadarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronsUpDownIcon, LaptopIcon, ServerIcon, ExternalLinkIcon, FolderIcon, FolderTreeIcon, ListIcon, MenuIcon, MessageSquareIcon, PanelRightIcon, PlusIcon, SettingsIcon, StarIcon, TerminalSquareIcon, TriangleAlertIcon, UnplugIcon, XIcon } from "lucide-react";
+import { AppWindowIcon, ArrowUpIcon, AudioLinesIcon, BookOpenIcon, DownloadIcon, HourglassIcon, RotateCwIcon, CheckIcon, RadarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronsUpDownIcon, LaptopIcon, ServerIcon, ExternalLinkIcon, FolderIcon, FolderTreeIcon, ListIcon, MenuIcon, MessageSquareIcon, PlusIcon, SettingsIcon, SquareCodeIcon, StarIcon, TerminalSquareIcon, TriangleAlertIcon, UnplugIcon, XIcon } from "lucide-react";
 import { useMediaQuery } from "usehooks-ts";
-import { Toggle } from "@/components/ui/toggle";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup } from "@/components/ui/field";
@@ -15,7 +14,7 @@ import { cn } from "cn";
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { type AgentInfo, api, type Conversation as Conv, type Notice } from "./api.ts";
@@ -260,10 +259,9 @@ export { AgentConversations, ConversationRow } from "./sidebar/index.tsx";
 
 export function Sidebar() {
 	const s = useModel(store);
-	const front = s.active;
 	const update = s.updatePhase;
 	const older = s.service.status === "ready" && s.service.olderThan ? s.service : undefined;
-	const { isMobile, setOpenMobile } = useSidebar();
+	const { isMobile } = useSidebar();
 	const { Body } = LENS_VIEW[s.lens];
 	const sideScroll = useRef<HTMLDivElement>(null);
 	const sideRestored = useRef(false);
@@ -325,17 +323,6 @@ export function Sidebar() {
 	// over the title bar (Electron 44+) and section headers, gaps, and scrollbars never steal wheel scrolling.
 	// In a narrow one it is stock's own sheet over the page (`offcanvas` on a phone-wide window), opened by the
 	// same button and key.
-	// What the foot leads to, the same in every lens. Beside the machine they are icons in its row, each
-	// named by its tooltip, so that the foot is one line and the list has the room; in the sheet of a
-	// phone-wide window, where there is room and no hover, they are rows with their names.
-	const foot: { id: "events" | "files" | "view" | "settings" | "manual"; label: string; hint?: string; keys?: string; icon: ReactNode; on: boolean; open: () => void }[] = [
-		{ id: "events", label: "Events", icon: <AudioLinesIcon />, on: front?.kind === "events", open: () => void s.openEvents() },
-		{ id: "files", label: "Files", hint: "Files: pine's home folder", icon: <FolderTreeIcon />, on: front?.kind === "files", open: () => s.openFiles() },
-		// The view is a pane beside the tabs, not a tab: its button opens and closes it, and is lit while it is open.
-		...(s.hasView ? [{ id: "view" as const, label: "View", hint: `View: all of pine at a glance, drawn by ${s.view}`, keys: shortcut("⇧⌘O"), icon: <RadarIcon />, on: s.isOpen("view"), open: () => (s.toggle("view"), setOpenMobile(false)) }] : []),
-		{ id: "settings", label: "Settings", keys: shortcut("⌘,"), icon: <SettingsIcon />, on: front?.kind === "settings", open: () => s.openSettings() },
-		{ id: "manual", label: "Manual", icon: <BookOpenIcon />, on: front?.kind === "manual", open: () => s.openManual() },
-	];
 	return (
 		<SidebarRoot collapsible={isMobile ? "offcanvas" : "none"} className="w-full min-w-0 bg-transparent text-sm">
 			<SidebarHeader className={cn("h-11 flex-none flex-row items-center justify-end gap-1 py-0 pr-2 pl-window-buttons", !isMobile && "[-webkit-app-region:drag]")}>
@@ -358,26 +345,7 @@ export function Sidebar() {
 							<HoverTooltip><TooltipTrigger render={<SidebarMenuButton onClick={() => s.openSettings("general")} />}><TriangleAlertIcon /><span className="min-w-0 flex-1 truncate">An older pine is running</span></TooltipTrigger><TooltipContent>{`This app is attached to pine ${older.version}, which is older than the pine it ships with (${older.olderThan}). Restart pine on the newer version. Settings › General explains how.`}</TooltipContent></HoverTooltip>
 						</SidebarMenuItem>
 					) : null}
-					{isMobile ? (
-						<>
-							{foot.map((f) => (
-								<SidebarMenuItem key={f.id}>
-									<SidebarMenuButton data-foot={f.id} data-toggle={f.id === "view" ? "view" : undefined} isActive={f.on} onClick={f.open}>{f.icon}<span className="min-w-0 flex-1">{f.label}</span>{f.keys ? <Kbd>{f.keys}</Kbd> : null}</SidebarMenuButton>
-								</SidebarMenuItem>
-							))}
-							<Machines />
-						</>
-					) : (
-						<SidebarMenuItem data-foot="row" className="flex items-center gap-0.5">
-							<MachineButton compact />
-							{foot.map((f) => (
-								<HoverTooltip key={f.id}>
-									<TooltipTrigger render={<SidebarMenuButton data-foot={f.id} data-toggle={f.id === "view" ? "view" : undefined} aria-label={f.label} aria-pressed={f.id === "view" ? f.on : undefined} isActive={f.on} className="w-8 flex-none" onClick={f.open} />}>{f.icon}</TooltipTrigger>
-									<TooltipContent>{f.hint ?? f.label}{f.keys ? <Kbd>{f.keys}</Kbd> : null}</TooltipContent>
-								</HoverTooltip>
-							))}
-						</SidebarMenuItem>
-					)}
+					<Machines />
 				</SidebarMenu>
 			</SidebarFooter>
 		</SidebarRoot>
@@ -483,11 +451,10 @@ function MachineMenuContent({ side, align, close }: { side: "top" | "bottom"; al
  * another or open one in a new window, and leads to those settings. Under a bridge with no local
  * machine (`store.local`), only the machines added.
  *
- * `compact` is the button beside the foot's icons, where there is room for a few words: the machine
- * when it is another one, else pine's version, and anything that is wrong in full. The whole line is
- * its tooltip and its label.
+ * Scales with the side bar's width: version alone when very narrow, "pine <version>" in the middle,
+ * and the active machine beside it when there is room. Anything that is wrong is shown in full.
  */
-function MachineButton({ compact }: { compact?: boolean }) {
+function MachineButton() {
 	const s = useModel(store);
 	const [open, setOpen] = useState(false);
 	const state = s.service;
@@ -496,6 +463,7 @@ function MachineButton({ compact }: { compact?: boolean }) {
 	// A paired computer by its name, never its id.
 	const reached = state.host && s.nameOf(state.host);
 	const fine = state.status === "ready" && s.connected;
+	const place = state.host ? (isPaired(state.host) ? (on ?? s.nameOf(state.host)) : s.nameOf(state.host)) : s.local ? `This ${computerWord(s.platform)}` : undefined;
 	const text =
 		state.status !== "ready"
 			? reached
@@ -506,7 +474,6 @@ function MachineButton({ compact }: { compact?: boolean }) {
 			: !s.connected
 				? "pine is not responding"
 				: `pine${state.version ? ` ${state.version}` : ""} · ${on ?? (state.started ? "started here" : "attached")}`;
-	const short = fine ? (on ?? `pine${state.version ? ` ${state.version}` : ""}`) : text;
 	const about =
 		state.status === "ready"
 			? `${state.home} · ${
@@ -529,19 +496,34 @@ function MachineButton({ compact }: { compact?: boolean }) {
 				if (next) void s.refreshLocalDaemons();
 			}}
 		>
-			<DropdownMenuTrigger render={<SidebarMenuButton data-slot="service-status" data-origin={state.status !== "ready" ? undefined : state.host && !localHome ? "remote" : state.started ? "started" : "attached"} title={compact ? [text, about].filter(Boolean).join("\n") : about} aria-label={`The pine this app uses: ${text}. Switch to another`} className={compact ? "@container/machine min-w-0 flex-1" : undefined} />}>
+			<DropdownMenuTrigger render={<SidebarMenuButton data-slot="service-status" data-origin={state.status !== "ready" ? undefined : state.host && !localHome ? "remote" : state.started ? "started" : "attached"} title={[text, about].filter(Boolean).join("\n")} aria-label={`The pine this app uses: ${text}. Switch to another`} className="@container/machine" />}>
 				{/* The dot stands in the place of the icons in the rows above it: its middle under theirs, and what is written beside it under their names. */}
 				<span className="grid size-4 flex-none place-items-center"><span className={cn(DOT, state.status === "error" ? "bg-destructive" : state.status !== "ready" ? "bg-warn" : s.connected ? "bg-primary" : "bg-destructive")} /></span>
-				{/* Beside the icons there is room for a few letters: "pine" goes first where the row is at its narrowest, the version stays. */}
-				<span className="min-w-0 flex-1 truncate">{compact && fine && !on ? <><span className="hidden @[6.75rem]/machine:inline">pine </span>{state.version}</> : compact ? short : text}</span>
-				{compact ? null : <ChevronsUpDownIcon className="text-faint" />}
+				<span className="min-w-0 flex-1 truncate">
+					{fine ? (
+						<>
+							{state.version ? (
+								<>
+									<span className="hidden @[11rem]/machine:inline">pine </span>
+									{state.version}
+								</>
+							) : (
+								"pine"
+							)}
+							{place ? <span className="hidden text-muted-foreground @[14rem]/machine:inline"> {place}</span> : null}
+						</>
+					) : (
+						text
+					)}
+				</span>
+				<ChevronsUpDownIcon className="text-faint" />
 			</DropdownMenuTrigger>
-			<MachineMenuContent side="top" align={compact ? "start" : undefined} close={() => setOpen(false)} />
+			<MachineMenuContent side="top" align="start" close={() => setOpen(false)} />
 		</DropdownMenu>
 	);
 }
 
-/** The machine as a row of its own, as large as the rows above it: the foot of a phone-wide window's sheet. */
+/** The machine as a row of its own at the foot of the side bar. */
 export function Machines() {
 	return (
 		<SidebarMenuItem>
@@ -607,7 +589,7 @@ function TabFace({ item }: { item: string }) {
 	return (
 		<>
 			<span className="grid size-5 flex-none place-items-center">
-				{!tab ? (pane === "code" ? <PanelRightIcon /> : <RadarIcon />) : s.waits(tab) ? <StatusMark standing="waits" data-waiting="" /> : tab.busy ? <StatusMark standing="working" /> : tab.unread ? <StatusMark standing="unread" /> : tab.kind === "events" ? <AudioLinesIcon /> : tab.kind === "settings" ? <SettingsIcon /> : tab.kind === "manual" ? <BookOpenIcon /> : tab.kind === "files" ? <FolderTreeIcon /> : tab.kind === "task" ? <ListIcon /> : <AgentAvatar agent={{ id: tab.agent, color: s.agent(tab.agent)?.color, initials: s.agent(tab.agent)?.initials, main: s.agent(tab.agent)?.main }} size="sm" className="data-[size=sm]:size-5" />}
+				{!tab ? (pane === "code" ? <SquareCodeIcon /> : <RadarIcon />) : s.waits(tab) ? <StatusMark standing="waits" data-waiting="" /> : tab.busy ? <StatusMark standing="working" /> : tab.unread ? <StatusMark standing="unread" /> : tab.kind === "events" ? <AudioLinesIcon /> : tab.kind === "settings" ? <SettingsIcon /> : tab.kind === "manual" ? <BookOpenIcon /> : tab.kind === "files" ? <FolderTreeIcon /> : tab.kind === "task" ? <ListIcon /> : <AgentAvatar agent={{ id: tab.agent, color: s.agent(tab.agent)?.color, initials: s.agent(tab.agent)?.initials, main: s.agent(tab.agent)?.main }} size="sm" className="data-[size=sm]:size-5" />}
 			</span>
 			<span data-slot="tab-name" className="flex-1 truncate">
 				{pane ? <PaneLabel which={pane} /> : tab!.kind === "events" ? "Events" : tab!.kind === "settings" ? "Settings" : tab!.kind === "manual" ? "Manual" : tab!.kind === "files" ? "Files" : tab!.kind === "task" ? <>{tab!.agent} #{tab!.task}</> : !s.hasTitle(tab!.agent, tab!.session) ? tab!.agent : <>{tab!.agent} · <Title agent={tab!.agent} session={tab!.session} /></>}
@@ -719,39 +701,76 @@ function DockTab({ item, row, index, end }: { item: string; row: string[]; index
 }
 
 /**
- * The icon of the side panel or the view, at the top right of the window. Pressed while it is in front of its group;
- * open but behind another tab of its group it is drawn with an outline as well, and a click brings it to the front. The side
- * panel shows the conversation last in front, so it can be opened while any tab is; the view, where there is one
- * (`store.hasView`).
+ * The menu at the right end of the window's top row: the side panel, view, events and home files, then settings and
+ * manual (and off a Mac, where the window has no menu bar, the app's native menus).
  */
-function BesideToggle({ which, label, keys, icon }: { which: Beside; label: string; keys: string; icon: React.ReactNode }) {
-	const s = store;
-	const behind = s.behind(which);
-	return (
-		<HoverTooltip>
-			<TooltipTrigger render={<Toggle size="sm" data-toggle={which} data-behind={behind || undefined} className="shrink-0" variant={behind ? "outline" : "default"} disabled={which === "code" && !s.codeTab} pressed={s.isOpen(which)} onPressedChange={() => s.toggle(which)} aria-label={label} />}>{icon}</TooltipTrigger>
-			<TooltipContent side="bottom">{label}<Kbd>{shortcut(keys)}</Kbd></TooltipContent>
-		</HoverTooltip>
-	);
-}
-
-/** What lies at the right end of the window's top row: the side panel's icon, and the menu off a Mac. The view's is at the foot of the side bar. */
 function WindowControls() {
 	const s = useModel(store);
+	const trigger = useRef<HTMLButtonElement>(null);
 	return (
-		<>
-			<BesideToggle which="code" label="Side panel: files, changes, output, terminal and browser for the current conversation" keys="⌥⌘B" icon={<PanelRightIcon />} />
-			{/* Off a Mac the window shows no menu bar (electron/main.ts): its menus open from here, beside the system's window controls. */}
-			{s.platform !== "darwin" && bridge.appMenu ? (
-				<HoverTooltip>
-					<TooltipTrigger render={<Button variant="ghost" size="icon" className="shrink-0" data-slot="app-menu" aria-label="Menu" onClick={(e) => {
-						const at = e.currentTarget.getBoundingClientRect();
-						void bridge.appMenu?.(at.left, at.bottom);
-					}} />}><MenuIcon /></TooltipTrigger>
-					<TooltipContent side="bottom">Menu</TooltipContent>
-				</HoverTooltip>
-			) : null}
-		</>
+		<DropdownMenu>
+			<HoverTooltip>
+				<TooltipTrigger render={<DropdownMenuTrigger render={<Button ref={trigger} variant="ghost" size="icon" className="shrink-0" data-slot="window-menu" aria-label="Menu" />} />}>
+					<MenuIcon />
+				</TooltipTrigger>
+				<TooltipContent side="bottom">Menu</TooltipContent>
+			</HoverTooltip>
+			<DropdownMenuContent align="end" className="w-fit min-w-52">
+				<DropdownMenuGroup>
+					<DropdownMenuItem data-window-menu="code" data-toggle="code" data-open={s.isOpen("code") || undefined} disabled={!s.codeTab} onClick={() => s.toggle("code")}>
+						<SquareCodeIcon />
+						Side panel
+						<DropdownMenuShortcut>{shortcut("⌥⌘B")}</DropdownMenuShortcut>
+					</DropdownMenuItem>
+					{s.hasView ? (
+						<DropdownMenuItem data-window-menu="view" data-toggle="view" data-open={s.isOpen("view") || undefined} onClick={() => s.toggle("view")}>
+							<RadarIcon />
+							View
+							<DropdownMenuShortcut>{shortcut("⇧⌘O")}</DropdownMenuShortcut>
+						</DropdownMenuItem>
+					) : null}
+					<DropdownMenuItem data-window-menu="events" onClick={() => void s.openEvents()}>
+						<AudioLinesIcon />
+						Events
+						<DropdownMenuShortcut>{shortcut("⇧⌘L")}</DropdownMenuShortcut>
+					</DropdownMenuItem>
+					<DropdownMenuItem data-window-menu="files" onClick={() => s.openFiles()}>
+						<FolderTreeIcon />
+						Files
+					</DropdownMenuItem>
+				</DropdownMenuGroup>
+				<DropdownMenuSeparator />
+				<DropdownMenuGroup>
+					<DropdownMenuItem data-window-menu="settings" onClick={() => s.openSettings()}>
+						<SettingsIcon />
+						Settings
+						<DropdownMenuShortcut>{shortcut("⌘,")}</DropdownMenuShortcut>
+					</DropdownMenuItem>
+					<DropdownMenuItem data-window-menu="manual" onClick={() => s.openManual()}>
+						<BookOpenIcon />
+						Manual
+					</DropdownMenuItem>
+				</DropdownMenuGroup>
+				{/* Off a Mac the window shows no menu bar (electron/main.ts): its menus open from here. */}
+				{s.platform !== "darwin" && bridge.appMenu ? (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuGroup>
+							<DropdownMenuItem
+								data-slot="app-menu"
+								onClick={() => {
+									const at = trigger.current?.getBoundingClientRect();
+									void bridge.appMenu?.(at?.left ?? 0, at?.bottom ?? 0);
+								}}
+							>
+								<AppWindowIcon />
+								App menu…
+							</DropdownMenuItem>
+						</DropdownMenuGroup>
+					</>
+				) : null}
+			</DropdownMenuContent>
+		</DropdownMenu>
 	);
 }
 
@@ -952,7 +971,7 @@ class TabBoundary extends Component<{ what: string; close: () => void; children:
 function Body({ item }: { item: string }) {
 	const s = useModel(store);
 	const pane = paneOf(item);
-	if (pane === "code") return s.codeTab ? <CodePanel key={`code:${s.codeTab.id}`} tab={s.codeTab} /> : <PaneFrame><Empty><EmptyHeader><EmptyMedia variant="icon"><PanelRightIcon /></EmptyMedia><EmptyTitle>No conversation is open</EmptyTitle><EmptyDescription>The side panel shows the files, changes, terminal and browser for the most recent conversation. Open a conversation to use it.</EmptyDescription></EmptyHeader></Empty></PaneFrame>;
+	if (pane === "code") return s.codeTab ? <CodePanel key={`code:${s.codeTab.id}`} tab={s.codeTab} /> : <PaneFrame><Empty><EmptyHeader><EmptyMedia variant="icon"><SquareCodeIcon /></EmptyMedia><EmptyTitle>No conversation is open</EmptyTitle><EmptyDescription>The side panel shows the files, changes, terminal and browser for the most recent conversation. Open a conversation to use it.</EmptyDescription></EmptyHeader></Empty></PaneFrame>;
 	if (pane === "view") return <ViewAside />;
 	const tab = s.tabOf(item);
 	if (!tab) return <NoTab />;
@@ -1396,8 +1415,8 @@ function StartNotice({ notice }: { notice: Notice }) {
 
 const SIDE_KEY = "pine.sidebar.width";
 const SIDE_WIDTH = 280;
-// Room for the Mac's window buttons, a drag handle beside them, the collapse button, and the footer row.
-const SIDE_MIN = 272;
+// Room for the Mac's window buttons, a drag handle beside them, and the collapse button.
+const SIDE_MIN = 180;
 
 const PANEL_WIDTH_KEYS = { "sidebar-panel": "sidebar" } as const;
 

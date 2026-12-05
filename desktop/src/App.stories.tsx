@@ -76,6 +76,40 @@ export const MachinesWithoutLocal: Story = {
 	},
 };
 
+/** The side bar foot at three widths: version alone when very narrow, "pine <version>" in the middle, and the active machine beside it when wide. */
+export const MachinesResponsive: Story = {
+	args: { local: true },
+	render: () => {
+		store.local = true;
+		store.prefs = { ...store.prefs, hosts: ["ph@Pauls-MacBook-Pro.local"], use: "ph@Pauls-MacBook-Pro.local" };
+		store.service = { status: "ready", mode: "on Pauls-MacBook-Pro", started: false, home: "Pauls-MacBook-Pro:~/.pine", version: "0.23.0", from: "ssh ph@Pauls-MacBook-Pro.local", host: "ph@Pauls-MacBook-Pro.local", label: "Pauls-MacBook-Pro" };
+		store.connected = true;
+		return (
+			<div className="flex flex-col gap-3">
+				{[
+					{ key: "narrow", width: "w-44" },
+					{ key: "medium", width: "w-56" },
+					{ key: "wide", width: "w-72" },
+				].map(({ key, width }) => (
+					<SidebarProvider key={key} data-size={key} className={`min-h-0 ${width} rounded-lg border bg-sidebar`}>
+						<SidebarFooter className="w-full">
+							<SidebarMenu>
+								<Machines />
+							</SidebarMenu>
+						</SidebarFooter>
+					</SidebarProvider>
+				))}
+			</div>
+		);
+	},
+	play: async ({ canvasElement }) => {
+		const text = (size: string) => canvasElement.querySelector<HTMLElement>(`[data-size=${size}] [data-slot=service-status]`)!.innerText.trim();
+		await waitFor(() => expect(text("narrow")).toBe("0.23.0"));
+		await expect(text("medium")).toBe("pine 0.23.0");
+		await expect(text("wide")).toBe("pine 0.23.0 ph@Pauls-MacBook-Pro.local");
+	},
+};
+
 /**
  * The page as it is drawn on a system: what the bridge's `state()` says (`store.platform`, and
  * `data-platform` on the root element, which the shortcuts are written by). Put back after the story.
@@ -115,18 +149,26 @@ const bar = (key: string): Story => ({
 		// A tooltip opens after a moment, the first one of a page later than the next, and fades in.
 		const shown = await within(document.body).findByText(key, undefined, { timeout: 4000 });
 		await waitFor(() => expect(shown).toBeVisible());
-		// Off a Mac the window has no menu bar: the bar has a button that opens its menus.
-		if (key.startsWith("⌘")) await expect(canvas.queryByRole("button", { name: "Menu" })).toBeNull();
-		else await expect(canvas.getByRole("button", { name: "Menu" })).toBeVisible();
+		// The window menu sits at the right end of the bar on every system; off a Mac it also includes the app's native menus.
+		const menu = canvas.getByRole("button", { name: "Menu" });
+		await expect(menu).toBeVisible();
+		await userEvent.click(menu);
+		await expect(await within(document.body).findByRole("menuitem", { name: /Side panel/ })).toBeVisible();
+		await expect(within(document.body).getByRole("menuitem", { name: /Events/ })).toBeVisible();
+		await expect(within(document.body).getByRole("menuitem", { name: /Files/ })).toBeVisible();
+		await expect(within(document.body).getByRole("menuitem", { name: /Settings/ })).toBeVisible();
+		await expect(within(document.body).getByRole("menuitem", { name: /Manual/ })).toBeVisible();
+		if (key.startsWith("⌘")) await expect(within(document.body).queryByRole("menuitem", { name: "App menu…" })).toBeNull();
+		else await expect(within(document.body).getByRole("menuitem", { name: "App menu…" })).toBeVisible();
 	},
 });
 
-/** On a Mac: the keys as the Mac writes them. */
+/** On a Mac: the keys as the Mac writes them, and the window menu without the native app menu entry. */
 export const TitleBarOnMac: Story = { ...bar("⌘T"), beforeEach: onSystem("darwin") };
 
 /**
- * Off a Mac (Windows here; Linux is drawn the same): the keys are Ctrl chords, the menu button (☰) opens the app's
- * menus, which the window shows in no menu bar there, and the bar keeps room at its right for
+ * Off a Mac (Windows here; Linux is drawn the same): the keys are Ctrl chords, the menu button (☰) also holds the
+ * app's native menus (the window shows no menu bar there), and the bar keeps room at its right for
  * the system's window controls, which the window draws over it there (`pr-window-controls`; in an ordinary browser,
  * which has no such controls, the room is the bar's own).
  */

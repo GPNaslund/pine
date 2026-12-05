@@ -150,10 +150,10 @@ needs something new says so: update pine and restart it.
 ## The window
 
 The side bar at the left lists the agents you pick with their conversations, or their automations, with
-the event log, Files, Settings, the Manual and whether pine answers at its foot. Tabs hold conversations, Settings, the event log, the files of pine's home, the side
+which pine answers at its foot. Tabs hold conversations, Settings, the event log, the files of pine's home, the side
 panel (a conversation's files, terminal and browser) and the view.
 
-On Linux and Windows the menu button (☰) at the right of the tab bar replaces the menu bar, and
+The menu button (☰) at the right of the tab bar opens the side panel, View, Events, Files, Settings and the Manual (and on Linux and Windows, where the window has no menu bar, the app's menus too), and
 `Ctrl` replaces `⌘` in every key (`⇧⌘T` is `Ctrl+Shift+T`). Drop a folder on the app's icon, or
 type `Pine <folder>` in a terminal, for a conversation that works in it. The icon's badge counts
 conversations that wait for you.
@@ -161,8 +161,7 @@ conversations that wait for you.
 **The side bar.** At the top sits an open drag bar with the collapse button (`⌘B`) at its upper right.
 Below it sit the lens bar (Agents, Work, Automations, Search) and each lens's header: in Agents, Work and Automations, the agent picker, the activity row, and a toolbar with its primary
 action plus a menu to group, sort, and filter the list (Group by, Sort by, Show, Reset to
-defaults); in Search, a search box for agents, conversations, open tabs and projects. The footer stays the same across lenses, with the active machine followed by icons for
-Events, Files, the view, Settings, and the Manual (shown as labeled rows in a phone-wide window).
+defaults); in Search, a search box for agents, conversations, open tabs and projects. The footer stays the same across lenses, showing pine's status, version, and active machine (adapting to the side bar's width).
 Drag the right edge to resize.
 
 **Lenses.** The lens bar picks what the side bar lists. A window starts in `Agents` and keeps its
