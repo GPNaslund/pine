@@ -55,7 +55,7 @@ import { Snapshots } from "./snapshots.ts";
 import * as worktrees from "./worktrees.ts";
 import { caches, capCaches, clearCaches, deleteFromTrash, emptyAllTrash, emptyTrash, listTrash, listWorkspace, nameIn, removeAll, removeOld, restoreFromTrash, scanMinutes, scanned, type Size, sizeOf, sizeText, toTrash, type TrashEntry, type WorkspaceEntry } from "./cleanup.ts";
 import type { Notices } from "./notices.ts";
-import { type GitBrief, gitBrief, homePath } from "./workspace-view.ts";
+import { type GitBrief, gitBrief, homePath, uncommittedDiffStat } from "./workspace-view.ts";
 import { branchFile, onBranch, onBranchEntries, ownerMessage, redoMessage, sessionFile, standingBefore, Turns, type TurnView, type UndoHost, undoMessage, type UndoResult, undoTo } from "./undo.ts";
 import { maybeSilent, silent } from "./silent.ts";
 import { ACP_PREFIX, AcpHost, type Conversation as AcpConversation, cannotRun as acpCannotRun } from "./acp.ts";
@@ -2225,7 +2225,19 @@ export class AgentManager {
 			}),
 			...records.map((r) => async () => {
 				const s = await worktrees.status(r.tree).catch(() => undefined);
-				if (s) trees[`${r.agent}:${r.session}`] = { branch: r.tree.branch, base: r.tree.base, ahead: s.ahead, behind: s.behind, dirty: s.dirty, ...(s.merged ? { merged: true } : {}), ...(s.gone ? { gone: true } : {}) };
+				if (!s) return;
+				const stat = s.dirty > 0 && !s.gone ? await uncommittedDiffStat(r.tree.path).catch(() => undefined) : undefined;
+				trees[`${r.agent}:${r.session}`] = {
+					branch: r.tree.branch,
+					base: r.tree.base,
+					ahead: s.ahead,
+					behind: s.behind,
+					dirty: s.dirty,
+					...(stat && stat.added > 0 ? { added: stat.added } : {}),
+					...(stat && stat.removed > 0 ? { removed: stat.removed } : {}),
+					...(s.merged ? { merged: true } : {}),
+					...(s.gone ? { gone: true } : {}),
+				};
 			}),
 		];
 		const limit = Math.min(4, jobs.length);

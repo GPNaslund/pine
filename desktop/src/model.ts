@@ -4330,7 +4330,7 @@ export class Store extends Model {
 			const nextFolders = new Map(Object.entries(res.folders ?? {}));
 			const nextWorktrees = new Map(Object.entries(res.worktrees ?? {}));
 			const sameBrief = (a: GitBrief | undefined, b: GitBrief | undefined) =>
-				a === b || (Boolean(a && b) && a!.branch === b!.branch && a!.base === b!.base && a!.ahead === b!.ahead && a!.behind === b!.behind && a!.dirty === b!.dirty && a!.merged === b!.merged && a!.gone === b!.gone);
+				a === b || (Boolean(a && b) && a!.branch === b!.branch && a!.base === b!.base && a!.ahead === b!.ahead && a!.behind === b!.behind && a!.dirty === b!.dirty && a!.added === b!.added && a!.removed === b!.removed && a!.merged === b!.merged && a!.gone === b!.gone);
 			const sameMap = (a: Map<string, GitBrief>, b: Map<string, GitBrief>) => {
 				if (a.size !== b.size) return false;
 				for (const [k, v] of a) if (!sameBrief(v, b.get(k))) return false;

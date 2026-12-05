@@ -85,10 +85,82 @@ export interface GitBrief {
 	behind: number;
 	/** Uncommitted or untracked files. */
 	dirty: number;
+	/** Uncommitted added lines (tracked diff + untracked text files), present when > 0. */
+	added?: number;
+	/** Uncommitted deleted lines (tracked diff), present when > 0. */
+	removed?: number;
 	/** Worktree only: nothing remains to merge into its base. */
 	merged?: boolean;
 	/** Worktree only: the checkout folder is gone from disk. */
 	gone?: boolean;
+}
+
+/** Parse `git diff --shortstat` output into total added and removed line counts. */
+export function parseShortStat(out: string): { added: number; removed: number } {
+	const ins = /(\d+) insertion/.exec(out);
+	const del = /(\d+) deletion/.exec(out);
+	return { added: ins ? Number(ins[1]) : 0, removed: del ? Number(del[1]) : 0 };
+}
+
+/** Count lines in a non-binary file buffer (returns 0 for empty or binary files). */
+function countTextLines(buf: Buffer): number {
+	if (buf.length === 0) return 0;
+	if (buf.subarray(0, Math.min(buf.length, 8000)).includes(0)) return 0;
+	let lines = 0;
+	for (let i = 0; i < buf.length; i++) if (buf[i] === 10) lines++;
+	if (buf[buf.length - 1] !== 10) lines++;
+	return lines;
+}
+
+/**
+ * Total uncommitted added and removed lines in a repository or worktree (staged + unstaged tracked
+ * changes against HEAD, plus line counts of untracked text files). Bounded so large binaries or
+ * huge untracked trees stay fast.
+ */
+export async function uncommittedDiffStat(dir: string): Promise<{ added: number; removed: number }> {
+	const diffArgs = ["diff", "--shortstat", "--no-ext-diff", "--no-textconv"];
+	const [diffHead, untracked] = await Promise.all([
+		git(dir, [...diffArgs, "HEAD"]),
+		git(dir, ["ls-files", "--others", "--exclude-standard", "-z"]),
+	]);
+	let added = 0;
+	let removed = 0;
+	if (diffHead.code === 0) {
+		const s = parseShortStat(diffHead.out);
+		added += s.added;
+		removed += s.removed;
+	} else {
+		// Unborn repository with no HEAD commit yet: combine staged and unstaged diffs.
+		const [staged, unstaged] = await Promise.all([
+			git(dir, [...diffArgs, "--cached"]),
+			git(dir, diffArgs),
+		]);
+		if (staged.code === 0) {
+			const s = parseShortStat(staged.out);
+			added += s.added;
+			removed += s.removed;
+		}
+		if (unstaged.code === 0) {
+			const s = parseShortStat(unstaged.out);
+			added += s.added;
+			removed += s.removed;
+		}
+	}
+	if (untracked.code === 0 && untracked.out) {
+		const files = untracked.out.split("\0").filter(Boolean).slice(0, 100);
+		for (const rel of files) {
+			const full = inside(dir, rel);
+			if (!full) continue;
+			try {
+				const st = fs.lstatSync(full);
+				if (!st.isFile() || st.size === 0 || st.size > 256 * 1024) continue;
+				added += countTextLines(fs.readFileSync(full));
+			} catch {
+				// gone or unreadable since ls-files
+			}
+		}
+	}
+	return { added, removed };
 }
 
 /** Parse `git status --porcelain=v2 --branch -z` output into a single-line git summary. */
@@ -125,11 +197,17 @@ export function parsePorcelainV2(out: string): GitBrief {
 	return { ...(branch ? { branch } : {}), ...(base ? { base } : {}), ahead, behind, dirty };
 }
 
-/** One-call git summary of a folder (branch, upstream ahead/behind, dirty count), or undefined outside a repo. */
+/** One-call git summary of a folder (branch, upstream ahead/behind, dirty count, uncommitted line diff), or undefined outside a repo. */
 export async function gitBrief(root: string): Promise<GitBrief | undefined> {
 	const r = await git(root, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"]);
 	if (r.code !== 0) return undefined;
-	return parsePorcelainV2(r.out);
+	const brief = parsePorcelainV2(r.out);
+	if (brief.dirty > 0) {
+		const stat = await uncommittedDiffStat(root);
+		if (stat.added > 0) brief.added = stat.added;
+		if (stat.removed > 0) brief.removed = stat.removed;
+	}
+	return brief;
 }
 
 /** The repository a folder lies in, if any: its top folder and the branch that is checked out. */

@@ -106,7 +106,7 @@ export const OneAgent: Story = {
 	},
 };
 
-/** Worktree rows with inline ahead/behind/dirty git status and a live turn elapsed timer, aligned in one column regardless of timestamp width. */
+/** Worktree rows with inline ahead/behind and +added/−removed git status plus a live turn elapsed timer, aligned in one column regardless of timestamp width. */
 export const WithGitStatus: Story = {
 	beforeEach: () => {
 		store.scope = ["scout"];
@@ -115,12 +115,13 @@ export const WithGitStatus: Story = {
 		store.busySince = new Map([["scout:manifest v3 perms", Date.now() - 84_000]]);
 		store.gitWorktrees = new Map([
 			["main:a conversation whose title is far too long to fit on one line", { branch: "pine/long-title", base: "main", ahead: 0, behind: 0, dirty: 0, merged: true }],
-			["scout:manifest v3 perms", { branch: "pine/mv3-perms", base: "main", ahead: 3, behind: 1, dirty: 2 }],
+			["scout:manifest v3 perms", { branch: "pine/mv3-perms", base: "main", ahead: 3, behind: 1, dirty: 45, added: 214, removed: 1820 }],
 		]);
 	},
 	play: async ({ canvasElement }) => {
 		await waitFor(() => expect(canvasElement.querySelectorAll("[data-slot=row-git]")).toHaveLength(2));
 		const gitEls = [...canvasElement.querySelectorAll("[data-slot=row-git]")];
+		await expect(gitEls.some((el) => el.textContent?.includes("+214") && el.textContent?.includes("−1.8k"))).toBe(true);
 		// Every git indicator aligns its right edge to the exact same vertical column regardless of timestamp width ("46 min" vs "1:24").
 		const gitRights = gitEls.map((el) => Math.round(el.getBoundingClientRect().right));
 		await expect(new Set(gitRights).size).toBe(1);

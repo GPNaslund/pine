@@ -431,12 +431,19 @@ test("sidebar git status tracks folder branch/dirty state and worktree ahead/mer
 	const tab = await inFolder(p, folder);
 	await p.until(() => p.store.folderGit(folder)?.branch === "main", "folder git summary loaded");
 	assert.equal(p.store.folderGit(folder)?.dirty, 1, "uncommitted change in repo checkout is counted");
+	assert.equal(p.store.folderGit(folder)?.added, 1);
+	assert.equal(p.store.folderGit(folder)?.removed, 1);
 
-	// Move into a worktree, make a commit there, and verify worktreeGit reports 1 ahead.
+	// Move into a worktree, make an uncommitted edit first, then commit it and verify worktreeGit updates.
 	await p.store.openFolder(folder, "main", true);
 	const wt = p.tab();
 	const wtPath = wt.worktree!.path;
-	fs.writeFileSync(path.join(wtPath, "src", "index.ts"), "export const answer = 99;\n");
+	fs.writeFileSync(path.join(wtPath, "src", "index.ts"), "export const answer = 99;\nexport const more = 1;\n");
+	await p.store.refreshGit(true);
+	const whileDirty = p.store.worktreeGit("main", wt.session);
+	assert.equal(whileDirty?.dirty, 1);
+	assert.equal(whileDirty?.added, 2);
+	assert.equal(whileDirty?.removed, 1);
 	gitIn(wtPath, "commit", "-qam", "worktree edit");
 	await p.store.refreshGit(true);
 	const beforeMerge = p.store.worktreeGit("main", wt.session);
@@ -445,6 +452,8 @@ test("sidebar git status tracks folder branch/dirty state and worktree ahead/mer
 	assert.equal(beforeMerge?.ahead, 1);
 	assert.equal(beforeMerge?.behind, 0);
 	assert.equal(beforeMerge?.dirty, 0);
+	assert.equal(beforeMerge?.added, undefined);
+	assert.equal(beforeMerge?.removed, undefined);
 	assert.ok(!beforeMerge?.merged);
 
 	// Clean the main checkout and merge the worktree: worktreeGit updates to merged.

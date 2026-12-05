@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { sandboxAvailable } from "../src/security.ts";
 import { Conflict, finish, inRepo, inspect, listed, make, merge, remove, status, update, worktreeName } from "../src/worktrees.ts";
-import { gitBrief, parsePorcelainV2 } from "../src/workspace-view.ts";
+import { gitBrief, parsePorcelainV2, parseShortStat } from "../src/workspace-view.ts";
 import { harness, mockMsg, refused } from "./support/harness.ts";
 
 // Everything pine does to a repository it does through git in its helper sandbox, so it needs one.
@@ -453,20 +453,29 @@ test("parsePorcelainV2 extracts branch, upstream ahead/behind, detached HEAD, an
 	assert.deepEqual(dirty, { branch: "1234567", ahead: 0, behind: 0, dirty: 3 });
 });
 
-test("gitBrief and GET /git/status report branch, dirty count, and worktree ahead/behind/merged", boxed, async (t) => {
+test("parseShortStat extracts insertion and deletion line counts", () => {
+	assert.deepEqual(parseShortStat(" 12 files changed, 214 insertions(+), 1820 deletions(-)\n"), { added: 214, removed: 1820 });
+	assert.deepEqual(parseShortStat(" 1 file changed, 1 insertion(+)\n"), { added: 1, removed: 0 });
+	assert.deepEqual(parseShortStat(" 3 files changed, 45 deletions(-)\n"), { added: 0, removed: 45 });
+	assert.deepEqual(parseShortStat(""), { added: 0, removed: 0 });
+});
+
+test("gitBrief and GET /git/status report branch, dirty line counts, and worktree ahead/behind/merged", boxed, async (t) => {
 	const { dir, git } = repository(t);
 	const bare = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), ".pine-test-remote-")));
 	t.after(() => fs.rmSync(bare, { recursive: true, force: true }));
 	execFileSync("git", ["init", "--bare", "-q", bare], { stdio: "pipe" });
 	git("remote", "add", "origin", bare);
 	git("push", "-q", "-u", "origin", "main");
-	// One commit ahead of origin/main + one uncommitted change in the main checkout.
+	// One commit ahead of origin/main + uncommitted deletion + untracked file in the main checkout.
 	fs.writeFileSync(path.join(dir, "a.txt"), "one\ntwo\nthree\nfour\n");
 	commitIn(dir, "local commit");
-	fs.writeFileSync(path.join(dir, "dirty.txt"), "wip\n");
+	fs.writeFileSync(path.join(dir, "a.txt"), "one\nchanged\n");
+	fs.writeFileSync(path.join(dir, "dirty.txt"), "wip1\nwip2\n");
 
 	const brief = await gitBrief(dir);
-	assert.deepEqual(brief, { branch: "main", base: "origin/main", ahead: 1, behind: 0, dirty: 1 });
+	// a.txt: -3 +1, dirty.txt (untracked): +2 -> added: 3, removed: 3
+	assert.deepEqual(brief, { branch: "main", base: "origin/main", ahead: 1, behind: 0, dirty: 2, added: 3, removed: 3 });
 
 	const h = await harness({ pine: { main: "main", http: { port: 0 } }, agents: { main: {} } });
 	t.after(() => h.close());
@@ -474,11 +483,13 @@ test("gitBrief and GET /git/status report branch, dirty count, and worktree ahea
 	const made = await h.pine.agents.makeWorktree("main", "wt");
 	fs.writeFileSync(path.join(made.path, "src", "app.ts"), "export const answer = 42;\n");
 	commitIn(made.path, "wt commit");
+	fs.writeFileSync(path.join(made.path, "src", "app.ts"), "export const answer = 99;\nexport const extra = true;\n");
 	fs.writeFileSync(path.join(made.path, "untracked.txt"), "draft\n");
 
 	const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}/git/status?fresh=1`, { headers: { authorization: `Bearer ${h.pine.token}` } });
 	assert.equal(res.status, 200);
 	const body = (await res.json()) as { folders: Record<string, any>; worktrees: Record<string, any> };
-	assert.deepEqual(body.folders[dir], { branch: "main", base: "origin/main", ahead: 1, behind: 0, dirty: 1 });
-	assert.deepEqual(body.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 1, behind: 0, dirty: 1 });
+	assert.deepEqual(body.folders[dir], { branch: "main", base: "origin/main", ahead: 1, behind: 0, dirty: 2, added: 3, removed: 3 });
+	// src/app.ts: -1 +2, untracked.txt: +1 -> added: 3, removed: 1
+	assert.deepEqual(body.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 1, behind: 0, dirty: 2, added: 3, removed: 1 });
 });
