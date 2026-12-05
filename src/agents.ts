@@ -17,7 +17,7 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { mcpNamespace } from "@earendil-works/pi-mcp";
-import { dropConversationSkills, renameConversationSkills, allUnreadSkills, skillDirs, unreadSkills, unreadText } from "./skills.ts";
+import { allUnreadSkills, dropConversationSkills, expandSkillPrompt, renameConversationSkills, skillDirs, unreadSkills, unreadText } from "./skills.ts";
 import { loadedFor } from "./extensions.ts";
 import { holdsProtected, isProtected, type AgentConfig, loadConfig, agentSkillsDir, conversationsDir, delegateTargets, effectiveMcp, type Level, mainAgentId, type McpServerConfig, mcpTaints, type Mode, MODES, ownText, PINE_ROOT, type PineConfig, purposeOf, sharedFiles, stricter, toPiMcp, unsandboxed, WORKSPACE_FILES, type Cleanup, cleanupOf, TRASH_DIR, trashDir, trashMetaFile } from "./config.ts";
 import { Limiter, type Slot } from "./limiter.ts";
@@ -4563,8 +4563,11 @@ export class AgentManager {
 					stats.context = contextOf(live.session, this.acp);
 					this.bus.publish(`agent/${agent.id}/message`, { ...ids, input: 0, output: 0, cached: 0, context: stats.context, quota: this.quotas.get(live.session?.model?.provider) }, live_);
 				} else {
-					// Nobody but the daemon writes a note; an incoming text that carries the tag loses it.
-					let prompt = task.prompt.replace(/<(\/?)pine-note>/gi, "<$1pine_note>");
+					// Direct owner `/skill:<name>` or `/skill:<pack>:<name>` prompts expand daemon-side (never on untrusted, event or leaf runs).
+					const conversation = this.permSession(task).replace(/~u$/, "");
+					const expanded = task.kind === "prompt" && live.trust === "owner" && !live.leaf ? ((await expandSkillPrompt(this.cfg, agent, conversation, task.prompt)) ?? task.prompt) : task.prompt;
+					// Nobody but the daemon writes a note; an incoming text (or skill file) that carries the tag loses it.
+					let prompt = expanded.replace(/<(\/?)pine-note>/gi, "<$1pine_note>");
 					this.lookAtSkills();
 					// Who handed this task on, for a task of another agent's: said so that files find their way back.
 					const asker = task.kind === "delegate" && task.parent ? this.tasks.get(task.parent)?.agent : undefined;

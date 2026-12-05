@@ -214,3 +214,22 @@ test("clicking an attached file inserts an @ callout into the draft and sends it
 	assert.ok(sent.includes("foo.png"), sent);
 	assert.ok(!sent.includes("points at this file in your working folder"), sent);
 });
+
+test("store loads skills for /skill: autocomplete and submits /skill:<name> prompts to the daemon", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const skillDir = path.join(p.h.home, "skills", "checklist");
+	fs.mkdirSync(skillDir, { recursive: true });
+	fs.writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: checklist\ndescription: Run preflight checks.\nargument-hint: <target>\n---\nVerify all invariants.\n");
+	await p.store.refreshSkills();
+	const found = p.store.skills.find((s) => s.name === "checklist");
+	assert.ok(found, "store caches skills from /skills");
+	assert.equal(found.argumentHint, "<target>");
+
+	const tab = p.tab();
+	await p.until(() => tab.loaded, "the conversation to be read");
+	await p.store.submit(tab, mockMsg([{ text: "checked" }], "/skill:checklist release"));
+	await p.until(() => p.answers().length === 1 && !tab.busy, "the answer");
+	assert.equal(p.answers()[0], "checked");
+	assert.ok(heard(p).some((s) => s.includes("Verify all invariants.") && s.includes("release")), "daemon expanded /skill:checklist");
+});

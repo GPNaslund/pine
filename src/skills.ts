@@ -45,6 +45,10 @@ export interface SkillInfo {
 	folder?: string;
 	/** The installed extension that brought this skill, when it came from an extension package. */
 	fromExtension?: string;
+	/** Optional argument hint from SKILL.md frontmatter (`argument-hint:`), shown in `/skill:` autocomplete. */
+	argumentHint?: string;
+	/** True when SKILL.md sets `disable-model-invocation: true` (invoked manually via `/skill:`). */
+	disableModelInvocation?: boolean;
 }
 
 const MAX_TEXT = 40_000;
@@ -63,8 +67,37 @@ export function skillDirs(cfg: PineConfig, agent: AgentConfig, session: string):
 	return [globalSkillsDir(cfg), ...(session === "main" ? [] : [localSkillsDir(agent, session)])].filter((d) => fs.existsSync(d));
 }
 
+/** Optional `argument-hint:` field from a SKILL.md YAML header, for `/skill:` autocomplete. */
+function argumentHintOf(filePath: string): string | undefined {
+	try {
+		const head = fs.readFileSync(filePath, "utf8").slice(0, 4000);
+		const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(head)?.[1];
+		if (!fm) return undefined;
+		const line = /^argument-hint\s*:\s*(.+)$/m.exec(fm)?.[1]?.trim();
+		if (!line) return undefined;
+		return line.replace(/^["']|["']$/g, "").trim().slice(0, 80) || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+const toSkillInfo = (s: { name: string; description: string; baseDir: string; filePath: string; disableModelInvocation?: boolean }, scope: SkillScope, managed: boolean, extra: Partial<SkillInfo> = {}): SkillInfo => {
+	const argumentHint = argumentHintOf(s.filePath);
+	return {
+		name: s.name,
+		description: s.description,
+		scope,
+		dir: extra.dir ?? s.baseDir,
+		managed,
+		...(extra.own ? { own: true, folder: extra.folder } : {}),
+		...(extra.fromExtension ? { fromExtension: extra.fromExtension } : {}),
+		...(argumentHint ? { argumentHint } : {}),
+		...(s.disableModelInvocation ? { disableModelInvocation: true } : {}),
+	};
+};
+
 const read = (dir: string, scope: SkillScope, managed: boolean, own = false): SkillInfo[] =>
-	fs.existsSync(dir) ? loadSkillsFromDir({ dir, source: scope }).skills.map((s) => ({ name: s.name, description: s.description, scope, dir: s.baseDir, managed, ...(own ? { own, folder: dir } : {}) })) : [];
+	fs.existsSync(dir) ? loadSkillsFromDir({ dir, source: scope }).skills.map((s) => toSkillInfo(s, scope, managed, own ? { own: true, folder: dir } : {})) : [];
 
 interface Folder {
 	dir: string;
@@ -192,7 +225,7 @@ export async function extensionSkills(cfg: PineConfig, agent?: AgentConfig): Pro
 				? loadSkillsFromDir({ dir: path.dirname(p), source: x.scope }).skills.filter((s) => realish(s.filePath) === realish(p))
 				: loadSkillsFromDir({ dir: p, source: x.scope }).skills;
 			for (const s of found) {
-				out.push({ name: s.name, description: s.description, scope: x.scope, dir: isFile ? s.filePath : s.baseDir, managed: false, fromExtension: x.name, ...(x.agent ? { agent: x.agent } : {}) });
+				out.push({ ...toSkillInfo(s, x.scope, false, { dir: isFile ? s.filePath : s.baseDir, fromExtension: x.name }), ...(x.agent ? { agent: x.agent } : {}) });
 			}
 		}
 	}
@@ -210,8 +243,50 @@ export async function allSkillsWithExtensions(cfg: PineConfig): Promise<Array<Sk
 	const base = allSkills(cfg);
 	const ext = await extensionSkills(cfg);
 	const same = (a: SkillInfo & { agent?: string; session?: string }, b: SkillInfo & { agent?: string; session?: string }) =>
-		a.name === b.name && a.scope === b.scope && (a.agent ?? "") === (b.agent ?? "") && (a.session ?? "") === (b.session ?? "");
+		a.name === b.name && a.scope === b.scope && (a.agent ?? "") === (b.agent ?? "") && (a.session ?? "") === (b.session ?? "") && (a.fromExtension ?? "") === (b.fromExtension ?? "");
 	return [...base, ...ext.filter((e, i) => !base.some((b) => same(b, e)) && ext.findIndex((x) => same(x, e)) === i)];
+}
+
+/**
+ * Expand a direct owner `/skill:<name> [args]` or `/skill:<pack>:<name> [args]` prompt into the
+ * skill's instructions for the model. Returns `undefined` when the prompt does not invoke a known
+ * active skill (leaving it unchanged). Rejects any symlink escaping the skill's own directory.
+ */
+export async function expandSkillPrompt(cfg: PineConfig, agent: AgentConfig, session: string, text: string): Promise<string | undefined> {
+	const m = /^\/skill:([^\s]+)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+	if (!m) return undefined;
+	const target = m[1];
+	const args = m[2]?.trim() ?? "";
+	if (target.endsWith(":")) return undefined;
+
+	const colon = target.indexOf(":");
+	let found: SkillInfo | undefined;
+	if (colon >= 0) {
+		const extQ = target.slice(0, colon).toLowerCase();
+		const nameQ = target.slice(colon + 1);
+		const exts = await extensionSkills(cfg, agent);
+		found = exts.find((s) => s.fromExtension?.toLowerCase() === extQ && s.name === nameQ);
+		if (!found) {
+			const prefixMatches = exts.filter((s) => s.fromExtension?.toLowerCase().startsWith(extQ) && s.name === nameQ);
+			if (prefixMatches.length === 1) found = prefixMatches[0];
+		}
+	} else {
+		const all = await listAllSkills(cfg, agent, session);
+		found = all.find((s) => s.name === target);
+	}
+	if (!found) return undefined;
+
+	const isFile = found.dir.endsWith(".md");
+	const file = isFile ? found.dir : path.join(found.dir, "SKILL.md");
+	const dirRoot = realish(isFile ? path.dirname(found.dir) : found.dir);
+	if (!fs.existsSync(file)) return undefined;
+	// Guard against symlinks inside a writable workspace skill folder escaping to arbitrary files.
+	if (!isInside(dirRoot, realish(file))) return undefined;
+	const raw = fs.readFileSync(file, "utf8");
+	const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, "").trim();
+	const baseDir = isFile ? path.dirname(file) : found.dir;
+	const head = `<skill name="${found.name}" location="${file}">\nReferences are relative to ${baseDir}.\n\n${body}\n</skill>`;
+	return args ? `${head}\n\n${args}` : head;
 }
 
 /** A folder that is to become a skill folder of an agent, checked: where it is, how it is written into agent.json, and what is in it now. */

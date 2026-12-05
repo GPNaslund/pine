@@ -8,7 +8,7 @@
 import type { ToolCallsMode } from "./work-runs.ts";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
-import { type AgentInfo, api, type Notice, type Approval, type AskedQuestion, type Conversation, type CostUse, type GitBrief, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Quota, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
+import { type AgentInfo, api, type Notice, type Approval, type AskedQuestion, type Conversation, type CostUse, type GitBrief, type GoalInfo, type SwarmInfo, type GroupList, media, type WorktreeInfo, type WorktreeMade, type BoardBrief, type PineEvent, type Program, type Quota, type Skill, type Stats, type Task, type Todo, type TranscriptEntry } from "./api.ts";
 import { bridge, type ChromeLayout, type NotifyOptions, type Prefs, type ServiceState, type Update, type WindowAppearance, type WindowAppearanceSupport, type WindowDraft, type WindowLayout, type WindowTabRef, type WindowWidths } from "./bridge.ts";
 import { formatApprovalNotification, formatDoneNotification, formatQuestionNotification } from "../electron/notifications.ts";
 import { cleanAppearance, isTranslucentMaterial } from "../electron/window-appearance.ts";
@@ -590,6 +590,9 @@ export class Store extends Model {
 	home?: string;
 
 	agents: AgentInfo[] = [];
+	/** All skills known to the daemon, kept fresh for `/skill:` composer autocomplete. */
+	skills: Skill[] = [];
+	skillsLoaded = false;
 	tabs: Tab[] = [];
 	active?: Tab;
 	conversations = new Map<string, Conversation[]>();
@@ -771,6 +774,7 @@ export class Store extends Model {
 		this.started = true;
 		bridge.onService((s: ServiceState) => void this.onService(s));
 		bridge.onEvents((batch: PineEvent[]) => this.onEvents(batch));
+		LISTS.subscribe(() => void this.refreshSkills());
 		bridge.onConnection((up: boolean) => {
 			const back = up && !this.connected;
 			this.connected = up;
@@ -1517,6 +1521,7 @@ export class Store extends Model {
 		}
 		for (const a of this.agents) learnHome(a.workspace);
 		void this.checkSkills();
+		void this.refreshSkills();
 		// The browser build is fetched onto this computer: another machine's pine is not asked about it here.
 		if (!this.remote) void this.checkBrowser();
 		else ((this.browserChecked = true), this.touch());
@@ -2575,6 +2580,16 @@ export class Store extends Model {
 
 	/** The toast about skill files pine cannot read: its id while shown, and which files it was said for. */
 	private unread: { id?: string; said?: string } = {};
+
+	/** Fetch the daemon's skills so `/skill:` autocomplete has them without waiting on a keystroke. */
+	async refreshSkills(): Promise<Skill[]> {
+		const list = await api.skills().catch(() => undefined);
+		if (!list) return this.skills;
+		this.skills = list;
+		this.skillsLoaded = true;
+		this.touch();
+		return list;
+	}
 
 	/**
 	 * Say in one warning that stays, however many there are, that skill files cannot be read. Said
@@ -5669,7 +5684,7 @@ export class Store extends Model {
 			for (const t of this.tabs) if (t.kind === "chat" && t.model) void this.followModel(t.agent, t.session);
 			return;
 		}
-		if (e.topic === "pine/skills") return void this.checkSkills();
+		if (e.topic === "pine/skills") return void (this.checkSkills(), this.refreshSkills());
 		if (e.topic === "pine/settings") return void (p.key === "ui.theme" ? this.refreshThemes() : p.key === "ui.view" ? this.refreshViews() : p.key === "ui.toolCalls" ? this.refreshToolCalls() : p.key === "defaults.model" && this.refreshAgents());
 		if (ns !== "agent") return;
 		if (kind === "goal") return (WORK.touch(), this.goalEvent(p));

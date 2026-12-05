@@ -1,3 +1,4 @@
+import type { SkillEntry } from "../skill-suggest.ts";
 import type { PineEvent, Task, TaskResult, TranscriptEntry } from "../types.ts";
 import type { TurnView, UndoResult } from "../undo.ts";
 
@@ -230,6 +231,7 @@ export class Client {
 	setMode = (agent: string, mode: string, anyway?: string) => this.post<{ mode: string }>(`/agents/${agent}/mode`, { mode, session: anyway, anyway: anyway !== undefined });
 	setModel = (agent: string, model: string | null, session?: string) => this.post<{ model?: string; override?: string }>(`/agents/${agent}/model`, session ? { session, model } : { model });
 	approvals = () => this.get<any[]>("/approvals");
+	skills = () => this.get<SkillEntry[]>("/skills");
 	decide = (id: string, allow: boolean, always = false, values?: Record<string, string>) => this.post<{ decided: boolean }>(`/approvals/${id}`, { allow, always, values });
 	emit = (topic: string, payload: unknown) => this.post<{ id: number }>("/events", { topic, payload });
 	state = (pattern = "#") => this.get<Array<{ key: string; value: unknown }>>(`/state?key=${encodeURIComponent(pattern)}`);

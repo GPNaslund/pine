@@ -497,6 +497,15 @@ description: Read and interpret the inverter's daily export. Use for questions a
 The agent sees the description and reads the file when a task calls for it. Files it refers to
 lie beside `SKILL.md`. A fact goes into `MEMORY.md` instead.
 
+To run a skill yourself, start your message with `/skill:<name>` (or `/skill:<pack>:<name>` for a
+skill from an installed extension) followed by any arguments. In the Pine app and the terminal UI,
+typing `/skill:` opens a sub-menu for each `:` (extension packs first, then the skills inside each
+pack) with `Tab` to autocomplete each segment; typing `/<name>` also searches skills below built-in
+commands and completes straight into `/skill:<pack>:<name>`. Skills that set
+`disable-model-invocation: true` in their header are hidden from the model's automatic list and run
+only when you invoke them with `/skill:`. An optional `argument-hint:` header line is shown in the
+`/skill:` menu.
+
 ### Ask the agent
 
 > Remember how to do this: make a skill for filing invoices.

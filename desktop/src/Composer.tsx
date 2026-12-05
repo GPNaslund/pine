@@ -24,6 +24,7 @@ import { SHOW_IN } from "./FileActions.tsx";
 import { COMMANDS, runSlash } from "./commands.ts";
 import { type Attachment, attachmentMention, REASONING_ABOUT, store, type Tab, useModel, useSignal } from "./model.ts";
 import { baseName, MODES, shortcut, size, tilde } from "./text.ts";
+import { activeSkillsFor, isSkillInvocation, isSkillSubmenu, searchSkillsForSlash, skillCommandEntry, suggestSkills } from "../../src/skill-suggest.ts";
 
 const MAX_FILE = 20 * 1024 * 1024;
 const MAX_FILES = 10;
@@ -65,6 +66,8 @@ interface Suggestion {
 	value: string;
 	label: string;
 	about?: string;
+	/** Namespace step ending in `:` (`/skill:`, `/skill:<pack>:`): inserts without a trailing space and opens the next level. */
+	submenu?: boolean;
 }
 
 /** A key event that went through Base UI: `preventBaseUIHandler` keeps the combobox's own handling out of it. */
@@ -185,13 +188,34 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 		area.current?.focus();
 	};
 
-	/** What is being typed right before the cursor: a command at the start of the input, or a file after an @. */
+	const slashItemsFor = (before: string, skills = activeSkillsFor(store.skills, tab.agent, tab.session)): Suggestion[] | undefined => {
+		const skillItems = suggestSkills(skills, before);
+		if (skillItems !== undefined) return skillItems;
+		if (/^\/[a-z0-9._-]*$/i.test(before)) {
+			const word = before.slice(1).toLowerCase();
+			const cmds: Suggestion[] = COMMANDS.filter((c) => c.name.startsWith(word)).map((c) => ({ value: c.name, label: `/${c.name}${c.hint ? ` ${c.hint}` : ""}`, about: c.about }));
+			if ("skill:".startsWith(word)) cmds.push(skillCommandEntry(skills.length));
+			// Non-empty `/<query>` also searches skills below native commands so `/foo` finds `/skill:<pack>:foo`.
+			if (word) cmds.push(...searchSkillsForSlash(skills, word));
+			return cmds;
+		}
+		return undefined;
+	};
+
+	/** What is being typed right before the cursor: a command or `/skill:` path at the start of the input, or a file after an @. */
 	const suggest = async (value: string, cursor: number) => {
 		const before = value.slice(0, cursor);
-		if (/^\/[a-z]*$/i.test(before)) {
-			const word = before.slice(1).toLowerCase();
+		const slash = slashItemsFor(before);
+		if (slash !== undefined) {
 			setKind("slash");
-			return setItems(COMMANDS.filter((c) => c.name.startsWith(word)).map((c) => ({ value: c.name, label: `/${c.name}${c.hint ? ` ${c.hint}` : ""}`, about: c.about })));
+			setItems(slash);
+			if (!store.skillsLoaded && (/^\/skill:/i.test(before) || /^\/[a-z0-9._-]+$/i.test(before))) {
+				const loaded = await store.refreshSkills();
+				if (area.current && area.current.value.slice(0, area.current.selectionStart) !== before) return;
+				const next = slashItemsFor(before, activeSkillsFor(loaded, tab.agent, tab.session));
+				if (next !== undefined) setItems(next);
+			}
+			return;
 		}
 		const mention = /(?:^|\s)@([^\s@]*)$/.exec(before);
 		if (mention) {
@@ -242,13 +266,22 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 		if (el) focusAt(el, tab.draft, pos);
 	};
 
-	const take = (s: Suggestion) => {
+	const take = (s: Suggestion, forcedKind?: "slash" | "file") => {
 		const el = area.current!;
 		const cursor = el.selectionStart;
 		const before = text.slice(0, cursor);
-		const next = kind === "slash" ? `/${s.value} ` : `${before.replace(/@([^\s@]*)$/, `@${s.value} `)}`;
-		const whole = kind === "slash" ? next : next + text.slice(cursor);
-		const pos = kind === "slash" ? whole.length : next.length;
+		const activeKind = forcedKind ?? kind;
+		if (activeKind === "slash" && s.submenu) {
+			const whole = `/${s.value}`;
+			set(whole);
+			highlighted.current = undefined;
+			focusAt(el, whole, whole.length);
+			void suggest(whole, whole.length);
+			return;
+		}
+		const next = activeKind === "slash" ? `/${s.value} ` : `${before.replace(/@([^\s@]*)$/, `@${s.value} `)}`;
+		const whole = activeKind === "slash" ? next : next + text.slice(cursor);
+		const pos = activeKind === "slash" ? whole.length : next.length;
 		set(whole);
 		close();
 		focusAt(el, whole, pos);
@@ -259,7 +292,8 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 	const card = host?.card;
 	const send = async (whenBusy: "steer" | "queue") => {
 		const value = text.trim();
-		const command = value.startsWith("/") && !value.startsWith("//");
+		const skillRun = isSkillInvocation(value);
+		const command = value.startsWith("/") && !value.startsWith("//") && !skillRun;
 		if (!value && !tab.quotes.length && !tab.attachments.length) return;
 		recall.current = -1;
 		close();
@@ -269,6 +303,11 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 		if (above?.secret && value) {
 			set("");
 			return store.flash("Paste the key into the card above. Text typed here is not saved.", "warn", 7000);
+		}
+		if (isSkillSubmenu(value)) {
+			// An unfinished `/skill:` or `/skill:<pack>:`: open its sub-menu instead of discarding what was typed.
+			if (area.current) void suggest(text, area.current.selectionStart ?? text.length);
+			return;
 		}
 		if (command) {
 			tab.inputs.push(value);
@@ -298,9 +337,29 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 				e.preventDefault();
 				return take(s);
 			}
-			// A command typed out whole is run, not picked again.
-			const whole = e.key === "Enter" && !e.shiftKey && kind === "slash" && s.value === text.slice(1).trim();
+			// A command typed out whole is run, not picked again (namespace sub-menus always drill down).
+			const whole = e.key === "Enter" && !e.shiftKey && kind === "slash" && !s.submenu && s.value === text.slice(1).trim();
 			if (!whole && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Escape" || (e.key === "Enter" && !e.shiftKey))) return;
+		}
+		// Tab when the popup was closed (e.g. after Escape or moving the cursor back) re-triggers completion for `/` or `@`.
+		if (!items.length && e.key === "Tab" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && area.current) {
+			const cursor = area.current.selectionStart ?? text.length;
+			const before = text.slice(0, cursor);
+			const slash = slashItemsFor(before);
+			if (slash && slash.length) {
+				e.preventBaseUIHandler();
+				e.preventDefault();
+				if (slash.length === 1) return take(slash[0], "slash");
+				setKind("slash");
+				setItems(slash);
+				return;
+			}
+			if (/(?:^|\s)@([^\s@]*)$/.test(before)) {
+				e.preventBaseUIHandler();
+				e.preventDefault();
+				void suggest(text, cursor);
+				return;
+			}
 		}
 		e.preventBaseUIHandler();
 		if (e.code === "KeyS" && e.shiftKey && (e.metaKey || e.ctrlKey) && !e.altKey) {

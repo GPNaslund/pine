@@ -547,6 +547,10 @@ export interface Skill {
 	folder?: string;
 	/** The installed extension that brought this skill. */
 	fromExtension?: string;
+	/** Optional argument hint from SKILL.md frontmatter (`argument-hint:`). */
+	argumentHint?: string;
+	/** True when SKILL.md sets `disable-model-invocation: true`. */
+	disableModelInvocation?: boolean;
 	agent?: string;
 	session?: string;
 	instructions?: string;

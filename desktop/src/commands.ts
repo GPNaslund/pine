@@ -290,6 +290,7 @@ async function answer(args: string, allow: boolean): Promise<void> {
 /** Run what was typed after a slash. */
 export async function runSlash(text: string, tab: Tab | undefined): Promise<void> {
 	const [name, ...rest] = text.trim().split(/\s+/);
+	if (/^skill:(?:[^\s]*:)?$/i.test(name)) return store.flash("Name a skill after /skill:, for example /skill:tdd or /skill:<pack>:<name>.", "warn");
 	const cmd = COMMANDS.find((c) => c.name === name.toLowerCase());
 	if (!cmd) return store.flash(`There is no command /${name}. Type / to see them.`, "bad");
 	try {
