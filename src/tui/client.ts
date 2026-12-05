@@ -225,6 +225,7 @@ export class Client {
 	transcript = (task: number) => this.get<{ task: Task; entries: TranscriptEntry[] }>(`/tasks/${task}/transcript`);
 	cancel = (task: number) => this.post<{ cancelled: boolean }>(`/tasks/${task}/cancel`);
 	reset = (agent: string, session: string) => this.post<{ reset: boolean }>(`/agents/${agent}/reset`, { session });
+	untaint = (agent: string, session: string) => this.post<{ untainted: boolean }>(`/agents/${agent}/untaint`, { session });
 	todos = (agent: string, session: string) => this.get<Array<{ text: string; status: "pending" | "in_progress" | "done" }>>(`/agents/${agent}/todos?session=${encodeURIComponent(session)}`);
 	compact = (agent: string, session: string) => this.post<{ task: number }>(`/agents/${agent}/compact`, { session });
 	setThinking = (agent: string, level: string) => this.post<{ level: string }>(`/agents/${agent}/thinking`, { level });

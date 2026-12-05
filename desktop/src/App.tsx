@@ -1250,12 +1250,15 @@ function Asking() {
 	const s = useModel(store);
 	// A sign-in's choice is in none of these: its card is above the composer of its conversation.
 	const reqs = s.together();
+	const queue = s.waitingQueue();
 	// A list stays a list while it is open, down to its last row.
 	const list = useRef(false);
 	if (reqs.length > 1) list.current = true;
 	else if (!reqs.length || !isPlain(reqs[0])) list.current = false;
 	if (!reqs.length) return null;
-	return list.current ? <ApprovalsDialog reqs={reqs} /> : <ApprovalDialog key={reqs[0].id} req={reqs[0]} />;
+	if (list.current) return <ApprovalsDialog reqs={reqs} more={Math.max(0, queue.length - reqs.length)} />;
+	const pos = queue.findIndex((r) => r.id === reqs[0].id);
+	return <ApprovalDialog key={reqs[0].id} req={reqs[0]} position={pos >= 0 ? pos + 1 : 1} total={queue.length} />;
 }
 
 function Help({ close }: { close: () => void }) {

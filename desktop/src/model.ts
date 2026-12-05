@@ -4606,9 +4606,14 @@ export class Store extends Model {
 			}
 			// Bypass that stopped applying must not go unnoticed.
 			for (const t of this.tabs) {
-				if (t.kind !== "chat" || t.pauseNoted || !this.bypassPaused(t)) continue;
+				if (t.kind !== "chat") continue;
+				if (!this.bypassPaused(t)) {
+					t.pauseNoted = false;
+					continue;
+				}
+				if (t.pauseNoted) continue;
 				t.pauseNoted = true;
-				t.note(`Bypass is paused in this conversation because it has read outside content (${this.taints.get(`${t.agent}:${t.session}`)}).`, "warn", { lines: [{ text: "The agent asks again before critical actions and before sending anything out. Choose bypass again to move to a clean conversation or to bypass here anyway. A reset also starts over." }] });
+				t.note(`Bypass is paused in this conversation because it has read outside content (${this.taints.get(`${t.agent}:${t.session}`)}).`, "warn", { lines: [{ text: "The agent asks again before critical actions and before sending anything out. Trust the thread (/untaint), choose bypass again to move to a clean conversation or bypass here anyway, or reset to start over." }] });
 				t.touch();
 			}
 			this.touch();
@@ -4853,6 +4858,22 @@ export class Store extends Model {
 		if (!(await this.attempt(() => api.reset(tab.agent, tab.session)))) return;
 		this.freshen(tab);
 		void this.refreshConversations(tab.agent);
+	}
+
+	/** Clear a conversation's outside-content mark without resetting it (owner-only; refused on `~u` conversations). */
+	async untaint(agent: string, session: string): Promise<boolean> {
+		const r = await this.attempt(() => api.untaint(agent, session));
+		if (!r) return false;
+		this.taints.delete(`${agent}:${session}`);
+		for (const t of this.tabs) {
+			if (t.kind !== "chat" || t.agent !== agent || t.session !== session) continue;
+			t.pauseNoted = false;
+			t.touch();
+		}
+		this.touch();
+		await this.refreshTaints();
+		this.flash(r.untainted ? "Outside-content mark cleared for this conversation." : "This conversation has no outside-content mark.", "muted");
+		return r.untainted;
 	}
 
 	private freshen(t: Tab): void {
@@ -5371,15 +5392,30 @@ export class Store extends Model {
 		return isPlain(req) ? [...tab.approvals.values()].map((a) => a.req).filter(isPlain) : [req];
 	}
 
+	/**
+	 * Every dialog approval waiting in the same tab as the open dialog, in arrival order (excluding
+	 * sign-in choices, which live in a card above the composer). Lets a single-request dialog show
+	 * how many siblings are queued behind it.
+	 */
+	waitingQueue(): Approval[] {
+		const id = this.asking;
+		const tab = id ? this.tabs.find((t) => t.approvals.has(id)) : undefined;
+		const req = id ? tab?.approvals.get(id)?.req : undefined;
+		if (!tab || !req || isPick(req)) return [];
+		return [...tab.approvals.values()].map((a) => a.req).filter((r) => !isPick(r));
+	}
+
 	/** Answer every request of a list the same way. Only those given: one that came while this was on its way is not among them. */
 	async decideAll(reqs: Approval[], allow: boolean): Promise<void> {
 		await Promise.all(reqs.map((r) => this.decide(r.id, allow, false, undefined, true)));
 	}
 
-	/** The request the dialog is for is gone: the dialog goes on with the others it listed (`listed`, from before), or closes. */
-	private askingGone(id: string, listed: Approval[]): void {
+	/** The request the dialog is for is gone: the dialog goes on with the others it listed (`listed`, from before), or the next waiting sibling in that tab, or closes. */
+	private askingGone(id: string, listed: Approval[], from?: Tab): void {
 		if (this.asking !== id) return;
-		const left = listed.find((r) => r.id !== id && this.tabs.some((t) => t.approvals.has(r.id)));
+		const nextTab = from ?? this.active;
+		const left = listed.find((r) => r.id !== id && this.tabs.some((t) => t.approvals.has(r.id)))
+			?? (nextTab ? [...nextTab.approvals.values()].map((a) => a.req).find((r) => r.id !== id && !isPick(r) && !this.asked.has(r.id)) : undefined);
 		if (!left) return this.closeAsking();
 		this.asking = left.id;
 		this.asked.add(left.id);
@@ -5430,6 +5466,7 @@ export class Store extends Model {
 		const open = new Set(pending.map((p) => p.id));
 		const listed = this.together();
 		const was = this.asking;
+		const from = was ? this.tabs.find((t) => t.approvals.has(was)) : undefined;
 		for (const tab of this.tabs) {
 			for (const [id, item] of tab.approvals) {
 				if (open.has(id)) continue;
@@ -5440,7 +5477,7 @@ export class Store extends Model {
 				tab.touch();
 			}
 		}
-		if (was && !open.has(was)) this.askingGone(was, listed);
+		if (was && !open.has(was)) this.askingGone(was, listed, from);
 		this.touch();
 		this.badge();
 	}
@@ -5763,6 +5800,7 @@ export class Store extends Model {
 				this.takeAsk(tab, p, true);
 			} else if (e.topic === "approval/decided") {
 				const listed = this.together();
+				const from = this.tabs.find((t) => t.approvals.has(p.id));
 				for (const tab of this.tabs) {
 					const item = tab.approvals.get(p.id);
 					if (!item) continue;
@@ -5775,7 +5813,7 @@ export class Store extends Model {
 				}
 				this.asked.delete(p.id);
 				this.later.delete(p.id);
-				this.askingGone(p.id, listed);
+				this.askingGone(p.id, listed, from);
 				this.dirty.add(this);
 				this.badge();
 			}
@@ -6036,6 +6074,7 @@ export class Store extends Model {
 		// Its folder was changed, or a worktree made or discarded, elsewhere (a terminal UI): the chip and the side bar say where it works now.
 		else if (p.change === "folder") return void (await this.followWorktree(agent, session), this.touch());
 		else if (p.change === "model") return void (await this.followModel(agent, session), this.touch());
+		else if (p.change === "taint") return void (await this.refreshTaints());
 		void this.refreshConversations(agent);
 		this.touch();
 	}

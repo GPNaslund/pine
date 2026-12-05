@@ -34,6 +34,7 @@ test("manual: search finds stable landmark chapters, supports reading, paginatio
 		["telegram pairing code", /^source-types#telegram$/],
 		["bashTimeoutSec", /^configuration#/],
 		["sandbox safe manual auto bypass", /^security($|#)/],
+		["clear taint untaint outside content", /^(security|tui)($|#)/],
 		["event source subscribe", /^sources($|#)/],
 		["schedule cron route", /^events($|#)/],
 		["mcp server oauth", /^mcp($|#)/],

@@ -60,6 +60,13 @@ export const COMMANDS: Command[] = [
 	},
 	{ name: "unpin", title: "Unpin conversation", about: "Let pine remove this conversation after it goes unused for a while", chat: true, run: (_a, tab) => (chat(tab) ? store.pin(tab!, false) : undefined) },
 	{ name: "reset", title: "Start over", about: "Forget this conversation and start fresh", chat: true, run: menu("reset") },
+	{
+		name: "untaint", title: "Trust thread", about: "Clear this conversation's outside-content mark without resetting it", chat: true,
+		run: async (_a, tab) => {
+			const t = chat(tab);
+			if (t) await store.untaint(t.agent, t.session);
+		},
+	},
 	{ name: "undo", title: "Undo last message", about: "Restore the files the agent changed and put your message back in the message box", keys: "⇧⌘Z", chat: true, run: menu("undo") },
 	{ name: "branch", title: "Branch conversation", about: "Continue in a new conversation that starts as a copy of this one, which stays unchanged. You can also branch from one of your messages. --worktree puts the new conversation in a separate worktree", hint: "[--worktree]", chat: true, run: (args) => store.command(/(^|\s)(--worktree|-w)(\s|$)/.test(args) ? "branch-worktree" : "branch") },
 	{ name: "worktree", title: "Worktree", about: "Work in a separate checkout of the folder's repository, apart from other conversations. In a worktree, this merges, updates or discards it", chat: true, run: menu("worktree") },

@@ -1,13 +1,13 @@
 // Where the owner writes: the message, the files that go with it, and under it what the
 // conversation runs on (folder, model, reasoning, mode), each a click away.
 import { Combobox as ComboboxPrimitive } from "@base-ui/react";
-import { ArchiveIcon, ArrowUpIcon, ChevronDownIcon, ClockIcon, CpuIcon, EyeIcon, FileIcon, FolderIcon, MicIcon, PlusIcon, ShieldIcon, SparkleIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArchiveIcon, ArrowUpIcon, ChevronDownIcon, ClockIcon, CpuIcon, EyeIcon, FileIcon, FolderIcon, MicIcon, PlusIcon, ShieldCheckIcon, ShieldIcon, SparkleIcon, SquareIcon, XIcon } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Attachment as Chip, AttachmentAction, AttachmentActions, AttachmentGroup, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from "@/components/ui/attachment";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Combobox, ComboboxContent, ComboboxGroup, ComboboxItem, ComboboxList, useComboboxAnchor } from "@/components/ui/combobox";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
 import { HoverTooltip } from "@/components/hover-tooltip";
@@ -420,6 +420,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 	const mode = store.modeOf(tab);
 	const paused = store.bypassPaused(tab);
 	const tainted = store.taints.get(`${tab.agent}:${tab.session}`);
+	const untrusted = tab.session.endsWith("~u");
 	const goal = tab.goal && tab.goal.status !== "met" ? tab.goal : undefined;
 	const swarm = tab.swarm && (tab.swarm.status === "paused" || tab.swarm.status === "limit") ? tab.swarm : undefined;
 
@@ -454,6 +455,16 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 					<AlertAction>
 						<Button variant="link" size="xs" data-action="resume" onClick={() => void store.setSwarm(tab, "resume")}>Resume</Button>
 						<Button variant="link" size="xs" data-action="clear" onClick={() => void store.setSwarm(tab, "clear")}>Clear</Button>
+					</AlertAction>
+				</Alert>
+			) : null}
+			{paused && tainted && !untrusted ? (
+				<Alert data-notice="bypass-paused">
+					<EyeIcon />
+					<AlertTitle>Bypass paused after outside content</AlertTitle>
+					<AlertDescription className="truncate">This conversation read outside content ({tainted}), so critical actions and sending out ask again.</AlertDescription>
+					<AlertAction>
+						<Button variant="link" size="xs" data-action="untaint" onClick={() => void store.untaint(tab.agent, tab.session)}>Trust thread</Button>
 					</AlertAction>
 				</Alert>
 			) : null}
@@ -658,6 +669,20 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 										))}
 									</DropdownMenuRadioGroup>
 								</DropdownMenuGroup>
+								{tainted && !untrusted ? (
+									<>
+										<DropdownMenuSeparator />
+										<DropdownMenuGroup>
+											<DropdownMenuItem data-action="untaint" onClick={() => void store.untaint(tab.agent, tab.session)}>
+												<ShieldCheckIcon />
+												<span className="flex flex-col">
+													Trust thread
+													<span className="text-muted-foreground">Clear the outside-content mark ({tainted})</span>
+												</span>
+											</DropdownMenuItem>
+										</DropdownMenuGroup>
+									</>
+								) : null}
 							</DropdownMenuContent>
 						</DropdownMenu>
 						<HoverTooltip>
@@ -696,13 +721,35 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 							<TooltipContent>{tab.folder ? `Works in ${tab.folder}` : "Where this conversation works: the agent's workspace or one of your folders"}</TooltipContent>
 						</HoverTooltip>
 						{tainted ? (
-							<HoverTooltip>
-								<TooltipTrigger render={<Badge variant="secondary" className="min-w-0 shrink" tabIndex={0} />}>
-									<EyeIcon data-icon="inline-start" />
-									<span className="truncate @max-xl/bar:hidden">outside content</span>
-								</TooltipTrigger>
-								<TooltipContent>This conversation has read outside content ({tainted}), so the agent asks before sending anything out.</TooltipContent>
-							</HoverTooltip>
+							<div className="flex min-w-0 shrink items-center gap-1" data-mark="tainted">
+								<HoverTooltip>
+									<TooltipTrigger render={<Badge variant="secondary" className="min-w-0 shrink" tabIndex={0} />}>
+										<EyeIcon data-icon="inline-start" />
+										<span className="truncate @max-xl/bar:hidden">outside content</span>
+									</TooltipTrigger>
+									<TooltipContent>This conversation has read outside content ({tainted}), so the agent asks before sending anything out.</TooltipContent>
+								</HoverTooltip>
+								{!untrusted ? (
+									<HoverTooltip>
+										<TooltipTrigger
+											render={
+												<InputGroupButton
+													size="xs"
+													variant="ghost"
+													className="@max-md/bar:size-6 @max-md/bar:px-0!"
+													data-action="untaint"
+													aria-label="Trust thread"
+													onClick={() => void store.untaint(tab.agent, tab.session)}
+												/>
+											}
+										>
+											<ShieldCheckIcon data-icon="inline-start" />
+											<span className="@max-xl/bar:hidden">Trust thread</span>
+										</TooltipTrigger>
+										<TooltipContent>Clear the outside-content mark for this conversation (/untaint)</TooltipContent>
+									</HoverTooltip>
+								) : null}
+							</div>
 						) : null}
 						<span className="ml-auto" />
 						<HoverTooltip>

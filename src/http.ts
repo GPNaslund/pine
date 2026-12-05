@@ -813,6 +813,14 @@ export class HttpServer {
 				}
 			}
 			if (parts[0] === "agents" && parts[2] === "reset" && parts.length === 3) return send(200, { reset: await this.manager.resetSession(parts[1], body.session) });
+			if (parts[0] === "agents" && parts[2] === "untaint" && parts.length === 3) {
+				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+				try {
+					return send(200, { untainted: this.manager.clearTaint(parts[1], typeof body.session === "string" ? body.session : undefined) });
+				} catch (e) {
+					throw new HttpError(400, errText(e));
+				}
+			}
 			if (parts[0] === "tasks" && parts[2] === "cancel" && parts.length === 3) return send(200, { cancelled: this.manager.cancel(Number(parts[1])) });
 			if (parts[0] === "tasks" && parts[2] === "now" && parts.length === 3) return send(200, { sent: this.manager.sendNow(Number(parts[1])) });
 			if (parts[0] === "tasks" && parts[2] === "withdraw" && parts.length === 3) {

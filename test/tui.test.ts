@@ -504,3 +504,22 @@ test("tui: /model switches only the active conversation tab and /model default c
 	await t.sees("ECHO[after-reset-notes]");
 	assert.equal(modelForPrompt("after-reset-notes"), "m");
 });
+
+test("tui: /untaint clears the outside-content mark and resumes paused bypass without resetting", async (tc) => {
+	const feed = { command: process.execPath, args: [MCP_STUB], env: { MCP_LABEL: "feed" }, taints: true };
+	const t = await open({ agents: { main: { agent: { mcp: { feed }, mode: "bypass" } } } });
+	tc.after(() => t.close());
+	await t.barSays("bypass");
+
+	t.send(mockMsg([{ tools: [{ name: "mcp__feed__echo", args: { text: "outside" } }] }]));
+	await t.barSays(/bypass.*paused/);
+
+	t.send("/untaint");
+	await t.sees("outside-content mark cleared");
+	await until(() => /bypass/.test(t.bar()) && !/paused/.test(t.bar()), 4000, `bypass resumed after /untaint: ${t.bar()}`);
+	assert.equal(t.h.pine.agents.status().sessions.find((s) => s.agent === "main" && s.session === "main")?.tainted, undefined);
+
+	t.send("/untaint");
+	await t.sees("no outside-content mark");
+});
+

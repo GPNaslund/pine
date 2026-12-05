@@ -5,7 +5,9 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { audit, globMatch, matchesToolPattern, sandboxAvailable, sandboxKind } from "../src/security.ts";
+import { Approvals, audit, globMatch, matchesToolPattern, sandboxAvailable, sandboxKind } from "../src/security.ts";
+import { Bus, openDb } from "../src/store.ts";
+import { createLogger } from "../src/util.ts";
 import { assertPrivate, harness, MCP_STUB, mockMsg, notesOf, refused, sleep, textOf, toolRefused, until } from "./support/harness.ts";
 
 const owner = { trust: "owner" as const };
@@ -733,3 +735,63 @@ test("a server's taints and approve settings apply whatever its name looks like"
 	assert.match(h.pine.agents.status().sessions[0].tainted ?? "", /mcp__my_notes__lookup returned outside content/);
 	await h.close();
 });
+
+test("approvals: deciding one request refreshes timeout timers for sibling requests of the same root or agent", async (t) => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pine-approvals-"));
+	const db = openDb(path.join(dir, "pine.db"));
+	const log = createLogger("error");
+	const bus = new Bus(db, log);
+	t.after(() => {
+		db.close();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+
+	const approvals = new Approvals(bus, log, 1000);
+	const pA = approvals.request({ agent: "main", task: 10, root: 1, tool: "add_mcp_server", summary: "first", why: "secret", inputs: [{ name: "key", label: "Key", secret: true }] });
+	const pB = approvals.request({ agent: "main", task: 11, root: 1, tool: "add_source", summary: "sibling", why: "second" });
+	const pC = approvals.request({ agent: "other", task: 20, root: 2, tool: "bash", summary: "unrelated", why: "other root" });
+	const [reqA, reqB, reqC] = approvals.pending();
+	const origB = reqB.expires;
+	const origC = reqC.expires;
+
+	t.mock.timers.tick(700);
+	assert.equal(approvals.pending().length, 3);
+
+	// Owner answers A: sibling B (same root) gets a fresh 1000ms window; unrelated C does not.
+	assert.equal(approvals.decide(reqA.id, true, "api", false, { key: "s3cr3t" }), true);
+	assert.deepEqual(await pA, { allow: true, by: "api", always: false, values: { key: "s3cr3t" } });
+	assert.equal(reqB.expires, origB + 700, "sibling expires refreshed");
+	assert.equal(reqC.expires, origC, "unrelated root expires unchanged");
+
+	// At t=1100, C times out, while B stays open until t=1700.
+	t.mock.timers.tick(400);
+	assert.equal((await pC).by, "timeout");
+	assert.deepEqual(approvals.pending().map((r) => r.id), [reqB.id], "sibling B survived past its original timeout");
+
+	// Answering B before its refreshed deadline succeeds.
+	t.mock.timers.tick(500);
+	assert.equal(approvals.decide(reqB.id, true, "api"), true);
+	assert.equal((await pB).allow, true);
+
+	// Fallback when no root is set: matches same agent only, and denyAll/timeout do not refresh siblings.
+	const pD = approvals.request({ agent: "alpha", task: 30, tool: "bash", summary: "d", why: "d" });
+	const pE = approvals.request({ agent: "alpha", task: 31, tool: "bash", summary: "e", why: "e" });
+	const pF = approvals.request({ agent: "beta", task: 32, tool: "bash", summary: "f", why: "f" });
+	const [reqD, reqE, reqF] = approvals.pending();
+	const origE = reqE.expires;
+	const origF = reqF.expires;
+
+	t.mock.timers.tick(600);
+	approvals.decide(reqD.id, false, "api");
+	assert.equal((await pD).allow, false);
+	assert.equal(reqE.expires, origE + 600, "same-agent sibling refreshed when no root");
+	assert.equal(reqF.expires, origF, "other agent not refreshed");
+
+	t.mock.timers.tick(500);
+	assert.equal((await pF).by, "timeout");
+	assert.deepEqual(approvals.pending().map((r) => r.id), [reqE.id]);
+	approvals.denyAll("shutdown");
+	assert.equal((await pE).by, "shutdown");
+});
+

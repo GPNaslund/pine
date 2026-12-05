@@ -46,22 +46,24 @@ Renaming it carries them along.
 
 | An agent wants to | pine asks you |
 |---|---|
-| Add an MCP server | Always, in every mode, with its URL or command, who gets it, and what a command will reach |
-| Add a source that opens something new (a folder outside its workspace, a broker, a port), needs a secret, is trusted as yours, or is for all agents | Yes, with what it will do. Not for a folder inside its workspace |
-| Subscribe the agent from another conversation, or all agents | Yes. Deny it if you meant this conversation only |
-| Add a schedule or a skill for the agent from another conversation, or for all agents | Yes, with the times and task, or the instructions |
-| Remove something of the agent's (from another conversation) or of all agents | Yes |
+| Add an MCP server | Outside `bypass` (and always in every mode when it needs secret inputs), with its URL or command, who gets it, and what a command will reach |
+| Add a source that opens something new (a folder outside its workspace, a broker, a port), needs a secret, is trusted as yours, or is for all agents | Outside `bypass` (and always in every mode when it needs a secret), with what it will do. Not for a folder inside its workspace |
+| Subscribe the agent from another conversation, or all agents | Outside `bypass`. Deny it if you meant this conversation only |
+| Add a schedule or a skill for the agent from another conversation, or for all agents | Outside `bypass`, with the times and task, or the instructions |
+| Remove something of the agent's (from another conversation) or of all agents | Outside `bypass` |
 | Subscribe its own conversation, end its agent's subscription, add or remove what belongs to this conversation (or to itself, from its main conversation) | No |
-| Create an agent, change a setting, a route or an agent, register or remove a source type, add or remove a model server, add, change or remove a model | Always. For a new agent you see its id, purpose, model, tools and instructions |
+| Create, update or rename an agent, change a setting, manage conversations/groups, add or remove a route, decision model, model server or model | Outside `bypass` (and always in every mode for secret inputs such as a model server or decision model key). For a new agent you see its id, purpose, model, tools and instructions |
+| Remove an agent (`remove_agent`), register/remove a source type, or install/update/remove an extension | Always, in every mode, `bypass` included |
 
 When you register a new source type, the dialog flags it as a program and shows its size, imports,
-and file. For a model server, you confirm the address before pine sends any request, then enter its
-key in a second dialog.
+and file. For a model server, outside `bypass` you confirm the address before pine sends any
+request; if the server wants a key, pine always asks you to enter it in a second dialog (in `bypass`
+too).
 
-In manual mode, and after reading outside content, the "No" cases ask too (ending a subscription
-still asks only in manual mode). Plan mode blocks all setup changes. Listing tools (`sources`,
-`schedules`, `mcp_servers`, `skills`, `models`) never ask. See [security.md](security.md), "What
-asks you".
+In manual mode, and after reading outside content (outside active `bypass`), the "No" cases ask too
+(ending a subscription still asks only in manual mode). Plan mode blocks all setup changes. Listing
+tools (`sources`, `schedules`, `mcp_servers`, `skills`, `models`) never ask. See
+[security.md](security.md), "What asks you".
 
 Once a conversation has read outside content (a web page or someone else's message):
 
@@ -69,10 +71,15 @@ Once a conversation has read outside content (a web page or someone else's messa
   `set_setting`, `set_conversation`, `remove_conversation`, `rename_group`, `remove_group`,
   `sign_in`, `sign_out`, `sign_in_mcp_server`, `add_source_type`, `add_extension`,
   `update_extension`, `remove_extension`, `add_model_server`, `add_model`, `configure_model`, and
-  any route with `trust: "owner"`. Start a new conversation or run `/reset` instead.
+  any route with `trust: "owner"`. Clear the outside-content mark with `/untaint` ("Trust thread" in
+  the Pine app), start a new conversation, or run `/reset` instead. When you explicitly keep
+  `bypass` on a marked conversation ("bypass here anyway" or `security.bypassWhenTainted`), routine
+  admin and model tools are unblocked while `add_extension`, `update_extension`, `remove_extension`,
+  `add_source_type`, and sign-in tools stay refused.
 - pine asks before running `add_route`, `remove_route`, `add_decision_model`, or
-  `remove_decision_model`, naming the outside content.
-- pine shows every `add_skill` with its instructions and every `add_schedule` with its task.
+  `remove_decision_model`, naming the outside content (unless `bypass` is kept active).
+- pine shows every `add_skill` with its instructions and every `add_schedule` with its task (unless
+  `bypass` is kept active).
 
 ## The main agent administers pine
 

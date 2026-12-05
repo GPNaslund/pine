@@ -65,17 +65,17 @@ agent. Whatever is added to pine that is kept by agent goes into `eraseAgent` to
 `renameAgent` beside it, which is the same list the other way round: what one takes away, the
 other moves (`rename_agent`, the control API and `pine agent rename` alike). Each change is
 a few named values that are checked one by one, never text into a file; it is put to the
-owner in every mode; the configuration is read back through `loadConfig` and the file put
+owner outside `bypass` mode (in `bypass` mode, routine setup and admin calls without secret `inputs` skip the modal, while calls with `inputs`, `add_extension`/`update_extension`/`remove_extension`, `add_source_type`/`remove_source_type`, and `remove_agent` still confirm in every mode); the configuration is read back through `loadConfig` and the file put
 back if it does not load; and the ones that change something are refused in a tainted
-conversation without asking, except routes and decision models (`add_route`, `remove_route`,
+conversation without asking (unless the owner explicitly keeps `bypass` there via `bypassAnyway` or `security.bypassWhenTainted`, which unblocks routine admin and model tools while keeping extensions, `add_source_type`, and sign-in tools refused), except routes and decision models (`add_route`, `remove_route`,
 `add_decision_model`, `remove_decision_model`), which are event plumbing that such a conversation
 is often building: they are put to the owner with the outside content named (`afterOutside`), and
-a route with `trust: "owner"` stays refused there. A new setting gets an entry in `SETTINGS` with what a value has
+a route with `trust: "owner"` stays refused there outside active `bypass`. A new setting gets an entry in `SETTINGS` with what a value has
 to be, never a way to write a key by name. For another agent the main agent uses the tools
 that agent has itself (`FOR_ANY_AGENT`, the end of `pineTools`): the call is handed to that
 agent's own tool with a stand-in for its conversation, so there is one implementation and
 one set of rules. Do not write a second road for "the admin does X to agent Y". What takes
-something away from another agent asks the owner in every case. A new kind of thing an agent can set up follows the same scopes and
+something away from another agent asks the owner in every non-`bypass` mode. A new kind of thing an agent can set up follows the same scopes and
 wording (`scopeOf`, `forWhom`, `whoIs` in `src/tools.ts`), not rules of its own.
 What an agent writes and pine reads back is text for a prompt, never code or
 configuration: `AGENTS.md`, `SOUL.md`, `TOOLS.md` and `MEMORY.md` at the top of its workspace
@@ -192,6 +192,9 @@ kind: a schedule with `start` fires each time pine is up (`Scheduler.started`, c
 `startPine`), with the owner's trust like every schedule and under the same questions, and
 it is how an agent acts at the start. `pine/started` itself stays untrusted. Children
 inherit the weaker trust (`AgentManager.submit`).
+Clearing a conversation's outside-content mark (`AgentManager.clearTaint`, `POST /agents/:id/untaint`,
+`/untaint`) is owner-only through the control API: never expose it as an agent tool, and refuse
+`~u` conversations started by outside content.
 A goal (`src/goals.ts`) calls an agent again in the owner's name too. Only the owner sets,
 resumes or clears one, through the control API; there is no tool for it, and a run started
 from outside has none. The task that continues the agent holds the owner's objective and

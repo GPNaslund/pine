@@ -48,7 +48,7 @@ test("mcp servers can be added and removed in the files without losing what else
 test("an agent proposes a remote server, the owner confirms, and it works without a restart", async (t) => {
 	const stub = await httpMcp();
 	t.after(() => stub.close());
-	const h = await harness({ pine: { main: "main", routes: [{ on: "hook/in", agent: "main" }] }, agents: { main: { agent: { mode: "bypass" } }, gonzo: {} } });
+	const h = await harness({ pine: { main: "main", routes: [{ on: "hook/in", agent: "main" }] }, agents: { main: { agent: { mode: "auto" } }, gonzo: {} } });
 	const asked: any[] = [];
 	let allow = false;
 	h.pine.bus.subscribe("approval/requested", (e) => {
@@ -60,7 +60,7 @@ test("an agent proposes a remote server, the owner confirms, and it works withou
 	// Refused: nothing changes, and the agent is told how the owner can do it.
 	const no = await h.pine.agents.run({ agent: "main", prompt: propose, ...owner });
 	assert.ok(no.text.includes("test") && no.text.includes("pine mcp add notes"), no.text);
-	assert.equal(asked.length, 1, "asked even in bypass mode: this changes pine itself");
+	assert.equal(asked.length, 1, "asked in auto mode: this changes pine itself");
 	assert.ok(asked[0].summary.includes("notes") && asked[0].summary.includes(stub.url) && /ALL agents/i.test(asked[0].summary));
 	assert.equal(JSON.parse(fs.readFileSync(path.join(h.home, "pine.json"), "utf8")).mcp, undefined);
 

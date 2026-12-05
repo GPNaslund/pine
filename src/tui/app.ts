@@ -3079,6 +3079,17 @@ export class PineTui {
 				},
 			},
 			{
+				name: "untaint", description: "Clear this conversation's outside-content mark without resetting it",
+				run: async () => {
+					const t = chat();
+					if (!t) return;
+					const { untainted } = await this.client.untaint(t.agent, t.session);
+					t.pauseNoted = false;
+					await this.refreshTaints();
+					this.say(t, untainted ? c.gray("outside-content mark cleared for this conversation.") : c.gray("this conversation has no outside-content mark."));
+				},
+			},
+			{
 				name: "branch", description: "Go on in a new conversation from one of your messages, or from all of this one; this one stays as it is. --worktree: the new one works in a separate worktree", argumentHint: "[--worktree] [name]",
 				run: async (raw) => {
 					const t = chat();
@@ -3747,7 +3758,7 @@ export class PineTui {
 		else if (p.change === "model" && showing.length) {
 			const res = await this.client.sessionModel(agent, showing[0].session).catch(() => undefined);
 			if (res) for (const t of showing) t.model = res.override;
-		}
+		} else if (p.change === "taint") await this.refreshTaints();
 		this.tui.requestRender();
 	}
 
@@ -4055,7 +4066,7 @@ export class PineTui {
 			for (const t of this.tabs) {
 				if (t.kind !== "chat" || t.pauseNoted || !this.bypassPaused(t)) continue;
 				t.pauseNoted = true;
-				this.say(t, c.yellow(`bypass is paused in this conversation: it has read outside content (${this.taints.get(`${t.agent}:${t.session}`)}).\n`) + c.gray("The agent works as in auto mode: it asks before a critical action and before it sends something out. /mode bypass offers a clean conversation or bypass here anyway; /reset starts over."));
+				this.say(t, c.yellow(`bypass is paused in this conversation: it has read outside content (${this.taints.get(`${t.agent}:${t.session}`)}).\n`) + c.gray("The agent works as in auto mode: it asks before a critical action and before it sends something out. /untaint clears the mark; /mode bypass offers a clean conversation or bypass here anyway; /reset starts over."));
 			}
 			this.tui.requestRender();
 		} catch {

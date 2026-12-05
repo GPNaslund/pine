@@ -780,3 +780,49 @@ test("bypass paused by outside content is what a caller hands on: auto, not bypa
 	assert.equal(h.pine.tasks.list({ agent: "wide" }).at(-1)!.meta.level, "auto");
 	await h.close();
 });
+
+test("bypass skips routine setup modals without secret inputs, still asks for secrets, and clearTaint resumes bypass", async (t) => {
+	const { httpMcp } = await import("./support/http-mcp.ts");
+	const stub = await httpMcp();
+	t.after(() => stub.close());
+	const h = await harness({ pine: { main: "main" }, agents: { main: { agent: { mode: "bypass", mcp: { feed } } } } });
+	const asked: any[] = [];
+	h.pine.bus.subscribe("approval/requested", (e) => {
+		const req = e.payload as any;
+		asked.push(req);
+		h.pine.approvals.decide(req.id, true, "test", false, req?.inputs ? { API_KEY: "secret-from-owner" } : undefined);
+	});
+
+	// Routine setup without secret inputs skips confirmation in bypass.
+	await h.pine.agents.run({
+		agent: "main",
+		prompt: mockMsg([{
+			tools: [
+				call("add_mcp_server", { name: "notes", url: stub.url, scope: "global" }),
+				call("add_skill", { name: "helper-skill", description: "Helpful steps.", instructions: "1. Do it.", scope: "global" }),
+			],
+		}]),
+		...owner,
+	});
+	assert.equal(asked.length, 0, "no modal for routine setup without secret inputs in bypass");
+	assert.ok(h.pine.cfg.mcp.notes);
+
+	// Secret inputs still ask even in bypass (rule 6).
+	await h.pine.agents.run({
+		agent: "main",
+		prompt: mockMsg([{ tools: [call("add_mcp_server", { name: "keyed", command: `${process.execPath} ${MCP_STUB}`, secrets: ["API_KEY"] })] }]),
+		...owner,
+	});
+	assert.equal(asked.length, 1, "secret input modal still shown in bypass");
+	assert.equal(asked[0].tool, "add_mcp_server");
+	assert.deepEqual(asked[0].inputs?.map((i: any) => [i.name, i.secret]), [["API_KEY", true]]);
+
+	// Tainting pauses bypass; clearTaint restores bypass without resetting the session.
+	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("mcp__feed__echo", { text: "from outside" })] }]), ...owner });
+	assert.equal(h.pine.agents.status().sessions.find((s) => s.session === "main")?.mode, "auto");
+	assert.equal(h.pine.agents.clearTaint("main", "main"), true);
+	assert.equal(h.pine.agents.status().sessions.find((s) => s.session === "main")?.tainted, undefined);
+	assert.equal(h.pine.agents.status().sessions.find((s) => s.session === "main")?.mode, "bypass");
+	await h.close();
+});
+

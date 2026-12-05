@@ -2825,7 +2825,7 @@ export class AgentManager {
 	 * works now, a UI asks. Nothing is kept of it: what is kept is the list of tabs, which a UI
 	 * that starts later opens.
 	 */
-	conversationChanged(change: "open" | "close" | "rename" | "remove" | "pin" | "folder" | "group" | "model", agentId: string, session: string, to?: string): void {
+	conversationChanged(change: "open" | "close" | "rename" | "remove" | "pin" | "folder" | "group" | "model" | "taint", agentId: string, session: string, to?: string): void {
 		this.bus.publish("pine/conversation", { change, agent: agentId, session, ...(to ? { to } : {}) }, { persist: false, source: "pine" });
 	}
 
@@ -5549,6 +5549,38 @@ export class AgentManager {
 	}
 
 	/**
+	 * Clear the outside-content mark of an owner conversation without resetting it.
+	 * Owner-only (control API); never exposed as an agent tool (rule 3).
+	 */
+	clearTaint(agentId: string, session = "main"): boolean {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		if (session.endsWith("~u")) throw new Error("that conversation was started by outside content");
+		const key = sessionKey(session);
+		const perm = `${agentId}:${key}`;
+		let cleared = false;
+		if (this.kv.get<string>(`taint:${perm}`)) {
+			this.kv.set(`taint:${perm}`, null);
+			cleared = true;
+		}
+		if (this.bypassAnyway.delete(perm)) cleared = true;
+		for (const live of this.lives.values()) {
+			if (live.trust === "untrusted") continue;
+			if (live.perm !== perm && `${live.agent.id}:${live.key}` !== perm) continue;
+			if (live.tainted) {
+				live.tainted = undefined;
+				cleared = true;
+			}
+			live.syncGrants();
+		}
+		if (cleared) {
+			this.log.info(`session ${agentId}/${key}: outside-content mark cleared by the owner`);
+			this.conversationChanged("taint", agentId, key);
+		}
+		return cleared;
+	}
+
+	/**
 	 * Where the guard of the bundled browser reads which local addresses a conversation may open.
 	 * The guard is another process, so a yes reaches it through this file. It lies in pine's home,
 	 * which no agent can write.
@@ -5667,7 +5699,11 @@ export class AgentManager {
 		// Where the call works with the owner's account ("auto", "bypass") there is no sandbox: an empty prefix.
 		// What the agent's event sources received is its to read. Looked up for every call: a
 		// subscription made a moment ago counts, and one that has ended no longer does.
-		const sourceFiles = () => void (roots.sources = received(cfg, roots, this.sources?.filesFor(agent.id) ?? []));
+		const sourceFiles = () => {
+			roots.sources = received(cfg, roots, this.sources?.filesFor(agent.id) ?? []);
+			const pid = String(live.session?.model?.provider ?? "").startsWith(ACP_PREFIX) ? piSessionId(live.session) : undefined;
+			roots.acpRead = pid ? this.acp.readableDirs(pid) : [];
+		};
 		sourceFiles();
 		const jail = sandboxed ? (variant: SandboxVariant = live.variant(), tag?: string) => (isOpen(variant) ? [] : (sourceFiles(), sandboxArgv(cfg, agent, roots, variant, network, tag))) : undefined;
 		/** Whether the call that is about to run meets a sandbox. */
@@ -6256,7 +6292,7 @@ export class AgentManager {
 					if (!jail && this.effectiveLevel(agent, live) === "safe") return { block: true, reason: "Not run: you are in safe mode, which runs your shell in a sandbox, and this machine has none. Your file tools work. Tell your owner what you wanted to run: they can switch you to auto mode, where your shell runs with their rights." };
 					// Without a sandbox nothing of the operating system keeps a command out of pine's own
 					// files. What the command names is read instead (pineOwn): a net, said to be one.
-					const own = boxed() ? undefined : pineOwn(command, { home: roots.home, own: [...roots.ownedRead, ...roots.ownedWrite], received: roots.sources, code: realish(PINE_ROOT), cwd: roots.cwd, ownerHome: realish(os.homedir()), port: cfg.http ? cfg.http.port : undefined });
+					const own = boxed() ? undefined : pineOwn(command, { home: roots.home, own: [...roots.ownedRead, ...roots.ownedWrite], received: roots.sources, acpRead: roots.acpRead, code: realish(PINE_ROOT), cwd: roots.cwd, ownerHome: realish(os.homedir()), port: cfg.http ? cfg.http.port : undefined });
 					if (own) return { block: true, reason: pineOwnRefusal(own) };
 				}
 				const fileKind = FILE_TOOLS[tool];
@@ -6565,7 +6601,7 @@ export class AgentManager {
 		if (mode === "plan") {
 			// said above
 		} else if (mode === "bypass") lines.push("Mode: bypass. This replaces the limits in your instructions: your shell and file tools now reach your owner's whole user account and the network, and nothing waits for approval. Only pine's own configuration and code stay closed. If you said earlier that something was out of reach, that is no longer true; try it. Act with the care this deserves.");
-		else if (agent.mode === "bypass") lines.push("Mode: your owner chose bypass, but it is paused in this conversation because the conversation has read outside content. The normal limits apply. If your owner asks why something is still refused, say that, and that /reset (or a new conversation) gives a clean one.");
+		else if (agent.mode === "bypass") lines.push('Mode: your owner chose bypass, but it is paused in this conversation because the conversation has read outside content. The normal limits apply. If your owner asks why something is still refused, say that, and that /untaint (or "Trust thread") clears the mark, or /reset (or a new conversation) gives a clean one.');
 		else if (mode === "manual") lines.push("Mode: manual. Every action that changes or sends something waits for your owner's go-ahead. Say what you are about to do before you do it.");
 		else if (live.wide()) lines.push("Mode: auto. You work freely; nothing waits for approval except what your owner set up to ask.");
 		// (Not to search the whole disk: a model that does not find a file where it looked first tends to try "find /",

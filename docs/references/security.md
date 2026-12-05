@@ -62,11 +62,15 @@ held to the caller's mode where that is stricter ([agents.md](agents.md), "Handi
 agent").
 
 **Bypass is paused after outside content**, since bypass plus a hostile page is your whole account.
-The conversation works as in `auto` until it is reset. The terminal UI shows "bypass (paused)", and
-the agent is told. To keep bypass, answer "bypass in this one anyway" when you choose bypass in
-such a conversation (until a reset or a mode change), or set
-`"security": { "bypassWhenTainted": true }` (named by `pine check`). Calls there then pass
-the guards on instruction files and git settings without asking.
+The conversation works as in `auto` until the outside-content mark is cleared or the conversation is
+reset. The terminal UI shows "bypass (paused)", and the agent is told. To clear the outside-content
+mark without resetting, run `/untaint` (or "Trust thread" in the Pine app). To keep bypass on a
+marked conversation, answer "bypass in this one anyway" when you choose bypass there (until a reset,
+`/untaint`, or a mode change), or set `"security": { "bypassWhenTainted": true }` (named by
+`pine check`). When bypass is active (including with bypass-anyway or `bypassWhenTainted`), calls
+pass the guards on instruction files and git settings without asking, and routine setup/admin tools
+run without confirmation modals (secret inputs, host extensions/source types, and `remove_agent`
+still confirm; extensions and `add_source_type` remain refused when tainted).
 
 ### Plan mode
 
@@ -366,7 +370,8 @@ Pine app, which list several waiting at once together, to allow or deny with one
 ([tui.md](tui.md#several-at-once)), with buttons in Telegram, one message for each (an agent's own
 bot shows only its approvals), or through
 `pine approvals`, `pine approve <id>` and `pine deny <id>`. No answer within
-`security.approvalTimeout` means no. An agent's question (`question`) is no approval and holds
+`security.approvalTimeout` means no; answering one approval refreshes the timeout window for any
+remaining sibling approvals of the same turn/agent waiting behind it. An agent's question (`question`) is no approval and holds
 nothing: the agent asks and its turn goes on or ends. You answer it with your next message in that
 conversation, when you like, or not at all.
 
@@ -377,10 +382,12 @@ rights"), until a reset or a restart. It is not offered for what you set to ask 
 `approve` list, `"approve": "always"`). A yes from before the conversation read outside content is
 asked again.
 
-`security.taint` sets how long the mark lasts: `session` (default) until a reset (`/reset`,
-`pine reset`), since the text is still in the context; `run` until the task ends (weaker); `off`
-never. Runs started from outside stay restricted either way. Taking back the message that brought
-the outside content in clears the mark ([coding.md](coding.md), "Taking a message back"). A branch
+`security.taint` sets how long the mark lasts: `session` (default) until you clear it with `/untaint`
+("Trust thread" in the Pine app, `POST /agents/<id>/untaint`) or reset (`/reset`, `pine reset`),
+since the text is still in the context; `run` until the task ends (weaker); `off` never. Only you
+can clear the mark (no agent tool exists for it), and runs started from outside (`~u`) stay
+restricted either way. Taking back the message that brought the outside content in clears the mark
+([coding.md](coding.md), "Taking a message back"). A branch
 ([agents.md](agents.md#branching-a-conversation)) starts with the mark at that point, without what
 you allowed the original.
 

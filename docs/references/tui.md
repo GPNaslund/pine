@@ -128,6 +128,7 @@ Type `/` for the list; keep typing to narrow it.
 | `/pin`, `/unpin` | Keep this conversation however long it is unused, or stop |
 | `/group [name\|-]` | Puts this conversation and its branches into a group, made if new; `-` takes it out ([agents.md](agents.md#groups-of-conversations)) |
 | `/reset` | Starts this conversation fresh and clears "outside content" |
+| `/untaint` | Clears this conversation's "outside content" mark without resetting its history |
 | `/undo` | Takes back your last message, to ask again differently: stops what the agent did, reverts the files it changed, puts your text back in the input. Repeat for earlier ones ([coding.md](coding.md), "Taking a message back") |
 | `/redo` | Brings back what `/undo` took, until you send a new message |
 | `/compact` | Shortens the conversation: the earlier part becomes a summary, freeing context. Waits its turn like a message |

@@ -132,7 +132,7 @@ const SYNONYMS: string[][] = [
 	["cache", "cached", "caching", "kv", "slot", "warm", "reread", "reprocess", "reprocessing", "kept", "prefix", "page", "paging"],
 	// Not "redo": it is the opposite of undo, and with it every undo part outranked the parts about /redo.
 	["undo", "revert", "rollback", "rewind", "restore", "checkpoint", "snapshot", "unsend", "mistake"],
-	["taint", "tainted", "outside", "untrusted", "injection", "external", "hostile"],
+	["taint", "tainted", "untaint", "outside", "untrusted", "injection", "external", "hostile"],
 	["trust", "owner", "trusted", "yours"],
 	["scope", "local", "global"],
 	["global", "everyone", "all", "shared", "every"],

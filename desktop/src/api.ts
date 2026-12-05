@@ -923,6 +923,7 @@ export const api = {
 	sendNow: (task: number) => post<{ sent: boolean }>(`/tasks/${task}/now`),
 	withdraw: (task: number) => post<WithdrawResult>(`/tasks/${task}/withdraw`),
 	reset: (agent: string, session: string) => post<{ reset: boolean }>(`${a(agent)}/reset`, { session }),
+	untaint: (agent: string, session?: string) => post<{ untainted: boolean }>(`${a(agent)}/untaint`, session !== undefined ? { session } : {}),
 	compact: (agent: string, session: string) => post<{ task: number }>(`${a(agent)}/compact`, { session }),
 	/** Take back the last message of the owner's; with `to`, that message of theirs and every later one. */
 	undo: (agent: string, session: string, to?: number) => post<UndoResult>(`${a(agent)}/undo`, { session, ...(to !== undefined ? { to } : {}) }),
