@@ -1444,13 +1444,12 @@ function ScrollMemory({ tab, root, initial }: { tab: Tab; root: RefObject<HTMLEl
 		};
 		if (restoring) {
 			apply();
-			frame = requestAnimationFrame(() => {
+			frame = requestAnimationFrame(apply);
+			// Schedule independently of rAF: in an occluded Electron window backgroundThrottling pauses rAF.
+			later = setTimeout(() => {
 				apply();
-				later = setTimeout(() => {
-					apply();
-					restoring = false;
-				}, 80);
-			});
+				restoring = false;
+			}, 80);
 		}
 		const onScroll = () => {
 			if (restoring) return;
@@ -1646,15 +1645,25 @@ export function Conversation({ tab }: { tab: Tab }) {
 	const scroll = store.agent(tab.agent)?.scroll ?? "top";
 	// What the conversation held when this view of it was opened: its history, or what was said while another tab
 	// was in front. With "top", Message Scroller goes to a message of the owner's when it arrives (`scrollAnchor`),
-	// and takes for arrived whichever such message it has not gone to yet. So one that was there from the start is
-	// no anchor: it would be gone to, the oldest first, as soon as a line of the list is exchanged for another
-	// (the mark before the last message for a message that comes), and the view would jump to the very top. For
-	// the same reason the list starts again when the agent's `scroll` changes: what came under "follow" was never
-	// gone to, and would all be gone to at once.
+	// and takes for arrived whichever such message it has not gone to yet. Any message that was there from the start,
+	// or already committed in an earlier render, must not stay an anchor: if an earlier turn missed Message Scroller's
+	// handled WeakSet (e.g. Checkpoint removed in the same batch as a new turn), a later net-zero mutation such as
+	// `foldWords` makes Message Scroller scan from index 0 and jump all the way back to the earliest unhandled anchor.
+	// Keeping `anchored` retired after each commit ensures at most the single newest user message is anchored on arrival.
 	const before = useRef<Set<number> | undefined>(undefined);
+	const anchored = useRef<Set<number> | undefined>(undefined);
 	const scrolled = useRef(scroll);
-	if (loaded && (!before.current || scrolled.current !== scroll)) before.current = new Set(tab.items.map((item) => item.id));
+	if (loaded && (!before.current || scrolled.current !== scroll)) {
+		const ids = tab.items.map((item) => item.id);
+		before.current = new Set(ids);
+		anchored.current = new Set(ids);
+	}
 	scrolled.current = scroll;
+	const anchorId = scroll === "top" ? tab.items.findLast((it) => it.t === "user" && !anchored.current?.has(it.id))?.id : undefined;
+	useEffect(() => {
+		if (!loaded || !anchored.current) return;
+		for (const item of tab.items) anchored.current.add(item.id);
+	});
 	// The owner's latest message, when it came after this view was opened. While the view goes to it (or, with
 	// "follow", to the end below it) the viewport scrolls smoothly: Message Scroller scrolls at once, and the
 	// viewport's own smooth scrolling turns that scroll into an animation without taking its place.
@@ -1702,7 +1711,6 @@ export function Conversation({ tab }: { tab: Tab }) {
 				// Message Scroller follows what arrives while the reader is at the end, holds still when
 				// they went up, and brings them back with its button. A tab opens at its end unless a scrolled-up position was saved.
 				<MessageScrollerProvider autoScroll defaultScrollPosition={savedScroll > 0 ? "start" : "end"}>
-					{chat ? <ScrollMemory tab={tab} root={scroller} initial={savedScroll} /> : null}
 					<QuoteJump tab={tab} root={scroller} />
 					<BookmarkJump tab={tab} root={scroller} />
 					<FollowSent sent={scroll === "follow" ? sent : undefined} />
@@ -1745,7 +1753,7 @@ export function Conversation({ tab }: { tab: Tab }) {
 													<Checkpoint tab={tab} />
 												</MessageScrollerItem>
 											) : null}
-											<MessageScrollerItem messageId={String(item.id)} scrollAnchor={scroll === "top" && item.t === "user" && !before.current?.has(item.id)}>
+											<MessageScrollerItem messageId={String(item.id)} scrollAnchor={item.id === anchorId}>
 												<Row item={item} v={item.v} tab={tab} last={item.id === lastOwner} />
 											</MessageScrollerItem>
 										</Fragment>
@@ -1755,6 +1763,8 @@ export function Conversation({ tab }: { tab: Tab }) {
 						</MessageScrollViewport>
 						<MessageScrollerButton />
 					</MessageScrollArea>
+					{/* After MessageScrollArea so its layout effect runs after MessageScrollContent applies defaultScrollPosition="start". */}
+					{chat ? <ScrollMemory tab={tab} root={scroller} initial={savedScroll} /> : null}
 				</MessageScrollerProvider>
 			)}
 			<div className="flex min-h-0 flex-col px-4 pb-4">
