@@ -1470,7 +1470,7 @@ export class AgentManager {
 				const entry: Steering = { id: steered.id, text, said, images, read: false };
 				live.steering.push(entry);
 				this.queueSteer(live, entry);
-				this.bus.publish(`agent/${agent.id}/steered`, { task: into.id, by: steered.id, agent: agent.id, session, kind: steered.kind, prompt: truncate(prompt, 2000), quotes: shortQuotes(quotes), body: body === undefined ? undefined : truncate(body, 2000), depth: 0 }, { persist: false, source: `agent:${agent.id}` });
+				this.bus.publish(`agent/${agent.id}/steered`, { task: into.id, by: steered.id, agent: agent.id, session, kind: steered.kind, prompt: truncate(prompt, 2000), images: images?.length || undefined, quotes: shortQuotes(quotes), body: body === undefined ? undefined : truncate(body, 2000), depth: 0 }, { persist: false, source: `agent:${agent.id}` });
 				return steered;
 			}
 		}
