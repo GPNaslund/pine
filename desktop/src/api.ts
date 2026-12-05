@@ -3,9 +3,26 @@ import { bridge, MEDIA_BASE } from "./bridge.ts";
 import type { ThemeEntry } from "./theme.ts";
 import type { SentQuote } from "../../src/quotes.ts";
 import type { Bookmark, NewBookmark } from "../../src/bookmarks.ts";
-import type { GitBrief } from "../../src/workspace-view.ts";
-
-export type { GitBrief };
+export interface GitBrief {
+	/** Checked-out branch name (or a short commit hash when detached). */
+	branch?: string;
+	/** Upstream tracking branch, or the base branch a worktree compares against. */
+	base?: string;
+	/** Commits ahead of upstream (or ahead of base for a worktree). */
+	ahead: number;
+	/** Commits behind upstream (or behind base for a worktree). */
+	behind: number;
+	/** Uncommitted or untracked files. */
+	dirty: number;
+	/** Uncommitted added lines (tracked diff + untracked text files), present when > 0. */
+	added?: number;
+	/** Uncommitted deleted lines (tracked diff), present when > 0. */
+	removed?: number;
+	/** Worktree only: nothing remains to merge into its base. */
+	merged?: boolean;
+	/** Worktree only: the checkout folder is gone from disk. */
+	gone?: boolean;
+}
 
 export interface GitStatus {
 	folders: Record<string, GitBrief>;

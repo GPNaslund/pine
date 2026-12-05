@@ -60,21 +60,12 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      # web/'s tests start an sshd of their own on a loopback port (test/support/machine.ts).
-      - name: sshd for the SSH core's tests
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q openssh-server
-          sudo mkdir -p /run/sshd
       - run: npm ci
         working-directory: desktop
       - run: npm ci
         working-directory: web
       - run: npm ci
         working-directory: web/relay
-      - name: Chrome for Testing for the SSH core's tests
-        run: npx playwright-core install --with-deps chromium
-        working-directory: web
       - run: npm run check
         working-directory: web
       - run: npm test

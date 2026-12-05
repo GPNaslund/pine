@@ -84,51 +84,31 @@ For contributors. Ground rules for what to test (and what not to test) live in [
     with another. A test calls the store method a click would call and reads the store. What the page
     does belongs here, whatever it looks like: a new behaviour of the page gets a test of this kind, and
     where the behaviour sits in a component it is moved into the store first.
-  - `desktop/test/app/*.test.ts` start the real app (Electron, driven by Playwright through its
-    window), and are few on purpose: the app from end to end once (`start.test.ts`), what the main
-    process does with a pine (`attach.test.ts`, `restart.test.ts`, `prefs.test.ts`, `self-update.test.ts`)
-    and the security boundaries only the real renderer has (`outside-content.test.ts`,
-    `view-frame.test.ts`). Each test starts an app, a home and a pine of its own with `startApp()` in
-    `desktop/test/support/app.ts` and closes them: no test follows another in one window. A new file
-    there says at its top why the real app is needed.
-  The app is started only through `launchApp` (which `startApp` uses): the build of the run, never
-  `desktop/dist`, and without a screen (`PINE_DESKTOP_HEADLESS`, for tests only: `electron/main.ts`
-  makes the window and never shows it, and the page goes on drawing as in a window in front), so a
-  run can be left alone on a computer that is being used, and nothing the owner does there reaches a
-  test. It also notes what the app would do in the owner's own session instead of doing it (`quiet`:
-  a notification, the clipboard, an address opened in the browser, a file shown in the Finder, open
-  at login, a dialog of the system's), in `globalThis.quiet` of the main process; a test about one of
-  them replaces it again. A new thing the main process does outside its window goes into `quiet`.
-  The runner (`desktop/scripts/test.mjs`) builds the app only when a file of `test/app` is asked for,
-  gives a run a temp folder of its own (`TMPDIR`), ends what a test left running and removes the
-  folder, and runs a file with a failure again, alone: a wait that ran out on a busy computer passes
-  then and is named, a broken test fails twice. A test that waits for a daemon, or for one to be
-  gone, asks `/overview` with the test home's token (`desktop/test/support/daemon.ts`), never
-  `/health`, which any daemon answers: runs of several checkouts start daemons side by side. What a
-  menu item does is sent as the menu sends it (`menu()` of what `startApp` returns): keys typed into
-  the page do not reach the system's menus. The `live:` test in `desktop/test/app/voice-live.test.ts`
-  (`PINE_LIVE=1`) puts the real voice helper behind the app, listening to a recording.
-  Nothing tests how the window looks. After a change to the page, look at it (the app, or the
-  preview and Storybook); after a change to the frame (`[-webkit-app-region:drag]` and
+  - Pure-Node renderer security checks (`desktop/test/renderer-security.test.ts`) verify the
+    markdown sanitization schema (`CLEAN`), page and view CSPs, `BrowserWindow` isolation flags
+    (`contextIsolation`, `sandbox`, `nodeIntegration: false`), and view iframe sandboxing without
+    launching Electron or a browser.
+  There are no Electron GUI, Playwright, or Chromium browser tests in `desktop/` or `web/`.
+  The runner (`desktop/scripts/test.mjs`) gives a run a temp folder of its own (`TMPDIR`), ends
+  what a test left running and removes the folder, and runs a file with a failure again, alone: a
+  wait that ran out on a busy computer passes then and is named, a broken test fails twice. A test
+  that waits for a daemon, or for one to be gone, asks `/overview` with the test home's token
+  (`desktop/test/support/daemon.ts`), never `/health`, which any daemon answers: runs of several
+  checkouts start daemons side by side.
+  Nothing tests how the window looks or renders. After a change to the page, look at it (the app,
+  or the preview and Storybook); after a change to the frame (`[-webkit-app-region:drag]` and
   `[-webkit-app-region:no-drag]`, written on the parts of `src/App.tsx` that carry them: `TitleBar`,
   `Sidebar` and `Gate`; the side panel's sheet in a narrow window, in `src/CodePanel.tsx`, whose
   header lies under the Mac window buttons and over the title bar's drag area; the window's options
   in `electron/main.ts`: `titleBarStyle`, `trafficLightPosition`, `vibrancy`), look at it once in
   light and dark, with the side panel open in a window narrower than 1024 pixels too.
-- What the view costs is measured by `desktop/test/app/view-perf.test.ts`, skipped unless `PINE_PERF=1`: the app's
-  CPU as the system counts it (`top`, its own processes, not its pine) with the view's panel closed, open
-  at rest, open while three agents work and open with the window behind, and the frames the view draws.
-  The window has to be in front to measure the view as it draws in front. Run it after a change to how a
-  view is drawn or fed (`desktop/src/View.tsx`, `view-state.ts`, `examples/home/views/office.ts`, `workshop.ts`, `overview.ts`).
 - Whether there is a newer app (`desktop/electron/updates.ts`) is asked of a stand-in for GitHub
   on a loopback port, without a window, in `desktop/test/updates.test.ts` (the app is told where to
   ask by `PINE_DESKTOP_RELEASES`, for tests only: an app from a checkout asks nobody).
   No test reaches GitHub, and what would open in a browser is noted instead (`shell.openExternal`).
-  The app's own update (`desktop/electron/updater.ts`) runs on a stand-in for macOS's updater in
-  `desktop/test/app/self-update.test.ts` (`PINE_DESKTOP_UPDATER`, for tests only: a folder with what it
-  is to do and the calls it was given); a real install is tried by hand, from release N to N+1,
-  with the feed and the zip on a stand-in for the release's downloads (`PINE_DESKTOP_DOWNLOADS`,
-  for tests only, beside `PINE_DESKTOP_RELEASES`).
+  A real install of the app's own update (`desktop/electron/updater.ts`) is tried by hand, from
+  release N to N+1, with the feed and the zip on a stand-in for the release's downloads
+  (`PINE_DESKTOP_DOWNLOADS`, for tests only, beside `PINE_DESKTOP_RELEASES`).
 - The owner's own browser is tested without one (`test/chrome.test.ts`): the host on a stand-in for the
   extension (`fakeExtension`) with a socket in Playwright's place, the browser's framing through the real
   process, what is registered with the browsers in an account of the test's own (`account`; a daemon in a
@@ -138,16 +118,13 @@ For contributors. Ground rules for what to test (and what not to test) live in [
   the real host started by that browser, and plays the owner's hand on the tab strip through the
   extension's own worker. Run it (`npm run test:live`) when you change `extension/`, `mcp/chrome.ts` or
   upgrade Playwright MCP. A real Chrome or Brave with the extension from a store is tried by hand.
-  The app's tests start it with an account that has no browsers (`launchApp`), so that none finds or asks about
-  the developer's. The question at the start about the extension is one of pine's notices (`src/notices.ts`): what
+  The question at the start about the extension is one of pine's notices (`src/notices.ts`): what
   the page's store does with the answer is tested in `desktop/test/page/notices.test.ts`, on an account of the
   test's own in which a Chrome lies (`PINE_CHROME_STORE`, for tests only, names another store page).
 - The browser in the app's panel is tested without a browser: the relay on its stand-in for
   Playwright's server (`FAKE_BROWSER` in `test/browser.test.ts`, which also plays the owner's
   hand), the control API and the app on a stand-in for the browser's door (a file in the test
-  home's `data/browser-view/` that names a server of the test's own). The `live:` test in
-  `desktop/test/app/browser-live.test.ts` (`PINE_LIVE=1`) puts the real browser behind the real
-  app, on a page of its own on the loopback.
+  home's `data/browser-view/` that names a server of the test's own).
 - The terminal beside a conversation is tested without a window on a real pseudo-terminal with
   `/bin/sh`, `/bin/bash` and `/bin/zsh` (`desktop/test/terminal.test.ts`: the shell hooks of
   `desktop/electron/shell-hooks.ts`, what a run reports, what a Run button refuses).
@@ -162,9 +139,7 @@ For contributors. Ground rules for what to test (and what not to test) live in [
   STUN server. The owner's relay is tested on a TURN server in the test (`node-turn` on a loopback
   UDP port, `desktop/test/support/turn.ts`), with which two peers that offer nothing but relay
   candidates reserve addresses and pass bytes (which pair the library picks between two peers on one
-  computer is its own choice: how a relay pair is named is tested on its own, `pathOfPair`). An app in a test can be given a stand-in host (`PINE_DESKTOP_ACCESS_STAND_IN`,
-  for tests only, `desktop/electron/access/stand-in.ts`), which also switches the app to Chromium's
-  mock keychain; Settings > Browser access in the real window has no test for now, its parts have theirs. `web/test/peer.test.ts` pairs the web bridge with the real access host. Real
+  computer is its own choice: how a relay pair is named is tested on its own, `pathOfPair`). Real
   networks (cellular, carrier NAT) are tried by hand.
 - The Android app has its own suites in `mobile/`, not run by `npm test` at the root. `npm run
   check` and `npm test` there are run by the `android` and `play` jobs of the Release workflow before they
@@ -221,22 +196,17 @@ For contributors. Ground rules for what to test (and what not to test) live in [
   libdatachannel and OpenSSL. Try them by hand before a release that changes that path.
 - The web client has its own suites in `web/` and `web/relay/`, not run by `npm test` at the
   root but by the `build` job of `.github/workflows/web-preview.yml` on a pull request that
-  touches `web/`, the desktop page or what it is built from, or the workflow, before its preview is deployed. `npm test` in `web/`: the web bridge through the contract the page calls, in Node with a
-  stand-in for SSH (`test/support/fake-ssh.ts`): the message door (another window, a method not
+  touches `web/`, the desktop page or what it is built from, or the workflow, before its preview is deployed. `npm test` in `web/`: pure-Node tests of the web bridge through the contract the page calls,
+  with a stand-in for SSH (`test/support/fake-ssh.ts`): the message door (another window, a method not
   on the list, bad arguments), host-key trust and change, `local: false`, media and link rules,
-  reconnecting, the choice on an iPhone or iPad (`test/app-choice.test.ts`: the code unused before
-  it, no choice on other devices); and the SSH core in headless Chrome for Testing against a real `sshd` on a
-  loopback port with its own host key and `authorized_keys` (`test/support/machine.ts`): no test
-  touches `~/.ssh` or the system's sshd. `npm test` in `web/relay/`: the relay's fetch handler
+  reconnecting, and the choice on an iPhone or iPad (`test/app-choice.test.ts`: the code unused before
+  it, no choice on other devices). `npm test` in `web/relay/`: the relay's fetch handler
   with `connect()`, the name lookup and the WebSocket pair handed in (a stand-in TCP server on a
   loopback port; a pair that delivers Blobs unless asked otherwise, as workerd does), and the
   statement for App Links (`test/app-links.test.ts`). One root
   test, `test/web-remote.test.ts`, fails when the command the web bridge runs over SSH differs
-  from `remoteCommand()`. `npm run smoke` in `web/` is by hand: the deployment under `wrangler
-  dev` (local, never logged in to Cloudflare, its files in a temp folder), headless Chrome for
-  Testing with a throwaway profile, a `sshd` of its own running the real `pine service` on a
-  home of its own with the scripted model server; each named check fails the run. Run it before
-  a release that changes `web/` or upgrades wrangler, Chrome or the SSH library.
+  from `remoteCommand()`. Browser/SSH/WebRTC flows in `web/` are verified manually in a real
+  browser rather than via Chromium/Playwright in CI.
 - The Test workflow runs on Linux (x64, arm64), macOS and Windows for a push to `next`, and on
   Linux x64 alone for a pull request against `next`. A test that cannot run on a
   system skips itself with the reason (`skip: process.platform === "win32" && "..."`), never

@@ -104,19 +104,41 @@ export function offer(options: PeerOptions & { label?: string }): Peer {
 
 let count = 0;
 let live = 0;
+let cleanupTimer: NodeJS.Immediate | undefined;
 
 /**
  * The library's threads hold Node's event loop until it is told to let go: when the last
  * connection has closed, it is (outside its own callbacks, which may be the ones closing).
+ * Starting a new connection cancels a pending cleanup so libdatachannel never tears down
+ * its global state while another peer is being constructed.
  */
 function release(ndc: Module) {
-	setImmediate(() => live === 0 && ndc.cleanup());
+	if (cleanupTimer) clearImmediate(cleanupTimer);
+	cleanupTimer = setImmediate(() => {
+		cleanupTimer = undefined;
+		if (live === 0) ndc.cleanup();
+	});
+}
+
+function acquire() {
+	if (cleanupTimer) {
+		clearImmediate(cleanupTimer);
+		cleanupTimer = undefined;
+	}
+	live++;
 }
 
 function start(options: PeerOptions, label: string | undefined): Peer {
 	const ndc = datachannel();
-	const pc: PeerConnection = new ndc.PeerConnection(`pine-${++count}`, { iceServers: iceServersOf(options.ice, options.relay), ...(options.onlyRelay ? { iceTransportPolicy: "relay" as const } : {}) });
-	live++;
+	acquire();
+	let pc: PeerConnection;
+	try {
+		pc = new ndc.PeerConnection(`pine-${++count}`, { iceServers: iceServersOf(options.ice, options.relay), ...(options.onlyRelay ? { iceTransportPolicy: "relay" as const } : {}) });
+	} catch (e) {
+		live--;
+		release(ndc);
+		throw e;
+	}
 	let done = false;
 	let stream: ChannelStream | undefined;
 	// Every channel is closed with the connection: one left open keeps Node's event loop alive.
@@ -244,13 +266,15 @@ export async function tryRelay(relay: RelayServer, ms = 5000): Promise<RelayTry>
 			return "unknown";
 		}
 	}
+	acquire();
 	let pc: PeerConnection;
 	try {
 		pc = new ndc.PeerConnection(`pine-relay-${++count}`, { iceServers: [iceServerOf(relay)], iceTransportPolicy: "relay" });
 	} catch {
+		live--;
+		release(ndc);
 		return "refused";
 	}
-	live++;
 	return new Promise<RelayTry>((resolve) => {
 		let done = false;
 		let dc: DataChannel | undefined;
@@ -260,9 +284,12 @@ export async function tryRelay(relay: RelayServer, ms = 5000): Promise<RelayTry>
 			clearTimeout(timer);
 			// Closed outside the library's own callback, which may be the one ending the try. The
 			// channel first: one left to the library's cleanup after its connection closed is freed
-			// memory there, and the app crashes.
+			// memory there, and the app crashes. Resolve only after closing so callers never race
+			// teardown against a subsequent try or server shutdown.
 			setImmediate(() => {
 				try {
+					pc.onLocalCandidate(() => {});
+					pc.onGatheringStateChange(() => {});
 					dc?.close();
 					pc.close();
 				} catch {
@@ -270,8 +297,8 @@ export async function tryRelay(relay: RelayServer, ms = 5000): Promise<RelayTry>
 				}
 				live--;
 				release(ndc);
+				resolve(result);
 			});
-			resolve(result);
 		};
 		const timer = setTimeout(() => end("silent"), ms);
 		pc.onLocalCandidate((candidate) => / typ relay\b/.test(candidate) && end("usable"));

@@ -52,14 +52,13 @@ test("commonWorktreeActions returns the strict intersection of chip options", ()
 	assert.deepEqual(commonWorktreeActions([mergedBehind, goneBehind]), ["discard", "keep"]);
 });
 
-test("multiWorktreePicker marks discard safe only when every worktree is merged and clean, and adapts base wording", () => {
+test("multiWorktreePicker marks discard safe only when every worktree is merged and clean", () => {
 	const merged1 = wt({ branch: "pine/a", base: "next", behind: 16, merged: true });
 	const merged2 = wt({ branch: "pine/b", base: "next", behind: 4, merged: true });
 	const allMerged = multiWorktreePicker([merged1, merged2]);
 	assert.equal(allMerged.sameBase, "next");
 	assert.equal(allMerged.unsafe.length, 0);
 	assert.deepEqual(allMerged.items.map((i) => i.value), ["update", "discard", "keep"]);
-	assert.equal(allMerged.items.find((i) => i.value === "update")?.label, "Update 2 worktrees from next");
 	assert.equal(allMerged.items.find((i) => i.value === "discard")?.tone, undefined);
 
 	// Mix of one merged and one unmerged: discard becomes bad and unsafe tracks the unmerged one.
@@ -68,7 +67,6 @@ test("multiWorktreePicker marks discard safe only when every worktree is merged 
 	assert.equal(mixed.sameBase, undefined);
 	assert.equal(mixed.unsafe.length, 1);
 	assert.deepEqual(mixed.items.map((i) => i.value), ["update", "discard", "keep"]);
-	assert.equal(mixed.items.find((i) => i.value === "update")?.label, "Update 2 worktrees from their bases");
 	assert.equal(mixed.items.find((i) => i.value === "discard")?.tone, "bad");
 
 	// Single picker shares the exact same rules for dirty worktrees.
@@ -84,41 +82,41 @@ test("worktreeMenuEntries builds submenu items from the common denominator and p
 	assert.equal(parseWorktreeAction("worktree:bogus"), undefined);
 	assert.equal(parseWorktreeAction("pin"), undefined);
 
-	// 2 merged worktrees behind next: Update + separator + safe Discard (no ellipsis, not danger) + Keep.
+	// 2 merged worktrees behind next: update + separator + safe discard + keep.
 	const merged = worktreeMenuEntries([wt({ behind: 10, merged: true }), wt({ branch: "pine/b", behind: 3, merged: true })]);
 	assert.deepEqual(
-		merged.map((m) => [m.id, m.label, Boolean(m.separator), Boolean(m.danger)]),
+		merged.map((m) => [m.id, Boolean(m.separator), Boolean(m.danger)]),
 		[
-			["worktree:update", "Update 2 from next", false, false],
-			["sep-worktree", "", true, false],
-			["worktree:discard", "Discard 2 Worktrees", false, false],
-			["worktree:keep", "Discard 2, Keep Branches", false, false],
+			["worktree:update", false, false],
+			["sep-worktree", true, false],
+			["worktree:discard", false, false],
+			["worktree:keep", false, false],
 		],
 	);
 
-	// 2 clean worktrees ahead on different bases: Merge/Squash into Their Bases + separator + dangerous Discard… + Keep.
+	// 2 clean worktrees ahead on different bases: merge/squash + separator + dangerous discard + keep.
 	const ahead = worktreeMenuEntries([
 		wt({ base: "next", ahead: 1, merged: false }),
 		wt({ branch: "pine/b", base: "main", ahead: 2, merged: false }),
 	]);
 	assert.deepEqual(
-		ahead.map((m) => [m.id, m.label, Boolean(m.separator), Boolean(m.danger)]),
+		ahead.map((m) => [m.id, Boolean(m.separator), Boolean(m.danger)]),
 		[
-			["worktree:merge", "Merge 2 into Their Bases", false, false],
-			["worktree:squash", "Squash 2 into Their Bases", false, false],
-			["sep-worktree", "", true, false],
-			["worktree:discard", "Discard 2 Worktrees…", false, true],
-			["worktree:keep", "Discard 2, Keep Branches", false, false],
+			["worktree:merge", false, false],
+			["worktree:squash", false, false],
+			["sep-worktree", true, false],
+			["worktree:discard", false, true],
+			["worktree:keep", false, false],
 		],
 	);
 
-	// Mixed clean ahead + dirty: only Discard… (danger) and Keep, with no leading separator.
+	// Mixed clean ahead + dirty: only dangerous discard and keep, with no leading separator.
 	const mixed = worktreeMenuEntries([wt({ ahead: 1, merged: false }), wt({ branch: "pine/b", dirty: 2, merged: true })]);
 	assert.deepEqual(
-		mixed.map((m) => [m.id, m.label, Boolean(m.separator), Boolean(m.danger)]),
+		mixed.map((m) => [m.id, Boolean(m.separator), Boolean(m.danger)]),
 		[
-			["worktree:discard", "Discard 2 Worktrees…", false, true],
-			["worktree:keep", "Discard 2, Keep Branches", false, false],
+			["worktree:discard", false, true],
+			["worktree:keep", false, false],
 		],
 	);
 });

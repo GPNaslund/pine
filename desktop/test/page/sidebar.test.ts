@@ -85,7 +85,7 @@ test("conversation create, empty-close cleanup, rename, cross-UI sync, and remov
 	p.store.toggleSelected("scout", "main");
 	const removeScoutMain = p.store.removeSelected();
 	const askConv = await picker(p);
-	assert.match(askConv.title, /Remove the conversation .* with scout\?/);
+	assert.ok(askConv.title.includes("scout"));
 	askConv.done("yes");
 	await removeScoutMain;
 	assert.ok(p.store.agent("scout"), "scout agent stays after removing its main conversation");

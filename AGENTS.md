@@ -22,7 +22,7 @@ macOS/Windows helpers build on first use; code naming pine's own module files at
 | `npm run test:live` | End-to-end via `claude -p`, real browser, and macOS app-control/`system` helpers. Run after changing prompts, tool descriptions, `src/dev/claude-model.ts`, `mcp/browser.ts`, `mcp/computer.ts`, `mcp/computer.swift`, `extension/`, or `mcp/chrome.ts`. |
 | `npm run baseline` | 59 pi SDK checks in `baseline/`. Run after upgrading pi. |
 | `node src/cli.ts <cmd>` | Run the CLI without installing. |
-| `npm run desktop` / `npm run desktop:test` | Build & open the Electron app / run `desktop/` unit + app tests. See [desktop/AGENTS.md](desktop/AGENTS.md) for `dev`, `test:unit`, `test:app`, `dev:preview`, `storybook`, `desktop:pack`, and `smoke.mjs`. |
+| `npm run desktop` / `npm run desktop:test` | Build & open the Electron app / run `desktop/` pure-Node unit + page tests. See [desktop/AGENTS.md](desktop/AGENTS.md) for `dev`, `test:unit`, `dev:preview`, `storybook`, `desktop:pack`, and headless `smoke.mjs`. |
 | `mobile/` | Bridge, Kotlin/Swift core, APK/AAB/IPA, emulator/simulator smoke, Play & TestFlight. See [mobile/AGENTS.md](mobile/AGENTS.md). |
 | `web/` & `web/relay/` | Browser client, Cloudflare Worker relay/meeting service, and `wrangler` smoke/previews. See [web/AGENTS.md](web/AGENTS.md). |
 | `node scripts/release.mjs --dry-run` | Check next version and package without publishing. See [docs/dev/releasing.md](docs/dev/releasing.md). |
@@ -186,8 +186,8 @@ boundaries.**
    Keep markdown hyperlinks off so link URLs print visibly; `Linked` only linkifies printed `http(s)`.
 10. **Every UI (TUI, desktop, preview, mobile, web) is only a client** ([Rule 10](docs/dev/invariants.md#rule-10-the-terminal-ui-is-only-a-client)).
     All mutations go through the control API (`src/owner.ts`); rendered pages hold neither daemon
-    tokens nor private keys. Desktop overrides Streamdown's `CLEAN`/link/image (`outside-content.test.ts`),
-    sandboxes views with `allow-scripts` only (`view-frame.test.ts`), and guards terminal Run. Mobile
+    tokens nor private keys. Desktop overrides Streamdown's `CLEAN`/link/image and sandboxes views
+    with `allow-scripts` only (`desktop/test/renderer-security.test.ts`), and guards terminal Run. Mobile
     keeps SSH/WebRTC/keys/token native; web runs the page in an opaque-origin `allow-scripts`-only
     iframe; relay enforces public-only SSH (`loopback.test.ts`); browser access accepts only paired
     Ed25519 keys, exact `remoteCommand()`, and loopback daemon channels.
@@ -261,7 +261,7 @@ released by fast-forwarding only (`git push origin next:main` — never a merge 
 Read [TESTS.md](TESTS.md) before writing or reviewing any test, and
 [docs/dev/testing.md](docs/dev/testing.md) for all subsystem stand-ins and test-only env vars.
 
-- Test at the lowest layer that holds the contract (pure function -> `harness()` -> desktop `openPage()` -> real app only for the ~7 Electron-boundary files). Never assert on layout, pixels, or exact prose.
+- Test at the lowest layer that holds the contract (pure function -> `harness()` -> desktop `openPage()`). **Never write browser, Electron window, Playwright, visual, layout, or exact-copy tests.**
 - Use `harness()` (`test/support/harness.ts`) with port 0, temp folders, and `baseline/tests/mock.mjs` (`<<MOCK {"steps":[...]}>>`, `@@REF:name@@`; never put `>>` inside a directive).
 - Synchronize with `until()` / mock step `until` functions (or TUI `sees()`), never sleeps or `delayMs`.
 - Skip OS-specific tests with an explicit reason (`skip: process.platform === "win32" && "..."`), never silently.

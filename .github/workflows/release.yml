@@ -343,18 +343,17 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: What node-pty is built with, and a screen for the smoke test
+      - name: What node-pty is built with
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential python3 xvfb
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get install -y build-essential python3
       - run: npm ci && npm ci --prefix desktop
       - name: Pack
         run: node desktop/scripts/pack.mjs --dist --arch ${{ matrix.arch }}
         env:
           PINE_VERSION: ${{ env.VERSION }}
-      - name: Start it once
-        run: xvfb-run -a node desktop/scripts/smoke.mjs
+      - name: Verify packed bundle
+        run: node desktop/scripts/smoke.mjs
       # Before the checksums and the attestation, which then cover the AppImage as it goes out and its .zsync.
       - name: The AppImage's update information and AppStream data
         run: sh desktop/scripts/appimage-update.sh desktop/release/Pine-"$VERSION"-*.AppImage

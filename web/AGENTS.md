@@ -8,9 +8,8 @@ Run `npm install` in `web/`, `web/relay/`, and `desktop/` (needed for peer-to-pe
 
 | Command | What it does |
 |---|---|
-| `npm test` / `npm run check` | Web bridge tests in Node (stand-in SSH) + SSH core & peer-to-peer pairing in headless Chrome for Testing against a local `sshd` and real `desktop/electron/access/`, plus type check. Run after changing `web/`, `desktop/electron/access/`, `desktop/src/bridge.ts`, or what the page reads from it. |
+| `npm test` / `npm run check` | Pure-Node unit tests for the web bridge, pairing, storage, and iframe protocol (no browser, no Chromium, no `sshd`), plus type check. Run after changing `web/`, `desktop/electron/access/`, `desktop/src/bridge.ts`, or what the page reads from it. |
 | `npm run build` | Build web bridge + desktop page (`web/dist`, page under `page/`). |
-| `npm run smoke` | Full deployment under `wrangler dev` in headless Chrome for Testing: real `pine service` over local `sshd` + second browser paired peer-to-peer. Only test of iframe isolation and end-to-end pairing. Run before releasing `web/`, `web/relay/`, or `desktop/electron/access/`. |
 | `npm test` / `npm run check` / `npm run dev` (in `relay/`) | Relay fetch handler, meeting module, App Links statement, type check, and local `wrangler dev` serving relay + meeting + `web/dist`. |
 
 ## Layout

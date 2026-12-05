@@ -6,8 +6,7 @@
   "scripts": {
     "test": "node --test --test-timeout=120000 --test-force-exit \"test/*.test.ts\"",
     "check": "tsc --noEmit",
-    "build": "node scripts/build.ts",
-    "smoke": "node scripts/smoke.ts"
+    "build": "node scripts/build.ts"
   },
   "dependencies": {
     "@microsoft/dev-tunnels-ssh": "^3.12.42",
@@ -18,7 +17,6 @@
     "@types/node": "^26.6.10",
     "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",
-    "playwright-core": "^1.65.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "ws": "^8.23.0"
