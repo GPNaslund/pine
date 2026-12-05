@@ -719,7 +719,7 @@ export function CodePanel({ tab }: { tab: Tab }) {
 	return (
 		<SideSheet
 			slot="code-panel"
-			title="Side panel"
+			title="Code panel"
 			sheet={sheet}
 			onClose={() => store.close("code")}
 			bar={

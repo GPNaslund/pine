@@ -75,7 +75,7 @@ export const COMMANDS: Command[] = [
 		},
 	},
 	{
-		name: "code", title: "Side panel", about: "Agent, files, changes, tool output, running programs, board, terminal and browser for the current conversation", hint: "[agent|files|changes|turn|output|running|board|terminal|browser|off]", keys: "⌥⌘B",
+		name: "code", title: "Code panel", about: "Agent, files, changes, tool output, running programs, board, terminal and browser for the current conversation", hint: "[agent|files|changes|turn|output|running|board|terminal|browser|off]", keys: "⌥⌘B",
 		run: (args) => {
 			const word = args.trim().toLowerCase();
 			if (!word) return store.command("code");
@@ -84,8 +84,8 @@ export const COMMANDS: Command[] = [
 			return store.command(`code-${word}`);
 		},
 	},
-	{ name: "terminal", title: "Terminal", about: "Your own shell in the conversation's folder, in the side panel", keys: "⌃`", chat: true, run: () => store.command("code-terminal") },
-	{ name: "browser", title: "Browser", about: "The agent's browser, in the side panel", keys: "⇧⌘B", run: menu("browser") },
+	{ name: "terminal", title: "Terminal", about: "Your own shell in the conversation's folder, in the code panel", keys: "⌃`", chat: true, run: () => store.command("code-terminal") },
+	{ name: "browser", title: "Browser", about: "The agent's browser, in the code panel", keys: "⇧⌘B", run: menu("browser") },
 	{ name: "view", title: "View", about: "All of pine at a glance in a panel on the right, drawn by the view in pine's views folder", keys: "⇧⌘O", run: menu("view") },
 	{ name: "goal", title: "Goal", about: "Keep the agent working until a goal is met", hint: "[objective|pause|resume|clear]", chat: true, run: (args, tab) => (chat(tab) ? (args.trim() ? store.setGoal(tab!, args) : store.askGoal(tab!)) : undefined) },
 	{ name: "swarm", title: "Swarm", about: "Have the agent lead a job. Sub-agents work through it on the board, and the answer is checked", hint: "[what is to be done|pause|resume|clear]", chat: true, run: (args, tab) => (chat(tab) ? store.setSwarm(tab!, args) : undefined) },

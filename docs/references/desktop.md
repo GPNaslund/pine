@@ -150,10 +150,10 @@ needs something new says so: update pine and restart it.
 ## The window
 
 The side bar at the left lists the agents you pick with their conversations, or their automations, with
-which pine answers at its foot. Tabs hold conversations, Settings, the event log, the files of pine's home, the side
+which pine answers at its foot. Tabs hold conversations, Settings, the event log, the files of pine's home, the code
 panel (a conversation's files, terminal and browser) and the view.
 
-The menu button (☰) at the right of the tab bar opens the side panel, View, Events, Files, Settings and the Manual (and on Linux and Windows, where the window has no menu bar, the app's menus too), and
+The menu button (☰) at the right of the tab bar opens the code panel, View, Events, Files, Settings and the Manual (and on Linux and Windows, where the window has no menu bar, the app's menus too), and
 `Ctrl` replaces `⌘` in every key (`⇧⌘T` is `Ctrl+Shift+T`). Drop a folder on the app's icon, or
 type `Pine <folder>` in a terminal, for a conversation that works in it. The icon's badge counts
 conversations that wait for you.
@@ -295,15 +295,15 @@ terminal.
 | `⇧↩`, `↑`, `esc` | A new line; earlier inputs; stops the agent |
 | `/`, `@` | Commands; the folder's files and files attached to this message |
 | The bar under the input | `+` attaches files (or drop up to 10, 20 MB each; a dropped folder is opened for the conversation; click an attached file to insert `@name` into the message), stash (puts the message aside: "Stashing a message", below), the microphone, model, reasoning, mode and folder. `outside content` shows once the conversation has read something from outside |
-| The top right of the window, the radar at the side bar's foot | The side panel (`⌥⌘B`) and the view (`⇧⌘O`): open, close, or bring to front |
+| The menu button (☰) at the top right | The code panel (`⌥⌘B`), View (`⇧⌘O`), Events, Files, Settings and the Manual |
 
 `⌘T` (or `+` after the tabs) starts a conversation with the active tab's agent, and `⌘O` starts one in a folder. `⇧⌘T` always asks which agent to use, as does `⌘T` when you're on a tab without one.
 
-**A narrow window.** The window shrinks down to phone width (360 pixels). Below 1024 pixels, a single row holds all tabs, the active tab fills the window, and the side panel and view open one at a time as a sheet from the right. Below 768 pixels, the side bar becomes a sheet from the left (toggle with its button or `⌘B`), and below 640 pixels sheets take the full width. Press `esc`, click outside a sheet, click `×`, or pick a conversation to dismiss it. Below roughly 720 pixels, Settings shows its pages as a row along the top. Zoom with `⌘+`, `⌘-`, and `⌘0`.
+**A narrow window.** The window shrinks down to phone width (360 pixels). Below 1024 pixels, a single row holds all tabs, the active tab fills the window, and the code panel and view open one at a time as a sheet from the right. Below 768 pixels, the side bar becomes a sheet from the left (toggle with its button or `⌘B`), and below 640 pixels sheets take the full width. Press `esc`, click outside a sheet, click `×`, or pick a conversation to dismiss it. Below roughly 720 pixels, Settings shows its pages as a row along the top. Zoom with `⌘+`, `⌘-`, and `⌘0`.
 
 ### The file browser: pine's home folder
 
-Files at the bottom of the side bar (or `Files` in the palette) opens pine's home folder in a tab, with the folder tree on the left and the selected file on the right in the same editor used for conversation files. Pictures, videos, and sounds open directly in an image view or player. Drag the divider between the tree and the file to resize them (double-click to reset). **Read the folders again** at the top of the tree refreshes the listing, and the button beside a file's name reveals it in Finder. In a narrow tab, the tree and file view alternate.
+Files in the top-right menu (or `Files` in the palette) opens pine's home folder in a tab, with the folder tree on the left and the selected file on the right in the same editor used for conversation files. Pictures, videos, and sounds open directly in an image view or player. Drag the divider between the tree and the file to resize them (double-click to reset). **Read the folders again** at the top of the tree refreshes the listing, and the button beside a file's name reveals it in Finder. In a narrow tab, the tree and file view alternate.
 
 | A file in pine's home | In the Files tab |
 |---|---|
@@ -313,14 +313,14 @@ Files at the bottom of the side bar (or `Files` in the palette) opens pine's hom
 | What holds secrets (`.env`, `auth.json`, `models.json`, key and token files, the sign-ins under `data/`) | A lock, never its text: change keys and sign-ins in Settings |
 
 Open files stay in sync with disk. Whenever an agent's tool call or task finishes, or when you
-return to the window, pine reloads the file here, in the side panel beside a conversation, and in an
+return to the window, pine reloads the file here, in the code panel beside a conversation, and in an
 agent's Settings page. If you've typed unsaved edits, they stay intact with a note that the file
 changed on disk.
 
 ### Groups of tabs
 
 At 1024 pixels and wider, the window arranges tabs in groups like VS Code, side by side or stacked.
-The side panel and the view open in their own groups on the right, and Split Right places two
+The code panel and the view open in their own groups on the right, and Split Right places two
 conversations side by side.
 
 | You do | What happens |
@@ -333,7 +333,7 @@ conversations side by side.
 
 Empty groups close automatically. Your layout survives restarts, and moving a tab preserves its
 scroll position and terminal shell. `browser_show`, a port link under Running, and links in an
-answer all open the browser in the side panel.
+answer all open the browser in the code panel.
 
 ### Multiple windows
 
@@ -347,7 +347,7 @@ Each window has its own tabs, groups, side bar and machine.
 | Drag a tab out | Pull a conversation's tab outside every Pine window, and it opens in its own new window there, as in a web browser |
 | Drag a tab to another window | Onto its tabs, or onto a window with none. Only between windows on the same pine |
 | Close a tab or window | `⌘W` closes the tab, or the window when it has none; `⇧⌘W` closes the window |
-| Quit and reopen | Both `⌘Q` and closing the last window keep and restore window position and size (including maximized/full-screen), open tabs (conversations, Settings, Files, Events, and Manual), split groups, active tab, side panel view and open file, and scroll positions |
+| Quit and reopen | Both `⌘Q` and closing the last window keep and restore window position and size (including maximized/full-screen), open tabs (conversations, Settings, Files, Events, and Manual), split groups, active tab, code panel view and open file, and scroll positions |
 | Notifications and badges | Open the window that holds the conversation. The badge counts what waits on every machine |
 
 ### Finding a conversation
@@ -402,20 +402,20 @@ overwrite each other ([coding.md](coding.md#a-worktree-for-a-conversation)). Fil
 Conversation in a Worktree… (`⌥⌘T`) starts a fresh one, Conversation > Worktree… moves the active
 conversation into a worktree, and "Branch from here into a worktree" or "Branch into a Worktree"
 branches straight into one. Click the `pine/<name>` branch in the header to merge, squash, update,
-ask the agent to commit, or discard it. Changes in the side panel shows how many commits it's ahead
+ask the agent to commit, or discard it. Changes in the code panel shows how many commits it's ahead
 by.
 
 ### The terminal UI's commands in the app
 
 Modes, goals, swarms, approvals, questions, the steps list, sub-agents and `/undo` work as in
 [tui.md](tui.md). A swarm (`/swarm` and the job, or Swarm in the palette) shows its round and
-checking above the input, with pause, Resume and Clear; its tasks are in the side panel's Board.
+checking above the input, with pause, Resume and Clear; its tasks are in the code panel's Board.
 
 | In the terminal UI | In the app |
 |---|---|
 | `/model`, `/reasoning`, `/mode`, `/folder` | Also the bar under the input, and the Conversation menu |
 | `/sessions`, the conversation list | The side bar |
-| `/code` | The side panel (`⌥⌘B`) |
+| `/code` | The code panel (`⌥⌘B`) |
 | `/mcp`, `/sources`, `/subscribe` | Also Settings > MCP servers and Settings > Events |
 | `/attach <path>`, `/paste` | Drop files, paste a picture, or `+` under the input |
 | `/export` | Asks where to save the file |
@@ -485,12 +485,12 @@ renders as a compact player with play/pause, frequency bars, filename, current t
 |---|---|
 | An aiff file, or a file that is not there | "cannot be played here" |
 | A sound at a web address | A line to click, `Load audio · https://…`; the daemon fetches it then |
-| A sound file opened in the side panel's Files | The system's player, which does not start by itself |
+| A sound file opened in the code panel's Files | The system's player, which does not start by itself |
 | `▸ open in player` | Not in the app |
 
 ## The code panel and the editor
 
-The side panel (`⌥⌘B`) tracks the folder of the most recently active conversation (its opened
+The code panel (`⌥⌘B`) tracks the folder of the most recently active conversation (its opened
 folder, or the agent's workspace if none is open). Keep it beside the conversation to watch files
 change in real time.
 
@@ -591,7 +591,7 @@ one command at a time and wait for its result before giving the next.
 
 ## The browser
 
-The side panel's browser (`⇧⌘B`, `/browser`, `/code browser`, View > Toggle Browser) is the
+The code panel's browser (`⇧⌘B`, `/browser`, `/code browser`, View > Toggle Browser) is the
 conversation's own browser, sharing the pages and logins the agent uses. It never spawns a separate
 window.
 

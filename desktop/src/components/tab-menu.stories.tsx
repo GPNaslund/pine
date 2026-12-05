@@ -79,8 +79,8 @@ export const Splits: Story = {
 	play: rightClick,
 };
 
-/** The side panel's tab: it closes and splits, and there are no other tabs of its kind to close. */
+/** The code panel's tab: it closes and splits, and there are no other tabs of its kind to close. */
 export const Pane: Story = {
-	args: { trigger: tab("scout", "side panel"), closeMany: false, split: true, onAction: fn() },
+	args: { trigger: tab("scout", "code panel"), closeMany: false, split: true, onAction: fn() },
 	play: rightClick,
 };

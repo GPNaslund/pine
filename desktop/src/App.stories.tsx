@@ -153,7 +153,7 @@ const bar = (key: string): Story => ({
 		const menu = canvas.getByRole("button", { name: "Menu" });
 		await expect(menu).toBeVisible();
 		await userEvent.click(menu);
-		await expect(await within(document.body).findByRole("menuitem", { name: /Side panel/ })).toBeVisible();
+		await expect(await within(document.body).findByRole("menuitem", { name: /Code panel/ })).toBeVisible();
 		await expect(within(document.body).getByRole("menuitem", { name: /Events/ })).toBeVisible();
 		await expect(within(document.body).getByRole("menuitem", { name: /Files/ })).toBeVisible();
 		await expect(within(document.body).getByRole("menuitem", { name: /Settings/ })).toBeVisible();
