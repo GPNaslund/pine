@@ -1,5 +1,6 @@
 // Right-click menu for pictures, videos and sounds in conversations and side panels:
-// "Copy Image" (pictures) and "Show in Finder / Explorer / Files" (when backed by a local file on disk).
+// "Copy Image" (pictures), "Copy Video" / "Copy Audio" (desktop file-reference copy) and
+// "Show in Finder / Explorer / Files" (when backed by a local file on disk).
 import type React from "react";
 import { contextMenu, type MenuEntry } from "@/components/page-menu";
 import { api } from "./api.ts";
@@ -15,6 +16,7 @@ export async function mediaMenu(kind: MediaMenuKind, src: string, element?: HTML
 	const file = mediaPath ? await api.mediaPath(mediaPath) : undefined;
 	const items: MenuEntry[] = [];
 	if (kind === "image") items.push({ id: "copy", label: "Copy Image" });
+	else if (file && bridge.copyFile) items.push({ id: "copy-file", label: kind === "video" ? "Copy Video" : "Copy Audio" });
 	if (file) items.push({ id: "reveal", label: SHOW_IN[store.platform] ?? SHOW_IN.darwin });
 	if (!items.length) return;
 	const picked = await contextMenu(items);
@@ -29,6 +31,13 @@ export async function mediaMenu(kind: MediaMenuKind, src: string, element?: HTML
 			store.flash("Copied the image.");
 		} catch {
 			store.flash("Could not copy the image.", "warn");
+		}
+	} else if (picked === "copy-file" && file && bridge.copyFile) {
+		try {
+			await bridge.copyFile(file);
+			store.flash(kind === "video" ? "Copied the video." : "Copied the audio.");
+		} catch {
+			store.flash(kind === "video" ? "Could not copy the video." : "Could not copy the audio.", "warn");
 		}
 	} else if (picked === "reveal" && file) {
 		void bridge.reveal(file);

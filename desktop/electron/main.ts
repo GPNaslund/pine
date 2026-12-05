@@ -13,6 +13,7 @@ import { type AccessChange, type AccessControl, type AccessPrefs, type AccessSta
 import type { Cipher } from "./access/host.ts";
 import { createAnnouncer, pairAddress } from "./access/nearby.ts";
 import { startStandIn } from "./access/stand-in.ts";
+import { fileClipboardEntries } from "./clipboard-file.ts";
 import { type Command, install, look, remove, said } from "./command.ts";
 import { callDaemon, followEvents, mediaFromDaemon, pageCsp, VIEW_CSP } from "./daemon.ts";
 import { droppedHosts, notePrefs, readPrefsFile, setAside, writePrefsFile } from "./prefs-file.ts";
@@ -1946,6 +1947,19 @@ function wire(): void {
 		const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 		if (nativeImage.createFromBuffer(buf).isEmpty()) throw new Error("not a valid image");
 		await clipboard.write([new ClipboardItem({ "image/png": new Blob([Uint8Array.from(buf)], { type: "image/png" }) })]);
+	});
+	// Copies a local file reference to the system clipboard (like ⌘C in Finder / Ctrl+C in Explorer)
+	// so video and audio from conversations can be pasted into other apps or the composer.
+	handle("pine:copy-file", async (w, file: unknown) => {
+		const d = wslOf(w.host);
+		const here = typeof file === "string" && d && file.startsWith("/") ? fromWsl(file, d) : file;
+		if (typeof here !== "string" || !path.isAbsolute(here) || !fs.existsSync(here) || !fs.statSync(here).isFile()) {
+			throw new Error("file not found");
+		}
+		const entries = fileClipboardEntries(process.platform, here);
+		const item: Record<string, Blob> = {};
+		for (const [type, bytes] of Object.entries(entries)) item[type] = new Blob([bytes]);
+		await clipboard.write([new ClipboardItem(item)]);
 	});
 }
 

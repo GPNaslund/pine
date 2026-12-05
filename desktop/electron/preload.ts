@@ -68,6 +68,8 @@ const bridge = {
 	contextMenu: (items: unknown[]) => ipcRenderer.invoke("pine:context-menu", items),
 	/** Puts a PNG picture on the clipboard (the image right-click menu). */
 	copyImage: (png: Uint8Array) => ipcRenderer.invoke("pine:copy-image", png) as Promise<void>,
+	/** Puts a local file reference on the clipboard (the video/audio right-click menu). */
+	copyFile: (file: string) => ipcRenderer.invoke("pine:copy-file", file) as Promise<void>,
 	/** The app's menus, opened at a place of the page: where the window shows no menu bar (off a Mac). */
 	appMenu: (x: number, y: number) => ipcRenderer.invoke("pine:app-menu", x, y),
 	/** `pine` for a terminal: what the shell has; with "install" or "remove", after doing that. */
