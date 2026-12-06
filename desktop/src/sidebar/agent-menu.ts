@@ -2,10 +2,10 @@ import { contextMenu, type MenuEntry } from "@/components/page-menu";
 import type { AgentInfo } from "../api.ts";
 import { store } from "../model.ts";
 
-/** Asks for a folder and opens a new conversation that works in it, with the agent named, or else the one the owner picks. */
-export async function pickFolder(agent?: string): Promise<void> {
+/** Asks for a folder and opens a new conversation that works in it (as a worktree when `worktree` is on and the folder is a git repository), with the agent named, or else the one the owner picks. */
+export async function pickFolder(agent?: string, worktree = store.worktreeByDefault): Promise<void> {
 	const dir = await store.chooseFolder(agent ? `Choose a folder for a conversation with ${agent}` : "Choose a folder for a conversation");
-	if (dir) await store.openFolder(dir, agent, false, true);
+	if (dir) await store.openFolder(dir, agent, worktree, true, true);
 }
 
 /**

@@ -195,7 +195,7 @@ stay with the window.
 | On a line | What it does |
 |---|---|
 | The plus | A new conversation there: with that agent, in that group, in that folder (in a git repository, starts in a new worktree by default — toggle "As worktree" in the agent menu or change the default in Settings > General; auto-titled from your first message, with Worktree… in its menu and header to merge, update or discard it) |
-| The folder button | A conversation with that agent in a folder you choose |
+| The folder button | A conversation with that agent in a folder you choose (starts in a new worktree when the folder is a git repository and "As worktree" / Settings > General is on) |
 | More (⋯) or a right click, on an agent | The agent's menu: New Conversation, Open a Folder…, New Group…, Rename…, Avatar…, Agent Settings…, Remove… (not the main agent). Also on its row in the agent picker, and on the picker while it shows that agent alone |
 | More (⋯) or a right click, on a folder | New Conversation, New Worktree, Rename… (a name of your own in the side bar; the folder keeps its name), Pin or Unpin: pinned, it goes first and has a star |
 

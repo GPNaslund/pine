@@ -1,6 +1,7 @@
-import { FolderInputIcon, MessageSquareIcon, MessageSquarePlusIcon, PlusIcon } from "lucide-react";
-import { type RefObject, useEffect, useRef } from "react";
+import { FolderInputIcon, GitBranchIcon, MessageSquareIcon, MessageSquarePlusIcon, PlusIcon } from "lucide-react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DropdownMenuCheckboxItem } from "@/components/ui/dropdown-menu";
 import { SidebarGroup, SidebarMenuButton } from "@/components/ui/sidebar";
 import { store } from "../model.ts";
 import { oneAgent, StartWith } from "./add-menu.tsx";
@@ -19,12 +20,27 @@ import { LensSection } from "./section.tsx";
  */
 export function AllNew() {
 	const s = store;
+	const [asWorktree, setAsWorktree] = useState(s.worktreeByDefault);
 	return (
 		<>
 			<StartWith render={<SidebarMenuButton data-lens-action="conversation" className="w-8 flex-none" aria-label="New conversation" />} label="New conversation with" tooltip={(agent) => (agent ? `New conversation with ${agent}` : "New conversation: pick the agent")} onPick={(agent) => void s.newConversation(agent)}>
 				<PlusIcon />
 			</StartWith>
-			<StartWith render={<SidebarMenuButton data-lens-action="folder" className="w-8 flex-none" aria-label="Open a folder" />} label="Open a folder with" tooltip={(agent) => (agent ? `Open a folder with ${agent}` : "Open a folder: pick the agent, then the folder")} onPick={(agent) => void pickFolder(agent)}>
+			<StartWith
+				render={<SidebarMenuButton data-lens-action="folder" className="w-8 flex-none" aria-label="Open a folder" />}
+				label="Open a folder with"
+				tooltip={(agent) => (agent ? `Open a folder with ${agent}` : "Open a folder: pick the agent, then the folder")}
+				onOpenChange={(isOpen) => {
+					if (isOpen) setAsWorktree(s.worktreeByDefault);
+				}}
+				onPick={(agent) => void pickFolder(agent, oneAgent() ? s.worktreeByDefault : asWorktree)}
+				footer={
+					<DropdownMenuCheckboxItem data-lens-option="worktree" checked={asWorktree} onCheckedChange={setAsWorktree} closeOnClick={false}>
+						<GitBranchIcon />
+						As worktree
+					</DropdownMenuCheckboxItem>
+				}
+			>
 				<FolderInputIcon />
 			</StartWith>
 		</>

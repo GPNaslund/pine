@@ -527,6 +527,37 @@ test("worktreeByDefault defaults to true and follows Settings > General", async 
 	assert.equal(p.prefs().worktreeByDefault, true);
 });
 
+test("open-folder and openFolder with ifRepo follow worktreeByDefault for git repos and open plain folders directly without error", sandboxed, async (t) => {
+	const repoDir = repository(t);
+	const plainDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-plain-open-")));
+	t.after(() => fs.rmSync(plainDir, { recursive: true, force: true }));
+
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+
+	// 1. Cmd+O (open-folder) on a git repo with worktreeByDefault ON creates a worktree.
+	(globalThis as any).window.pine.pickFolder = async () => repoDir;
+	await p.store.command("open-folder");
+	const wtTab = p.tab();
+	assert.ok(wtTab.worktree?.branch.startsWith("pine/"), "open-folder starts a worktree for a git repo when worktreeByDefault is on");
+	assert.ok(samePlace(wtTab.worktree?.repo, repoDir));
+
+	// 2. Cmd+O on a plain non-git folder with worktreeByDefault ON opens directly without error or worktree.
+	(globalThis as any).window.pine.pickFolder = async () => plainDir;
+	await p.store.command("open-folder");
+	const plainTab = p.tab();
+	assert.equal(plainTab.worktree, undefined, "plain folder never creates a worktree");
+	assert.ok(samePlace(plainTab.folder, plainDir));
+
+	// 3. With worktreeByDefault OFF, Cmd+O on a git repo opens directly in the folder.
+	p.store.prefs = await (globalThis as any).window.pine.prefs({ worktreeByDefault: false });
+	(globalThis as any).window.pine.pickFolder = async () => repoDir;
+	await p.store.command("open-folder");
+	const directTab = p.tab();
+	assert.equal(directTab.worktree, undefined, "open-folder opens directly when worktreeByDefault is off");
+	assert.ok(samePlace(directTab.folder, repoDir));
+});
+
 test("branchOf reports folder and worktree branches, copyText writes the clipboard, and runWorktreeAction merges directly", sandboxed, async (t) => {
 	const folder = repository(t);
 	const p = await openPage({ agents: { main: {} } });

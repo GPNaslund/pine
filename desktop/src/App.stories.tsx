@@ -443,6 +443,12 @@ export const LensAllByFolder: Story = {
 		await userEvent.click(check);
 		await waitFor(() => expect(document.querySelector("[role=menu] [data-project-option=worktree]")).toHaveAttribute("aria-checked", "false"));
 		await userEvent.keyboard("{Escape}");
+		// Toolbar Open a folder also offers "As worktree" checked by default.
+		const toolbarFolder = document.querySelector("[data-lens-action=folder]")!;
+		await userEvent.click(toolbarFolder);
+		const folderCheck = await waitFor(() => document.querySelector("[role=menu] [data-lens-option=worktree]")!);
+		await expect(folderCheck).toHaveAttribute("aria-checked", "true");
+		await userEvent.keyboard("{Escape}");
 	},
 };
 

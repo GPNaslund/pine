@@ -4800,9 +4800,9 @@ export class Store extends Model {
 		else this.ownFolderEvents.delete(key);
 	}
 
-	/** A conversation that works in a folder of the owner's: the one that already does, or a new one named after it (always a new one with `fresh`). */
-	async openFolder(dir: string, named?: string, worktree: boolean | string = false, fresh = false): Promise<void> {
-		const agent = await this.whichAgent(`Which agent works in ${worktree ? "a worktree of " : ""}${baseName(dir)}?`, named);
+	/** A conversation that works in a folder of the owner's: the one that already does, or a new one named after it (always a new one with `fresh`; with `ifRepo`, `worktree` applies only when the folder is a git repository). */
+	async openFolder(dir: string, named?: string, worktree: boolean | string = false, fresh = false, ifRepo = false): Promise<void> {
+		const agent = await this.whichAgent(`Which agent works in ${worktree && !ifRepo ? "a worktree of " : ""}${baseName(dir)}?`, named);
 		if (!agent) return;
 		// Only ask pine for an existing conversation in this folder when we would reuse one.
 		if (!worktree && !fresh) {
@@ -4822,7 +4822,7 @@ export class Store extends Model {
 			return;
 		}
 		let made: WorktreeMade | undefined;
-		if (worktree) {
+		if (worktree && (!ifRepo || done.repo)) {
 			this.bumpOwnFolder(key, 1);
 			made = await this.attempt(() => api.makeWorktree(agent, name, typeof worktree === "string" ? worktree : undefined));
 			if (!made) this.bumpOwnFolder(key, -1);
@@ -6401,7 +6401,7 @@ export class Store extends Model {
 			case "open-folder": {
 				if (this.loadingWorkspace) return;
 				const dir = await this.chooseFolder("Open a folder for a conversation");
-				return dir ? this.openFolder(dir, undefined, false, true) : undefined;
+				return dir ? this.openFolder(dir, undefined, this.worktreeByDefault, true, true) : undefined;
 			}
 			case "close":
 				return tab ? this.closeTab(tab) : void bridge.closeWindow?.();

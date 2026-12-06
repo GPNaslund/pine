@@ -572,7 +572,7 @@ function General() {
 					<Field orientation="horizontal" data-find="worktree-by-default">
 						<FieldContent>
 							<FieldLabel htmlFor={`${field}-worktree-by-default`}>Start repo conversations in a worktree</FieldLabel>
-							<FieldDescription>When on, starting a new conversation in a git repository checks "As worktree" by default (and starts in a worktree when one agent is shown).</FieldDescription>
+							<FieldDescription>When on, starting a new conversation in a git repository checks "As worktree" by default (and opens git folders in a worktree from +, Open a folder, and ⌘O).</FieldDescription>
 						</FieldContent>
 						<Switch id={`${field}-worktree-by-default`} checked={s.prefs.worktreeByDefault !== false} onCheckedChange={(worktreeByDefault) => void setPref({ worktreeByDefault })} />
 					</Field>

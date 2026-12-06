@@ -81,7 +81,7 @@ test("a folder that a conversation already works in opens that conversation agai
 });
 
 test("opening a folder explicitly (open-folder or openFolder with fresh) starts a new auto-titled conversation even when the folder already has one", async (t) => {
-	const p = await openPage({ agents: { main: {} } });
+	const p = await openPage({ agents: { main: {} }, prefs: { worktreeByDefault: false } });
 	t.after(() => p.close());
 	const dir = project(t);
 	await p.store.openFolder(dir, "main", false, true);
