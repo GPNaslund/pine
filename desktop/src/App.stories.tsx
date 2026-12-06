@@ -428,12 +428,21 @@ export const LensAllFolded: Story = {
 export const LensAllByFolder: Story = {
 	...side,
 	render: () => <Side conversations={MANY} view={{ scope: [], group: "folder", filters: [] }} />,
-	play: async () => {
+	play: async ({ userEvent }) => {
 		await waitFor(() => expect(document.querySelectorAll("[data-slot=project]")).toHaveLength(3));
 		await expect(document.querySelectorAll("[data-slot=project] [data-project-action=new]")).toHaveLength(3);
+		await expect(document.querySelectorAll("[data-slot=project] [data-project-action=worktree]")).toHaveLength(0);
 		await expect(document.querySelector("[data-slot=lens-section][data-section=pinned]")).not.toBeNull();
 		await expect(document.querySelectorAll('[data-slot=project][data-folder="/home/me/dev/pine"] [data-worktree]')).toHaveLength(2);
 		await expect(document.querySelector("[data-slot=lens-section][data-section=no-folder]")).not.toBeNull();
+		// Opening + on a git repo offers "As worktree" checked by default and keeps the menu open when toggled.
+		const repoNew = document.querySelector('[data-slot=project][data-folder="/home/me/dev/pine"] [data-project-action=new]')!;
+		await userEvent.click(repoNew);
+		const check = await waitFor(() => document.querySelector("[role=menu] [data-project-option=worktree]")!);
+		await expect(check).toHaveAttribute("aria-checked", "true");
+		await userEvent.click(check);
+		await waitFor(() => expect(document.querySelector("[role=menu] [data-project-option=worktree]")).toHaveAttribute("aria-checked", "false"));
+		await userEvent.keyboard("{Escape}");
 	},
 };
 

@@ -91,3 +91,19 @@ export const Text: Story = {
 
 /** A footnote: its number in the text and the note below a separator, without addresses of places in the page. */
 export const Footnotes: Story = { args: { text: "A claim[^1] and another[^2].\n\n[^1]: Its source.\n[^2]: Another source." } };
+
+/** Mermaid diagrams (flowcharts, sequence diagrams, etc.) draw as themed inert SVGs with a source toggle and lightbox. */
+export const Mermaid: Story = {
+	args: {
+		text: [
+			"Architecture overview:",
+			"",
+			"```mermaid",
+			"flowchart LR",
+			'    Agent["Agent"] -->|writes| Folder["Folder"]',
+			'    Folder <-->|API| Daemon["Daemon"]',
+			'    Daemon <-->|events| UI["Renderer"]',
+			"```",
+		].join("\n"),
+	},
+};

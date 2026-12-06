@@ -101,6 +101,8 @@ interface Prefs {
 	notify: boolean;
 	/** Whether an agent's open questions get their card above the composer (Settings > General); off: the thread shows them in full. */
 	questionCards: boolean;
+	/** Whether a new conversation in a git repository starts in a worktree by default (Settings > General). */
+	worktreeByDefault: boolean;
 	/** Whether GitHub is asked for a newer app when this one starts. */
 	updates: boolean;
 	/** Whether a newer app is downloaded and installed when the app restarts or quits; off: the owner gets the link to its page. */
@@ -126,7 +128,7 @@ interface Prefs {
 }
 
 const prefsFile = () => path.join(app.getPath("userData"), "prefs.json");
-let prefs: Prefs = { keepRunning: false, hosts: [], notify: true, questionCards: true, updates: true, autoUpdate: true, commandTried: false, appearance: defaultAppearance(process.platform), access: readAccessPrefs(undefined) };
+let prefs: Prefs = { keepRunning: false, hosts: [], notify: true, questionCards: true, worktreeByDefault: true, updates: true, autoUpdate: true, commandTried: false, appearance: defaultAppearance(process.platform), access: readAccessPrefs(undefined) };
 
 /** Preferences shape exposed to renderer pages (omits main-process window geometry and snapshots). */
 const publicPrefs = () => ({ ...prefs, bounds: undefined, layout: undefined, envSidebars: undefined, windows: undefined });
@@ -155,6 +157,7 @@ function loadPrefs(): void {
 			use: undefined,
 			notify: raw.notify !== false,
 			questionCards: raw.questionCards !== false,
+			worktreeByDefault: raw.worktreeByDefault !== false,
 			updates: raw.updates !== false,
 			autoUpdate: raw.autoUpdate !== false,
 			commandTried: raw.commandTried === true,
@@ -439,12 +442,13 @@ interface ServiceStream {
 /** One shared SSE subscriber per active environment (`""` for local, `host` for remote). */
 const streams = new Map<string, ServiceStream>();
 
-async function startService(w: ManagedWindow): Promise<void> {
+async function startService(w: ManagedWindow, opts?: { quiet?: boolean }): Promise<void> {
 	const mine = ++w.round;
 	const host = w.host;
 	const envKey = host ?? "";
+	const quiet = opts?.quiet === true && w.state.status === "ready" && w.state.host === host;
 	w.service = undefined;
-	setWindowState(w, { status: "starting", host });
+	if (!quiet) setWindowState(w, { status: "starting", host });
 	try {
 		const s = await hold(host);
 		// Another machine was picked while this one connected, or the window closed: it stays held.
@@ -650,7 +654,7 @@ function ensureStream(envKey: string, s: Service): ServiceStream {
 			if (held.get(envKey) === s) held.delete(envKey);
 			if (streams.get(envKey) === entry) streams.delete(envKey);
 			void letGo(s);
-			for (const w of windowsForHost(s.host)) if (w.service === s) void startService(w);
+			for (const w of windowsForHost(s.host)) if (w.service === s) void startService(w, { quiet: true });
 			return true;
 		},
 	});
@@ -1748,6 +1752,10 @@ function wire(): void {
 		}
 		if (typeof change.questionCards === "boolean") {
 			prefs.questionCards = change.questionCards;
+			globalChanged = true;
+		}
+		if (typeof change.worktreeByDefault === "boolean") {
+			prefs.worktreeByDefault = change.worktreeByDefault;
 			globalChanged = true;
 		}
 		if (typeof change.updates === "boolean") {

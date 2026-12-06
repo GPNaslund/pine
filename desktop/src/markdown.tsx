@@ -34,7 +34,9 @@ import type { HighlightResult } from "@streamdown/code";
 import { defaultComponents, Streamdown, useIsCodeFenceIncomplete, type Components, type ControlsConfig, type ExtraProps } from "streamdown";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockLine, CodeBlockTitle } from "@/components/ui/code-block";
 import { DiffBlock } from "@/components/diff-block";
+import { MermaidBlock } from "@/components/mermaid-block";
 import { PINE_CODE_THEME } from "@/lib/code-theme";
+import { isMermaidLanguage, looksLikeMermaid } from "@/lib/mermaid-safe";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -409,14 +411,20 @@ function useCodeLines(code: string, language: string, incomplete: boolean): Reac
 }
 
 /**
- * A block of code in an answer: unified diffs share `DiffBlock` with the Changes panel, and every
- * other language uses the stock Code Block with pine's highlighter theme (`PINE_CODE_THEME`).
+ * A block of code in an answer: unified diffs share `DiffBlock` with the Changes panel, Mermaid
+ * diagrams draw as inert themed SVGs (`MermaidBlock`), and every other language uses the stock Code
+ * Block with pine's highlighter theme (`PINE_CODE_THEME`).
  * A block of shell commands in a conversation also has a Run button, which runs it in a terminal of
  * this computer: where the app uses another machine's pine, there is none, and while the block is
  * still being written it waits.
  */
 function AnswerCode({ code, language, file }: { code: string; language: string; file?: string }) {
+	const incomplete = useIsCodeFenceIncomplete();
 	if (language === "diff" || language === "patch") return <DiffBlock text={code} language={language} file={file} />;
+	if (isMermaidLanguage(language)) return <MermaidBlock code={code} language={language} file={file} incomplete={incomplete} />;
+	if ((language === "" || language === "flowchart") && looksLikeMermaid(code)) {
+		return <MermaidBlock code={code} language="mermaid" file={file} incomplete={incomplete} fallback={<HighlightedCode code={code} language={language} file={file} />} />;
+	}
 	return <HighlightedCode code={code} language={language} file={file} />;
 }
 

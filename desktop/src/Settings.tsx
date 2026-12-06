@@ -569,6 +569,13 @@ function General() {
 						</FieldContent>
 						<Switch id={`${field}-question-cards`} checked={s.prefs.questionCards !== false} onCheckedChange={(questionCards) => void setPref({ questionCards })} />
 					</Field>
+					<Field orientation="horizontal" data-find="worktree-by-default">
+						<FieldContent>
+							<FieldLabel htmlFor={`${field}-worktree-by-default`}>Start repo conversations in a worktree</FieldLabel>
+							<FieldDescription>When on, starting a new conversation in a git repository checks "As worktree" by default (and starts in a worktree when one agent is shown).</FieldDescription>
+						</FieldContent>
+						<Switch id={`${field}-worktree-by-default`} checked={s.prefs.worktreeByDefault !== false} onCheckedChange={(worktreeByDefault) => void setPref({ worktreeByDefault })} />
+					</Field>
 					<Field orientation="horizontal" data-find="notifications">
 						<FieldContent>
 							<FieldLabel htmlFor={`${field}-notify`}>Notifications</FieldLabel>

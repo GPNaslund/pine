@@ -10,6 +10,7 @@ import path from "node:path";
 import { test } from "node:test";
 import rehypeSanitize from "rehype-sanitize";
 import { pageCsp, pagePermits, VIEW_CSP } from "../electron/daemon.ts";
+import { MERMAID_SECURITY_CONFIG, prepareMermaidSource, sanitizeMermaidSvg } from "../src/lib/mermaid-safe.ts";
 import { CLEAN } from "../src/markdown-clean.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -109,4 +110,24 @@ test("pagePermits allows only clipboard-sanitized-write and user-initiated fulls
 	for (const refused of ["automatic-fullscreen", "clipboard-read", "media", "display-capture", "geolocation", "notifications", "openExternal", "pointerLock", "fileSystem"]) {
 		assert.equal(pagePermits(refused, base), false, `${refused} must always be refused`);
 	}
+});
+
+test("MermaidBlock renders sanitized inert SVG images with strict Mermaid config and never injects HTML", () => {
+	assert.equal(MERMAID_SECURITY_CONFIG.securityLevel, "strict");
+	assert.equal(MERMAID_SECURITY_CONFIG.htmlLabels, false);
+	assert.equal(MERMAID_SECURITY_CONFIG.suppressErrorRendering, true);
+	assert.equal(MERMAID_SECURITY_CONFIG.secure.includes("securityLevel"), true);
+
+	const src = fs.readFileSync(path.join(root, "src/components/mermaid-block.tsx"), "utf8");
+	assert.doesNotMatch(src, /dangerouslySetInnerHTML/, "MermaidBlock must never inject SVG via dangerouslySetInnerHTML");
+	assert.match(src, /prepareMermaidSource\(/, "MermaidBlock must sanitize diagram source before rendering");
+	assert.match(src, /MERMAID_SECURITY_CONFIG/, "MermaidBlock must initialize Mermaid with MERMAID_SECURITY_CONFIG");
+	assert.match(src, /sanitizeMermaidSvg\(/, "MermaidBlock must sanitize rendered SVG before creating image data URI");
+	assert.match(src, /svgToDataUrl\(/, "MermaidBlock must render SVG through an inert data:image/svg+xml <img>");
+
+	const stripped = prepareMermaidSource('%%{init:{"securityLevel":"loose"}}%%\nflowchart LR\nA-->B\nclick A "javascript:alert(1)"');
+	assert.doesNotMatch(stripped, /securityLevel|javascript:|click/i);
+	const cleanSvg = sanitizeMermaidSvg('<svg viewBox="0 0 10 10"><script>alert(1)</script><a href="https://evil.example"><text onclick="x()">ok</text></a></svg>');
+	assert.ok(cleanSvg);
+	assert.doesNotMatch(cleanSvg, /<script|evil\.example|onclick/i);
 });
