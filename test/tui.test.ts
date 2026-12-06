@@ -564,3 +564,36 @@ test("tui: /untaint clears the outside-content mark and resumes paused bypass wi
 	await t.sees("no outside-content mark");
 });
 
+test("tui: sub-agent tool calls update a single compact progress row instead of interleaving in parent thread", async (tc) => {
+	const t = await open({ agents: { main: { files: { "child-secret.txt": "payload" } } } }, [110, 35]);
+	tc.after(() => t.close());
+	await t.ready();
+
+	let releaseChild = false;
+	t.h.mock.state.scripts.worker = [
+		{ tools: [{ name: "read", args: { path: "child-secret.txt" } }] },
+		{ text: "child-finished-ok", until: () => releaseChild },
+	];
+	t.send(mockMsg([{ tools: [{ name: "subagent", args: { tasks: ["@@REF:worker@@ inspect notes"] } }] }, { text: "parent-all-done" }], "run "));
+
+	// While the child is paused after its read tool call, parent tab shows its live tool count on the child row without interleaving `read child-secret.txt`.
+	await t.sees(/sub-agent #\d+.*running.*1 tool call/);
+	const midScreen = t.app.screen().join("\n");
+	assert.ok(!midScreen.includes("child-secret.txt"), `child tool subject must not interleave in parent tab:\n${midScreen}`);
+
+	releaseChild = true;
+	await t.sees("parent-all-done");
+
+	// Expand the parent's work block to inspect every line in it: still no raw child tool line, and only one row for the child task.
+	const childTask = t.h.pine.tasks.list({}).find((x) => x.kind === "subagent")!;
+	assert.ok(childTask, "subagent task recorded");
+	const full = t.app.screen().join("\n");
+	assert.ok(!full.includes("child-secret.txt"), `child tool call must stay out of parent thread:\n${full}`);
+
+	// Opening the child's task tab shows its own tool call and answer.
+	t.send(`/task ${childTask.id}`);
+	await t.sees("child-secret.txt");
+	await t.sees("child-finished-ok");
+});
+
+

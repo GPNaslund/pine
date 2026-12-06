@@ -82,7 +82,7 @@ export type Part =
 	| { p: "tool"; key: string; tool: string; subject?: string; status: "run" | "ok" | "fail"; ms?: number; preview?: string; depth: number }
 	| { p: "thought"; text: string; done: boolean; ms?: number; speed?: string; startedAt: number }
 	| { p: "words"; text: string }
-	| { p: "child"; task: number; agent: string; kind: string; label: string; status: "run" | "done" | "failed" | "cancelled"; how?: string; depth: number };
+	| { p: "child"; task: number; agent: string; kind: string; label: string; status: "run" | "done" | "failed" | "cancelled"; how?: string; depth: number; startedAt?: number; tools?: number; failed?: number };
 
 interface Base {
 	id: number;
@@ -285,7 +285,7 @@ export class Tab extends Model {
 	tools = new Map<string, Extract<Part, { p: "tool" }>>();
 	thoughts = new Map<number, Extract<Part, { p: "thought" }>>();
 	lastThought?: { task: number; part: Extract<Part, { p: "thought" }> };
-	children = new Map<number, { agent: string; kind: string; label: string; running: boolean }>();
+	children = new Map<number, { agent: string; kind: string; label: string; running: boolean; part?: Extract<Part, { p: "child" }>; calls: Set<string> }>();
 	approvals = new Map<string, Of<"approval">>();
 	steps?: Of<"steps">;
 	/** The turn whose questions' card the owner folded away (the chevron in the card's corner, `FoldButton`). The page's alone, not kept. */
@@ -6420,24 +6420,38 @@ export class Store extends Model {
 		const at = opts?.ts ?? Date.now();
 		this.dirty.add(tab);
 		switch (kind) {
-			case "started":
+			case "started": {
 				if (depth <= 0) {
 					tab.running.add(p.task);
 					tab.startedAt = at;
 					if (tab.steps) tab.steps.v++; // its step in work is at work again
 					break;
 				}
-				tab.children.set(p.task, { agent: p.agent, kind: p.kind, label: short(oneLine(String(p.label ?? p.prompt ?? "")), 60), running: true });
-				this.did(tab, { p: "child", task: p.task, agent: p.agent, kind: p.kind, label: short(oneLine(String(p.label ?? p.prompt ?? "")), 120), status: "run", depth }, at);
+				const part: Extract<Part, { p: "child" }> = {
+					p: "child",
+					task: p.task,
+					agent: p.agent,
+					kind: p.kind,
+					label: short(oneLine(String(p.label ?? p.prompt ?? "")), 120),
+					status: "run",
+					depth,
+					startedAt: at,
+					tools: 0,
+					failed: 0,
+				};
+				tab.children.set(p.task, { agent: p.agent, kind: p.kind, label: short(oneLine(String(p.label ?? p.prompt ?? "")), 60), running: true, part, calls: new Set() });
+				this.did(tab, part, at);
 				break;
+			}
 			case "thinking": {
+				if (depth > 0) break; // a child's thoughts stay with the child, like its prose
 				if (p.phase === "end") {
 					tab.thinking = false;
 					this.endThought(tab, p.task, p.ms, at);
 					break;
 				}
 				tab.thinking = true;
-				if (depth > 0 || !p.text) break; // a child's thoughts stay with the child, like its prose
+				if (!p.text) break;
 				let thought = tab.thoughts.get(p.task);
 				if (!thought) {
 					this.foldWords(tab, p.task, at);
@@ -6450,12 +6464,13 @@ export class Store extends Model {
 				break;
 			}
 			case "todos":
+				if (depth > 0) break;
 				this.showSteps(tab, p.task, Array.isArray(p.items) ? p.items : [], at);
 				break;
 			case "delta": {
+				if (depth > 0) break; // a child's prose stays with the child; its answer reaches the parent as a tool result
 				tab.thinking = false;
 				this.endThought(tab, p.task, undefined, at);
-				if (depth > 0) break; // a child's prose stays with the child; its answer reaches the parent as a tool result
 				let item = tab.answers.get(p.task);
 				if (!item) {
 					item = tab.add({ t: "answer", task: p.task, agent: p.agent ?? tab.agent, text: "", live: true });
@@ -6467,28 +6482,27 @@ export class Store extends Model {
 				break;
 			}
 			case "message": {
+				if (depth > 0) break;
 				this.endThought(tab, p.task, undefined, at);
 				const item = tab.answers.get(p.task);
 				if (item) {
-					if (depth === 0) tab.lastAnswer = item.text;
+					tab.lastAnswer = item.text;
 					tab.streamed.add(p.task);
 					// A sound that arrives while you are looking is played; one from earlier waits for a click.
 					if (!replay && tab === this.active) item.arrived = { heard: false };
 				}
 				this.endAnswer(tab, p.task);
-				if (depth === 0) {
-					tab.tokens = { input: p.input ?? 0, output: p.output ?? 0, cached: p.cached ?? 0, reasoning: p.reasoning ?? 0 };
-					if (p.context?.percent !== undefined) tab.context = p.context.percent;
-					if (p.context?.tokens !== undefined) tab.contextTokens = p.context.tokens;
-					if (p.context?.window) tab.contextWindow = p.context.window;
-					if (p.cost) tab.cost = p.cost;
-					// Each answer says it again: one on a model without windows takes away what another provider said.
-					tab.quota = p.quota;
-					if (p.speed && (p.speed.read || p.speed.write)) tab.speed = p.speed;
-				}
+				tab.tokens = { input: p.input ?? 0, output: p.output ?? 0, cached: p.cached ?? 0, reasoning: p.reasoning ?? 0 };
+				if (p.context?.percent !== undefined) tab.context = p.context.percent;
+				if (p.context?.tokens !== undefined) tab.contextTokens = p.context.tokens;
+				if (p.context?.window) tab.contextWindow = p.context.window;
+				if (p.cost) tab.cost = p.cost;
+				// Each answer says it again: one on a model without windows takes away what another provider said.
+				tab.quota = p.quota;
+				if (p.speed && (p.speed.read || p.speed.write)) tab.speed = p.speed;
 				const ended = tab.lastThought;
 				if (ended && ended.task === p.task) {
-					if (depth === 0) ended.part.speed = speedText(p.speed);
+					ended.part.speed = speedText(p.speed);
 					tab.lastThought = undefined;
 					this.redraw(ended.part);
 				}
@@ -6496,6 +6510,29 @@ export class Store extends Model {
 				break;
 			}
 			case "tool": {
+				if (depth > 0) {
+					// A child's tool calls stay in its own task tab; here they only count on its row.
+					const child = tab.children.get(p.task);
+					const part = child?.part;
+					if (child && part) {
+						const call = String(p.call ?? "");
+						if (p.phase === "start") {
+							if (!call || !child.calls.has(call)) {
+								if (call) child.calls.add(call);
+								part.tools = (part.tools ?? 0) + 1;
+							}
+						} else {
+							if (call && !child.calls.has(call)) {
+								child.calls.add(call);
+								part.tools = (part.tools ?? 0) + 1;
+							}
+							if (!p.ok) part.failed = (part.failed ?? 0) + 1;
+						}
+						this.redraw(part);
+					}
+					if (p.phase !== "start") tab.codeTick++;
+					break;
+				}
 				tab.thinking = false;
 				this.endThought(tab, p.task, undefined, at);
 				this.endAnswer(tab, p.task);
@@ -6544,17 +6581,14 @@ export class Store extends Model {
 			}
 			case "done":
 			case "failed": {
-				const item = tab.answers.get(p.task);
-				this.endAnswer(tab, p.task);
-				this.endThought(tab, p.task, undefined, at);
 				if (depth > 0) {
 					const child = tab.children.get(p.task);
 					if (child) child.running = false;
-					const n = p.stats?.tools?.length ?? 0;
+					const n = p.stats?.tools?.length ?? child?.part?.tools ?? 0;
 					const what = childKind(p.kind ?? child?.kind ?? "task");
 					const how = p.status === "done" ? `answered (${took(p.stats?.ms ?? 0)}${n ? `, ${plural(n, "tool call")}` : ""})` : `${p.status}${p.error ? `: ${p.error}` : ""}`;
 					// (In whichever group it stands: an approval may have closed the one it was started in.)
-					let part: Extract<Part, { p: "child" }> | undefined;
+					let part = child?.part;
 					for (let i = tab.items.length - 1; i >= 0 && !part; i--) {
 						const it = tab.items[i];
 						if (it.t === "work") part = it.parts.find((x) => x.p === "child" && x.task === p.task) as Extract<Part, { p: "child" }> | undefined;
@@ -6562,13 +6596,17 @@ export class Store extends Model {
 					if (part) {
 						part.status = p.status;
 						part.how = how;
+						part.tools = n;
 						this.redraw(part);
-					} else this.did(tab, { p: "child", task: p.task, agent: p.agent, kind: what, label: child?.label ?? "", status: p.status, how, depth }, at);
+					} else this.did(tab, { p: "child", task: p.task, agent: p.agent, kind: what, label: child?.label ?? "", status: p.status, how, tools: n, depth }, at);
 					// A sub-agent that worked after its conversation's turn (the check of a swarm's answer, which pine starts
 					// itself, or a pool's sub-agent that outlived the turn): no end of a turn follows that would close the group.
 					if (!tab.busy && ![...tab.children.values()].some((c) => c.running)) this.endWork(tab, at);
 					break;
 				}
+				const item = tab.answers.get(p.task);
+				this.endAnswer(tab, p.task);
+				this.endThought(tab, p.task, undefined, at);
 				// One that ended without starting (taken back, stopped while it waited) waits no more.
 				this.unwaitTask(tab, Number(p.task));
 				tab.running.delete(p.task);

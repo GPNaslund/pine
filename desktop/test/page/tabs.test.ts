@@ -136,6 +136,42 @@ test("sub-agent work opens in a read-only task tab and missing tasks fail cleanl
 	assert.ok(!p.store.tabs.some((x) => x.kind === "task"));
 });
 
+test("sub-agent tool calls update its child row in place without interleaving into parent work", async (t) => {
+	const p = await openPage({ agents: { main: { files: { "needle.txt": "found" } } } });
+	t.after(() => p.close());
+	const tab = p.tab();
+
+	let release = false;
+	p.h.mock.state.scripts.worker = [
+		{ tools: [call("read", { path: "needle.txt" })] },
+		{ text: "worker done", until: () => release },
+	];
+	await p.store.submit(tab, mockMsg([{ tools: [call("subagent", { tasks: ["@@REF:worker@@ check needle"] })] }, { text: "parent wrapped" }], "go "));
+
+	const childParts = () => tab.items.flatMap((i) => (i.t === "work" ? i.parts.filter((x) => x.p === "child") : []));
+	const toolParts = () => tab.items.flatMap((i) => (i.t === "work" ? i.parts.filter((x) => x.p === "tool") : []));
+
+	// Wait until the child has executed its read tool and is paused before answering.
+	await p.until(() => childParts().some((c) => c.status === "run" && c.tools === 1), "live child tool count updated");
+	assert.equal(childParts().length, 1, "single child row while running");
+	assert.ok(toolParts().every((x) => x.depth === 0), "no child tool calls interleaved into parent work");
+	assert.equal(tab.toolCalls, 1, "parent toolCalls counts only parent tools");
+
+	release = true;
+	await p.until(() => p.answers(tab).includes("parent wrapped") && !tab.busy, "parent finished");
+
+	const children = childParts();
+	assert.equal(children.length, 1, "child row updated in place on completion");
+	assert.equal(children[0].status, "done");
+	assert.equal(children[0].tools, 1);
+	assert.ok(toolParts().every((x) => x.depth === 0), "still no child tool calls in parent work");
+
+	// Child's own task tab still has its tool call and output.
+	await p.store.openTask(children[0].task);
+	const taskTab = p.tab();
+	assert.ok(taskTab.items.some((i) => i.t === "entry" && i.entry.tool === "read"));
+});
+
 test("desktop window layout persists split groups, non-chat tabs, active tab, code panel state, and scroll positions across reload", async (t) => {
 	let p = await openPage({ agents: { main: {}, scout: {} }, desktopLayout: true });
 	t.after(() => p.close());

@@ -49,7 +49,7 @@ const conversation: Made[] = [
 			{ p: "tool", key: "1", tool: "read", subject: "notes.md", status: "ok", ms: 40, depth: 0 },
 			{ p: "words", text: "Let me look at the notes first." },
 			{ p: "tool", key: "2", tool: "bash", subject: "grep -n TODO notes.md", status: "fail", ms: 90, depth: 0, preview: "grep: notes.md: No such file or directory" },
-			{ p: "child", task: 12, agent: "scout", kind: "subagent", label: "look it up", status: "done", depth: 1 },
+			{ p: "child", task: 12, agent: "scout", kind: "subagent", label: "look it up", status: "done", how: "answered (1.4s, 3 tool calls)", tools: 3, depth: 1 },
 		],
 	},
 	{ t: "steps", task: 1, items: [{ text: "Read the notes", status: "done" }, { text: "Sum them up", status: "in_progress" }, { text: "Say what is missing", status: "pending" }] },
@@ -98,7 +98,7 @@ const working: Made[] = [
 			{ p: "tool", key: "1", tool: "ls", subject: "build", status: "ok", ms: 12, depth: 0 },
 			{ p: "thought", text: "The folder holds old bundles. I remove them and keep the config.", done: false, startedAt: now },
 			{ p: "tool", key: "2", tool: "bash", subject: "rm -rf build/assets", status: "run", depth: 0 },
-			{ p: "child", task: 14, agent: "scout", kind: "delegate", label: "check the links", status: "run", depth: 1 },
+			{ p: "child", task: 14, agent: "scout", kind: "delegate", label: "check the links", status: "run", startedAt: now, tools: 4, depth: 1 },
 		],
 	},
 	// Messages given to the work while it runs: one it read, one it has not read yet.

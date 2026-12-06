@@ -72,7 +72,7 @@ interface Tab {
 	task?: number;
 	baseDepth: number;
 	/** Sub-agents and delegated tasks started from this tab, by task id. */
-	children: Map<number, { agent: string; kind: string; label: string; running: boolean }>;
+	children: Map<number, { agent: string; kind: string; label: string; running: boolean; row: ChildRow; calls: Set<string> }>;
 	doc: Doc;
 	scroll: ScrollView;
 	layout: VStack;
@@ -402,6 +402,76 @@ class Button implements Component {
 	}
 }
 
+/** One sub-agent or delegated task in its caller's thread, updating in place as it runs. */
+class ChildRow implements Component {
+	readonly task: number;
+	readonly agent: string;
+	readonly kind: string;
+	readonly label: string;
+	readonly depth: number;
+	readonly startedAt: number;
+	running = true;
+	tools = 0;
+	failed = 0;
+	status: "run" | "done" | "failed" | "cancelled" = "run";
+	how?: string;
+	private readonly open: () => void;
+	private readonly line = new Text("", 1, 0);
+	private last = "";
+
+	constructor(task: number, agent: string, kind: string, label: string, depth: number, open: () => void) {
+		this.task = task;
+		this.agent = agent;
+		this.kind = kind;
+		this.label = label;
+		this.depth = depth;
+		this.startedAt = Date.now();
+		this.open = open;
+	}
+
+	finish(status: "done" | "failed" | "cancelled", how: string, tools?: number): void {
+		this.running = false;
+		this.status = status;
+		this.how = how;
+		if (tools !== undefined) this.tools = tools;
+	}
+
+	private text(): string {
+		const indent = "  ".repeat(Math.max(0, this.depth));
+		const open = c.accent("▸ open");
+		const what = `${childKind(this.kind)} #${this.task}${this.label ? `: ${this.label}` : ""}`;
+		if (this.running) {
+			const secs = Math.max(0, Math.round((Date.now() - this.startedAt) / 1000));
+			const took = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
+			const calls = this.tools ? ` · ${this.tools} tool call${this.tools === 1 ? "" : "s"}` : "";
+			const bad = this.failed ? `${c.gray(" · ")}${c.red(`${this.failed} failed`)}` : "";
+			return `${indent}${c.magenta("↳")} ${c.bold(asText(this.agent))} ${c.gray(`${what} · running · ${took}${calls}`)}${bad} ${open}`;
+		}
+		const mark = this.status === "done" ? c.green("✓") : c.red("✗");
+		return `${indent}${mark} ${c.bold(asText(this.agent))} ${c.gray(`${what} · ${this.how ?? this.status}`)} ${open}`;
+	}
+
+	invalidate(): void {
+		this.last = "";
+		this.line.invalidate();
+	}
+
+	render(width: number): readonly string[] {
+		const next = this.text();
+		if (next !== this.last) {
+			this.last = next;
+			this.line.setText(next);
+		}
+		return this.line.render(width);
+	}
+
+	handleMouse(e: any) {
+		if (e.button !== "left" || (e.type !== "press" && e.type !== "click" && e.type !== "release")) return undefined;
+		if (e.type === "click") this.open();
+		return { handled: true, render: true };
+	}
+}
+
 /**
  * "@" in the input offers the files of the folder the conversation works in, found by a few
  * letters of their name; everything else is the library's own completion (commands and their
@@ -665,6 +735,8 @@ interface WorkPart {
 	tool?: string;
 	/** The call did not work. */
 	failed?: boolean;
+	/** For a sub-agent or delegated task row. */
+	child?: boolean;
 	/** For a thought: the thought, which can be open by itself. */
 	thought?: Thought;
 	/** Words the agent wrote before it went on working: one line of them stands for all while the work is not open. */
@@ -735,10 +807,12 @@ class Work implements Component {
 		for (const p of calls) tools.set(p.tool!, (tools.get(p.tool!) ?? 0) + 1);
 		const sorted = [...tools].sort((a, b) => b[1] - a[1]);
 		const thoughts = this.parts.filter((p) => p.thought).length;
+		const subs = this.parts.filter((p) => p.child).length;
 		const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 		const what = [
 			...(calls.length ? [count(calls.length, "tool call"), ...sorted.slice(0, KINDS).map(([tool, n]) => (n > 1 ? `${tool} ×${n}` : tool))] : []),
 			...(sorted.length > KINDS ? [`+${sorted.length - KINDS} more`] : []),
+			...(subs ? [count(subs, "sub-task")] : []),
 			...(thoughts ? [count(thoughts, "thought")] : []),
 		];
 		if (!this.done) what[0] = `${what[0] ?? "working"} so far`;
@@ -1639,7 +1713,7 @@ export class PineTui {
 		);
 		this.tui.start();
 		this.spinner = setInterval(() => {
-			if (!this.tabs.some((t) => t.running.size)) return;
+			if (!this.tabs.some((t) => t.running.size || [...t.children.values()].some((x) => x.running))) return;
 			this.frame++;
 			this.tui.requestRender();
 		}, 120);
@@ -3893,10 +3967,9 @@ export class PineTui {
 	/** Show one live event of a task in a tab. `depth` is counted from what the tab shows: 0 is its own task. */
 	private live(tab: Tab, kind: string, p: any, depth: number): void {
 		const indent = "  ".repeat(Math.max(0, depth));
-		const open = c.accent("▸ open");
 
 		switch (kind) {
-			case "started":
+			case "started": {
 				if (depth <= 0) {
 					// The agent's next turn: what the last one asked is no longer open.
 					if (tab.asks && tab.asks.task !== p.task) this.closeAsks(tab);
@@ -3904,17 +3977,21 @@ export class PineTui {
 					tab.startedAt = Date.now();
 					break;
 				}
-				tab.children.set(p.task, { agent: p.agent, kind: p.kind, label: short(oneLine(asText(p.label ?? p.prompt ?? "")), 60), running: true });
-				this.did(tab, new Button(new Text(`${indent}${c.magenta("↳")} ${c.bold(asText(p.agent))} ${c.gray(`${childKind(p.kind)} #${p.task}: ${short(oneLine(asText(p.label ?? p.prompt ?? "")), 80)}`)} ${open}`, 1, 0), () => void this.openTask(p.task)));
+				const label = short(oneLine(asText(p.label ?? p.prompt ?? "")), 80);
+				const row = new ChildRow(p.task, asText(p.agent), p.kind, label, depth, () => void this.openTask(p.task));
+				tab.children.set(p.task, { agent: p.agent, kind: p.kind, label: short(label, 60), running: true, row, calls: new Set() });
+				this.did(tab, row, { child: true });
 				break;
+			}
 			case "thinking": {
+				if (depth > 0) break; // a child's thoughts stay with the child, like its prose
 				if (p.phase === "end") {
 					tab.thinking = false;
 					this.endThought(tab, p.task, p.ms);
 					break;
 				}
 				tab.thinking = true;
-				if (depth > 0 || !p.text) break; // a child's thoughts stay with the child, like its prose
+				if (!p.text) break;
 				let thought = tab.thoughts.get(p.task);
 				if (!thought) {
 					this.foldWords(tab, p.task);
@@ -3924,12 +4001,13 @@ export class PineTui {
 				break;
 			}
 			case "todos":
+				if (depth > 0) break;
 				this.showSteps(tab, p.task, Array.isArray(p.items) ? p.items : []);
 				break;
 			case "delta": {
+				if (depth > 0) break; // a child's prose stays with the child (its own tab shows it); its answer reaches the parent as a tool result
 				tab.thinking = false;
 				this.endThought(tab, p.task);
-				if (depth > 0) break; // a child's prose stays with the child (its own tab shows it); its answer reaches the parent as a tool result
 				let block = tab.blocks.get(p.task);
 				if (!block) {
 					block = { md: new Answer(""), text: "" };
@@ -3942,27 +4020,46 @@ export class PineTui {
 				break;
 			}
 			case "message":
+				if (depth > 0) break;
 				this.endThought(tab, p.task);
 				if (tab.blocks.has(p.task)) {
-					if (depth === 0) tab.lastAnswer = tab.blocks.get(p.task)!.text;
+					tab.lastAnswer = tab.blocks.get(p.task)!.text;
 					tab.streamed.set(p.task, tab.blocks.get(p.task)!.text);
 					this.answerPictures(tab, p.agent, tab.blocks.get(p.task)!.text);
 				}
 				this.endBlock(tab, p.task);
-				if (depth === 0) {
-					tab.tokens = { input: p.input ?? 0, output: p.output ?? 0, cached: p.cached ?? 0 };
-					if (p.context?.percent !== undefined) tab.context = p.context.percent;
-					if (p.cost) tab.cost = p.cost;
-					// How fast this call went: beside what the model thought in it, and in the line at the bottom.
-					if (p.speed && (p.speed.read || p.speed.write)) tab.speed = p.speed;
-				}
+				tab.tokens = { input: p.input ?? 0, output: p.output ?? 0, cached: p.cached ?? 0 };
+				if (p.context?.percent !== undefined) tab.context = p.context.percent;
+				if (p.cost) tab.cost = p.cost;
+				// How fast this call went: beside what the model thought in it, and in the line at the bottom.
+				if (p.speed && (p.speed.read || p.speed.write)) tab.speed = p.speed;
 				const ended = tab.thought;
 				if (ended && ended.task === p.task) {
-					if (depth === 0) ended.block.speed = speedText(p.speed);
+					ended.block.speed = speedText(p.speed);
 					tab.thought = undefined;
 				}
 				break;
 			case "tool": {
+				if (depth > 0) {
+					// A child's tool calls stay in its own task tab; here they only count on its row.
+					const child = tab.children.get(p.task);
+					if (child) {
+						const call = String(p.call ?? "");
+						if (p.phase === "start") {
+							if (!call || !child.calls.has(call)) {
+								if (call) child.calls.add(call);
+								child.row.tools++;
+							}
+						} else {
+							if (call && !child.calls.has(call)) {
+								child.calls.add(call);
+								child.row.tools++;
+							}
+							if (!p.ok) child.row.failed++;
+						}
+					}
+					break;
+				}
 				tab.thinking = false;
 				this.endThought(tab, p.task);
 				this.endBlock(tab, p.task);
@@ -3992,17 +4089,27 @@ export class PineTui {
 			}
 			case "done":
 			case "failed": {
+				if (depth > 0) {
+					const child = tab.children.get(p.task);
+					const n = p.stats?.tools?.length ?? child?.row.tools ?? 0;
+					const how = p.status === "done"
+						? `answered (${Math.round((p.stats?.ms ?? 0) / 100) / 10} s${n ? `, ${n} tool call${n === 1 ? "" : "s"}` : ""})`
+						: asText(`${p.status}${p.error && p.error !== p.status ? `: ${p.error}` : ""}`);
+					const status = p.status === "done" ? "done" : p.status === "cancelled" ? "cancelled" : "failed";
+					if (child) {
+						child.running = false;
+						child.row.finish(status, how, n);
+					} else {
+						const row = new ChildRow(p.task, asText(p.agent), p.kind ?? "task", "", depth, () => void this.openTask(p.task));
+						row.finish(status, how, n);
+						this.did(tab, row, { child: true });
+					}
+					if (!tab.running.size && ![...tab.children.values()].some((x) => x.running)) this.endWork(tab);
+					break;
+				}
 				const block = tab.blocks.get(p.task);
 				this.endBlock(tab, p.task);
 				this.endThought(tab, p.task);
-				if (depth > 0) {
-					const child = tab.children.get(p.task);
-					if (child) child.running = false;
-					const n = p.stats?.tools?.length ?? 0;
-					const how = p.status === "done" ? `${childKind(p.kind ?? child?.kind ?? "task")} #${p.task} answered (${Math.round((p.stats?.ms ?? 0) / 100) / 10} s${n ? `, ${n} tool call${n === 1 ? "" : "s"}` : ""})` : asText(`${childKind(p.kind ?? child?.kind ?? "task")} #${p.task} ${p.status}: ${p.error ?? ""}`);
-					this.did(tab, new Button(new Text(`${indent}${p.status === "done" ? c.green("✓") : c.red("✗")} ${c.bold(p.agent)} ${c.gray(how)} ${open}`, 1, 0), () => void this.openTask(p.task)));
-					break;
-				}
 				tab.running.delete(p.task);
 				tab.thinking = false;
 				if (!tab.running.size) this.endWork(tab);
@@ -4198,6 +4305,10 @@ export class PineTui {
 		} else if (t.goal?.status === "active") line = c.gray(`◎ goal · round ${t.goal.round} of ${t.goal.until} · checking whether it is met · esc to pause`);
 		// A swarm between two turns of its lead: pine looks at the board, or has the answer checked.
 		else if (t.swarm?.status === "active") line = c.gray(`◎ swarm · round ${t.swarm.round} of ${t.swarm.until} · ${t.swarm.checking ? "checking the answer" : "looking at the board"} · esc to pause`);
+		else if ([...t.children.values()].some((x) => x.running)) {
+			const helpers = [...t.children.values()].filter((x) => x.running).length;
+			line = `${c.yellow(SPINNER[this.frame % SPINNER.length])} ${c.gray(`${helpers} sub-task${helpers === 1 ? "" : "s"} running`)}`;
+		}
 		// The agent's turn is over, and a command of its goes on: without a word that looks like a hang.
 		else if (t.left?.list.length) {
 			const background = t.left.list.filter((p) => p.background);

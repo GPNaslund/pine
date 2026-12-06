@@ -178,9 +178,26 @@ function Call({ tool, subject, status, ms, depth = 0, output, error, images }: {
 
 /**
  * A sub-task (Subagent): who does it and what, as a line that opens its own tab. Its own calls
- * are not in this conversation's stream, so they are read in that tab and not drawn here.
+ * are not in this conversation's stream, so they are read in that tab and only counted here.
  */
 function Child({ part }: { part: Extract<Part, { p: "child" }> }) {
+	const running = part.status === "run";
+	const [, tick] = useState(0);
+	useEffect(() => {
+		if (!running || !part.startedAt) return;
+		const t = window.setInterval(() => tick((n) => n + 1), 1000);
+		return () => window.clearInterval(t);
+	}, [running, part.startedAt]);
+	const meta = running
+		? [
+				"running",
+				part.startedAt ? clock(Math.max(0, Math.round((Date.now() - part.startedAt) / 1000))) : "",
+				part.tools ? plural(part.tools, "tool call") : "",
+				part.failed ? `${part.failed} failed` : "",
+			]
+				.filter(Boolean)
+				.join(" · ")
+		: (part.how ?? "");
 	return (
 		<button type="button" data-part="child" className="rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring" style={part.depth > 1 ? { paddingLeft: `calc(var(--spacing) * ${(part.depth - 1) * 3.5})` } : undefined} onClick={() => void store.openTask(part.task)}>
 			<TraceLine status={traceStatus(part.status)}>
@@ -189,9 +206,10 @@ function Child({ part }: { part: Extract<Part, { p: "child" }> }) {
 				</TraceIcon>
 				<TraceTitle className={STEPPED}>
 					↳ {part.agent} · {childKind(part.kind)} #{part.task}
-					{part.how ? ` ${part.how}` : part.label ? `: ${part.label}` : ""}
+					{part.label ? `: ${part.label}` : ""}
 					<span className="sr-only"> (opens in a new tab)</span>
 				</TraceTitle>
+				{meta ? <TraceDescription>{meta}</TraceDescription> : null}
 				<TraceIcon>
 					<ArrowUpRightIcon />
 				</TraceIcon>
@@ -1127,6 +1145,7 @@ function StatusLine({ tab }: { tab: Tab }) {
 	const elsewhere = store.tabs.find((t) => t !== tab && t.approvals.size > 0);
 	const goal = tab.goal?.status === "active" ? tab.goal : undefined;
 	const swarm = tab.swarm?.status === "active" ? tab.swarm : undefined;
+	const helpers = [...tab.children.values()].filter((c) => c.running).length;
 	// Nothing to say, no line: the input sits at the bottom, so the line grows the block upward and the input never moves.
 	const line = (icon: ReactNode, text: string, action?: ReactNode, warn?: boolean, state?: string) => (
 		<Marker data-line="status" data-state={state} className="min-h-7.5 py-1.5">
@@ -1142,13 +1161,13 @@ function StatusLine({ tab }: { tab: Tab }) {
 		if (goal) return line(<TargetIcon />, `goal · round ${goal.round} of ${goal.until} · checking whether it is met`, <Button variant="outline" size="xs" data-action="pause" onClick={() => void store.setGoal(tab, "pause")}>Pause</Button>, false, "goal");
 		if (held) return line(<TriangleAlertIcon />, `${held.req.agent} has a question for you in another conversation.`, <Button variant="outline" size="xs" data-action="go" onClick={() => void store.goToAsk(held.req)}>Go there</Button>, true, "question-elsewhere");
 		if (elsewhere) return line(<TriangleAlertIcon />, `${elsewhere.agent} · ${elsewhere.session} is waiting for you.`, <Button variant="outline" size="xs" data-action="go" onClick={() => store.activate(elsewhere)}>Go there</Button>, true, "waiting-elsewhere");
+		if (helpers) return line(<Pulse />, `${plural(helpers, "sub-task")} running`, undefined, false, "subtasks");
 		if (tab.programs.length) return line(<PlayIcon />, `${plural(tab.programs.length, "program")} still running`, <Button variant="ghost" size="xs" data-action="show" onClick={() => void store.command("code-running")}>Show</Button>, false, "programs");
 		return null;
 	}
 	const secs = Math.max(0, Math.round((Date.now() - tab.startedAt) / 1000));
 	const steps = tab.steps?.items ?? [];
 	const at = steps.findIndex((s) => s.status === "in_progress");
-	const helpers = [...tab.children.values()].filter((c) => c.running).length;
 	const total = tab.tokens.input + tab.tokens.cached;
 	const parts = [
 		goal ? `goal · round ${goal.round} of ${goal.until}` : "",
