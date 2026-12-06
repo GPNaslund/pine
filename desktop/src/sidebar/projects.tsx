@@ -86,11 +86,11 @@ function ProjectLine({ project }: { project: Project }) {
 	const git = s.folderGit(project.folder);
 	const gitSummary = git ? gitTitle(git, "folder") : "";
 	const showAgent = s.rowShowsAgent();
-	// Share the exact right-edge rail (`pr-14` / `pr-20`) with `ConversationRow` whenever row git chips are shown
-	// (`@[190px]/row`), which matches the hover actions (`pr-14`) with zero reflow.
+	// Share the exact right-edge rail (`pr-10` / `pr-16`) with `ConversationRow` whenever row git chips are shown
+	// (`@[190px]/row`), expanding to `pr-14` on hover/focus/touch when the folder's `...` action appears beside `+`.
 	const pad = showAgent
-		? "@[190px]/row:pr-20! @max-[190px]/row:group-hover/menu-item:pr-14! @max-[190px]/row:group-focus-within/menu-item:pr-14! @max-[190px]/row:max-md:pr-14!"
-		: "@[190px]/row:pr-14! @max-[190px]/row:group-hover/menu-item:pr-14! @max-[190px]/row:group-focus-within/menu-item:pr-14! @max-[190px]/row:max-md:pr-14!";
+		? "@[190px]/row:pr-16 @[190px]/row:group-has-data-[sidebar=menu-action]/menu-item:pr-16 @max-[190px]/row:group-hover/menu-item:pr-14! @max-[190px]/row:group-focus-within/menu-item:pr-14! @max-[190px]/row:max-md:pr-14!"
+		: "@[190px]/row:pr-10 @[190px]/row:group-has-data-[sidebar=menu-action]/menu-item:pr-10 group-hover/menu-item:pr-14! group-focus-within/menu-item:pr-14! max-md:pr-14!";
 	const fresh = (agent: string) => s.openFolder(project.folder, agent, false, true);
 	const inWorktree = (agent: string) => s.openFolder(project.folder, agent, true);
 	const menu = async (where?: { x: number; y: number }) => {
