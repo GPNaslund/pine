@@ -307,10 +307,18 @@ export class HttpServer {
 					const folder = this.manager.folderOf(parts[1], q.get("session") ?? "main");
 					return send(200, { folder, ...(folder && inRepo(folder) ? { repo: true } : {}), workspace: this.cfg.agents[parts[1]].workspace });
 				}
-				// The model a conversation runs on, whether it was overridden for that conversation alone, and why it cannot answer if so.
+				// The model, reasoning level and mode a conversation runs on, and whether each was overridden for that conversation alone.
 				if (parts[0] === "agents" && parts[2] === "model" && parts.length === 3) {
 					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
 					return send(200, await this.manager.sessionModelInfo(parts[1], q.get("session") ?? "main"));
+				}
+				if (parts[0] === "agents" && parts[2] === "thinking" && parts.length === 3) {
+					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+					return send(200, this.manager.sessionThinkingInfo(parts[1], q.get("session") ?? "main"));
+				}
+				if (parts[0] === "agents" && parts[2] === "mode" && parts.length === 3) {
+					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+					return send(200, this.manager.sessionModeInfo(parts[1], q.get("session") ?? "main"));
 				}
 				// The browser of a conversation, for a UI that shows it itself: where it is, and the page as a picture.
 				if (parts[0] === "agents" && parts[2] === "browser" && (parts.length === 3 || (parts[3] === "frame" && parts.length === 4))) {
@@ -581,11 +589,21 @@ export class HttpServer {
 				}
 			}
 			if (parts[0] === "agents" && parts[2] === "mode" && parts.length === 3) {
-				this.manager.setMode(parts[1], body.mode, body.anyway === true && typeof body.session === "string" ? body.session : undefined);
+				if (typeof body.session === "string" && body.session) {
+					const mode = body.mode === null || body.mode === "" ? null : typeof body.mode === "string" ? body.mode : undefined;
+					if (mode === undefined) throw new HttpError(400, "mode required");
+					return send(200, this.manager.setSessionMode(parts[1], body.session, mode as any, body.anyway === true));
+				}
+				this.manager.setMode(parts[1], body.mode);
 				return send(200, { mode: body.mode });
 			}
 			if (parts[0] === "agents" && parts[2] === "compact" && parts.length === 3) return send(202, { task: this.manager.compact(parts[1], typeof body.session === "string" ? body.session : "main").id });
 			if (parts[0] === "agents" && parts[2] === "thinking" && parts.length === 3) {
+				if (typeof body.session === "string" && body.session) {
+					const level = body.level === null || body.level === "" ? null : typeof body.level === "string" ? body.level : undefined;
+					if (level === undefined) throw new HttpError(400, "level required");
+					return send(200, this.manager.setSessionThinking(parts[1], body.session, level));
+				}
 				this.manager.setThinking(parts[1], String(body.level));
 				return send(200, { level: body.level });
 			}

@@ -658,6 +658,119 @@ test("each conversation keeps its own model across restarts, sub-agents, branche
 	await h.close();
 });
 
+test("setSessionThinking scopes reasoning to one conversation, survives restart, and leaves agent defaults untouched", async () => {
+	const h = await harness({
+		pine: { defaults: { model: "mock/m" }, http: { port: 0 } },
+		agents: {
+			main: { agent: { description: "front desk", thinking: "off", subagents: { enabled: true } } },
+			helper: { agent: { description: "helper", thinking: "off" } },
+		},
+	});
+	// Enable reasoning_effort on mock/m so we can observe the actual level sent to the model server.
+	const modelsFile = path.join(h.home, "models.json");
+	const json = JSON.parse(fs.readFileSync(modelsFile, "utf8"));
+	json.providers.mock.models[0].reasoning = true;
+	json.providers.mock.models[0].compat = { supportsReasoningEffort: true, thinkingFormat: "openai" };
+	fs.writeFileSync(modelsFile, JSON.stringify(json));
+	await h.pine.agents.reloadModels();
+
+	const effortForPrompt = (needle: string) => {
+		const req = h.mock.state.requests.findLast((r: any) => r.body.messages.some((m: any) => m.role === "user" && JSON.stringify(m.content).includes(needle)));
+		return req?.body.reasoning_effort;
+	};
+	const call = async (method: string, url: string, body?: unknown) => {
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}${url}`, {
+			method,
+			headers: { authorization: `Bearer ${h.pine.token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+			body: body !== undefined ? JSON.stringify(body) : undefined,
+		});
+		return { status: res.status, body: (await res.json()) as any };
+	};
+
+	await h.pine.agents.run({ agent: "main", session: "main", prompt: "think-first-main", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "think-first-s1", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s2", prompt: "think-first-s2", trust: "owner" });
+	assert.equal(effortForPrompt("think-first-main"), undefined);
+	assert.equal(effortForPrompt("think-first-s1"), undefined);
+	assert.equal(effortForPrompt("think-first-s2"), undefined);
+
+	// Switch ONLY s1 via the HTTP API; main, s2 and agent.json stay untouched.
+	const bad = await call("POST", "/agents/main/thinking", { session: "s1", level: "bogus" });
+	assert.equal(bad.status, 400);
+	const switched = await call("POST", "/agents/main/thinking", { session: "s1", level: "high" });
+	assert.equal(switched.status, 200);
+	assert.deepEqual(switched.body, { thinking: "high", override: "high" });
+	assert.equal(JSON.parse(fs.readFileSync(path.join(h.home, "agents", "main", "agent.json"), "utf8")).thinking, "off", "agent.json is not changed by a conversation switch");
+	assert.deepEqual((await call("GET", "/agents/main/thinking?session=s1")).body, { thinking: "high", override: "high" });
+	assert.deepEqual((await call("GET", "/agents/main/thinking?session=s2")).body, { thinking: "off" });
+
+	await h.pine.agents.run({ agent: "main", session: "main", prompt: "think-second-main", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "think-second-s1", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s2", prompt: "think-second-s2", trust: "owner" });
+	assert.equal(effortForPrompt("think-second-main"), undefined, "main stays on off");
+	assert.equal(effortForPrompt("think-second-s1"), "high", "s1 uses its chosen reasoning level");
+	assert.equal(effortForPrompt("think-second-s2"), undefined, "s2 stays on off");
+
+	// Conversations list reports the override only on s1.
+	const convs = h.pine.agents.conversations("main");
+	assert.equal(convs.find((c) => c.session === "s1")?.thinking, "high");
+	assert.equal(convs.find((c) => c.session === "s2")?.thinking, undefined);
+
+	// Survives a restart.
+	await h.restart();
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "think-restart-s1", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s2", prompt: "think-restart-s2", trust: "owner" });
+	assert.equal(effortForPrompt("think-restart-s1"), "high");
+	assert.equal(effortForPrompt("think-restart-s2"), undefined);
+
+	// Untrusted runs stay on the agent's thinking level rather than inheriting an owner override.
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "think-untrusted-s1", trust: "untrusted" });
+	assert.equal(effortForPrompt("think-untrusted-s1"), undefined);
+
+	// Sub-agents inherit their conversation's thinking level unless given an explicit one.
+	const childOf = (marker: string) => h.mock.state.requests.filter((q: any) => users(q)[0]?.includes(marker) && !users(q)[0].includes("<<MOCK"));
+	h.mock.state.scripts.subThinkInherit = [{ text: "child-inherited" }];
+	h.mock.state.scripts.subThinkExplicit = [{ text: "child-explicit" }];
+	await h.pine.agents.run({
+		agent: "main",
+		session: "s1",
+		trust: "owner",
+		prompt: mockMsg([
+			{
+				tools: [
+					{ name: "subagent", args: { tasks: ["think-inherit @@REF:subThinkInherit@@"] } },
+					{ name: "subagent", args: { thinking: "low", tasks: ["think-explicit @@REF:subThinkExplicit@@"] } },
+				],
+			},
+			{ text: "all-done" },
+		]),
+	});
+	assert.deepEqual([...new Set(childOf("think-inherit").map((q: any) => q.body.reasoning_effort))], ["high"]);
+	assert.deepEqual([...new Set(childOf("think-explicit").map((q: any) => q.body.reasoning_effort))], ["low"]);
+
+	// Changing the agent default updates sessions without an override, while s1 keeps its own.
+	await h.pine.agents.setThinking("main", "low");
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "think-default-s1", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s2", prompt: "think-default-s2", trust: "owner" });
+	assert.equal(effortForPrompt("think-default-s1"), "high", "s1 keeps its per-conversation override");
+	assert.equal(effortForPrompt("think-default-s2"), "low", "s2 follows the agent's new default");
+
+	// Branching, renaming and moving preserve thinking; null resets back to agent default.
+	const branched = await h.pine.agents.branchSession("main", "s1", undefined, "s1-branch");
+	assert.equal(h.pine.agents.sessionThinking("main", branched.session), "high");
+	const renamed = await h.pine.agents.renameSession("main", "s1", "s1-renamed");
+	assert.equal(h.pine.agents.sessionThinking("main", "s1"), undefined);
+	assert.equal(h.pine.agents.sessionThinking("main", renamed.session), "high");
+	const moved = await h.pine.agents.moveSession("main", renamed.session, "helper");
+	assert.equal(h.pine.agents.sessionThinking("helper", moved.session), "high");
+	const cleared = await h.pine.agents.setSessionThinking("main", branched.session, null);
+	assert.deepEqual(cleared, { thinking: "low" });
+	assert.equal(h.pine.agents.sessionThinking("main", branched.session), undefined);
+	await h.pine.agents.run({ agent: "main", session: branched.session, prompt: "think-branch-default", trust: "owner" });
+	assert.equal(effortForPrompt("think-branch-default"), "low");
+	await h.close();
+});
+
 test("what a model server has already read never changes: later requests only add to the end", { skip: process.platform === "win32" && "describes an agent in safe mode, which needs a sandbox Windows does not have (docs/adr/0004-three-systems.md)" }, async () => {
 	const stub = path.resolve(import.meta.dirname, "../baseline/tests/mcp-stdio-server.mjs");
 	const h = await harness({ agents: { main: { agent: { state: { inject: ["house/#"] }, mcp: { notes: { command: process.execPath, args: [stub] } } } } } });

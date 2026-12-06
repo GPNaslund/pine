@@ -720,6 +720,8 @@ export class AgentManager {
 	private warnedNoSandbox = new Set<string>();
 	/** Conversations ("agent:session") where the owner chose bypass although they have read outside content. */
 	private bypassAnyway = new Set<string>();
+	/** Ephemeral per-conversation modes ("bypass" and "plan"), held until the daemon restarts. */
+	private sessionEphemeralMode = new Map<string, "bypass" | "plan">();
 	/**
 	 * Conversations ("agent:session") where the owner allowed changing the agent's own memory and instructions
 	 * after outside content, for ephemeral runs (`_t`) that are not kept in the store. A yes of a kept
@@ -1411,7 +1413,7 @@ export class AgentManager {
 		const wanted = o.session ?? "main";
 		const ephemeral = wanted === "new";
 		// Handed on from a run at a stricter level: held to that level. A run from outside is held to "safe" anyway.
-		const itsLevel = levelOf(agent);
+		const itsLevel = trust === "owner" ? this.sessionLevel(agent, ephemeral ? "main" : wanted) : levelOf(agent);
 		const level = trust === "owner" && o.level && stricter(itsLevel, o.level) !== itsLevel ? o.level : undefined;
 		// Untrusted work never shares a session, and so never shares history or tools, with the owner's.
 		// Nor does a run held to a stricter level share one with the agent's own, whose MCP servers run
@@ -2555,7 +2557,7 @@ export class AgentManager {
 	 * An agent's conversations: pinned ones first, then the most recently used. `expires` is when
 	 * one is removed by itself if nothing more is said in it; one without it stays.
 	 */
-	conversations(agentId: string): Array<{ session: string; name?: string; topic?: string; tasks: number; last: number; pinned: boolean; open: boolean; working: boolean; outside?: string; expires?: number; folder?: string; repo?: boolean; model?: string; group?: string; branch?: { from: string; at?: number }; worktree?: { branch: string; base: string; path: string; repo: string } }> {
+	conversations(agentId: string): Array<{ session: string; name?: string; topic?: string; tasks: number; last: number; pinned: boolean; open: boolean; working: boolean; outside?: string; expires?: number; folder?: string; repo?: boolean; model?: string; thinking?: string; mode?: Mode; group?: string; branch?: { from: string; at?: number }; worktree?: { branch: string; base: string; path: string; repo: string } }> {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
 		const pinned = this.pinned();
@@ -2579,22 +2581,26 @@ export class AgentManager {
 			const name = s.session.endsWith("~u") ? undefined : this.nameOf(agentId, s.session);
 			const topic = s.session.endsWith("~u") ? undefined : s.topic;
 			const model = this.sessionModel(agentId, s.session);
+			const thinking = this.sessionThinking(agentId, s.session);
+			const mode = this.sessionModeOverride(agentId, s.session);
 			const folder = this.folderOf(agentId, s.session);
 			const worktree = s.session.endsWith("~u") ? undefined : worktreeBrief(this.worktreeOf(agentId, s.session));
 			const repo = !s.session.endsWith("~u") && (Boolean(worktree) || isRepo(folder));
-			return { session: s.session, tasks: s.tasks, last: s.last, ...(name ? { name } : {}), ...(topic ? { topic } : {}), pinned: pinned.includes(`${agentId}:${s.session}`), open: open.includes(s.session), working, outside: this.outsideMark(agentId, s.session), expires: stays ? undefined : s.last + days * 86_400_000, folder, ...(repo ? { repo: true } : {}), ...(model ? { model } : {}), ...(group ? { group } : {}), branch: s.session.endsWith("~u") ? undefined : this.branchOf(agentId, s.session), worktree };
+			return { session: s.session, tasks: s.tasks, last: s.last, ...(name ? { name } : {}), ...(topic ? { topic } : {}), pinned: pinned.includes(`${agentId}:${s.session}`), open: open.includes(s.session), working, outside: this.outsideMark(agentId, s.session), expires: stays ? undefined : s.last + days * 86_400_000, folder, ...(repo ? { repo: true } : {}), ...(model ? { model } : {}), ...(thinking ? { thinking } : {}), ...(mode ? { mode } : {}), ...(group ? { group } : {}), branch: s.session.endsWith("~u") ? undefined : this.branchOf(agentId, s.session), worktree };
 		});
-		// An untouched "main" conversation with a user-set name, pin or model still appears so UIs keep that state across reloads.
+		// An untouched "main" conversation with a user-set name, pin, model, reasoning or mode still appears so UIs keep that state across reloads.
 		if (!list.some((s) => s.session === "main")) {
 			const name = this.nameOf(agentId, "main");
 			const isPinned = pinned.includes(`${agentId}:main`);
 			const model = this.sessionModel(agentId, "main");
-			if (name || isPinned || model) {
+			const thinking = this.sessionThinking(agentId, "main");
+			const mode = this.sessionModeOverride(agentId, "main");
+			if (name || isPinned || model || thinking || mode) {
 				const group = this.groupOf(agentId, "main");
 				const folder = this.folderOf(agentId, "main");
 				const worktree = worktreeBrief(this.worktreeOf(agentId, "main"));
 				const repo = Boolean(worktree) || isRepo(folder);
-				list.push({ session: "main", tasks: 0, last: 0, ...(name ? { name } : {}), pinned: isPinned, open: open.includes("main"), working: [...this.running.values()].some((r) => r.task.agent === agentId && r.task.session === "main"), outside: this.outsideMark(agentId, "main"), expires: undefined, folder, ...(repo ? { repo: true } : {}), ...(model ? { model } : {}), ...(group ? { group } : {}), branch: undefined, worktree });
+				list.push({ session: "main", tasks: 0, last: 0, ...(name ? { name } : {}), pinned: isPinned, open: open.includes("main"), working: [...this.running.values()].some((r) => r.task.agent === agentId && r.task.session === "main"), outside: this.outsideMark(agentId, "main"), expires: undefined, folder, ...(repo ? { repo: true } : {}), ...(model ? { model } : {}), ...(thinking ? { thinking } : {}), ...(mode ? { mode } : {}), ...(group ? { group } : {}), branch: undefined, worktree });
 			}
 		}
 		// A branch whose conversation is gone is a conversation like any other.
@@ -2909,7 +2915,7 @@ export class AgentManager {
 	 * works now, a UI asks. Nothing is kept of it: what is kept is the list of tabs, which a UI
 	 * that starts later opens.
 	 */
-	conversationChanged(change: "open" | "close" | "rename" | "remove" | "pin" | "folder" | "group" | "model" | "taint", agentId: string, session: string, to?: string): void {
+	conversationChanged(change: "open" | "close" | "rename" | "remove" | "pin" | "folder" | "group" | "model" | "thinking" | "mode" | "taint", agentId: string, session: string, to?: string): void {
 		this.bus.publish("pine/conversation", { change, agent: agentId, session, ...(to ? { to } : {}) }, { persist: false, source: "pine" });
 	}
 
@@ -2976,7 +2982,7 @@ export class AgentManager {
 				fs.rmSync(path.join(root, name), { recursive: true, force: true });
 				removed = true;
 			}
-			for (const mark of ["taint", "keep", "prefix", "note", "branch", "visited", "chrome", "bookmarks", "todos", "folder", "model", "group", "name"]) {
+			for (const mark of ["taint", "keep", "prefix", "note", "branch", "visited", "chrome", "bookmarks", "todos", "folder", "model", "thinking", "mode", "group", "name"]) {
 				if (this.kv.get(`${mark}:${agentId}:${key}`) !== undefined) removed = true;
 				this.kv.set(`${mark}:${agentId}:${key}`, null);
 			}
@@ -2985,6 +2991,7 @@ export class AgentManager {
 			this.swarms.drop(agentId, key);
 			this.turns.forget(agentId, key);
 			this.bypassAnyway.delete(`${agentId}:${key}`);
+			if (this.sessionEphemeralMode.delete(`${agentId}:${key}`)) removed = true;
 			this.allowed.delete(`${agentId}:${key}`);
 			this.dropGrants(`${agentId}:${key}`);
 			this.boards.dropConversation(agentId, key);
@@ -3106,6 +3113,7 @@ export class AgentManager {
 			this.allowed.delete(`${agentId}:${key}`);
 			this.dropGrants(`${agentId}:${key}`);
 		}
+		for (const key of [...this.sessionEphemeralMode.keys()]) if (key.startsWith(`${agentId}:`)) this.sessionEphemeralMode.delete(key);
 		// Then what is left of it in pine's files and store, routes and private home included (src/admin.ts).
 		this.slots.forgetAgent(agentId);
 		const gone = eraseAgent(this.cfg, { kv: this.kv, tasks: this.tasks, boards: this.boards }, agentId, keepFiles);
@@ -3145,7 +3153,7 @@ export class AgentManager {
 		const done = renameAgent(this.cfg, { kv: this.kv, tasks: this.tasks, boards: this.boards }, from, to);
 		// What the owner allowed its conversations is theirs under the new name too.
 		const moved = (key: string) => `${to}${key.slice(from.length)}`;
-		for (const map of [this.allowed, this.grants] as Array<Map<string, unknown>>) {
+		for (const map of [this.allowed, this.grants, this.sessionEphemeralMode] as Array<Map<string, unknown>>) {
 			for (const key of [...map.keys()].filter(ours)) {
 				map.set(moved(key), map.get(key));
 				map.delete(key);
@@ -3279,6 +3287,15 @@ export class AgentManager {
 		const model = this.kv.get<string>(`model:${agentId}:${a}`);
 		this.kv.set(`model:${agentId}:${a}`, null);
 		if (model) this.kv.set(`model:${agentId}:${b}`, model);
+		const thinking = this.kv.get<string>(`thinking:${agentId}:${a}`);
+		this.kv.set(`thinking:${agentId}:${a}`, null);
+		if (thinking) this.kv.set(`thinking:${agentId}:${b}`, thinking);
+		const mode = this.kv.get<string>(`mode:${agentId}:${a}`);
+		this.kv.set(`mode:${agentId}:${a}`, null);
+		if (mode) this.kv.set(`mode:${agentId}:${b}`, mode);
+		const ephMode = this.sessionEphemeralMode.get(`${agentId}:${a}`);
+		this.sessionEphemeralMode.delete(`${agentId}:${a}`);
+		if (ephMode) this.sessionEphemeralMode.set(`${agentId}:${b}`, ephMode);
 		const group = this.kv.get<string>(`group:${agentId}:${a}`);
 		this.kv.set(`group:${agentId}:${a}`, null);
 		if (group) this.kv.set(`group:${agentId}:${b}`, group);
@@ -3387,6 +3404,10 @@ export class AgentManager {
 		if (folder) this.kv.set(`folder:${agentId}:${to}`, folder);
 		const model = this.kv.get<string>(`model:${agentId}:${from}`);
 		if (model) this.kv.set(`model:${agentId}:${to}`, model);
+		const thinking = this.kv.get<string>(`thinking:${agentId}:${from}`);
+		if (thinking) this.kv.set(`thinking:${agentId}:${to}`, thinking);
+		const mode = this.kv.get<string>(`mode:${agentId}:${from}`);
+		if (mode) this.kv.set(`mode:${agentId}:${to}`, mode);
 		// It is shown under the original, so it is in the original's group.
 		const group = this.kv.get<string>(`group:${agentId}:${from}`);
 		if (group) this.kv.set(`group:${agentId}:${to}`, group);
@@ -3462,6 +3483,8 @@ export class AgentManager {
 		if (folder) this.kv.set(`folder:${toAgent}:${to}`, folder);
 		const model = this.kv.get<string>(`model:${agentId}:${from}`);
 		if (model && model !== (target.model ?? this.cfg.defaults.model)) this.kv.set(`model:${toAgent}:${to}`, model);
+		const thinking = this.kv.get<string>(`thinking:${agentId}:${from}`);
+		if (thinking && thinking !== target.thinking) this.kv.set(`thinking:${toAgent}:${to}`, thinking);
 		const bookmarks = remapBookmarks(this.bookmarksOf(agentId, from), ids);
 		if (bookmarks.length) this.kv.set(`bookmarks:${toAgent}:${to}`, bookmarks);
 		const name = this.nameOf(agentId, from);
@@ -5317,17 +5340,19 @@ export class AgentManager {
 			this.warnedNoSandbox.add(agent.id);
 			p = { ...p, tools: p.tools.filter((t) => t !== "bash") };
 		}
-		// App control is registered only where it may be used: the owner's own conversations of an agent
-		// that works without a sandbox ("auto", "bypass"), on a system that has it. Everything else never sees the server.
-		const apps = Object.entries(p.mcp).filter(([, s]) => s.pine === "computer" && !this.computerFor(agent, trust, s, task?.meta.level));
+		// App control is registered only where it may be used: the owner's own conversations that work
+		// without a sandbox ("auto", "bypass"), on a system that has it. Everything else never sees the server.
+		const session = task ? this.permSession(task) : "main";
+		const apps = Object.entries(p.mcp).filter(([, s]) => s.pine === "computer" && !this.computerFor(agent, trust, s, task?.meta.level, session));
 		if (apps.length) p = { ...p, mcp: Object.fromEntries(Object.entries(p.mcp).filter(([n]) => !apps.some(([name]) => name === n))) };
 		if (leaf) p = { ...p, tools: task?.meta.tools ? p.tools.filter((t) => task.meta.tools!.includes(t)) : p.tools, mcp: agent.subagents.mcp ? p.mcp : {}, delegates: [], subagents: false };
 		return p;
 	}
 
 	/** What pine tells the app control server of a session, or undefined where the session does not get it (see computerSession). */
-	private computerFor(agent: AgentConfig, trust: Trust, server: McpServerConfig, cap?: Level): { helperDir: string } | undefined {
-		return computerSession({ owner: trust === "owner", level: stricter(levelOf(agent), cap), dataDir: this.cfg.dataDir, standIn: Boolean((server.options as { helper?: unknown } | undefined)?.helper) });
+	private computerFor(agent: AgentConfig, trust: Trust, server: McpServerConfig, cap?: Level, session = "main"): { helperDir: string } | undefined {
+		const base = trust === "owner" ? this.sessionLevel(agent, session) : levelOf(agent);
+		return computerSession({ owner: trust === "owner", level: stricter(base, cap), dataDir: this.cfg.dataDir, standIn: Boolean((server.options as { helper?: unknown } | undefined)?.helper) });
 	}
 
 	private live(agent: AgentConfig, task: Task): Promise<Live> {
@@ -5424,12 +5449,13 @@ export class AgentManager {
 			lastUsed: Date.now(),
 		};
 
-		// A conversation runs on its own model if one was chosen for it; a sub-agent runs on the model
-		// it was given, or its conversation's model, and at the reasoning level it was given.
+		// A conversation runs on its own model and reasoning level if chosen for it; a sub-agent runs on the
+		// model and reasoning level it was given, or its conversation's.
 		const ownModel = trust === "owner" ? this.sessionModel(agent.id, this.permSession(task)) : undefined;
+		const ownThinking = trust === "owner" ? this.sessionThinking(agent.id, this.permSession(task)) : undefined;
 		if (profile.leaf) {
 			live.model = task.meta.model ?? ownModel;
-			live.thinking = task.meta.thinking;
+			live.thinking = task.meta.thinking ?? ownThinking;
 		} else {
 			live.model = ownModel;
 		}
@@ -5511,7 +5537,8 @@ export class AgentManager {
 					agentsFilesOverride: () => ({ agentsFiles: this.instructionFiles(agent, folder).map((f) => ({ path: f, content: fs.readFileSync(f, "utf8") })) }),
 				},
 			});
-			const created = await createAgentSessionFromServices({ services, sessionManager: o.sessionManager, sessionStartEvent: o.sessionStartEvent, model, thinkingLevel: (live.thinking ?? agent.thinking) as any, excludeTools, customTools });
+			const thinkingLevel = (live.thinking ?? (trust === "owner" ? this.sessionThinking(agent.id, this.permSession(task)) : undefined) ?? agent.thinking) as any;
+			const created = await createAgentSessionFromServices({ services, sessionManager: o.sessionManager, sessionStartEvent: o.sessionStartEvent, model, thinkingLevel, excludeTools, customTools });
 			return { ...created, services, diagnostics: services.diagnostics };
 		};
 		// A run that answers for a conversation begins with a copy of what was said there, made in its own folder:
@@ -5560,6 +5587,61 @@ export class AgentManager {
 	}
 
 	/** Everything pine itself adds to a session: MCP servers, the sandboxed shell, the policy gate, and context. */
+	/** Base conversation key of a live session (for a sub-agent, its parent conversation's key). */
+	private permKey(agentId: string, live: { key: string; perm?: string }): string {
+		if (live.perm && live.perm.startsWith(`${agentId}:`)) return live.perm.slice(agentId.length + 1);
+		return live.key;
+	}
+
+	/** The reasoning level chosen for one conversation alone, if any (`thinking:<agent>:<session>`). Untrusted runs use the agent's level. */
+	sessionThinking(agentId: string, session: string): string | undefined {
+		if (session.endsWith("~u")) return undefined;
+		const level = this.kv.get<string>(`thinking:${agentId}:${sessionKey(session.replace(/~[^~]+$/, ""))}`);
+		return typeof level === "string" && THINKING_LEVELS.includes(level) ? level : undefined;
+	}
+
+	/** What reasoning level a conversation uses, and whether it was overridden for that conversation alone. */
+	sessionThinkingInfo(agentId: string, session: string): { thinking: string; override?: string } {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		const override = this.sessionThinking(agentId, session);
+		return { thinking: override ?? agent.thinking, ...(override ? { override } : {}) };
+	}
+
+	/** The mode chosen for one conversation alone, if any. Ephemeral ("bypass", "plan") takes precedence over persisted ("auto", "safe", "manual"). */
+	sessionModeOverride(agentId: string, session: string): Mode | undefined {
+		if (session.endsWith("~u")) return undefined;
+		const key = sessionKey(session.replace(/~[^~]+$/, ""));
+		const eph = this.sessionEphemeralMode.get(`${agentId}:${key}`);
+		if (eph) return eph;
+		const saved = this.kv.get<string>(`mode:${agentId}:${key}`);
+		return saved === "auto" || saved === "safe" || saved === "manual" ? saved : undefined;
+	}
+
+	/** The mode configured for a conversation: its own override, or its agent's default. */
+	sessionMode(agent: AgentConfig, session: string): Mode {
+		return this.sessionModeOverride(agent.id, session) ?? agent.mode;
+	}
+
+	/** The underlying security level of a conversation: "plan" preserves the conversation's persisted level or agent default. */
+	sessionLevel(agent: AgentConfig, session: string): Level {
+		if (session.endsWith("~u")) return "safe";
+		const key = sessionKey(session.replace(/~[^~]+$/, ""));
+		const eph = this.sessionEphemeralMode.get(`${agent.id}:${key}`);
+		if (eph === "bypass") return "bypass";
+		const saved = this.kv.get<string>(`mode:${agent.id}:${key}`);
+		if (saved === "auto" || saved === "safe" || saved === "manual") return saved;
+		return levelOf(agent);
+	}
+
+	/** What mode and level a conversation uses, and whether it was overridden for that conversation alone. */
+	sessionModeInfo(agentId: string, session: string): { mode: Mode; override?: Mode; level: Level } {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		const override = this.sessionModeOverride(agentId, session);
+		return { mode: override ?? agent.mode, ...(override ? { override } : {}), level: this.sessionLevel(agent, session) };
+	}
+
 	/**
 	 * The level that applies right now: what decides the sandbox and how much is asked. A run
 	 * started by an outside event is held to "safe" (in the sandbox, never asked, never bypass),
@@ -5568,20 +5650,20 @@ export class AgentManager {
 	 */
 	effectiveLevel(agent: AgentConfig, live: Pick<Live, "trust" | "tainted" | "key" | "cap"> & { perm?: string }): Level {
 		if (live.trust === "untrusted") return "safe";
-		const level = stricter(levelOf(agent), live.cap);
+		const level = stricter(this.sessionLevel(agent, this.permKey(agent.id, live)), live.cap);
 		if (level === "bypass" && live.tainted && !this.cfg.security.bypassWhenTainted && !this.bypassAnyway.has(live.perm ?? `${agent.id}:${live.key}`)) return "auto";
 		return level;
 	}
 
-	/** The mode that applies right now: "plan" where the agent plans (also in a run from outside), else its level. */
+	/** The mode that applies right now: "plan" where the conversation (or agent in an outside run) plans, else its level. */
 	effectiveMode(agent: AgentConfig, live: Pick<Live, "trust" | "tainted" | "key" | "cap"> & { perm?: string }): Mode {
-		return agent.mode === "plan" ? "plan" : this.effectiveLevel(agent, live);
+		const mode = live.trust === "owner" ? this.sessionMode(agent, this.permKey(agent.id, live)) : agent.mode;
+		return mode === "plan" ? "plan" : this.effectiveLevel(agent, live);
 	}
 
 	/**
-	 * Set how much an agent's model reasons before it answers, and save it in agent.json. Applies
-	 * from the next model call. A model that cannot reason ignores it; pi lowers a level the model
-	 * does not offer to the nearest one it does.
+	 * Set how much an agent's model reasons by default before it answers, and save it in agent.json.
+	 * Conversations without a reasoning level of their own pick it up from the next model call.
 	 */
 	setThinking(agentId: string, level: string): void {
 		const agent = this.cfg.agents[agentId];
@@ -5592,8 +5674,8 @@ export class AgentManager {
 			json.thinking = level;
 		});
 		for (const live of this.lives.values()) {
-			// A sub-agent that was given a level of its own keeps it.
-			if (live.agent.id !== agentId || live.thinking) continue;
+			// A sub-agent or conversation with a level of its own keeps it.
+			if (live.agent.id !== agentId || live.thinking || this.sessionThinking(agentId, live.key)) continue;
 			try {
 				live.session.setThinkingLevel(level);
 			} catch (e) {
@@ -5601,6 +5683,33 @@ export class AgentManager {
 			}
 		}
 		this.log.info(`agent ${agentId} now reasons at level ${level}`);
+	}
+
+	/**
+	 * Switch one conversation's reasoning level, or with `null` back to its agent's default.
+	 * Other conversations of the same agent keep their own levels. Stored per conversation so it
+	 * survives a restart and applies from the next model call.
+	 */
+	setSessionThinking(agentId: string, session: string, level: string | null): { thinking: string; override?: string } {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		if (level !== null && !THINKING_LEVELS.includes(level)) throw new Error(`reasoning level must be one of ${THINKING_LEVELS.join(", ")}`);
+		const key = sessionKey(session);
+		const override = level !== null && level !== agent.thinking ? level : undefined;
+		this.kv.set(`thinking:${agentId}:${key}`, override ?? null);
+		const next = override ?? agent.thinking;
+		for (const live of this.lives.values()) {
+			if (live.agent.id !== agentId || live.leaf) continue;
+			if (live.key !== key && live.perm !== `${agentId}:${key}`) continue;
+			try {
+				live.session.setThinkingLevel(next);
+			} catch (e) {
+				this.log.warn(`could not change the reasoning level of ${agentId}/${live.key}`, errText(e));
+			}
+		}
+		this.conversationChanged("thinking", agentId, key);
+		this.log.info(override ? `conversation ${key} of ${agentId} now reasons at level ${override}` : `conversation ${key} of ${agentId} uses ${agentId}'s default reasoning (${agent.thinking}) again`);
+		return { thinking: next, ...(override ? { override } : {}) };
 	}
 
 	/**
@@ -5616,11 +5725,9 @@ export class AgentManager {
 	}
 
 	/**
-	 * Change an agent's mode. Takes effect on its next tool call. "auto", "safe" and "manual"
-	 * are written into its agent.json and are there after a restart. "bypass" and "plan" hold
-	 * until the daemon restarts: an agent does not come back up asking nothing, or doing nothing,
-	 * because of a click a week ago. `anyway` names a conversation in which the owner, knowing
-	 * it has read outside content, wants bypass to apply all the same.
+	 * Change an agent's default mode. Takes effect on the next tool call for conversations without a
+	 * mode of their own. "auto", "safe" and "manual" are written into its agent.json and hold after a
+	 * restart. "bypass" and "plan" hold until the daemon restarts.
 	 */
 	setMode(agentId: string, mode: Mode, anyway?: string): void {
 		const agent = this.cfg.agents[agentId];
@@ -5642,12 +5749,62 @@ export class AgentManager {
 				this.log.warn(`the mode of ${agentId} could not be saved, so it holds until pine restarts`, errText(e));
 			}
 		}
-		// In or out of the sandbox, a session is told other things and has other servers (app control,
-		// a local server's own sandbox): its sessions continue from their history with the new set.
-		if (was !== unsandboxed(levelOf(agent))) void this.refreshSessions([agentId]).catch((e) => this.log.warn(`could not refresh the sessions of ${agentId}: ${errText(e)}`));
-		for (const key of [...this.bypassAnyway]) if (key.startsWith(`${agentId}:`)) this.bypassAnyway.delete(key);
+		// In or out of the sandbox, sessions without their own mode override continue from their history with the new set.
+		if (was !== unsandboxed(levelOf(agent))) {
+			for (const live of [...this.lives.values()]) {
+				if (live.agent.id !== agentId || this.sessionModeOverride(agentId, this.permKey(agentId, live))) continue;
+				if (live.current) live.stale = true;
+				else void this.dispose(live).catch((e) => this.log.warn(`could not refresh ${agentId}/${live.key}: ${errText(e)}`));
+			}
+		}
+		for (const key of [...this.bypassAnyway]) {
+			if (key.startsWith(`${agentId}:`) && this.sessionEphemeralMode.get(key) !== "bypass") this.bypassAnyway.delete(key);
+		}
 		if (mode === "bypass" && anyway) this.bypassAnyway.add(`${agentId}:${sessionKey(anyway)}`);
 		this.log.info(`agent ${agentId} is now in ${mode} mode${mode === "bypass" && anyway ? ` (also in the tainted conversation "${anyway}", by the owner's choice)` : ""}`);
+	}
+
+	/**
+	 * Switch one conversation's mode, or with `null` back to its agent's default. Other conversations
+	 * of the same agent keep their own modes. "auto", "safe" and "manual" are saved per conversation;
+	 * "bypass" and "plan" hold until the daemon restarts. `anyway` keeps bypass active in this
+	 * conversation even though it has read outside content.
+	 */
+	setSessionMode(agentId: string, session: string, mode: Mode | null, anyway = false): { mode: Mode; override?: Mode } {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		if (mode !== null && !MODES.includes(mode)) throw new Error(`mode must be one of ${MODES.join(", ")}`);
+		const key = sessionKey(session);
+		const mapKey = `${agentId}:${key}`;
+		const was = unsandboxed(this.sessionLevel(agent, key));
+		if (mode === null) {
+			this.sessionEphemeralMode.delete(mapKey);
+			this.kv.set(`mode:${agentId}:${key}`, null);
+			this.bypassAnyway.delete(mapKey);
+		} else if (mode === "plan" || mode === "bypass") {
+			this.sessionEphemeralMode.set(mapKey, mode);
+			this.bypassAnyway.delete(mapKey);
+			if (mode === "bypass" && anyway) this.bypassAnyway.add(mapKey);
+		} else {
+			this.sessionEphemeralMode.delete(mapKey);
+			this.bypassAnyway.delete(mapKey);
+			const matchesDefault = mode === agent.mode && (mode !== "safe" || agent.modeSet || sandboxAvailable());
+			this.kv.set(`mode:${agentId}:${key}`, matchesDefault ? null : mode);
+		}
+		const now = unsandboxed(this.sessionLevel(agent, key));
+		if (was !== now) {
+			for (const live of [...this.lives.values()]) {
+				if (live.agent.id !== agentId) continue;
+				if (live.key !== key && live.perm !== mapKey) continue;
+				if (live.current) live.stale = true;
+				else void this.dispose(live).catch((e) => this.log.warn(`could not refresh ${agentId}/${live.key}: ${errText(e)}`));
+			}
+		}
+		this.conversationChanged("mode", agentId, key);
+		const override = this.sessionModeOverride(agentId, key);
+		const effective = override ?? agent.mode;
+		this.log.info(override ? `conversation ${key} of ${agentId} is now in ${effective} mode${effective === "bypass" && anyway ? " (also while tainted, by the owner's choice)" : ""}` : `conversation ${key} of ${agentId} uses ${agentId}'s default mode (${agent.mode}) again`);
+		return { mode: effective, ...(override ? { override } : {}) };
 	}
 
 	/**
@@ -5860,8 +6017,9 @@ export class AgentManager {
 			}
 			return r.stdout;
 		};
-		// An agent that works with the owner's account in its owner's conversations.
-		const account = sandboxed && live.trust === "owner" && unsandboxed(stricter(levelOf(agent), live.cap));
+		// A conversation that works with the owner's account in the owner's own conversations.
+		const sessionLvl = () => this.sessionLevel(agent, this.permKey(agent.id, live));
+		const account = sandboxed && live.trust === "owner" && unsandboxed(stricter(sessionLvl(), live.cap));
 		live.grant = (kind, target) => {
 			if (!jail) return "there is no sandbox on this session, so there is nothing to widen";
 			const g = this.grants.get(live.perm) ?? { network: false, read: [], write: [], local: [], apps: [] };
@@ -6152,12 +6310,12 @@ export class AgentManager {
 					// A local server that an agent added is a program somebody else wrote, started because
 					// an agent asked. It runs where that agent's shell runs: the same sandbox, the same
 					// home and environment, so it reaches nothing the agent could not reach itself.
-					if (!jail && !(live.trust === "owner" && unsandboxed(stricter(levelOf(agent), live.cap)))) {
+					if (!jail && !(live.trust === "owner" && unsandboxed(stricter(sessionLvl(), live.cap)))) {
 						this.log.warn(`${agent.id}: the MCP server "${name}" is not started, because it has to run in a sandbox and this machine has none`);
 						continue;
 					}
 					const prefix = !jail || account ? [] : sandboxArgv(cfg, agent, roots, live.restricted() ? "restricted" : "normal", true);
-					const plainEnv = { ...shellEnv(agent, roots, {}, live.trust === "owner" && unsandboxed(stricter(levelOf(agent), live.cap))), ...(server.env ?? {}) };
+					const plainEnv = { ...shellEnv(agent, roots, {}, live.trust === "owner" && unsandboxed(stricter(sessionLvl(), live.cap))), ...(server.env ?? {}) };
 					// In the sandbox it cannot start a browser: its sign-in page goes through pine (`openerEnv`).
 					const env = prefix.length ? this.openerEnv(live, `the MCP server "${name}"`, plainEnv) : plainEnv;
 					// Whoever starts the program hands it the daemon's environment as well. Take out by name
@@ -6170,7 +6328,7 @@ export class AgentManager {
 				// The browser of an owner's conversation learns which local addresses the owner allowed there,
 				// and may be put on the owner's screen. A run started from outside gets neither, whatever the options say.
 				// App control: the profile holds this server only where the session may have it; here it learns where its helper is kept.
-				const extra = server.pine === "commands" ? { cwd: roots.cwd, sandbox: jail?.("restricted"), env: shellEnv(agent, roots, {}) } : server.pine === "browser" ? browserSession(live.trust === "owner", this.localFile(live.perm), profile.leaf ? undefined : this.views.file(live.perm), this.views.hostFile, live.perm, chromeFile(this.cfg.dataDir), this.inChrome(live.perm)) : server.pine === "computer" ? (this.computerFor(agent, live.trust, server, live.cap) ?? {}) : server.pine === "web" ? searchOptions(this.cfg, server) : {};
+				const extra = server.pine === "commands" ? { cwd: roots.cwd, sandbox: jail?.("restricted"), env: shellEnv(agent, roots, {}) } : server.pine === "browser" ? browserSession(live.trust === "owner", this.localFile(live.perm), profile.leaf ? undefined : this.views.file(live.perm), this.views.hostFile, live.perm, chromeFile(this.cfg.dataDir), this.inChrome(live.perm)) : server.pine === "computer" ? (this.computerFor(agent, live.trust, server, live.cap, this.permKey(agent.id, live)) ?? {}) : server.pine === "web" ? searchOptions(this.cfg, server) : {};
 				pi.registerMcpServer(name, toPiMcp(name, server, extra));
 			}
 
@@ -6705,7 +6863,7 @@ export class AgentManager {
 		if (mode === "plan") {
 			// said above
 		} else if (mode === "bypass") lines.push("Mode: bypass. This replaces the limits in your instructions: your shell and file tools now reach your owner's whole user account and the network, and nothing waits for approval. Only pine's own configuration and code stay closed. If you said earlier that something was out of reach, that is no longer true; try it. Act with the care this deserves.");
-		else if (agent.mode === "bypass") lines.push('Mode: your owner chose bypass, but it is paused in this conversation because the conversation has read outside content. The normal limits apply. If your owner asks why something is still refused, say that, and that /untaint (or "Trust thread") clears the mark, or /reset (or a new conversation) gives a clean one.');
+		else if (this.sessionMode(agent, this.permKey(agent.id, live)) === "bypass") lines.push('Mode: your owner chose bypass, but it is paused in this conversation because the conversation has read outside content. The normal limits apply. If your owner asks why something is still refused, say that, and that /untaint (or "Trust thread") clears the mark, or /reset (or a new conversation) gives a clean one.');
 		else if (mode === "manual") lines.push("Mode: manual. Every action that changes or sends something waits for your owner's go-ahead. Say what you are about to do before you do it.");
 		else if (live.wide()) lines.push("Mode: auto. You work freely; nothing waits for approval except what your owner set up to ask.");
 		// (Not to search the whole disk: a model that does not find a file where it looked first tends to try "find /",

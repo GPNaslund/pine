@@ -168,6 +168,10 @@ export interface Conversation {
 	repo?: boolean;
 	/** The model chosen for this conversation alone, if any. */
 	model?: string;
+	/** The reasoning level chosen for this conversation alone, if any. */
+	thinking?: string;
+	/** The mode chosen for this conversation alone, if any. */
+	mode?: AgentInfo["mode"];
 	/** A branch: the conversation it was made from, and after which message of the owner's. */
 	branch?: { from: string; at?: number };
 	/** The worktree it works in: a checkout of its own of its folder's repository, on a branch pine/<name>. */
@@ -874,6 +878,8 @@ export const api = {
 	closeSession: (agent: string, session: string) => post<{ unsubscribed: string[] }>(`${a(agent)}/close`, { session }),
 	folder: (agent: string, session: string) => get<{ folder?: string; repo?: boolean; workspace: string }>(`${a(agent)}/folder${s(session)}`),
 	sessionModel: (agent: string, session: string) => get<{ model?: string; override?: string; modelProblem?: string }>(`${a(agent)}/model${s(session)}`),
+	sessionThinking: (agent: string, session: string) => get<{ thinking: string; override?: string }>(`${a(agent)}/thinking${s(session)}`),
+	sessionMode: (agent: string, session: string) => get<{ mode: AgentInfo["mode"]; override?: AgentInfo["mode"]; level: string }>(`${a(agent)}/mode${s(session)}`),
 	/** The conversations of an agent that have a folder; with `dir`, those that work in that folder (pine says which, whatever way the path is written). */
 	folders: (agent: string, dir?: string) => get<Array<{ session: string; folder: string }>>(`${a(agent)}/folders${dir ? `?in=${encodeURIComponent(dir)}` : ""}`),
 	setFolder: (agent: string, session: string, folder: string | null) => post<{ folder?: string; repo?: boolean }>(`${a(agent)}/folder`, { session, folder }),
@@ -946,8 +952,8 @@ export const api = {
 	mergeWorktree: (agent: string, session: string, how: "merge" | "squash" = "merge") => post<{ how: string; commit: string; commits: number; updated?: string }>(`${a(agent)}/worktree/merge`, { session, how }),
 	updateWorktree: (agent: string, session: string) => post<{ merged: number } | { conflicts: string[] }>(`${a(agent)}/worktree/update`, { session }),
 	discardWorktree: (agent: string, session: string, keepBranch = false) => post<{ folder?: string }>(`${a(agent)}/worktree/remove`, { session, keepBranch }),
-	setThinking: (agent: string, level: string) => post<{ level: string }>(`${a(agent)}/thinking`, { level }),
-	setMode: (agent: string, mode: string, anyway?: string) => post<{ mode: string }>(`${a(agent)}/mode`, { mode, session: anyway, anyway: anyway !== undefined }),
+	setThinking: (agent: string, level: string | null, session?: string) => post<{ thinking?: string; level?: string; override?: string }>(`${a(agent)}/thinking`, session ? { session, level } : { level }),
+	setMode: (agent: string, mode: string | null, session?: string, anyway = false) => post<{ mode: AgentInfo["mode"]; override?: AgentInfo["mode"] }>(`${a(agent)}/mode`, { mode, ...(session ? { session } : {}), ...(anyway ? { anyway: true } : {}) }),
 	setModel: (agent: string, model: string | null, session?: string) => post<{ model?: string; override?: string }>(`${a(agent)}/model`, session ? { session, model } : { model }),
 	approvals: () => get<Approval[]>("/approvals"),
 	decide: (id: string, allow: boolean, always = false, values?: Record<string, string>) => post<{ decided: boolean }>(`/approvals/${e(id)}`, { allow, always, values }),

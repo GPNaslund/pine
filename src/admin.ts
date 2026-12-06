@@ -494,7 +494,7 @@ export function checkAgentId(cfg: PineConfig, id: string): void {
 }
 
 /** The prefixes of what pine stores per conversation as "<prefix>:<agent>:<conversation>". */
-const BY_CONVERSATION = ["taint", "keep", "folder", "group", "worktree", "todos", "turns", "undone", "prefix", "note", "branch", "visited", "goal", "swarm", "bookmarks", "name", "model"];
+const BY_CONVERSATION = ["taint", "keep", "folder", "group", "worktree", "todos", "turns", "undone", "prefix", "note", "branch", "visited", "goal", "swarm", "bookmarks", "name", "model", "thinking", "mode"];
 
 /**
  * Give an agent another id, and with it everything that carries its name, so that nothing is

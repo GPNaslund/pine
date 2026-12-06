@@ -180,6 +180,8 @@ export class Client {
 	setGroup = (agent: string, session: string, group: string | null) => this.post<{ session: string; group?: string; moved: string[] }>(`/agents/${agent}/group`, { session, group });
 	folder = (agent: string, session: string) => this.get<{ folder?: string; workspace: string }>(`/agents/${agent}/folder?session=${encodeURIComponent(session)}`);
 	sessionModel = (agent: string, session: string) => this.get<{ model?: string; override?: string; modelProblem?: string }>(`/agents/${agent}/model?session=${encodeURIComponent(session)}`);
+	sessionThinking = (agent: string, session: string) => this.get<{ thinking: string; override?: string }>(`/agents/${agent}/thinking?session=${encodeURIComponent(session)}`);
+	sessionMode = (agent: string, session: string) => this.get<{ mode: AgentInfo["mode"]; override?: AgentInfo["mode"]; level: string }>(`/agents/${agent}/mode?session=${encodeURIComponent(session)}`);
 	programs = (agent: string, session: string) => this.get<Array<{ id: number; command: string; processes: number; ports: number[]; seconds: number; background?: boolean; output?: string }>>(`/agents/${agent}/programs?session=${encodeURIComponent(session)}`);
 	goal = (agent: string, session: string) => this.get<{ goal?: GoalInfo }>(`/agents/${agent}/goal?session=${encodeURIComponent(session)}`);
 	/** The boards a conversation can use (its own first), and one board with everything on it. */
@@ -228,8 +230,8 @@ export class Client {
 	untaint = (agent: string, session: string) => this.post<{ untainted: boolean }>(`/agents/${agent}/untaint`, { session });
 	todos = (agent: string, session: string) => this.get<Array<{ text: string; status: "pending" | "in_progress" | "done" }>>(`/agents/${agent}/todos?session=${encodeURIComponent(session)}`);
 	compact = (agent: string, session: string) => this.post<{ task: number }>(`/agents/${agent}/compact`, { session });
-	setThinking = (agent: string, level: string) => this.post<{ level: string }>(`/agents/${agent}/thinking`, { level });
-	setMode = (agent: string, mode: string, anyway?: string) => this.post<{ mode: string }>(`/agents/${agent}/mode`, { mode, session: anyway, anyway: anyway !== undefined });
+	setThinking = (agent: string, level: string | null, session?: string) => this.post<{ thinking?: string; level?: string; override?: string }>(`/agents/${agent}/thinking`, session ? { session, level } : { level });
+	setMode = (agent: string, mode: string | null, session?: string, anyway = false) => this.post<{ mode: AgentInfo["mode"]; override?: AgentInfo["mode"] }>(`/agents/${agent}/mode`, { mode, ...(session ? { session } : {}), ...(anyway ? { anyway: true } : {}) });
 	setModel = (agent: string, model: string | null, session?: string) => this.post<{ model?: string; override?: string }>(`/agents/${agent}/model`, session ? { session, model } : { model });
 	approvals = () => this.get<any[]>("/approvals");
 	skills = () => this.get<SkillEntry[]>("/skills");

@@ -37,8 +37,10 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 | `POST /agents` `{ id, instructions, description?, color?, model?, tools? }`, `POST /agents/<id>/update` `{ color?, scroll?, instructions?, soul?, tooling?, model?, thinking?, mode?, tools?, delegates?, network?, read?, write?, forget?, listen?, subagentWait? }`, `POST /agents/<id>/id` `{ agent, to }`, `POST /agents/<id>/erase` `{ agent, keepFiles? }` | Create, change, rename (409 while it works) or remove an agent with everything it has, as `pine agent add`, `update`, `rename`, `remove`. `id` and `erase` repeat the id in `agent` |
 | `GET /agents/<id>/model?session=` | The conversation's effective model (`model`), its per-conversation override (`override`, if set), and `modelProblem` if it cannot answer |
 | `POST /agents/<id>/model` `{ model, session? }` | With `session`: sets that conversation's model (`null` goes back to the agent's default), leaving other conversations unchanged. Without `session`: sets and saves the agent's default model |
-| `POST /agents/<id>/thinking` `{ level }` | Sets and saves its reasoning level |
-| `POST /agents/<id>/mode` `{ mode, session?, anyway? }` | Sets its mode; `anyway: true` with a `session` keeps bypass there after outside content |
+| `GET /agents/<id>/thinking?session=` | The conversation's effective reasoning level (`thinking`) and its per-conversation override (`override`, if set) |
+| `POST /agents/<id>/thinking` `{ level, session? }` | With `session`: sets that conversation's reasoning level (`null` goes back to the agent's default), leaving other conversations unchanged. Without `session`: sets and saves the agent's default reasoning level |
+| `GET /agents/<id>/mode?session=` | The conversation's effective mode (`mode`), its per-conversation override (`override`, if set), and underlying security level (`level`) |
+| `POST /agents/<id>/mode` `{ mode, session?, anyway? }` | With `session`: sets that conversation's mode (`null` goes back to the agent's default; `auto`/`safe`/`manual` persist across restarts, `bypass`/`plan` hold until restart; `anyway: true` keeps bypass there after outside content), leaving other conversations unchanged. Without `session`: sets the agent's default mode |
 | `GET /agents/<id>/todos?session=` | The agent's list of steps in that conversation |
 | `GET /agents/<id>/quota?session=` | How much of the usage windows of that conversation's provider is used (`{ quota: { provider, plan?, windows: [{ label, used, resetsAt? }], binding, at } }`), for a Claude or ChatGPT sign-in; `{}` for any other provider. Asks the provider at most once a minute |
 
@@ -46,7 +48,7 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 
 | Request | Purpose |
 |---|---|
-| `GET /agents/<id>/sessions` | Each conversation's key (`session`) and, when it differs, its `name` as given; messages, last use, pin, tab, folder, `model` (if overridden for that conversation), removal date, `branch` (`from`, `at`), `worktree`, `group` |
+| `GET /agents/<id>/sessions` | Each conversation's key (`session`) and, when it differs, its `name` as given; messages, last use, pin, tab, folder, `model` / `thinking` / `mode` (if overridden for that conversation), removal date, `branch` (`from`, `at`), `worktree`, `group` |
 | `POST /agents/<id>/pin` `{ session, pinned? }` | Pins (keeps) a conversation; `pinned: false` unpins |
 | `POST /agents/<id>/rename` `{ session, to }` | Renames a conversation to any text, also while it works. Answers its key (`session`) and `name` |
 | `POST /agents/<id>/remove` `{ session }` | Removes one for good; not `main`, not while it works. A pin, a rename and a removal are told to every UI that is running, so that their tabs follow |

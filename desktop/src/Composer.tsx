@@ -426,7 +426,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 
 	const currentModel = store.modelOf(tab);
 	const model = currentModel ?? "none";
-	const thinking = info?.thinking ?? "medium";
+	const thinking = store.thinkingOf(tab);
 	// A menu's popup lies elsewhere on the page but inside the Input Group's addon for React, so a
 	// click in it would reach the addon's own handler (a click there puts focus into the input) and
 	// take focus from the button the menu gives it back to.
@@ -629,11 +629,11 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 									<span className="@max-md/bar:hidden">{thinking}</span>
 									<ChevronDownIcon data-icon="inline-end" className="@max-md/bar:hidden" />
 								</TooltipTrigger>
-								<TooltipContent>Reasoning: {thinking}, how much the model thinks before answering</TooltipContent>
+								<TooltipContent>Reasoning: {thinking}{tab.reasoning ? ` (for this conversation; ${tab.agent}'s default is ${info?.thinking ?? "medium"})` : ""}, how much the model thinks before answering</TooltipContent>
 							</HoverTooltip>
 							<DropdownMenuContent side="top" className="w-72" onClick={inMenu}>
 								<DropdownMenuGroup>
-									<DropdownMenuLabel>Reasoning for {tab.agent}</DropdownMenuLabel>
+									<DropdownMenuLabel>Reasoning for this conversation</DropdownMenuLabel>
 									<DropdownMenuRadioGroup value={thinking} onValueChange={(level: string) => void store.setReasoning(tab, level)}>
 										{/* Two columns, each row on one line: the level, and what it means beside it. */}
 										{Object.entries(REASONING_ABOUT).map(([level, about]) => (
@@ -653,11 +653,11 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 									<span className="@max-xl/bar:hidden">{mode}{paused ? " (paused)" : ""}</span>
 									<ChevronDownIcon data-icon="inline-end" className="@max-md/bar:hidden" />
 								</TooltipTrigger>
-								<TooltipContent>Mode: {mode}{paused ? " (paused)" : ""}, how much this agent does without asking</TooltipContent>
+								<TooltipContent>Mode: {mode}{paused ? " (paused)" : ""}{tab.mode ? ` (for this conversation; ${tab.agent}'s default is ${info?.mode ?? "auto"})` : ""}, how much this agent does without asking</TooltipContent>
 							</HoverTooltip>
 							<DropdownMenuContent side="top" className="w-80" onClick={inMenu}>
 								<DropdownMenuGroup>
-									<DropdownMenuLabel>Mode for {tab.agent}</DropdownMenuLabel>
+									<DropdownMenuLabel>Mode for this conversation</DropdownMenuLabel>
 									<DropdownMenuRadioGroup value={mode} onValueChange={(next: string) => void store.setMode(tab, next)}>
 										{MODES.map((m) => (
 											<DropdownMenuRadioItem key={m.value} value={m.value} closeOnClick>

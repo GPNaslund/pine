@@ -58,6 +58,10 @@ interface Tab {
 	folder?: string;
 	/** The model chosen for this conversation alone, if any (otherwise the agent's default). */
 	model?: string;
+	/** The reasoning level chosen for this conversation alone, if any (otherwise the agent's default). */
+	reasoning?: string;
+	/** The mode chosen for this conversation alone, if any (otherwise the agent's default). */
+	mode?: AgentInfo["mode"];
 	/** The worktree it works in, if it has one: its branch and what it was made from. */
 	worktree?: { branch: string; base: string };
 	/** The goal set for this conversation with /goal, as the daemon last reported it. */
@@ -1765,11 +1769,22 @@ export class PineTui {
 		this.saveTabs();
 		void this.refreshPins();
 		const info = this.agents.find((a) => a.id === agent);
-		tab.folder = (await this.client.folder(agent, session).catch(() => undefined))?.folder;
-		tab.model = (await this.client.sessionModel(agent, session).catch(() => undefined))?.override;
-		tab.worktree = brief((await this.client.worktree(agent, session).catch(() => undefined))?.worktree);
-		tab.goal = (await this.client.goal(agent, session).catch(() => undefined))?.goal;
-		tab.swarm = (await this.client.swarm(agent, session).catch(() => undefined))?.swarm;
+		const [folder, model, reasoning, mode, worktree, goal, swarm] = await Promise.all([
+			this.client.folder(agent, session).catch(() => undefined),
+			this.client.sessionModel(agent, session).catch(() => undefined),
+			this.client.sessionThinking(agent, session).catch(() => undefined),
+			this.client.sessionMode(agent, session).catch(() => undefined),
+			this.client.worktree(agent, session).catch(() => undefined),
+			this.client.goal(agent, session).catch(() => undefined),
+			this.client.swarm(agent, session).catch(() => undefined),
+		]);
+		if (tab.folder === undefined) tab.folder = folder?.folder;
+		if (tab.model === undefined) tab.model = model?.override;
+		if (tab.reasoning === undefined) tab.reasoning = reasoning?.override;
+		if (tab.mode === undefined) tab.mode = mode?.override;
+		tab.worktree = brief(worktree?.worktree);
+		tab.goal = goal?.goal;
+		tab.swarm = swarm?.swarm;
 		this.say(tab, c.gray(`${c.bold(agent)}${info?.description ? ` · ${info.description}` : ""}\nsession ${session} · model ${this.modelOf(tab) ?? "?"}${tab.folder ? ` · works in ${tilde(tab.folder)}` : ""}${tab.worktree ? ` (worktree ${tab.worktree.branch} of ${tab.worktree.base})` : ""} · type a message, / for commands, or click the bar below`));
 		try {
 			const history = (await this.client.history(agent, session)).filter((t) => isConversationTurn(t)).reverse();
@@ -2583,9 +2598,8 @@ export class PineTui {
 		if (matchesKey(data, "tab") && empty) return this.cycle(1), true;
 		// As in Claude Code and opencode: shift+tab steps through the modes.
 		if (matchesKey(data, "shift+tab") && empty && this.active.kind === "chat") {
-			const info = this.agents.find((a) => a.id === this.active.agent);
 			const order = ["auto", "plan", "safe", "manual", "bypass"];
-			return void this.setMode(this.active, order[(order.indexOf(info?.mode ?? "auto") + 1) % order.length]).catch((e) => this.flash(errText(e))), true;
+			return void this.setMode(this.active, order[(order.indexOf(this.modeOf(this.active)) + 1) % order.length]).catch((e) => this.flash(errText(e))), true;
 		}
 		if (matchesKey(data, "ctrl+t")) return void this.run("new"), true;
 		if (matchesKey(data, "ctrl+g")) return this.showCode(!this.codeOpen), true;
@@ -2787,6 +2801,14 @@ export class PineTui {
 		return t.model ?? this.agents.find((a) => a.id === t.agent)?.model;
 	}
 
+	private thinkingOf(t: Tab): string {
+		return t.reasoning ?? this.agents.find((a) => a.id === t.agent)?.thinking ?? "medium";
+	}
+
+	private modeOf(t: Tab): AgentInfo["mode"] {
+		return t.mode ?? this.agents.find((a) => a.id === t.agent)?.mode ?? "auto";
+	}
+
 	private async pickModel(): Promise<void> {
 		const t = this.active;
 		if (t.kind !== "chat") return;
@@ -2804,7 +2826,11 @@ export class PineTui {
 		const t = this.active;
 		if (t.kind !== "chat") return;
 		const info = this.agents.find((a) => a.id === t.agent)!;
-		const level = await this.pick(`Reasoning for ${t.agent}`, REASONING_ITEMS, info.thinking);
+		const items = [
+			...(t.reasoning ? [{ value: "default", label: "default", description: `${t.agent}'s default (${info.thinking})` }] : []),
+			...REASONING_ITEMS.map((r) => ({ ...r, description: r.value === info.thinking ? `${r.description} (${t.agent}'s default)` : r.description })),
+		];
+		const level = await this.pick(`Reasoning for ${t.agent} · ${t.session}`, items, this.thinkingOf(t));
 		if (level) await this.run(`reasoning ${level}`);
 	}
 
@@ -2812,7 +2838,11 @@ export class PineTui {
 		const t = this.active;
 		if (t.kind !== "chat") return;
 		const info = this.agents.find((a) => a.id === t.agent)!;
-		const mode = await this.pick(`Mode for ${t.agent}`, MODE_ITEMS, info.mode);
+		const items = [
+			...(t.mode ? [{ value: "default", label: "default", description: `${t.agent}'s default (${info.mode})` }] : []),
+			...MODE_ITEMS.map((m) => ({ ...m, description: m.value === info.mode ? `${m.description} (${t.agent}'s default)` : m.description })),
+		];
+		const mode = await this.pick(`Mode for ${t.agent} · ${t.session}`, items, this.modeOf(t));
 		if (mode) await this.setMode(t, mode);
 	}
 
@@ -2822,8 +2852,9 @@ export class PineTui {
 
 	private async setMode(t: Tab, mode: string): Promise<void> {
 		const info = this.agents.find((a) => a.id === t.agent)!;
-		if (!MODE_ITEMS.some((m) => m.value === mode)) return this.flash("modes: auto, plan, safe, manual, bypass");
-		let anyway: string | undefined;
+		const reset = mode === "default";
+		if (!reset && !MODE_ITEMS.some((m) => m.value === mode)) return this.flash("modes: auto, plan, safe, manual, bypass, or default");
+		let anyway = false;
 		await this.refreshTaints();
 		if (mode === "bypass" && this.isTainted(t) && !this.bypassWhenTainted) {
 			// Bypass normally stops applying once a conversation has read outside content. Make that a choice, not a surprise.
@@ -2833,19 +2864,25 @@ export class PineTui {
 				{ value: "cancel", label: "Cancel" },
 			]);
 			if (!choice || choice === "cancel") return;
-			if (choice === "anyway") anyway = t.session;
+			if (choice === "anyway") anyway = true;
 			else {
-				await this.client.setMode(t.agent, mode);
-				info.mode = "bypass";
-				await this.openTab(t.agent, `s${Date.now().toString(36)}`);
-				return void this.say(this.active, `${c.gray(`${t.agent} is in`)} ${c.bold("bypass")} ${c.gray("mode in this new conversation.")}${c.yellow(" Nothing waits for approval, and the agent's shell and file tools reach your whole account and the network.")}`);
+				const next = `s${Date.now().toString(36)}`;
+				await this.client.setMode(t.agent, mode, next);
+				await this.openTab(t.agent, next);
+				return void this.say(this.active, `${c.gray("this new conversation is in")} ${c.bold("bypass")} ${c.gray("mode.")}${c.yellow(" Nothing waits for approval, and the agent's shell and file tools reach your whole account and the network.")}`);
 			}
 		}
-		await this.client.setMode(t.agent, mode, anyway);
-		info.mode = mode as any;
+		const res = await this.client.setMode(t.agent, reset ? null : mode, t.session, anyway);
+		t.mode = res.override;
 		t.pauseNoted = false;
-		const note = mode === "bypass" ? c.yellow(" Nothing waits for approval now, and the agent's shell and file tools reach your whole account and the network.") : mode === "plan" ? c.gray(" It looks, reads and asks, and changes nothing: ask for what you want, read the plan, then switch the mode back to have it carried out.") : mode === "auto" ? c.gray(" The agent's shell and file tools work without a sandbox: your whole account and the network. What is critical is still checked.") : mode === "safe" ? c.gray(" The agent's shell and file tools work inside a sandbox: the agent's own folders, and what you allow.") : "";
-		this.say(t, `${c.gray(`${t.agent} is now in`)} ${c.bold(mode)} ${c.gray(mode === "bypass" || mode === "plan" ? "mode (until pine restarts)." : "mode. It is saved, and holds after a restart too.")}${note}`);
+		const effective = res.mode;
+		const note = effective === "bypass" ? c.yellow(" Nothing waits for approval now, and the agent's shell and file tools reach your whole account and the network.") : effective === "plan" ? c.gray(" It looks, reads and asks, and changes nothing: ask for what you want, read the plan, then switch the mode back to have it carried out.") : effective === "auto" ? c.gray(" The agent's shell and file tools work without a sandbox: your whole account and the network. What is critical is still checked.") : effective === "safe" ? c.gray(" The agent's shell and file tools work inside a sandbox: the agent's own folders, and what you allow.") : "";
+		this.say(
+			t,
+			res.override
+				? `${c.gray("this conversation is now in")} ${c.bold(effective)} ${c.gray(effective === "bypass" || effective === "plan" ? `mode (until pine restarts; other conversations of ${t.agent} keep their own modes).` : `mode (saved; other conversations of ${t.agent} keep their own modes).`)}${note}`
+				: `${c.gray(`this conversation uses ${t.agent}'s default mode (`)}${c.bold(effective)}${c.gray(") again.")}${note}`,
+		);
 		await this.refreshTaints();
 	}
 
@@ -3212,20 +3249,21 @@ export class PineTui {
 				},
 			},
 			{
-				name: "reasoning", description: "How much this agent's model thinks before it answers", argumentHint: "[off|minimal|low|medium|high|xhigh|max]",
-				getArgumentCompletions: (prefix) => REASONING_ITEMS.filter((x) => x.value.startsWith(prefix.trim())),
+				name: "reasoning", description: "How much this conversation's model thinks before it answers", argumentHint: "[off|minimal|low|medium|high|xhigh|max|default]",
+				getArgumentCompletions: (prefix) => [...REASONING_ITEMS, { value: "default", label: "default", description: "use the agent's default reasoning level" }].filter((x) => x.value.startsWith(prefix.trim())),
 				run: async (args) => {
 					const t = chat();
 					if (!t) return;
+					const info = this.agents.find((a) => a.id === t.agent)!;
 					const level = args.trim();
 					if (!level) return this.pickReasoning();
-					await this.client.setThinking(t.agent, level);
-					this.agents.find((a) => a.id === t.agent)!.thinking = level;
-					this.say(t, c.gray(`${t.agent} now reasons at level ${c.bold(level)} (saved; a model that cannot reason ignores it)`));
+					const res = await this.client.setThinking(t.agent, level === "default" ? null : level, t.session);
+					t.reasoning = res.override;
+					this.say(t, res.override ? c.gray(`this conversation now reasons at level ${c.bold(res.override)} (saved; other conversations of ${t.agent} keep their own levels)`) : c.gray(`this conversation uses ${t.agent}'s default reasoning (${c.bold(res.thinking ?? info.thinking)}) again`));
 				},
 			},
 			{
-				name: "mode", description: "How much this agent may do without asking", argumentHint: "[auto|safe|manual|bypass|plan]",
+				name: "mode", description: "How much this conversation may do without asking", argumentHint: "[auto|safe|manual|bypass|plan|default]",
 				getArgumentCompletions: (prefix) =>
 					[
 						{ value: "auto", label: "auto", description: "no sandbox: shell and files reach your whole account; critical actions are checked" },
@@ -3233,6 +3271,7 @@ export class PineTui {
 						{ value: "manual", label: "manual", description: "inside the sandbox, and ask before each action" },
 						{ value: "bypass", label: "bypass", description: "no sandbox, and never ask" },
 						{ value: "plan", label: "plan", description: "look and plan only; nothing is changed or sent" },
+						{ value: "default", label: "default", description: "use the agent's default mode" },
 					].filter((m) => m.value.startsWith(prefix.trim())),
 				run: async (args) => {
 					const t = chat();
@@ -3758,6 +3797,13 @@ export class PineTui {
 		else if (p.change === "model" && showing.length) {
 			const res = await this.client.sessionModel(agent, showing[0].session).catch(() => undefined);
 			if (res) for (const t of showing) t.model = res.override;
+		} else if (p.change === "thinking" && showing.length) {
+			const res = await this.client.sessionThinking(agent, showing[0].session).catch(() => undefined);
+			if (res) for (const t of showing) t.reasoning = res.override;
+		} else if (p.change === "mode" && showing.length) {
+			const res = await this.client.sessionMode(agent, showing[0].session).catch(() => undefined);
+			if (res) for (const t of showing) ((t.mode = res.override), (t.pauseNoted = false));
+			await this.refreshTaints();
 		} else if (p.change === "taint") await this.refreshTaints();
 		this.tui.requestRender();
 	}
@@ -4075,8 +4121,7 @@ export class PineTui {
 	}
 
 	private bypassPaused(t: Tab): boolean {
-		const info = this.agents.find((a) => a.id === t.agent);
-		return info?.mode === "bypass" && this.sessionModes.get(`${t.agent}:${t.session}`) === "auto";
+		return this.modeOf(t) === "bypass" && this.sessionModes.get(`${t.agent}:${t.session}`) === "auto";
 	}
 
 	// ---- chrome ----------------------------------------------------------------------------------
@@ -4171,7 +4216,7 @@ export class PineTui {
 		if (t.kind !== "chat") return (this.footerHits = []), [truncateToWidth(c.gray(t.kind === "task" ? ` task #${t.task} of ${t.agent} · read-only · ctrl+w closes this tab` : " live events"), width)];
 		const info = this.agents.find((a) => a.id === t.agent);
 		const taint = this.taints.get(`${t.agent}:${t.session}`);
-		const mode = info?.mode ?? "auto";
+		const mode = this.modeOf(t);
 		const modeText = `${mode}${this.bypassPaused(t) ? " (paused)" : ""}`;
 		const sep = c.gray(" · ");
 		// Each part opens its list on a click: agent, conversation, folder, model, reasoning, and the mode after them.
@@ -4185,7 +4230,7 @@ export class PineTui {
 			.add(sep)
 			.add(c.gray(this.modelOf(t) ?? ""), () => void this.pickModel())
 			.add(sep)
-			.add(c.gray(`reasoning ${info?.thinking ?? "medium"}`), () => void this.pickReasoning());
+			.add(c.gray(`reasoning ${this.thinkingOf(t)}`), () => void this.pickReasoning());
 		const modeShown = mode === "bypass" ? c.red(modeText) : mode === "manual" ? c.cyan(modeText) : mode === "plan" ? c.magenta(modeText) : mode === "safe" ? c.green(modeText) : c.gray(modeText);
 		const figures: string[] = [];
 		// How full the context window is. pi compacts the conversation by itself when it gets close to full.

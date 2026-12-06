@@ -2903,8 +2903,8 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 					const mine = here();
 					if (a.id === agent.id && key === mine) throw new Error("that is the conversation you are in right now; answer directly instead of messaging yourself.");
 					const target = lookUp(a, key);
-					const callerLevel = stricter(levelOf(agent), live.cap);
-					const targetLevel = levelOf(a);
+					const callerLevel = stricter(manager.sessionLevel(agent, mine), live.cap);
+					const targetLevel = manager.sessionLevel(a, key);
 					if (stricter(targetLevel, callerLevel) !== targetLevel) {
 						throw new Error(`cannot message conversation "${key}" of ${a.id}: ${a.id} runs in ${targetLevel} mode, which is wider than your current ${callerLevel} mode. Use read_conversation to look at it, or delegate for a task held to ${callerLevel} mode.`);
 					}

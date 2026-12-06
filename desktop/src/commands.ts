@@ -112,28 +112,26 @@ export const COMMANDS: Command[] = [
 		},
 	},
 	{
-		name: "reasoning", title: "Reasoning", about: "How much this agent's model thinks before answering", hint: `[${REASONING.join("|")}]`, chat: true,
+		name: "reasoning", title: "Reasoning", about: "Show or switch this conversation's reasoning level", hint: `[${REASONING.join("|")}|default]`, chat: true,
 		run: async (args, tab) => {
 			const t = chat(tab);
 			if (!t) return;
 			const level = args.trim().toLowerCase();
 			if (!level) return store.pickReasoning(t);
-			if (!REASONING.includes(level)) return store.flash(`Reasoning must be one of ${REASONING.join(", ")}.`, "bad");
-			if (await store.attempt(() => api.setThinking(t.agent, level))) {
-				const info = store.agent(t.agent);
-				if (info) info.thinking = level;
-				store.touch();
-			}
+			if (level === "default") return store.setReasoning(t, null);
+			if (!REASONING.includes(level)) return store.flash(`Reasoning must be one of ${REASONING.join(", ")}, or default.`, "bad");
+			return store.setReasoning(t, level);
 		},
 	},
 	{
-		name: "mode", title: "Mode", about: "How much this agent may do without asking", hint: "[auto|safe|manual|bypass|plan]", keys: "⇧⌘P", chat: true,
+		name: "mode", title: "Mode", about: "Show or switch this conversation's mode", hint: "[auto|safe|manual|bypass|plan|default]", keys: "⇧⌘P", chat: true,
 		run: (args, tab) => {
 			const t = chat(tab);
 			if (!t) return;
 			const mode = args.trim().toLowerCase();
 			if (!mode) return store.pickMode(t);
-			if (!MODES.some((m) => m.value === mode)) return store.flash("Modes: auto, safe, plan, manual, bypass.", "bad");
+			if (mode === "default") return store.setMode(t, null);
+			if (!MODES.some((m) => m.value === mode)) return store.flash("Modes: auto, safe, plan, manual, bypass, or default.", "bad");
 			return store.setMode(t, mode);
 		},
 	},

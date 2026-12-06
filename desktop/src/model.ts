@@ -317,6 +317,10 @@ export class Tab extends Model {
 	model?: string;
 	/** Why this conversation's own model cannot answer, when overridden. */
 	modelProblem?: string;
+	/** The reasoning level chosen for this conversation alone, if any (otherwise the agent's default). */
+	reasoning?: string;
+	/** The mode chosen for this conversation alone, if any (otherwise the agent's default). */
+	mode?: AgentInfo["mode"];
 	/** The worktree it works in, if it has one: its branch, base, checkout path, and parent repository. */
 	worktree?: { branch: string; base: string; path: string; repo: string };
 	programs: Program[] = [];
@@ -2941,9 +2945,14 @@ export class Store extends Model {
 		return this.taints.has(`${t.agent}:${t.session}`);
 	}
 
-	/** The mode a conversation really works in: bypass that outside content paused is not bypass. */
+	/** The mode a conversation works in: its own override, or its agent's default. */
 	modeOf(t: Tab): string {
-		return this.agent(t.agent)?.mode ?? "auto";
+		return t.mode ?? this.agent(t.agent)?.mode ?? "auto";
+	}
+
+	/** The reasoning level a conversation uses: its own override, or its agent's default. */
+	thinkingOf(t: Tab): string {
+		return t.reasoning ?? this.agent(t.agent)?.thinking ?? "medium";
 	}
 
 	/** The model a conversation runs on: its own override, or its agent's default. */
@@ -3597,6 +3606,9 @@ export class Store extends Model {
 		tab.folder = seed?.folder ?? listed?.folder;
 		tab.repo = seed?.repo ?? listed?.repo;
 		tab.worktree = seed?.worktree ?? listed?.worktree;
+		tab.model = listed?.model;
+		tab.reasoning = listed?.thinking;
+		tab.mode = listed?.mode;
 		tab.held = [];
 		const drafts = this.envDrafts();
 		const kept = drafts.get(tab.key);
@@ -3616,7 +3628,14 @@ export class Store extends Model {
 	/** Ask for what a conversation holds and show it: the folder, the goal, the last messages, the open steps. */
 	private async fill(tab: Tab): Promise<void> {
 		const { agent, session } = tab;
-		const [folder, goal, tree, model] = await Promise.all([api.folder(agent, session).catch(() => undefined), api.goal(agent, session).catch(() => undefined), api.worktree(agent, session).catch(() => undefined), api.sessionModel(agent, session).catch(() => undefined)]);
+		const [folder, goal, tree, model, thinking, mode] = await Promise.all([
+			api.folder(agent, session).catch(() => undefined),
+			api.goal(agent, session).catch(() => undefined),
+			api.worktree(agent, session).catch(() => undefined),
+			api.sessionModel(agent, session).catch(() => undefined),
+			api.sessionThinking(agent, session).catch(() => undefined),
+			api.sessionMode(agent, session).catch(() => undefined),
+		]);
 		if (folder) {
 			tab.folder = folder.folder;
 			tab.repo = folder.repo;
@@ -3627,6 +3646,8 @@ export class Store extends Model {
 			tab.model = model.override;
 			tab.modelProblem = model.modelProblem;
 		}
+		if (thinking) tab.reasoning = thinking.override;
+		if (mode) tab.mode = mode.override;
 		if (tree) tab.worktree = tree.worktree ? { branch: tree.worktree.branch, base: tree.worktree.base, path: tree.worktree.path, repo: tree.worktree.repo } : undefined;
 		tab.goal = goal?.goal;
 		tab.swarm = (await api.swarm(agent, session).catch(() => undefined))?.swarm;
@@ -4328,6 +4349,23 @@ export class Store extends Model {
 		if (!res) return;
 		for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent && t.session === session) ((t.model = res.override), (t.modelProblem = res.modelProblem), t.touch());
 		await this.refreshConversations(agent);
+	}
+
+	/** What a conversation's tabs show of its reasoning level, as the daemon says now. */
+	private async followThinking(agent: string, session: string): Promise<void> {
+		const res = await api.sessionThinking(agent, session).catch(() => undefined);
+		if (!res) return;
+		for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent && t.session === session) ((t.reasoning = res.override), t.touch());
+		await this.refreshConversations(agent);
+	}
+
+	/** What a conversation's tabs show of its mode, as the daemon says now. */
+	private async followMode(agent: string, session: string): Promise<void> {
+		const res = await api.sessionMode(agent, session).catch(() => undefined);
+		if (!res) return;
+		for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent && t.session === session) ((t.mode = res.override), (t.pauseNoted = false), t.touch());
+		await this.refreshConversations(agent);
+		await this.refreshTaints();
 	}
 
 	/** What a conversation's tabs and the side bar show of its folder and worktree, as the daemon says now. */
@@ -5064,31 +5102,48 @@ export class Store extends Model {
 	async pickReasoning(tab: Tab): Promise<void> {
 		const info = this.agent(tab.agent);
 		if (!info) return;
-		const level = await this.pick({ title: `Reasoning for ${tab.agent}`, items: Object.entries(REASONING_ABOUT).map(([value, a]) => ({ value, label: value, about: a })), current: info.thinking });
-		if (level) await this.setReasoning(tab, level);
+		const current = this.thinkingOf(tab);
+		const items = [
+			...(tab.reasoning ? [{ value: "default", label: `${tab.agent}'s default`, about: info.thinking }] : []),
+			...Object.entries(REASONING_ABOUT).map(([value, a]) => ({ value, label: value, about: value === info.thinking ? `${a} (${tab.agent}'s default)` : a })),
+		];
+		const level = await this.pick({ title: `Reasoning for ${tab.agent} · ${tab.session}`, items, current });
+		if (level) await this.setReasoning(tab, level === "default" ? null : level);
 	}
 
-	async setReasoning(tab: Tab, level: string): Promise<void> {
+	async setReasoning(tab: Tab, level: string | null): Promise<void> {
 		const info = this.agent(tab.agent);
-		if (!info || level === info.thinking) return;
-		if (!(await this.attempt(() => api.setThinking(tab.agent, level)))) return;
-		info.thinking = level;
-		tab.note(`${tab.agent} now reasons at "${level}". A model that cannot reason ignores this setting.`);
+		if (!info) return;
+		const next = level === "default" ? null : level;
+		if (next === null ? !tab.reasoning : next === this.thinkingOf(tab)) return;
+		const res = await this.attempt(() => api.setThinking(tab.agent, next, tab.session));
+		if (!res) return;
+		tab.reasoning = res.override;
+		const effective = res.thinking ?? res.level ?? info.thinking;
+		tab.note(res.override ? `This conversation now reasons at "${res.override}". Other conversations of ${tab.agent} keep their own reasoning levels.` : `This conversation uses ${tab.agent}'s default reasoning (${effective}) again.`);
 		tab.touch();
 		this.touch();
 	}
 
 	async pickMode(tab: Tab): Promise<void> {
-		const mode = await this.pick({ title: `Mode for ${tab.agent}`, items: MODES.map((m) => ({ value: m.value, label: m.label, about: m.about, tone: m.value === "bypass" ? "bad" : undefined })), current: this.modeOf(tab) });
-		if (mode) await this.setMode(tab, mode);
+		const info = this.agent(tab.agent);
+		if (!info) return;
+		const items = [
+			...(tab.mode ? [{ value: "default", label: `${tab.agent}'s default`, about: info.mode }] : []),
+			...MODES.map((m) => ({ value: m.value, label: m.label, about: m.value === info.mode ? `${m.about} (${tab.agent}'s default)` : m.about, tone: m.value === "bypass" ? ("bad" as const) : undefined })),
+		];
+		const mode = await this.pick({ title: `Mode for ${tab.agent} · ${tab.session}`, items, current: this.modeOf(tab) });
+		if (mode) await this.setMode(tab, mode === "default" ? null : mode);
 	}
 
-	async setMode(t: Tab, mode: string): Promise<void> {
+	async setMode(t: Tab, mode: string | null): Promise<void> {
 		const info = this.agent(t.agent);
 		if (!info) return;
-		let anyway: string | undefined;
+		const nextMode = mode === "default" ? null : mode;
+		if (nextMode === null && !t.mode) return;
+		let anyway = false;
 		await this.refreshTaints();
-		if (mode === "bypass" && this.isTainted(t) && !this.bypassWhenTainted) {
+		if (nextMode === "bypass" && this.isTainted(t) && !this.bypassWhenTainted) {
 			// Bypass normally stops applying once a conversation has read outside content. Make that a choice, not a surprise.
 			const choice = await this.pick({
 				title: "This conversation has read outside content",
@@ -5099,18 +5154,20 @@ export class Store extends Model {
 				],
 			});
 			if (!choice || choice === "cancel") return;
-			if (choice === "anyway") anyway = t.session;
+			if (choice === "anyway") anyway = true;
 			else {
-				if (!(await this.attempt(() => api.setMode(t.agent, mode)))) return;
-				info.mode = "bypass";
-				await this.openTab(t.agent, sessionName());
-				this.active?.note(`${t.agent} is in bypass mode in this new conversation. The agent no longer asks for approval, and the shell and file tools can reach your whole account and the network.`, "warn");
+				const next = sessionName();
+				if (!(await this.attempt(() => api.setMode(t.agent, nextMode, next)))) return;
+				await this.openTab(t.agent, next);
+				this.active?.note(`This conversation is in bypass mode. The agent no longer asks for approval, and the shell and file tools can reach your whole account and the network.`, "warn");
 				return void this.active?.touch();
 			}
 		}
-		if (!(await this.attempt(() => api.setMode(t.agent, mode, anyway)))) return;
-		info.mode = mode as AgentInfo["mode"];
+		const res = await this.attempt(() => api.setMode(t.agent, nextMode, t.session, anyway));
+		if (!res) return;
+		t.mode = res.override;
 		t.pauseNoted = false;
+		const effective = res.mode;
 		const more: Record<string, string> = {
 			bypass: "The agent no longer asks for approval, and the shell and file tools can reach your whole account and the network.",
 			plan: "The agent looks, reads and asks, but changes nothing. Ask for what you want, read the plan, then switch the mode back to have the agent carry it out.",
@@ -5118,7 +5175,13 @@ export class Store extends Model {
 			safe: "The agent's shell and file tools work inside a sandbox, limited to the agent's own folders and anything you allow.",
 			manual: "Each command, edit and message waits for your go-ahead.",
 		};
-		t.note(`${t.agent} is now in ${mode} mode${mode === "bypass" || mode === "plan" ? " (until pine restarts)" : ", saved across restarts"}.`, mode === "bypass" ? "warn" : "muted", { lines: [{ text: more[mode] ?? "" }] });
+		t.note(
+			res.override
+				? `This conversation is now in ${effective} mode${effective === "bypass" || effective === "plan" ? " (until pine restarts)" : ", saved across restarts"}. Other conversations of ${t.agent} keep their own modes.`
+				: `This conversation uses ${t.agent}'s default mode (${effective}) again.`,
+			effective === "bypass" ? "warn" : "muted",
+			{ lines: [{ text: more[effective] ?? "" }] },
+		);
 		t.touch();
 		await this.refreshTaints();
 	}
@@ -6205,6 +6268,8 @@ export class Store extends Model {
 		// Its folder was changed, or a worktree made or discarded, elsewhere (a terminal UI): the chip and the side bar say where it works now.
 		else if (p.change === "folder") return void (await this.followWorktree(agent, session), this.touch());
 		else if (p.change === "model") return void (await this.followModel(agent, session), this.touch());
+		else if (p.change === "thinking") return void (await this.followThinking(agent, session), this.touch());
+		else if (p.change === "mode") return void (await this.followMode(agent, session), this.touch());
 		else if (p.change === "taint") return void (await this.refreshTaints());
 		void this.refreshConversations(agent);
 		this.touch();
