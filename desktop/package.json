@@ -64,6 +64,7 @@
     "input-otp": "^1.5.0",
     "jsqr": "^1.4.0",
     "lucide-react": "^1.80.0",
+    "mermaid": "^12.4.1",
     "motion": "^14.14.0",
     "node-turn": "^0.0.6",
     "react": "^19.3.1",
