@@ -37,7 +37,6 @@ import {
 	ZoomOutIcon,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useMediaQuery } from "usehooks-ts";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -62,7 +61,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { HoverTooltip } from "@/components/hover-tooltip";
-import { SideSheet } from "@/components/side-sheet";
 import { cn } from "@/lib/utils";
 import {
 	blankDesignHtml,
@@ -80,7 +78,7 @@ import {
 	selectorOf,
 } from "../../src/design.ts";
 import { api } from "./api.ts";
-import { DISK, ROOM, store, type Tab, useModel } from "./model.ts";
+import { DISK, store, type Tab, useModel } from "./model.ts";
 import { errText, tilde } from "./text.ts";
 
 type ToolMode = "select" | "annotate" | "preview";
@@ -255,7 +253,6 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	useModel(store);
 	useModel(DISK);
 
-	const sheet = !useMediaQuery(ROOM);
 	const frameRef = useRef<HTMLIFrameElement>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	const stageRef = useRef<HTMLDivElement>(null);
@@ -1428,17 +1425,10 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	const selectedAlt = selectedNode?.attrs.find((a) => a.name === "alt")?.value ?? selection?.attrs?.alt ?? "";
 
 	return (
-		<SideSheet
-			slot="design-panel"
-			title="Design"
-			sheet={sheet}
-			onClose={() => {
-				store.close("design");
-				void store.updateDesign(tab, { open: false });
-			}}
-			bar={
-				<>
-					{/* Active design selector */}
+		<div data-slot="design-panel" className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden text-sm">
+			{/* Compact design toolbar */}
+			<div className="flex min-h-9 flex-none flex-wrap items-center gap-1.5 border-b border-line-soft px-2.5 py-1.5">
+				{/* Active design selector */}
 					<Select
 						items={fileItems}
 						value={activeFile ?? ""}
@@ -1616,15 +1606,8 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 						</TooltipTrigger>
 						<TooltipContent>{inspectorOpen ? "Hide inspector" : "Show inspector"}</TooltipContent>
 					</HoverTooltip>
-					{sheet ? (
-						<HoverTooltip>
-							<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Close design pane" onClick={() => (store.close("design"), void store.updateDesign(tab, { open: false }))} />}><XIcon /></TooltipTrigger>
-							<TooltipContent>Close</TooltipContent>
-						</HoverTooltip>
-					) : null}
-				</>
-			}
-		>
+			</div>
+
 			{/* Hidden file input for "Load HTML file…" */}
 			<input
 				ref={fileInputRef}
@@ -1710,9 +1693,9 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 				</HoverTooltip>
 			</div>
 
-			{/* Main split: Canvas + Inspector */}
+			{/* Main split: Canvas + Inspector (stacks cleanly below on narrow Code panels, docks right when >=640px) */}
 			<div
-				className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+				className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @[640px]:flex-row"
 				onDragOver={(e) => {
 					if ([...e.dataTransfer.types].includes("Files")) {
 						e.preventDefault();
@@ -1823,7 +1806,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 								<Button
 									size="sm"
 									variant="ghost"
-									onClick={() => void store.submit(tab, "Design a clean modern launch flyer in designs/flyer.html (A4 format with :root CSS theme tokens) and open it in the design pane.")}
+									onClick={() => void store.submit(tab, "Design a clean modern launch flyer in designs/flyer.html (A4 format with :root CSS theme tokens) and open it in Design.")}
 								>
 									<SparklesIcon data-icon="inline-start" />
 									Ask {tab.agent} for a flyer
@@ -2000,7 +1983,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 
 				{/* Right Inspector Panel */}
 				{inspectorOpen ? (
-					<div data-slot="design-inspector" className="flex w-72 shrink-0 flex-col border-l border-line-soft bg-background text-sm">
+					<div data-slot="design-inspector" className="flex h-60 shrink-0 flex-col border-t border-line-soft bg-background text-sm @[640px]:h-auto @[640px]:w-72 @[640px]:border-t-0 @[640px]:border-l">
 						<div className="flex flex-none items-center border-b border-line-soft px-2 pt-1.5 pb-1">
 							<Tabs value={inspectorTab} onValueChange={(v) => setInspectorTab(v as InspectorTab)} className="w-full">
 								<TabsList variant="line" className="w-full">
@@ -2441,6 +2424,6 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 					if (target) void confirmDeleteFile(target);
 				}}
 			/>
-		</SideSheet>
+		</div>
 	);
 }

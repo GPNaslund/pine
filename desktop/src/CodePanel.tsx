@@ -33,6 +33,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { useLoad } from "./use-load.ts";
 import { TerminalView } from "./Terminal.tsx";
 import { BrowserView } from "./Browser.tsx";
+import { DesignPanel } from "./Design.tsx";
 import { Pulse } from "@/components/pulse";
 import { FileIcon as FileKind } from "@/components/file-icon";
 import { downloadFromView, SHOW_IN, useFileActions } from "./FileActions.tsx";
@@ -641,7 +642,7 @@ export function FileView({ source, at, file, close }: { source: FileSource; at: 
 							<PaletteIcon data-icon="inline-start" />
 							Design
 						</TooltipTrigger>
-						<TooltipContent>Open in Design pane to inspect, edit and annotate visually</TooltipContent>
+						<TooltipContent>Open in Design to inspect, edit and annotate visually</TooltipContent>
 					</HoverTooltip>
 				) : null}
 				{!shown || locked ? null : <Button variant={dirty ? "default" : "ghost"} size="xs" data-action="save" disabled={!dirty || saving} onClick={() => void save()}><SaveIcon data-icon="inline-start" />Save</Button>}
@@ -951,6 +952,10 @@ export function CodePanel({ tab }: { tab: Tab }) {
 							{/* A shell of this computer: a conversation of another machine's pine does not work here. */}
 							{store.remote ? null : <TabsTrigger value="terminal" data-view="terminal">Terminal</TabsTrigger>}
 							<TabsTrigger value="browser" data-view="browser">Browser</TabsTrigger>
+							<TabsTrigger value="design" data-view="design" data-count={tab.design.pins.length || undefined}>
+								Design
+								{tab.design.pins.length ? <Badge variant="secondary">{tab.design.pins.length}</Badge> : null}
+							</TabsTrigger>
 							<TabsTrigger value="agent" data-view="agent">Agent</TabsTrigger>
 							{/* Only while a command of the conversation's is still running, or the owner asked for the tab. */}
 							{tab.programs.length || view === "running" ? (
@@ -998,6 +1003,8 @@ export function CodePanel({ tab }: { tab: Tab }) {
 				<BoardTab tab={tab} />
 			) : view === "browser" ? (
 				<BrowserView tab={tab} />
+			) : view === "design" ? (
+				<DesignPanel tab={tab} />
 			) : view === "terminal" ? (
 				store.remote ? <Empty><EmptyHeader><EmptyMedia variant="icon"><SquareTerminalIcon /></EmptyMedia><EmptyTitle>No terminal here</EmptyTitle><EmptyDescription>The terminal is a shell on this computer, but this conversation works on {store.remote}. Open a terminal there with ssh.</EmptyDescription></EmptyHeader></Empty> : <TerminalView tab={tab} />
 			) : (

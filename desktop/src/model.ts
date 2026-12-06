@@ -202,12 +202,12 @@ const ownerSaid = (t: Task) => (t.meta?.quotes?.length ? t.prompt : (t.meta?.bod
 
 export type CodeView = CodeViewName;
 
-/** The three panes a window has besides its tabs: the side panel (code/browser), the view of all of pine, and the Design canvas. */
-export type Beside = "code" | "view" | "design";
+/** The two panes a window has besides its tabs: the side panel (code/browser/design) and the view of all of pine. */
+export type Beside = "code" | "view";
 
 /** The items of the layout (dock.ts) that are those panes; every other item is a tab's id. */
-export const PANE: Record<Beside, string> = { code: "@code", view: "@view", design: "@design" };
-export const paneOf = (item: string): Beside | undefined => (item === PANE.code ? "code" : item === PANE.view ? "view" : item === PANE.design ? "design" : undefined);
+export const PANE: Record<Beside, string> = { code: "@code", view: "@view" };
+export const paneOf = (item: string): Beside | undefined => (item === PANE.code ? "code" : item === PANE.view ? "view" : undefined);
 export type { DockItem };
 
 /** Collects any non-chat tabs ("settings", "files", "events", "manual") present in a saved dock tree or activeItem. */
@@ -230,7 +230,6 @@ function nonChatTabsIn(kept: unknown, activeItem?: ActiveTabRef): NonChatTab[] {
 /** The share of the window a pane takes when it opens at the right. */
 const CODE_SHARE = 0.36;
 const VIEW_SHARE = 0.3;
-const DESIGN_SHARE = 0.44;
 /** Where a page without the desktop app's main process keeps its arrangement. */
 const DOCK_KEY = "pine.dock";
 const localDock = (): unknown => {
@@ -3630,6 +3629,7 @@ export class Store extends Model {
 		if (this.codeView === view) return;
 		this.codeView = view;
 		if (view === "running" && this.shown("code")) void this.pollPrograms();
+		if (view === "design" && this.shown("code") && this.codeTab && !this.codeTab.design.open) void this.updateDesign(this.codeTab, { open: true });
 		this.saveTabs();
 		this.touch();
 	}
@@ -3805,7 +3805,7 @@ export class Store extends Model {
 
 	/** A kept item read back: the open tab of that conversation/kind, or the pane. */
 	private readItem(raw: unknown): string | undefined {
-		if (raw === "code" || raw === "view" || raw === "design") return PANE[raw];
+		if (raw === "code" || raw === "view") return PANE[raw];
 		if (isNonChatTab(raw)) return this.tabs.find((t) => t.kind === raw)?.item;
 		if (!raw || typeof raw !== "object") return undefined;
 		const { agent, session } = raw as Record<string, unknown>;
@@ -5404,16 +5404,18 @@ export class Store extends Model {
 		this.touch();
 	}
 
-	/** Opens the Design pane for `tab`, optionally focusing a specific HTML file in its folder. */
+	/** Opens the Design view in the code panel for `tab`, optionally focusing a specific HTML file in its folder. */
 	async openDesign(tab: Tab, file?: string): Promise<void> {
 		if (tab.kind !== "chat") return;
-		this.open("design");
 		const patch: Partial<DesignState> = { open: true };
 		if (file) {
 			patch.activeFile = file;
 			patch.files = [file, ...tab.design.files.filter((f) => f !== file)];
 		}
-		await this.updateDesign(tab, patch);
+		const saved = this.updateDesign(tab, patch);
+		this.setCodeView("design");
+		this.open("code");
+		await saved;
 	}
 
 	/** Updates a conversation's Design pane state locally and syncs it to the daemon so the agent sees it. */
@@ -5448,10 +5450,12 @@ export class Store extends Model {
 	focusDesignElement(tab: Tab, file: string, nodeId?: string): void {
 		if (tab.kind !== "chat") return;
 		if (tab !== this.active) this.activate(tab);
-		this.open("design");
 		const seq = (tab.designFocus?.seq ?? 0) + 1;
 		tab.designFocus = { file, nodeId, seq };
 		if (file && tab.design.activeFile !== file) void this.updateDesign(tab, { open: true, activeFile: file });
+		else if (!tab.design.open) void this.updateDesign(tab, { open: true });
+		this.setCodeView("design");
+		this.open("code");
 		tab.touch();
 	}
 
@@ -6336,9 +6340,9 @@ export class Store extends Model {
 		this.touch();
 	}
 
-	/** Whether a pane can be drawn at all: code & design need a conversation, view needs a view. */
+	/** Whether a pane can be drawn at all: code needs a conversation, view needs a view. */
 	private available(which: Beside): boolean {
-		return which === "code" || which === "design" ? Boolean(this.codeTab) : this.hasView;
+		return which === "code" ? Boolean(this.codeTab) : this.hasView;
 	}
 
 	/** Whether a pane is open: in the layout of a wide window, or as the sheet of a narrow one. */
@@ -6363,18 +6367,24 @@ export class Store extends Model {
 		const wasShown = this.shown(which);
 		if (this.sheets) {
 			this.sheet = which;
-			if (which === "code" && !wasShown && this.codeView === "running") void this.pollPrograms();
+			if (which === "code" && !wasShown) {
+				if (this.codeView === "running") void this.pollPrograms();
+				if (this.codeView === "design" && this.codeTab && !this.codeTab.design.open) void this.updateDesign(this.codeTab, { open: true });
+			}
 			return this.touch();
 		}
 		const item = PANE[which];
-		this.dock = this.hasPane(which) ? dock.setFront(this.dock, item) : dock.splitWindow(this.dock, "right", item, which === "code" ? CODE_SHARE : which === "design" ? DESIGN_SHARE : VIEW_SHARE);
-		if (which === "code" && !wasShown && this.codeView === "running") void this.pollPrograms();
+		this.dock = this.hasPane(which) ? dock.setFront(this.dock, item) : dock.splitWindow(this.dock, "right", item, which === "code" ? CODE_SHARE : VIEW_SHARE);
+		if (which === "code" && !wasShown) {
+			if (this.codeView === "running") void this.pollPrograms();
+			if (this.codeView === "design" && this.codeTab && !this.codeTab.design.open) void this.updateDesign(this.codeTab, { open: true });
+		}
 		this.saveTabs();
 		this.touch();
 	}
 
 	close(which: Beside): void {
-		if (which === "design" && this.codeTab?.design.open) void this.updateDesign(this.codeTab, { open: false });
+		if (which === "code" && this.codeTab?.design.open) void this.updateDesign(this.codeTab, { open: false });
 		if (this.sheets) {
 			if (this.sheet === which) this.sheet = undefined;
 			return this.touch();
@@ -6483,13 +6493,12 @@ export class Store extends Model {
 				return this.ask_("sidebar");
 			case "code":
 				return this.toggle("code");
-			case "design": {
-				const wasShown = this.shown("design");
-				this.toggle("design");
-				const target = this.codeTab;
-				if (target) void this.updateDesign(target, { open: !wasShown });
-				return;
-			}
+			case "design":
+				// Design is a tab of the side panel: the key shows it there, and puts the panel away when it is in front.
+				if (this.shown("code") && this.codeView === "design") return this.toggle("code");
+				this.setCodeView("design");
+				this.open("code");
+				return this.touch();
 			case "browser":
 				// The browser is a part of the side panel: the key shows it there, and puts the panel away when it is in front.
 				if (this.shown("code") && this.codeView === "browser") return this.toggle("code");
@@ -6699,8 +6708,12 @@ export class Store extends Model {
 				tab.design = sanitizeDesignState(p.state, EMPTY_DESIGN);
 				tab.touch();
 				if (p.source === "agent" && tab === this.codeTab) {
-					if (tab.design.open && !this.shown("design")) this.open("design");
-					else if (!tab.design.open && this.isOpen("design")) this.close("design");
+					if (tab.design.open) {
+						this.setCodeView("design");
+						if (!this.shown("code")) this.open("code");
+					} else if (this.isOpen("code") && this.codeView === "design") {
+						this.close("code");
+					}
 				}
 				this.dirty.add(this);
 			}

@@ -29,10 +29,10 @@ test("design pane opens via /design, syncs pins into submitted prompt, and clear
 	p.h.pine.agents.setFolder(tab.agent, tab.session, folder);
 	tab.folder = folder;
 
-	// Open Design pane via /design flyer.html
+	// Open Design in the code panel via /design flyer.html
 	const { runSlash } = await p.load<typeof import("../../src/commands.ts")>("commands.ts");
 	await runSlash("design flyer.html", tab);
-	await p.until(() => p.store.shown("design") && tab.design.open && tab.design.activeFile === "flyer.html", "design pane opened on flyer.html");
+	await p.until(() => p.store.shown("code") && p.store.codeView === "design" && tab.design.open && tab.design.activeFile === "flyer.html", "design opened in code panel on flyer.html");
 
 	// Select an element and add an annotation pin.
 	await p.store.updateDesign(tab, {
@@ -69,9 +69,9 @@ test("design pane opens via /design, syncs pins into submitted prompt, and clear
 	assert.match(prompt, /Use Playfair Display and make it larger/);
 	assert.equal(tab.design.pins.length, 0, "pins cleared after submit");
 
-	// /design off closes the pane and persists open: false.
+	// /design off closes the code panel and persists open: false.
 	await runSlash("design off", tab);
-	await p.until(() => !p.store.shown("design") && !tab.design.open, "design pane closed");
+	await p.until(() => !p.store.shown("code") && !tab.design.open, "design closed");
 });
 
 test("agent calling design tool automatically opens the Design pane in the UI over SSE", async (t) => {
@@ -87,7 +87,7 @@ test("agent calling design tool automatically opens the Design pane in the UI ov
 	p.h.pine.agents.setFolder(tab.agent, tab.session, folder);
 	tab.folder = folder;
 
-	assert.equal(p.store.shown("design"), false);
+	assert.equal(p.store.shown("code") && p.store.codeView === "design", false);
 
 	await p.store.submit(
 		tab,
@@ -100,7 +100,7 @@ test("agent calling design tool automatically opens the Design pane in the UI ov
 		),
 	);
 	await p.until(() => p.answers().includes("OPENED-BY-AGENT") && !tab.busy, "agent turn finished");
-	await p.until(() => p.store.shown("design") && tab.design.activeFile === "poster.html" && tab.design.preset === "square", "design pane auto-opened from agent tool call");
+	await p.until(() => p.store.shown("code") && p.store.codeView === "design" && tab.design.activeFile === "poster.html" && tab.design.preset === "square", "design tab auto-opened in code panel from agent tool call");
 });
 
 test("creating a blank flyer in an empty folder creates designs/ and opens it cleanly", async (t) => {
@@ -147,9 +147,17 @@ test("/design supports @file syntax, folder paths, and file rename/duplicate/del
 	const { runSlash } = await p.load<typeof import("../../src/commands.ts")>("commands.ts");
 	const { api } = await p.load<typeof import("../../src/api.ts")>("api.ts");
 
-	// `/design <folder-path>` switches the conversation folder and opens Design.
+	// `/design <folder-path>` switches the conversation folder and opens Design in the code panel.
 	await runSlash(`design ${folder}`, tab);
-	await p.until(() => tab.folder === folder && p.store.shown("design"), "design opened folder");
+	await p.until(() => tab.folder === folder && p.store.shown("code") && p.store.codeView === "design", "design opened folder in code panel");
+
+	// `/code files` switches tabs within the same code panel, `/code design` switches back.
+	await runSlash("code files", tab);
+	assert.equal(p.store.codeView, "files");
+	assert.equal(p.store.shown("code"), true);
+	await runSlash("code design", tab);
+	assert.equal(p.store.codeView, "design");
+	assert.equal(tab.design.open, true);
 
 	// `/design @designs/hero.html` strips leading `@` and opens the file.
 	await runSlash("design @designs/hero.html", tab);

@@ -1,7 +1,7 @@
 // The window: the list of agents and conversations at the side, the tabs along the top, one
 // conversation in the middle with its panel, and whatever lies over them for a moment (a list
 // to pick from, a question, the palette).
-import { AppWindowIcon, ArrowUpIcon, AudioLinesIcon, BookOpenIcon, CodeXmlIcon, DownloadIcon, HourglassIcon, RotateCwIcon, RadarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronsUpDownIcon, LaptopIcon, ServerIcon, ExternalLinkIcon, FolderIcon, FolderTreeIcon, ListIcon, MenuIcon, MessageSquareIcon, PaletteIcon, PlusIcon, SettingsIcon, StarIcon, TerminalSquareIcon, TriangleAlertIcon, UnplugIcon, XIcon } from "lucide-react";
+import { AppWindowIcon, ArrowUpIcon, AudioLinesIcon, BookOpenIcon, CodeXmlIcon, DownloadIcon, HourglassIcon, RotateCwIcon, RadarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronsUpDownIcon, LaptopIcon, ServerIcon, ExternalLinkIcon, FolderIcon, FolderTreeIcon, ListIcon, MenuIcon, MessageSquareIcon, PlusIcon, SettingsIcon, StarIcon, TerminalSquareIcon, TriangleAlertIcon, UnplugIcon, XIcon } from "lucide-react";
 import { useMediaQuery } from "usehooks-ts";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,6 @@ import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { api, type Notice } from "./api.ts";
 import { bridge } from "./bridge.ts";
 import { CodePanel } from "./CodePanel.tsx";
-import { DesignPanel } from "./Design.tsx";
 import { COMMANDS } from "./commands.ts";
 import { TabMenu, type TabMenuAction } from "@/components/tab-menu";
 import { Conversation, ConversationSkeleton } from "./Conversation.tsx";
@@ -620,12 +619,11 @@ function landed(e: React.DragEvent, to: { group: string; before?: string; edge?:
 	else store.putInGroup(item, to.group, to.before);
 }
 
-/** What a tab of a pane says: the code and design panes name the conversation they follow, the view the view in force. */
+/** What a tab of a pane says: the code panel names the conversation it follows, the view the view in force. */
 function PaneLabel({ which }: { which: Beside }) {
 	const s = useModel(store);
 	const tab = s.codeTab;
 	if (which === "view") return <>View{s.view ? ` · ${s.view}` : null}</>;
-	if (which === "design") return <>Design{tab ? <> · {!s.hasTitle(tab.agent, tab.session) ? tab.agent : <>{tab.agent} · <Title agent={tab.agent} session={tab.session} /></>}</> : null}</>;
 	return <>Code panel{tab ? <> · {!s.hasTitle(tab.agent, tab.session) ? tab.agent : <>{tab.agent} · <Title agent={tab.agent} session={tab.session} /></>}</> : null}</>;
 }
 
@@ -642,7 +640,7 @@ function TabFace({ item }: { item: string }) {
 	return (
 		<>
 			<span className="grid size-5 flex-none place-items-center">
-				{!tab ? (pane === "code" ? <CodeXmlIcon /> : pane === "design" ? <PaletteIcon /> : <RadarIcon />) : s.waits(tab) ? <StatusMark standing="waits" data-waiting="" /> : tab.busy ? <StatusMark standing="working" /> : tab.unread ? <StatusMark standing="unread" /> : tab.kind === "events" ? <AudioLinesIcon /> : tab.kind === "settings" ? <SettingsIcon /> : tab.kind === "manual" ? <BookOpenIcon /> : tab.kind === "files" ? <FolderTreeIcon /> : tab.kind === "task" ? <ListIcon /> : <AgentAvatar agent={{ id: tab.agent, color: s.agent(tab.agent)?.color, initials: s.agent(tab.agent)?.initials, main: s.agent(tab.agent)?.main }} size="sm" className="data-[size=sm]:size-5" />}
+				{!tab ? (pane === "code" ? <CodeXmlIcon /> : <RadarIcon />) : s.waits(tab) ? <StatusMark standing="waits" data-waiting="" /> : tab.busy ? <StatusMark standing="working" /> : tab.unread ? <StatusMark standing="unread" /> : tab.kind === "events" ? <AudioLinesIcon /> : tab.kind === "settings" ? <SettingsIcon /> : tab.kind === "manual" ? <BookOpenIcon /> : tab.kind === "files" ? <FolderTreeIcon /> : tab.kind === "task" ? <ListIcon /> : <AgentAvatar agent={{ id: tab.agent, color: s.agent(tab.agent)?.color, initials: s.agent(tab.agent)?.initials, main: s.agent(tab.agent)?.main }} size="sm" className="data-[size=sm]:size-5" />}
 			</span>
 			<span data-slot="tab-name" className="flex-1 truncate">
 				{pane ? <PaneLabel which={pane} /> : tab!.kind === "events" ? "Events" : tab!.kind === "settings" ? "Settings" : tab!.kind === "manual" ? "Manual" : tab!.kind === "files" ? "Files" : tab!.kind === "task" ? <>{tab!.agent} #{tab!.task}</> : !s.hasTitle(tab!.agent, tab!.session) ? tab!.agent : <>{tab!.agent} · <Title agent={tab!.agent} session={tab!.session} /></>}
@@ -706,7 +704,7 @@ function DockTab({ item, row, index, end }: { item: string; row: string[]; index
 					render={<div />}
 					data-slot={pane ? "pane-tab" : "tab"}
 					data-pane={pane}
-					data-for={(pane === "code" || pane === "design") && s.codeTab ? `${s.codeTab.agent}:${s.codeTab.session}` : undefined}
+					data-for={pane === "code" && s.codeTab ? `${s.codeTab.agent}:${s.codeTab.session}` : undefined}
 					data-agent={tab?.kind === "chat" ? tab.agent : undefined}
 					data-session={tab?.kind === "chat" ? tab.session : undefined}
 					data-kind={tab?.kind}
@@ -741,12 +739,12 @@ function DockTab({ item, row, index, end }: { item: string; row: string[]; index
 					}}
 					onClick={() => s.front(item)}
 					onAuxClick={(e) => e.button === 1 && close()}
-					title={tab ? (tab.kind === "chat" ? `${tab.agent} · ${s.titleOf(tab.agent, tab.session)}${tab.folder ? ` · ${tab.folder}` : ""}` : tab.kind === "task" ? `task #${tab.task}` : tab.kind) : pane === "code" ? "Code panel: files, changes, output, terminal and browser for the most recent conversation" : pane === "design" ? "Design: inspect, edit and annotate HTML designs for the most recent conversation" : "View: all of pine at a glance"}
+					title={tab ? (tab.kind === "chat" ? `${tab.agent} · ${s.titleOf(tab.agent, tab.session)}${tab.folder ? ` · ${tab.folder}` : ""}` : tab.kind === "task" ? `task #${tab.task}` : tab.kind) : pane === "code" ? "Code panel: files, changes, output, terminal, browser and design for the most recent conversation" : "View: all of pine at a glance"}
 				>
 					<TabFace item={item} />
 					{kept ? <StarIcon className="text-warn" /> : null}
 					{/* No stop of its own: a row of tabs is one stop, and ⌘W closes the tab in front. */}
-					<Button variant="ghost" size="icon-xs" tabIndex={-1} data-action="close" aria-label={pane ? `Close the ${pane === "code" ? "code panel" : pane === "design" ? "design pane" : "view"}` : "Close this tab"} className={cn("size-5", !on && !front && "opacity-0 group-hover/tab:opacity-100")} onClick={(e) => (e.stopPropagation(), close())}><XIcon className="size-3" /></Button>
+					<Button variant="ghost" size="icon-xs" tabIndex={-1} data-action="close" aria-label={pane ? `Close the ${pane === "code" ? "code panel" : "view"}` : "Close this tab"} className={cn("size-5", !on && !front && "opacity-0 group-hover/tab:opacity-100")} onClick={(e) => (e.stopPropagation(), close())}><XIcon className="size-3" /></Button>
 				</TabsTrigger>
 			}
 		/>
@@ -775,11 +773,6 @@ function WindowControls() {
 						<CodeXmlIcon />
 						Code panel
 						<DropdownMenuShortcut>{shortcut("⌥⌘B")}</DropdownMenuShortcut>
-					</DropdownMenuItem>
-					<DropdownMenuItem data-window-menu="design" data-toggle="design" data-open={s.isOpen("design") || undefined} disabled={!s.codeTab} onClick={() => s.command("design")}>
-						<PaletteIcon />
-						Design
-						<DropdownMenuShortcut>{shortcut("⇧⌘U")}</DropdownMenuShortcut>
 					</DropdownMenuItem>
 					{s.hasView ? (
 						<DropdownMenuItem data-window-menu="view" data-toggle="view" data-open={s.isOpen("view") || undefined} onClick={() => s.toggle("view")}>
@@ -844,7 +837,7 @@ function NewConversationButton({ group, disabled }: { group?: string; disabled?:
 function tabLabel(item: string): string {
 	const s = store;
 	const pane = paneOf(item);
-	if (pane) return pane === "code" ? "Code panel" : pane === "design" ? "Design" : "View";
+	if (pane) return pane === "code" ? "Code panel" : "View";
 	const tab = s.tabOf(item);
 	if (!tab) return item;
 	if (tab.kind === "events") return "Events";
@@ -1032,8 +1025,7 @@ class TabBoundary extends Component<{ what: string; close: () => void; children:
 function Body({ item }: { item: string }) {
 	const s = useModel(store);
 	const pane = paneOf(item);
-	if (pane === "code") return s.codeTab ? <CodePanel key={`code:${s.codeTab.id}`} tab={s.codeTab} /> : <PaneFrame><Empty><EmptyHeader><EmptyMedia variant="icon"><CodeXmlIcon /></EmptyMedia><EmptyTitle>No conversation is open</EmptyTitle><EmptyDescription>The code panel shows the files, changes, terminal and browser for the most recent conversation. Open a conversation to use it.</EmptyDescription></EmptyHeader></Empty></PaneFrame>;
-	if (pane === "design") return s.codeTab ? <DesignPanel key={`design:${s.codeTab.id}`} tab={s.codeTab} /> : <PaneFrame><Empty><EmptyHeader><EmptyMedia variant="icon"><PaletteIcon /></EmptyMedia><EmptyTitle>No conversation is open</EmptyTitle><EmptyDescription>The design pane lets you inspect, edit and annotate HTML designs for the most recent conversation. Open a conversation to use it.</EmptyDescription></EmptyHeader></Empty></PaneFrame>;
+	if (pane === "code") return s.codeTab ? <CodePanel key={`code:${s.codeTab.id}`} tab={s.codeTab} /> : <PaneFrame><Empty><EmptyHeader><EmptyMedia variant="icon"><CodeXmlIcon /></EmptyMedia><EmptyTitle>No conversation is open</EmptyTitle><EmptyDescription>The code panel shows the files, changes, terminal, browser and design canvas for the most recent conversation. Open a conversation to use it.</EmptyDescription></EmptyHeader></Empty></PaneFrame>;
 	if (pane === "view") return <ViewAside />;
 	const tab = s.tabOf(item);
 	if (!tab) return <NoTab />;
@@ -1218,7 +1210,7 @@ function DockArea({ column }: { column: boolean }) {
 						return (
 							<div
 								key={item ?? g.id}
-								id={item === PANE.code ? "code-panel" : item === PANE.design ? "design-panel" : item === PANE.view ? "view-panel" : undefined}
+								id={item === PANE.code ? "code-panel" : item === PANE.view ? "view-panel" : undefined}
 								data-slot="group-body"
 								data-group={g.id}
 								data-index={groups.indexOf(g)}
@@ -1543,7 +1535,6 @@ export function App() {
 									<div data-slot="room" className={cn("flex min-h-0 flex-1 pr-1.5 pb-1.5", !column && "pl-1.5")}>
 										{tab ? <Body item={tab.item} /> : s.loadingWorkspace ? <PaneFrame><ConversationSkeleton /></PaneFrame> : <NoTab />}
 										{s.shown("code") ? <Body item={PANE.code} /> : null}
-										{s.shown("design") ? <Body item={PANE.design} /> : null}
 										{s.shown("view") ? <ViewAside /> : null}
 									</div>
 								</div>

@@ -82,12 +82,12 @@ export const COMMANDS: Command[] = [
 		},
 	},
 	{
-		name: "code", title: "Code panel", about: "Agent, files, changes, tool output, running programs, board, terminal and browser for the current conversation", hint: "[agent|files|changes|turn|output|running|board|terminal|browser|off]", keys: "⌥⌘B",
+		name: "code", title: "Code panel", about: "Agent, files, changes, tool output, running programs, board, terminal, browser and design for the current conversation", hint: "[agent|files|changes|turn|output|running|board|terminal|browser|design|off]", keys: "⌥⌘B",
 		run: (args) => {
 			const word = args.trim().toLowerCase();
 			if (!word) return store.command("code");
 			if (word === "off") return void (store.close("code"), store.touch());
-			if (!["agent", "changes", "turn", "files", "output", "running", "board", "terminal", "browser"].includes(word)) return store.flash("The panel shows: agent, files, changes, turn, output, running, board, terminal, browser.");
+			if (!["agent", "changes", "turn", "files", "output", "running", "board", "terminal", "browser", "design"].includes(word)) return store.flash("The panel shows: agent, files, changes, turn, output, running, board, terminal, browser, design.");
 			return store.command(`code-${word}`);
 		},
 	},
@@ -96,7 +96,7 @@ export const COMMANDS: Command[] = [
 	{
 		name: "design",
 		title: "Design",
-		about: "Open the Design pane, a design HTML file, or switch folders (`folder`, `~/path`, `off`)",
+		about: "Visual HTML design canvas, in the code panel (`file`, `folder`, `~/path`, `off`)",
 		hint: "[file|folder|off]",
 		keys: "⇧⌘U",
 		chat: true,
@@ -106,7 +106,11 @@ export const COMMANDS: Command[] = [
 			const raw = args.trim().replace(/^["']|["']$/g, "");
 			if (!raw) return store.command("design");
 			const lower = raw.toLowerCase();
-			if (lower === "off") return void (store.close("design"), void store.updateDesign(t, { open: false }));
+			if (lower === "off") {
+				if (store.shown("code") && store.codeView === "design") store.close("code");
+				void store.updateDesign(t, { open: false });
+				return;
+			}
 			if (lower === "folder") {
 				await store.pickFolder(t);
 				await store.openDesign(t);

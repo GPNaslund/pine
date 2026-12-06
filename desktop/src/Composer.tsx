@@ -238,7 +238,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 					});
 				}
 				if (!q || "folder".includes(q)) out.push({ value: "design folder", label: "folder", about: "Choose a folder to load designs from" });
-				if (!q || "off".includes(q)) out.push({ value: "design off", label: "off", about: "Close the Design pane" });
+				if (!q || "off".includes(q)) out.push({ value: "design off", label: "off", about: "Close Design in the code panel" });
 				return out.slice(0, 12);
 			};
 			const known = [...new Set([...tab.design.files, ...(tab.design.activeFile ? [tab.design.activeFile] : [])])];
