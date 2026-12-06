@@ -434,10 +434,17 @@ test("sidebar git status tracks folder branch/dirty state and worktree ahead/mer
 	assert.equal(p.store.folderGit(folder)?.added, 1);
 	assert.equal(p.store.folderGit(folder)?.removed, 1);
 
-	// Move into a worktree, make an uncommitted edit first, then commit it and verify worktreeGit updates.
+	// Move into a worktree: untouched, it must not show "merged" in the sidebar.
 	await p.store.openFolder(folder, "main", true);
 	const wt = p.tab();
 	const wtPath = wt.worktree!.path;
+	await p.store.refreshGit(true);
+	const untouched = p.store.worktreeGit("main", wt.session);
+	assert.equal(untouched?.ahead, 0);
+	assert.equal(untouched?.dirty, 0);
+	assert.equal(untouched?.merged, undefined, "a brand-new worktree with no commits must not show merged");
+
+	// Make an uncommitted edit first, then commit it and verify worktreeGit updates.
 	fs.writeFileSync(path.join(wtPath, "src", "index.ts"), "export const answer = 99;\nexport const more = 1;\n");
 	await p.store.refreshGit(true);
 	const whileDirty = p.store.worktreeGit("main", wt.session);

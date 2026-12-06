@@ -512,15 +512,43 @@ test("gitBrief and GET /git/status report branch, dirty line counts, and worktre
 	t.after(() => h.close());
 	await h.pine.agents.setFolder("main", "wt", dir);
 	const made = await h.pine.agents.makeWorktree("main", "wt");
+
+	const fetchGit = async () => {
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}/git/status?fresh=1`, { headers: { authorization: `Bearer ${h.pine.token}` } });
+		assert.equal(res.status, 200);
+		return (await res.json()) as { folders: Record<string, any>; worktrees: Record<string, any> };
+	};
+
+	// A brand-new untouched worktree is at its base commit and has nothing merged yet: never marked "merged".
+	const fresh = await fetchGit();
+	assert.deepEqual(fresh.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 0, behind: 0, dirty: 0 });
+
+	// Advancing main makes the untouched worktree behind (not merged); updating it keeps it clean and unmerged.
+	fs.writeFileSync(path.join(dir, "base-only.txt"), "base\n");
+	git("add", "base-only.txt");
+	git("commit", "-qm", "base advance");
+	const behind = await fetchGit();
+	assert.deepEqual(behind.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 0, behind: 1, dirty: 0 });
+	assert.deepEqual(await h.pine.agents.updateWorktree("main", "wt"), { merged: 1 });
+	const updated = await fetchGit();
+	assert.deepEqual(updated.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 0, behind: 0, dirty: 0 });
+
 	fs.writeFileSync(path.join(made.path, "src", "app.ts"), "export const answer = 42;\n");
 	commitIn(made.path, "wt commit");
 	fs.writeFileSync(path.join(made.path, "src", "app.ts"), "export const answer = 99;\nexport const extra = true;\n");
 	fs.writeFileSync(path.join(made.path, "untracked.txt"), "draft\n");
 
-	const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}/git/status?fresh=1`, { headers: { authorization: `Bearer ${h.pine.token}` } });
-	assert.equal(res.status, 200);
-	const body = (await res.json()) as { folders: Record<string, any>; worktrees: Record<string, any> };
-	assert.deepEqual(body.folders[dir], { branch: "main", base: "origin/main", ahead: 1, behind: 0, dirty: 2, added: 3, removed: 3 });
+	const body = await fetchGit();
+	assert.deepEqual(body.folders[dir], { branch: "main", base: "origin/main", ahead: 2, behind: 0, dirty: 2, added: 3, removed: 3 });
 	// src/app.ts: -1 +2, untracked.txt: +1 -> added: 3, removed: 1
 	assert.deepEqual(body.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 1, behind: 0, dirty: 2, added: 3, removed: 1 });
+
+	// Once its own commit is actually merged back into main, merged becomes true.
+	fs.rmSync(path.join(made.path, "untracked.txt"));
+	execFileSync("git", ["checkout", "--", "src/app.ts"], { cwd: made.path, stdio: "pipe" });
+	execFileSync("git", ["checkout", "--", "a.txt"], { cwd: dir, stdio: "pipe" });
+	fs.rmSync(path.join(dir, "dirty.txt"));
+	await h.pine.agents.mergeWorktree("main", "wt", "merge");
+	const mergedBody = await fetchGit();
+	assert.deepEqual(mergedBody.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 0, behind: 0, dirty: 0, merged: true });
 });

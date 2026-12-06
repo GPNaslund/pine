@@ -18,7 +18,7 @@ export interface GitBrief {
 	added?: number;
 	/** Uncommitted deleted lines (tracked diff), present when > 0. */
 	removed?: number;
-	/** Worktree only: nothing remains to merge into its base. */
+	/** Worktree only: had commits of its own that are now merged into its base. */
 	merged?: boolean;
 	/** Worktree only: the checkout folder is gone from disk. */
 	gone?: boolean;
@@ -800,7 +800,7 @@ export interface UnreadSkill {
 
 export interface Status {
 	limiter: Record<string, unknown>;
-	running: Array<{ task: number; agent: string; session: string; kind: string; started?: number }>;
+	running: Array<{ task: number; agent: string; session: string; kind: string; started?: number; parent?: number; label?: string; origin?: { agent: string; session: string } }>;
 	sessions: Array<{ agent: string; session: string; busy: boolean; tainted?: string; trust: string; mode: string; context?: { percent?: number; window?: number; tokens?: number }; cost?: CostUse; quota?: Quota }>;
 	modes: Record<string, Mode>;
 	agents: string[];

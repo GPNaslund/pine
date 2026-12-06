@@ -1962,7 +1962,19 @@ export class AgentManager {
 			limiter: this.limiter.stats,
 			// The models with a queue of their own, each with how many run and wait there.
 			models: Object.fromEntries(Object.keys(this.cfg.limits.models).map((ref) => [ref, this.limiterOf(ref).stats])),
-			running: [...this.running.values()].map((r) => ({ task: r.task.id, agent: r.task.agent, session: r.task.session, kind: r.task.kind, ...(r.task.started !== undefined ? { started: r.task.started } : {}) })),
+			running: [...this.running.values()].map((r) => {
+				const origin = r.task.session.startsWith("_t") ? this.parentConversation(r.task) : undefined;
+				return {
+					task: r.task.id,
+					agent: r.task.agent,
+					session: r.task.session,
+					kind: r.task.kind,
+					...(r.task.started !== undefined ? { started: r.task.started } : {}),
+					...(r.task.parent !== undefined ? { parent: r.task.parent } : {}),
+					...(r.task.meta.label ? { label: r.task.meta.label } : {}),
+					...(origin ? { origin } : {}),
+				};
+			}),
 			sessions: [...this.lives.values()].map((l) => ({ agent: l.agent.id, session: l.key, busy: Boolean(l.current), tainted: l.tainted, trust: l.trust, mode: l.mode(), context: contextOf(l.session, this.acp), cost: sessionCostOf(l.session, this.acp), quota: this.quotas.get(l.session?.model?.provider) })),
 			modes: Object.fromEntries(Object.values(this.cfg.agents).map((a) => [a.id, a.mode])),
 		};
@@ -2307,7 +2319,13 @@ export class AgentManager {
 	async updateWorktree(agentId: string, session: string): Promise<{ merged: number } | { conflicts: string[] }> {
 		const { key, tree } = this.needWorktree(agentId, session);
 		this.notWorking(agentId, key, "update the worktree");
+		const before = await worktrees.status(tree);
 		const out = await worktrees.update(tree);
+		// An untouched worktree fast-forwarded to base still has no commits of its own, so advance `from` with it.
+		if ("merged" in out && out.merged > 0 && before.head === tree.from && before.ahead === 0) {
+			const after = await worktrees.status(tree);
+			if (after.head) this.kv.set(`worktree:${agentId}:${key}`, { ...tree, from: after.head });
+		}
 		this.gitCache = undefined;
 		return out;
 	}
@@ -2424,7 +2442,7 @@ export class AgentManager {
 					dirty: s.dirty,
 					...(stat && stat.added > 0 ? { added: stat.added } : {}),
 					...(stat && stat.removed > 0 ? { removed: stat.removed } : {}),
-					...(s.merged ? { merged: true } : {}),
+					...(s.merged && s.head !== r.tree.from ? { merged: true } : {}),
 					...(s.gone ? { gone: true } : {}),
 				};
 			}),
@@ -4439,12 +4457,13 @@ export class AgentManager {
 		const started = Date.now();
 		const source = `agent:${agent.id}`;
 		// Fields every activity event carries, so a viewer can attach it to the conversation that caused it.
+		const origin = task.session.startsWith("_t") ? this.parentConversation(task) : undefined;
 		const ids = { task: task.id, agent: agent.id, get session() { return task.session; }, root: task.meta.root ?? task.id, parent: task.parent, depth: task.depth };
 		// Between taking the place at the model server and the run's own try: a store that cannot be
 		// written or an event that cannot go out would keep the place and leave the task running for good.
 		try {
 			this.tasks.update(task.id, { status: "running", started });
-			this.bus.publish(`agent/${agent.id}/started`, { ...ids, kind: task.kind, reply: task.reply, label: task.meta.label, from: task.meta.from, prompt: truncate(task.prompt, 2000), images: task.meta.images?.length || undefined, requeued: task.meta.requeued, compact: task.meta.compact, quotes: shortQuotes(task.meta.quotes), body: task.meta.body === undefined ? undefined : truncate(task.meta.body, 2000) }, { source, cause: this.causeOf(task) });
+			this.bus.publish(`agent/${agent.id}/started`, { ...ids, kind: task.kind, reply: task.reply, label: task.meta.label, from: task.meta.from, ...(origin ? { origin } : {}), prompt: truncate(task.prompt, 2000), images: task.meta.images?.length || undefined, requeued: task.meta.requeued, compact: task.meta.compact, quotes: shortQuotes(task.meta.quotes), body: task.meta.body === undefined ? undefined : truncate(task.meta.body, 2000) }, { source, cause: this.causeOf(task) });
 		} catch (e) {
 			slot.release();
 			this.running.delete(task.id);
@@ -5444,6 +5463,18 @@ export class AgentManager {
 		if (this.modelRuntime !== runtimeUsed) live.stale = true;
 		this.lives.set(`${agent.id}:${task.session}`, live);
 		return live;
+	}
+
+	/** The conversation (agent + session) an ephemeral child run (sub-agent or one-off delegate) was started from. */
+	private parentConversation(task: Task): { agent: string; session: string } | undefined {
+		if (task.parent === undefined) return undefined;
+		let cur: Task | undefined = this.tasks.get(task.parent);
+		for (let i = 0; i < 16 && cur; i++) {
+			if (!cur.session.startsWith("_t")) return { agent: cur.agent, session: cur.session };
+			if (cur.parent === undefined) break;
+			cur = this.tasks.get(cur.parent);
+		}
+		return undefined;
 	}
 
 	/** The session whose permissions a task runs under: its own, or for a sub-agent the one that started it. */

@@ -25,6 +25,16 @@ import { STANDING_WEIGHT, type Standing } from "./standing.ts";
 import { activity, activityFirst, type AgentBody, agentBody, agentOrder, compareBy, DEFAULT_SORT, defaultGroupBy, isSort, type Sort, conversationKey, isPinned, type AutomationLists, type AutomationSection, automationSections, type ConversationSection, conversationSections, dayOf, DEFAULT_LENS, LENSES, type Entry, FILTERS, type Filter, type FolderView, folderView, freshLensViews, GROUP_BY, type GroupBy, groupByOf, inScope, isLens, type Lens, type LensView, mostStanding, passes, projectKey, toggledIn, viewKey, viewKeyAgent, viewKeyLens, WOKE_SHOWN, wokeTargets, woken, type WorkLists, type WorkSection, workSections } from "./lenses.ts";
 import { multiWorktreePicker, singleWorktreePicker, WORKTREE_COMMIT_PROMPT, type WorktreeAction, worktreeSafeToDiscard } from "./worktree-actions.ts";
 
+/** A running child task (sub-agent or one-off delegated run) shown under its parent conversation in the side bar while it runs. */
+export interface ActiveSubtask {
+	task: number;
+	agent: string;
+	kind: string;
+	label: string;
+	started: number;
+	origin: { agent: string; session: string };
+}
+
 /** One selected conversation's live worktree status as read from the daemon. */
 export type LoadedWorktree = { agent: string; session: string; w: WorktreeInfo };
 
@@ -641,6 +651,8 @@ export class Store extends Model {
 	busy = new Map<string, Set<number>>();
 	/** When the current turn of each busy conversation started (ms since epoch): "agent:session". */
 	busySince = new Map<string, number>();
+	/** Running child tasks (sub-agents and one-off delegated runs) keyed by task id, shown under their parent conversation in the side bar. */
+	subtasks = new Map<number, ActiveSubtask>();
 	/** Git summary per repository folder path, for the side bar. */
 	gitFolders = new Map<string, GitBrief>();
 	/** Git summary per worktree conversation ("agent:session"), compared against its base branch. */
@@ -1166,9 +1178,10 @@ export class Store extends Model {
 
 	/** How many conversations are at work, as the side bar shows them: sub-agents and delegated tasks are part of the work of their conversation. */
 	get working(): number {
-		let n = 0;
-		for (const tasks of this.busy.values()) if (tasks.size) n++;
-		return n;
+		const keys = new Set<string>();
+		for (const [key, tasks] of this.busy) if (tasks.size) keys.add(key);
+		for (const s of this.subtasks.values()) keys.add(`${s.origin.agent}:${s.origin.session}`);
+		return keys.size;
 	}
 
 	/**
@@ -1499,6 +1512,7 @@ export class Store extends Model {
 		this.pins = new Set();
 		this.busy = new Map();
 		this.busySince = new Map();
+		this.subtasks = new Map();
 		this.gitFolders = new Map();
 		this.gitWorktrees = new Map();
 		this.ended = new Map();
@@ -2517,10 +2531,25 @@ export class Store extends Model {
 		return holder ? { agent: holder.agent, session: holder.session, standing: "waits" } : most;
 	}
 
+	/** Running child tasks (sub-agents and one-off delegated runs) spawned from a conversation, oldest first. */
+	subtasksOf(agent: string, session: string): ActiveSubtask[] {
+		const out: ActiveSubtask[] = [];
+		for (const s of this.subtasks.values()) {
+			if (s.origin.agent === agent && s.origin.session === session) out.push(s);
+		}
+		if (out.length > 1) out.sort((a, b) => a.started - b.started || a.task - b.task);
+		return out;
+	}
+
 	/** Whether an agent is at work in a conversation, open in a tab or not. */
 	isBusy(agent: string, session?: string): boolean {
-		if (session !== undefined) return (this.busy.get(`${agent}:${session}`)?.size ?? 0) > 0;
+		if (session !== undefined) {
+			if ((this.busy.get(`${agent}:${session}`)?.size ?? 0) > 0) return true;
+			for (const s of this.subtasks.values()) if (s.origin.agent === agent && s.origin.session === session) return true;
+			return false;
+		}
 		for (const [key, tasks] of this.busy) if (tasks.size && key.startsWith(`${agent}:`)) return true;
+		for (const s of this.subtasks.values()) if (s.origin.agent === agent) return true;
 		return false;
 	}
 
@@ -4604,8 +4633,25 @@ export class Store extends Model {
 					this.busySince.delete(key);
 				}
 			}
+			const liveIds = new Set(s.running.map((r) => r.task));
+			for (const id of [...this.subtasks.keys()]) {
+				if (!liveIds.has(id)) this.subtasks.delete(id);
+			}
 			for (const r of s.running) {
-				if (r.kind === "subagent" || r.kind === "delegate" && String(r.session).startsWith("_t")) continue;
+				if (r.kind === "subagent" || (r.kind === "delegate" && String(r.session).startsWith("_t"))) {
+					if (r.origin?.agent && r.origin?.session) {
+						const prev = this.subtasks.get(r.task);
+						this.subtasks.set(r.task, {
+							task: r.task,
+							agent: r.agent,
+							kind: r.kind,
+							label: short(oneLine(r.label ?? prev?.label ?? ""), 60) || `${childKind(r.kind)} #${r.task}`,
+							started: typeof r.started === "number" ? r.started : (prev?.started ?? Date.now()),
+							origin: { agent: r.origin.agent, session: r.origin.session },
+						});
+					}
+					continue;
+				}
 				const key = `${r.agent}:${r.session}`;
 				if (!this.busy.has(key)) this.busy.set(key, new Set());
 				this.busy.get(key)!.add(r.task);
@@ -5878,6 +5924,24 @@ export class Store extends Model {
 		if (kind === "swarm") return (WORK.touch(), this.swarmEvent(p));
 		if (kind === "todos") WORK.touch();
 
+		// Running sub-agents and one-off delegated tasks: listed under their parent conversation in the side bar until done.
+		if (typeof p.task === "number") {
+			if (kind === "started" && typeof p.session === "string" && p.session.startsWith("_t") && (p.kind === "subagent" || p.kind === "delegate") && typeof p.origin?.agent === "string" && typeof p.origin?.session === "string") {
+				this.subtasks.set(p.task, {
+					task: p.task,
+					agent: String(p.agent ?? ""),
+					kind: String(p.kind),
+					label: short(oneLine(String(p.label ?? p.prompt ?? "")), 60) || `${childKind(String(p.kind))} #${p.task}`,
+					started: typeof p.started === "number" ? p.started : e.ts || Date.now(),
+					origin: { agent: p.origin.agent, session: p.origin.session },
+				});
+				this.dirty.add(this);
+			} else if ((kind === "done" || kind === "failed") && this.subtasks.delete(p.task)) {
+				this.dirty.add(this);
+				this.installWhenDone();
+			}
+		}
+
 		// Which conversations are at work, also those no tab shows: the side bar says so beside each agent.
 		if (isConversationTurn(p) && typeof p.agent === "string" && typeof p.session === "string" && typeof p.task === "number") {
 			const key = `${p.agent}:${p.session}`;
@@ -6084,6 +6148,9 @@ export class Store extends Model {
 			if (showing.length) this.saveTabs();
 			const tasks = this.busy.get(`${agent}:${session}`);
 			if (tasks) this.busy.delete(`${agent}:${session}`), this.busy.set(`${agent}:${p.to}`, new Set([...(this.busy.get(`${agent}:${p.to}`) ?? []), ...tasks]));
+			for (const sub of this.subtasks.values()) {
+				if (sub.origin.agent === agent && sub.origin.session === session) sub.origin = { agent, session: p.to };
+			}
 			const ended = this.ended.get(`${agent}:${session}`);
 			if (ended) this.ended.delete(`${agent}:${session}`), this.ended.set(`${agent}:${p.to}`, ended);
 			void this.refreshTaints();
