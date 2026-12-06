@@ -1,7 +1,7 @@
 import { ChevronDownIcon, type LucideIcon, PlusIcon } from "lucide-react";
 import { cloneElement, type ReactElement, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SidebarMenuButton } from "@/components/ui/sidebar";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AgentAvatar } from "@/components/agent-avatar";
@@ -41,7 +41,7 @@ export const agentEntries = (prefix: string): MenuEntry[] => store.agentsActivit
  * content). With one agent shown it starts it with that one; with several it opens a menu of them under `label`.
  * `tooltip` says what it does, for the agent it is for or for none.
  */
-export function StartWith({ render, label, tooltip, onPick, children }: { render: ReactElement<{ onClick?: () => void }>; label: string; tooltip: (agent?: string) => string; onPick: (agent: string) => void; children: ReactNode }) {
+export function StartWith({ render, label, tooltip, onPick, onOpenChange, footer, children }: { render: ReactElement<{ onClick?: () => void }>; label: string; tooltip: (agent?: string) => string; onPick: (agent: string) => void; onOpenChange?: (open: boolean) => void; footer?: ReactNode; children: ReactNode }) {
 	const one = oneAgent();
 	if (one) {
 		return (
@@ -52,7 +52,7 @@ export function StartWith({ render, label, tooltip, onPick, children }: { render
 		);
 	}
 	return (
-		<DropdownMenu>
+		<DropdownMenu onOpenChange={onOpenChange}>
 			<HoverTooltip>
 				<TooltipTrigger render={<DropdownMenuTrigger render={render} />}>{children}</TooltipTrigger>
 				<TooltipContent side="bottom">{tooltip()}</TooltipContent>
@@ -62,6 +62,12 @@ export function StartWith({ render, label, tooltip, onPick, children }: { render
 					<DropdownMenuLabel>{label}</DropdownMenuLabel>
 					<AgentItems onPick={(agent) => agent && onPick(agent)} />
 				</DropdownMenuGroup>
+				{footer ? (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuGroup>{footer}</DropdownMenuGroup>
+					</>
+				) : null}
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);

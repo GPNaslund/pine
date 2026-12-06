@@ -45,6 +45,8 @@ export interface PagePrefs {
 	keepRunning: boolean;
 	/** Whether an agent's open questions get their card above the composer (the bridge reads what an older app stored, without it, as on). */
 	questionCards: boolean;
+	/** Whether a new conversation in a git repository starts in a worktree by default (absent: on). */
+	worktreeByDefault: boolean;
 	/** The theme the page was last drawn in, as cleanLook made it safe; none: pmndre. */
 	look?: Look;
 }
