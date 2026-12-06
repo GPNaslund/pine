@@ -1,23 +1,23 @@
 # Design mode
 
-Design mode adds a dockable **Design** pane to the Pine app for creating, inspecting, editing, and annotating HTML/CSS designs (flyers, posters, slides, social cards, and web layouts) directly alongside your conversation.
+Design mode adds a **Design** tab inside the Code panel for creating, inspecting, editing, and annotating HTML/CSS/JS designs (flyers, posters, slides, social cards, interactive prototypes, and web layouts) directly alongside your conversation.
 
 ## Opening Design mode
 
 You can open Design mode in four ways:
 
-- Type `/design` in the composer (or `/design path/to/file.html` to open a specific file, `/design off` to close it).
-- Press `⇧⌘U` (`Ctrl+Shift+U` on Windows/Linux) or choose **Design** from the top-right window menu or the **View** menu.
-- Click the **Design** button in the toolbar when viewing any `.html` file in the Code panel.
-- Ask the agent directly ("open design mode", "design a flyer for our meetup", "show me the poster in design mode") — the agent opens the pane with its `design` tool.
+- Click the **Design** tab in the Code panel (`⌥⌘B` / `Ctrl+Alt+B`).
+- Type `/design` in the composer (or `/design path/to/file.html` to open or create a file, `/design folder` to switch folders, `/design off` to close it).
+- Press `⇧⌘U` (`Ctrl+Shift+U` on Windows/Linux) or choose **Design** from the **View** menu.
+- Click the **Design** button in the toolbar when viewing any `.html` file in the Code panel, or simply ask the agent in chat — agents know about Design, can see what is open, and create or edit files automatically.
 
-## What you can do in the Design pane
+## What you can do in the Design tab
 
-- **Select and inspect elements**: click any element on the artboard (or in the **Layers** tree) to inspect its tag, CSS selector, source line range, classes, inline/computed styles, and dimensions.
+- **Select and inspect elements**: click any element on the artboard (both static HTML and JavaScript-rendered elements, or in the **Layers** tree) to inspect its tag, CSS selector, source line range, classes, inline/computed styles, and dimensions.
 - **Edit directly on disk**:
-  - Double-click any text element to edit its text inline.
-  - Drag the right, bottom, or corner resize handles to change width/height.
-  - Change typography, colors, spacing, border radius, shadow, alignment, and attributes (`href`, `src`, `alt`, `id`, `class`) in the **Style** inspector.
+  - Edit text live from the **Style** inspector (updates immediately as you type) or double-click any text element directly on the artboard.
+  - Drag any of the 8 symmetrical resize handles (`nw`, `n`, `ne`, `e`, `se`, `s`, `sw`, `w`) to resize elements.
+  - Change typography, colors, spacing, border radius, border, opacity, alignment, and attributes (`href`, `src`, `alt`, `class`) live in the **Style** inspector.
   - Edit `:root` CSS custom properties (`--brand`, `--bg`, etc.) in the **Tokens** tab with color pickers and instant updates.
   - Move elements up/down among siblings, duplicate, delete, or undo/redo edits.
   - Every edit patches the original `.html` file surgically through the daemon's sandboxed file helper (so `/undo` and `git diff` stay clean).
@@ -54,7 +54,8 @@ When creating designs for Design mode, write clean, semantic HTML and put theme 
 
 Artboards render inside an opaque-origin `<iframe sandbox="allow-scripts">` served from `design.html` with a strict `DESIGN_CSP`:
 
-- No `allow-same-origin`, no `allow-forms`, no `allow-popups`, no network access (`connect-src 'none'`), and no inline/remote script execution (`script-src 'self'`).
-- Design HTML is stripped of `<script>` tags, `on*` event handler attributes, and `javascript:` URLs before mounting.
-- Local stylesheets, images, and fonts are resolved strictly within the conversation folder (blocking path traversal and symlinks outside the folder) and mounted via local `blob:` URLs.
+- No `allow-same-origin`, no `allow-forms`, no `allow-popups`, no network access (`connect-src 'none'`, `frame-src 'none'`, `object-src 'none'`, `worker-src 'none'`), and no remote scripts (`script-src 'self' blob: 'unsafe-eval'`).
+- Inline `<script>` blocks and local `.js`/`.mjs` files inside the conversation folder run safely inside the opaque-origin offline sandbox via `blob:` URLs; external remote CDN scripts are blocked and surfaced with a one-click prompt to inline them.
+- All host↔artboard messages flow over a private `MessageChannel` port transferred once on boot before any design script executes, so untrusted design JavaScript can never spoof host messages or trigger file writes.
+- Local stylesheets, scripts, images, and fonts are resolved strictly within the conversation folder (blocking path traversal and symlinks outside the folder) and mounted via local `blob:` URLs.
 - All file writes go through the daemon's sandboxed file write endpoint (`POST /agents/:id/view/file`), and the `design` tool is only exposed in owner-trusted conversations.

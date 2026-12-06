@@ -1,9 +1,9 @@
-// The interactive Design pane: renders plain HTML/CSS designs from the conversation's folder inside
-// a sandboxed opaque-origin iframe (`design.html`, `sandbox="allow-scripts"` only, strict DESIGN_CSP),
-// provides visual element selection, inline text editing, drag-resize, CSS property/token direct
-// editing (written back surgically through pine's sandboxed owner-write endpoint), DOM layer tree,
-// numbered annotation pins, and live sync to the daemon so the agent always knows what is open,
-// selected, and pinned.
+// The interactive Design pane: renders plain HTML/CSS/JS designs from the conversation's folder
+// inside a sandboxed opaque-origin iframe (`design.html`, `sandbox="allow-scripts"` only, strict
+// DESIGN_CSP, private MessageChannel port), provides live visual element selection, instant text &
+// CSS property/token direct editing (written back surgically through pine's sandboxed owner-write
+// endpoint), 8-handle resize, DOM layer tree, numbered annotation pins, and live sync to the daemon
+// so the agent always knows what is open, selected, and pinned.
 import {
 	AlignCenterIcon,
 	AlignLeftIcon,
@@ -27,8 +27,8 @@ import {
 	Redo2Icon,
 	RotateCwIcon,
 	SendIcon,
+	ShieldAlertIcon,
 	SlidersHorizontalIcon,
-	SparklesIcon,
 	Trash2Icon,
 	Undo2Icon,
 	UploadIcon,
@@ -119,7 +119,17 @@ function normalizeHex(v: string | undefined): string {
 	return "#000000";
 }
 
-function ColorInput({ label, value, onCommit }: { label: string; value: string; onCommit: (v: string) => void }) {
+function ColorInput({
+	label,
+	value,
+	onLive,
+	onCommit,
+}: {
+	label: string;
+	value: string;
+	onLive?: (v: string) => void;
+	onCommit: (v: string) => void;
+}) {
 	const [draft, setDraft] = useState(value);
 	useEffect(() => setDraft(value), [value]);
 	return (
@@ -133,6 +143,7 @@ function ColorInput({ label, value, onCommit }: { label: string; value: string; 
 					value={isHexColor(draft) ? normalizeHex(draft) : "#000000"}
 					onChange={(e) => {
 						setDraft(e.target.value);
+						onLive?.(e.target.value);
 						onCommit(e.target.value);
 					}}
 				/>
@@ -140,7 +151,10 @@ function ColorInput({ label, value, onCommit }: { label: string; value: string; 
 					value={draft}
 					placeholder="#000000"
 					className="h-7 min-w-0 flex-1 font-mono text-xs"
-					onChange={(e) => setDraft(e.target.value)}
+					onChange={(e) => {
+						setDraft(e.target.value);
+						onLive?.(e.target.value.trim());
+					}}
 					onBlur={() => draft !== value && onCommit(draft.trim())}
 					onKeyDown={(e) => e.key === "Enter" && (e.currentTarget.blur(), onCommit(draft.trim()))}
 				/>
@@ -149,7 +163,19 @@ function ColorInput({ label, value, onCommit }: { label: string; value: string; 
 	);
 }
 
-function PropInput({ label, value, placeholder, onCommit }: { label: string; value: string; placeholder?: string; onCommit: (v: string) => void }) {
+function PropInput({
+	label,
+	value,
+	placeholder,
+	onLive,
+	onCommit,
+}: {
+	label: string;
+	value: string;
+	placeholder?: string;
+	onLive?: (v: string) => void;
+	onCommit: (v: string) => void;
+}) {
 	const [draft, setDraft] = useState(value);
 	useEffect(() => setDraft(value), [value]);
 	return (
@@ -159,9 +185,100 @@ function PropInput({ label, value, placeholder, onCommit }: { label: string; val
 				value={draft}
 				placeholder={placeholder}
 				className="h-7 font-mono text-xs"
-				onChange={(e) => setDraft(e.target.value)}
+				onChange={(e) => {
+					setDraft(e.target.value);
+					onLive?.(e.target.value.trim());
+				}}
 				onBlur={() => draft !== value && onCommit(draft.trim())}
 				onKeyDown={(e) => e.key === "Enter" && (e.currentTarget.blur(), onCommit(draft.trim()))}
+			/>
+		</div>
+	);
+}
+
+/** Live text editor: pushes every keystroke straight to the artboard at 0ms and debounces HTML saves. */
+function LiveTextInput({
+	nodeId,
+	value,
+	onLive,
+	onCommit,
+}: {
+	nodeId: string;
+	value: string;
+	onLive: (text: string) => void;
+	onCommit: (text: string) => void;
+}) {
+	const [draft, setDraft] = useState(value);
+	const focusedRef = useRef(false);
+	const draftRef = useRef(value);
+	const committedRef = useRef(value);
+	const onCommitRef = useRef(onCommit);
+	onCommitRef.current = onCommit;
+	const timerRef = useRef<number | undefined>(undefined);
+
+	// Reset cleanly when switching to a different element.
+	useEffect(() => {
+		if (timerRef.current !== undefined) {
+			window.clearTimeout(timerRef.current);
+			timerRef.current = undefined;
+		}
+		setDraft(value);
+		draftRef.current = value;
+		committedRef.current = value;
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [nodeId]);
+
+	// Sync external edits (e.g. undo/redo or agent edits) when the user is not actively typing here.
+	useEffect(() => {
+		if (!focusedRef.current && value !== draftRef.current) {
+			setDraft(value);
+			draftRef.current = value;
+			committedRef.current = value;
+		}
+	}, [value]);
+
+	const flush = useCallback(() => {
+		if (timerRef.current !== undefined) {
+			window.clearTimeout(timerRef.current);
+			timerRef.current = undefined;
+		}
+		if (draftRef.current !== committedRef.current) {
+			committedRef.current = draftRef.current;
+			onCommitRef.current(draftRef.current);
+		}
+	}, []);
+
+	useEffect(() => () => flush(), [flush]);
+
+	return (
+		<div className="flex flex-col gap-1">
+			<Label className="text-xs text-muted-foreground">Text</Label>
+			<Textarea
+				data-slot="design-text-input"
+				value={draft}
+				rows={2}
+				className="min-h-12 resize-y text-xs"
+				onFocus={() => {
+					focusedRef.current = true;
+				}}
+				onChange={(e) => {
+					const next = e.target.value;
+					setDraft(next);
+					draftRef.current = next;
+					onLive(next);
+					if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
+					timerRef.current = window.setTimeout(flush, 320);
+				}}
+				onBlur={() => {
+					focusedRef.current = false;
+					flush();
+				}}
+				onKeyDown={(e) => {
+					if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+						e.preventDefault();
+						flush();
+					}
+				}}
 			/>
 		</div>
 	);
@@ -215,6 +332,19 @@ const LayerRows = memo(function LayerRows({
 const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 4;
 
+type ResizeDir = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+
+const RESIZE_HANDLES: ReadonlyArray<{ dir: ResizeDir; pos: string; cursor: string; edge?: "h" | "v" }> = [
+	{ dir: "nw", pos: "-top-1 -left-1", cursor: "cursor-nwse-resize" },
+	{ dir: "n", pos: "-top-1 left-1/2 -translate-x-1/2", cursor: "cursor-ns-resize", edge: "h" },
+	{ dir: "ne", pos: "-top-1 -right-1", cursor: "cursor-nesw-resize" },
+	{ dir: "e", pos: "top-1/2 -right-1 -translate-y-1/2", cursor: "cursor-ew-resize", edge: "v" },
+	{ dir: "se", pos: "-right-1 -bottom-1", cursor: "cursor-nwse-resize" },
+	{ dir: "s", pos: "-bottom-1 left-1/2 -translate-x-1/2", cursor: "cursor-ns-resize", edge: "h" },
+	{ dir: "sw", pos: "-bottom-1 -left-1", cursor: "cursor-nesw-resize" },
+	{ dir: "w", pos: "top-1/2 -left-1 -translate-y-1/2", cursor: "cursor-ew-resize", edge: "v" },
+];
+
 interface BoxRect {
 	x: number;
 	y: number;
@@ -226,12 +356,20 @@ interface OverlayBox {
 	nodeId: string;
 	rect: BoxRect;
 	label: string;
+	dynamic?: boolean;
 }
 
 const normalizeWheel = (delta: number, deltaMode: number): number => (deltaMode === 1 ? delta * 16 : deltaMode === 2 ? delta * 100 : delta);
 
 const basenameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const dirnameOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+const isMissingFileError = (err: string | undefined) => Boolean(err && /no such|not found|enoent|404/i.test(err));
+
+function sameStrings(a: string[], b: string[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	return true;
+}
 
 function sameAssets(
 	a: Record<string, { mime: string; data: string }>,
@@ -247,6 +385,64 @@ function sameAssets(
 	}
 	return true;
 }
+
+/**
+ * Memoized artboard stage + sandboxed OOPIF (`sandbox="allow-scripts"` only).
+ * Keeping this isolated prevents React from touching the iframe or its GPU layer during
+ * high-frequency agent streaming tokens and unrelated inspector updates (eliminating macOS
+ * Metal/Chromium OOPIF flashing).
+ */
+const ArtboardStage = memo(function ArtboardStage({
+	stageRef,
+	frameRef,
+	frameKey,
+	width,
+	height,
+	title,
+}: {
+	stageRef: React.RefObject<HTMLDivElement | null>;
+	frameRef: React.RefObject<HTMLIFrameElement | null>;
+	frameKey: number;
+	width: number;
+	height: number;
+	title: string;
+}) {
+	const stageStyle = useMemo<React.CSSProperties>(
+		() => ({
+			width: `${width}px`,
+			height: `${height}px`,
+			transformOrigin: "0 0",
+			willChange: "transform",
+			backfaceVisibility: "hidden",
+		}),
+		[width, height],
+	);
+	const frameStyle = useMemo<React.CSSProperties>(
+		() => ({
+			width: `${width}px`,
+			height: `${height}px`,
+		}),
+		[width, height],
+	);
+	return (
+		<div
+			ref={stageRef}
+			data-slot="design-stage"
+			style={stageStyle}
+			className="absolute top-0 left-0 bg-white shadow-md ring-1 ring-black/10 dark:ring-white/15"
+		>
+			<iframe
+				key={frameKey}
+				ref={frameRef}
+				src="design.html"
+				title={title}
+				sandbox="allow-scripts"
+				style={frameStyle}
+				className="block border-0 bg-white"
+			/>
+		</div>
+	);
+});
 
 export function DesignPanel({ tab }: { tab: Tab }) {
 	useModel(tab);
@@ -267,15 +463,31 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	const [canvasEl, setCanvasEl] = useState<HTMLDivElement | null>(null);
 	const canvasRef = useRef<HTMLDivElement | null>(null);
 	canvasRef.current = canvasEl;
+	const [frameKey, setFrameKey] = useState(0);
+	const frameKeyRef = useRef(0);
+	frameKeyRef.current = frameKey;
+	const portRef = useRef<MessagePort | null>(null);
+	const portBoundKeyRef = useRef<number>(-1);
+	const hasScriptsRef = useRef(false);
 	const [frameBootSeq, setFrameBootSeq] = useState(0);
 	const frameReady = frameBootSeq > 0;
+	const [externalScripts, setExternalScripts] = useState<string[]>([]);
+	const [dismissedExtBanner, setDismissedExtBanner] = useState(false);
 
 	// Discovered HTML files in the conversation folder + active file content & assets.
 	const [discovered, setDiscovered] = useState<string[]>([]);
+	const discoveredRef = useRef<string[]>([]);
+	discoveredRef.current = discovered;
+	const hasLoadedListRef = useRef(false);
 	const [loadingList, setLoadingList] = useState(true);
 	const [bundle, setBundle] = useState<{ file: string; html: string; assets: Record<string, { mime: string; data: string }> }>();
-	const [loadingBundle, setLoadingBundle] = useState(false);
+	const bundleRef = useRef(bundle);
+	bundleRef.current = bundle;
 	const [loadError, setLoadError] = useState<string>();
+
+	const sendFrame = useCallback((msg: Record<string, unknown>) => {
+		portRef.current?.postMessage(msg);
+	}, []);
 
 	// Tool, inspector, undo/redo, pin popover, file-management dialogs.
 	const [mode, setMode] = useState<ToolMode>("select");
@@ -382,6 +594,20 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		placeScreenBox(selectBoxRef.current, selectTagRef.current, sel, !showOverlays || inlineEditing);
 		placeScreenBox(hoverBoxRef.current, hoverTagRef.current, hov && hov.nodeId !== sel?.nodeId ? hov : null, !showOverlays || inlineEditing);
 
+		// Hide mid-edge handles on small elements so the 8 handles never crowd or overlap; hide all handles on JS-rendered nodes.
+		if (selectBoxRef.current && sel && showOverlays && !inlineEditing) {
+			const sw = Math.max(1, sel.rect.width * zoom);
+			const sh = Math.max(1, sel.rect.height * zoom);
+			const hideAll = Boolean(sel.dynamic || sel.nodeId.startsWith("dyn"));
+			for (const h of selectBoxRef.current.querySelectorAll<HTMLElement>("[data-handle]")) {
+				const dir = h.dataset.handle;
+				if (hideAll) h.style.display = "none";
+				else if ((dir === "n" || dir === "s") && sw < 20) h.style.display = "none";
+				else if ((dir === "e" || dir === "w") && sh < 20) h.style.display = "none";
+				else h.style.display = "block";
+			}
+		}
+
 		// Position 1× screen-space numbered annotation pins.
 		const rects = pinRectsRef.current;
 		for (const pin of filePinsRef.current) {
@@ -405,39 +631,65 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		}
 	}, [paintCamera]);
 
+	const clearSelection = useCallback(() => {
+		selectOverlayRef.current = null;
+		selectionRef.current = undefined;
+		schedulePaint();
+		sendFrame({ type: "select", nodeId: undefined });
+		void store.updateDesign(tab, { selection: null });
+	}, [schedulePaint, sendFrame, tab]);
+
 	useEffect(() => () => {
 		if (rafRef.current !== undefined) cancelAnimationFrame(rafRef.current);
 		if (hoverRafRef.current !== undefined) cancelAnimationFrame(hoverRafRef.current);
 	}, []);
+
+	// Reset port binding when the canvas unmounts (e.g. switching to empty state) so the next iframe boot binds cleanly.
+	useEffect(() => {
+		if (canvasEl) return;
+		portBoundKeyRef.current = -1;
+		hasScriptsRef.current = false;
+		setFrameBootSeq(0);
+		if (portRef.current) {
+			portRef.current.onmessage = null;
+			portRef.current.close();
+			portRef.current = null;
+		}
+	}, [canvasEl]);
 
 	// Re-apply imperative DOM transforms right after mount/re-render when canvas/pins/mode change.
 	useLayoutEffect(() => {
 		paintCamera();
 	}, [canvasEl, bundle?.file, artboardSize.width, artboardSize.height, mode, inlineEditing, filePins, paintCamera]);
 
-	// Keep selectOverlayRef synced when selection is cleared from outside (e.g. Escape/Delete).
+	// Keep selectOverlayRef synced when selection is cleared from outside (e.g. Composer chip X).
 	useEffect(() => {
 		if (!selection) {
 			selectOverlayRef.current = null;
+			sendFrame({ type: "select", nodeId: undefined });
 			schedulePaint();
 		}
-	}, [selection, schedulePaint]);
+	}, [selection, schedulePaint, sendFrame]);
 
-	// Discover HTML design files in the conversation's folder.
+	// Discover HTML design files in the conversation's folder (never flickers loading state on background ticks).
 	const refreshList = useCallback(async () => {
-		setLoadingList(true);
+		const isInitial = !hasLoadedListRef.current;
+		if (isInitial) setLoadingList(true);
 		try {
 			const res = await api.designList(tab.agent, tab.session);
-			setDiscovered(res.files);
-			if (tab.design.activeFile && !res.files.includes(tab.design.activeFile) && res.files.length) {
+			const prev = discoveredRef.current;
+			setDiscovered((cur) => (sameStrings(cur, res.files) ? cur : res.files));
+			const curActive = tab.design.activeFile;
+			if (curActive && prev.includes(curActive) && !res.files.includes(curActive) && res.files.length) {
 				void store.updateDesign(tab, { open: true, files: res.files, activeFile: res.files[0], selection: null });
-			} else if (!tab.design.activeFile && res.files.length) {
+			} else if (!curActive && res.files.length) {
 				void store.updateDesign(tab, { open: true, files: res.files, activeFile: res.files[0] });
 			}
 		} catch {
 			// folder may be empty or unavailable
 		} finally {
-			setLoadingList(false);
+			hasLoadedListRef.current = true;
+			if (isInitial) setLoadingList(false);
 		}
 	}, [tab]);
 
@@ -445,14 +697,18 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		void refreshList();
 	}, [refreshList, tab.codeTick, tab.folder, store.diskTick]);
 
-	// Load active HTML file + local relative assets bundle (skip state update when unchanged to prevent flicker).
+	// Load active HTML file + local relative assets bundle (zero state churn when unchanged to prevent flicker).
 	const loadBundle = useCallback(
 		async (file: string, resetHistory = false) => {
-			if (resetHistory) setLoadingBundle(true);
-			setLoadError(undefined);
+			if (resetHistory) {
+				setLoadError(undefined);
+				setExternalScripts([]);
+				setDismissedExtBanner(false);
+			}
 			try {
 				const next = await api.designBundle(tab.agent, tab.session, file);
 				const isOwnWrite = lastWrittenRef.current?.file === file && lastWrittenRef.current.html === next.html;
+				setLoadError((cur) => (cur === undefined ? cur : undefined));
 				setBundle((prev) => {
 					if (prev && prev.file === next.file && prev.html === next.html && sameAssets(prev.assets, next.assets)) {
 						return prev;
@@ -461,24 +717,29 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 				});
 				if (resetHistory && !isOwnWrite) setHistory({ past: [], future: [] });
 			} catch (e) {
-				setLoadError(errText(e));
-				setBundle(undefined);
-			} finally {
-				if (resetHistory) setLoadingBundle(false);
+				const msg = errText(e);
+				// On background reloads, preserve the visible artboard unless the file was genuinely removed.
+				if (resetHistory || !bundleRef.current || bundleRef.current.file !== file || isMissingFileError(msg)) {
+					setLoadError(msg);
+					setBundle(undefined);
+				}
 			}
 		},
 		[tab.agent, tab.session],
 	);
 
 	useEffect(() => {
+		selectOverlayRef.current = null;
+		hoverOverlayRef.current = null;
+		schedulePaint();
 		if (!activeFile) {
 			setBundle(undefined);
-			selectOverlayRef.current = null;
-			hoverOverlayRef.current = null;
+			setLoadError(undefined);
+			setExternalScripts([]);
 			return;
 		}
 		void loadBundle(activeFile, true);
-	}, [activeFile, tab.folder, loadBundle]);
+	}, [activeFile, tab.folder, loadBundle, schedulePaint]);
 
 	// Hot-reload when the agent modifies files on disk (`tab.codeTick` / `store.diskTick`).
 	useEffect(() => {
@@ -486,50 +747,76 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		void loadBundle(activeFile, false);
 	}, [tab.codeTick, store.diskTick, activeFile, loadBundle]);
 
-	// Build instrumented HTML (with `data-pine-id` and `pine-asset://` placeholders for blob rewriting).
+	// Build instrumented HTML (keeps <script> so sandboxed JS executes; rewrites local assets to `pine-asset://`).
 	const instrumented = useMemo(() => {
 		if (!bundle) return undefined;
 		const assetPlaceholders: Record<string, string> = {};
 		for (const rel of Object.keys(bundle.assets)) assetPlaceholders[rel] = `pine-asset://${rel}`;
-		return instrumentHtml(bundle.html, { baseFile: bundle.file, assetMap: assetPlaceholders, stripScripts: true });
+		return instrumentHtml(bundle.html, { baseFile: bundle.file, assetMap: assetPlaceholders, stripScripts: false });
 	}, [bundle]);
 
-	// Push rendered document to sandboxed iframe whenever frame boots or bundle changes.
+	// Deduplicated render push to sandboxed iframe (remounts iframe cleanly ONLY when a JS-powered design changes).
+	const lastRenderedRef = useRef<{ bootSeq: number; file: string; html: string; assets: Record<string, { mime: string; data: string }> } | null>(null);
+
 	useEffect(() => {
 		if (!frameBootSeq || !instrumented || !bundle) return;
-		const win = frameRef.current?.contentWindow;
-		if (!win) return;
-		win.postMessage(
-			{
-				type: "render",
-				file: bundle.file,
-				html: instrumented.html,
-				assets: bundle.assets,
-				selectedId: selectionRef.current?.nodeId,
-				mode: modeRef.current,
-				pinNodeIds: filePinsRef.current.map((p) => p.nodeId).filter((id): id is string => Boolean(id)),
-			},
-			"*",
-		);
-	}, [frameBootSeq, instrumented, bundle]);
+		const prev = lastRenderedRef.current;
+		if (
+			prev &&
+			prev.bootSeq === frameBootSeq &&
+			prev.file === bundle.file &&
+			prev.html === instrumented.html &&
+			sameAssets(prev.assets, bundle.assets)
+		) {
+			return;
+		}
+		// If the current iframe already executed JS in its global scope and the document changed,
+		// remount the iframe cleanly so `const`/`let` bindings and timers start fresh without errors.
+		if (prev && prev.bootSeq === frameBootSeq && hasScriptsRef.current) {
+			lastRenderedRef.current = null;
+			hasScriptsRef.current = false;
+			if (portRef.current) {
+				portRef.current.onmessage = null;
+				portRef.current.close();
+				portRef.current = null;
+			}
+			setFrameKey((k) => k + 1);
+			return;
+		}
+		lastRenderedRef.current = {
+			bootSeq: frameBootSeq,
+			file: bundle.file,
+			html: instrumented.html,
+			assets: bundle.assets,
+		};
+		sendFrame({
+			type: "render",
+			file: bundle.file,
+			html: instrumented.html,
+			assets: bundle.assets,
+			selectedId: selectionRef.current?.nodeId,
+			mode: modeRef.current,
+			pinNodeIds: filePinsRef.current.map((p) => p.nodeId).filter((id): id is string => Boolean(id)),
+		});
+	}, [frameBootSeq, instrumented, bundle, sendFrame]);
 
 	// Sync mode changes without re-rendering DOM.
 	useEffect(() => {
 		if (!frameReady) return;
-		frameRef.current?.contentWindow?.postMessage({ type: "mode", mode }, "*");
+		sendFrame({ type: "mode", mode });
 		if (mode === "preview") {
 			hoverOverlayRef.current = null;
 			setInlineEditing(false);
 		}
 		schedulePaint();
-	}, [frameReady, mode, schedulePaint]);
+	}, [frameReady, mode, schedulePaint, sendFrame]);
 
 	// Re-measure pin anchor elements whenever pins change.
 	useEffect(() => {
 		if (!frameReady) return;
 		const ids = filePins.map((p) => p.nodeId).filter((id): id is string => Boolean(id));
-		frameRef.current?.contentWindow?.postMessage({ type: "measure", selectedId: selection?.nodeId, pinNodeIds: ids }, "*");
-	}, [frameReady, filePins, selection?.nodeId]);
+		sendFrame({ type: "measure", selectedId: selection?.nodeId, pinNodeIds: ids });
+	}, [frameReady, filePins, selection?.nodeId, sendFrame]);
 
 	// Jump to & pulse an element when clicked in Composer chips or Notes tab.
 	useEffect(() => {
@@ -537,9 +824,9 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		if (!focus || !frameReady) return;
 		if (focus.file && focus.file !== activeFile) return;
 		if (focus.nodeId) {
-			frameRef.current?.contentWindow?.postMessage({ type: "select", nodeId: focus.nodeId, scroll: true }, "*");
+			sendFrame({ type: "select", nodeId: focus.nodeId, scroll: true });
 		}
-	}, [tab.designFocus?.seq, frameReady, activeFile]);
+	}, [tab.designFocus?.seq, frameReady, activeFile, sendFrame]);
 
 	// Persist a patched HTML string directly to disk through pine's sandboxed owner-write path.
 	const commitHtml = useCallback(
@@ -572,11 +859,11 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			const res = patchHtml(bundle.html, op);
 			if (!res.changed) return;
 			if (op.op === "delete") {
-				void store.updateDesign(tab, { selection: null });
+				clearSelection();
 			}
 			void commitHtml(res.html, true);
 		},
-		[bundle, commitHtml, tab],
+		[bundle, clearSelection, commitHtml],
 	);
 
 	const undo = useCallback(() => {
@@ -657,188 +944,229 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		[panBy, zoomByFactor],
 	);
 
-	// Listen for validated messages from our sandboxed artboard iframe (`e.source === frameRef.current.contentWindow`).
+	// Handle validated messages arriving exclusively over the private MessageChannel port.
+	const onFrameMessageRef = useRef<(m: Record<string, unknown>) => void>(() => {});
+	onFrameMessageRef.current = (m: Record<string, unknown>) => {
+		if (m.type === "rendered") {
+			hasScriptsRef.current = Boolean(m.hasScripts);
+			const ext = Array.isArray(m.externalScripts) ? m.externalScripts.map(String) : [];
+			setExternalScripts((prev) => (sameStrings(prev, ext) ? prev : ext));
+			if (!artboardSizeRef.current.fixed && typeof m.scrollHeight === "number" && m.scrollHeight > 100) {
+				const nextH = Math.min(4000, Math.max(400, Math.round(m.scrollHeight)));
+				setContentHeight((prev) => (Math.abs(prev - nextH) >= 4 ? nextH : prev));
+			}
+			const wantedId = selectionRef.current?.nodeId;
+			const selBox = m.selected && typeof m.selected === "object" ? (m.selected as OverlayBox) : null;
+			selectOverlayRef.current = wantedId && selBox && selBox.nodeId === wantedId ? selBox : null;
+			if (m.pinRects && typeof m.pinRects === "object") {
+				pinRectsRef.current = m.pinRects as Record<string, BoxRect>;
+			}
+			schedulePaint();
+			return;
+		}
+		if (m.type === "rects") {
+			const wantedId = selectionRef.current?.nodeId;
+			const selBox = m.selected && typeof m.selected === "object" ? (m.selected as OverlayBox) : null;
+			selectOverlayRef.current = wantedId && selBox && selBox.nodeId === wantedId ? selBox : null;
+			if (m.pinRects && typeof m.pinRects === "object") {
+				pinRectsRef.current = m.pinRects as Record<string, BoxRect>;
+			}
+			schedulePaint();
+			return;
+		}
+		if (m.type === "hovered") {
+			hoverOverlayRef.current = m.target && typeof m.target === "object" ? (m.target as OverlayBox) : null;
+			schedulePaint();
+			return;
+		}
+		if (m.type === "selected-rect" && m.rect && typeof m.nodeId === "string") {
+			if (selectionRef.current?.nodeId !== m.nodeId) return;
+			selectOverlayRef.current = {
+				nodeId: m.nodeId,
+				rect: m.rect as BoxRect,
+				label: typeof m.label === "string" ? m.label : selectOverlayRef.current?.label ?? "",
+				dynamic: Boolean(m.dynamic),
+			};
+			schedulePaint();
+			return;
+		}
+		if (m.type === "editing") {
+			setInlineEditing(Boolean(m.active));
+			if (m.active) hoverOverlayRef.current = null;
+			schedulePaint();
+			return;
+		}
+		if (m.type === "wheel") {
+			applyWheel({
+				deltaX: Number(m.deltaX ?? 0),
+				deltaY: Number(m.deltaY ?? 0),
+				deltaMode: Number(m.deltaMode ?? 0),
+				ctrlKey: Boolean(m.ctrlKey),
+				metaKey: Boolean(m.metaKey),
+				shiftKey: Boolean(m.shiftKey),
+				x: Number(m.clientX ?? 0),
+				y: Number(m.clientY ?? 0),
+				space: "artboard",
+			});
+			return;
+		}
+		if (m.type === "pinch" && typeof m.factor === "number") {
+			zoomByFactor(m.factor, { x: Number(m.clientX ?? 0), y: Number(m.clientY ?? 0), space: "artboard" });
+			return;
+		}
+		if (m.type === "pan-delta") {
+			panBy(Number(m.dx ?? 0), Number(m.dy ?? 0));
+			return;
+		}
+		if (m.type === "space") {
+			setSpaceHeld(Boolean(m.held));
+			return;
+		}
+		if (m.type === "selected") {
+			const file = activeFileRef.current;
+			if (!m.selection || !file) {
+				if (!m.silent) clearSelection();
+				return;
+			}
+			const raw = m.selection as Record<string, unknown>;
+			const nodeId = typeof raw.nodeId === "string" ? raw.nodeId : undefined;
+			// Ignore late silent echoes (e.g. from an in-flight render after the user clicked outside to deselect).
+			if (m.silent && !m.pulse && selectionRef.current?.nodeId !== nodeId) return;
+			const parsedNode = nodeId ? parsed?.byId.get(nodeId) : undefined;
+			const rect = typeof raw.rect === "object" && raw.rect ? (raw.rect as BoxRect) : undefined;
+			const dynamic = Boolean(raw.dynamic || nodeId?.startsWith("dyn"));
+			if (nodeId && rect) {
+				selectOverlayRef.current = {
+					nodeId,
+					rect,
+					label: typeof raw.label === "string" ? raw.label : `${String(raw.tag ?? "div")} · ${Math.round(rect.width)}×${Math.round(rect.height)}`,
+					dynamic,
+				};
+				schedulePaint();
+			}
+			const nextSel: DesignSelection = {
+				file,
+				nodeId,
+				tag: String(raw.tag ?? parsedNode?.tag ?? "div"),
+				id: typeof raw.id === "string" ? raw.id : undefined,
+				classes: Array.isArray(raw.classes) ? raw.classes.map(String) : [],
+				selector: String(raw.selector ?? (parsedNode && parsed ? selectorOf(parsedNode, parsed.byId) : "element")),
+				lines: parsedNode ? { start: parsedNode.lineStart, end: parsedNode.lineEnd } : undefined,
+				text: typeof raw.text === "string" ? raw.text : undefined,
+				html: typeof raw.html === "string" ? raw.html : undefined,
+				attrs: typeof raw.attrs === "object" && raw.attrs ? (raw.attrs as Record<string, string>) : undefined,
+				styles: typeof raw.styles === "object" && raw.styles ? (raw.styles as Record<string, string>) : undefined,
+				rect,
+				source: "canvas",
+			};
+			selectionRef.current = nextSel;
+			void store.updateDesign(tab, { open: true, selection: nextSel });
+			if (!m.silent) {
+				setInspectorOpen(true);
+				setInspectorTab("style");
+			}
+			return;
+		}
+		if (m.type === "text-edit" && typeof m.nodeId === "string" && typeof m.text === "string") {
+			applyPatch({ op: "setText", nodeId: m.nodeId, text: m.text });
+			return;
+		}
+		if (m.type === "resize" && typeof m.nodeId === "string") {
+			const styles: Record<string, string | null> = {};
+			if (typeof m.width === "string") styles.width = m.width;
+			if (typeof m.height === "string") styles.height = m.height;
+			if (typeof m.left === "string") styles.left = m.left;
+			if (typeof m.top === "string") styles.top = m.top;
+			if (Object.keys(styles).length) applyPatch({ op: "setStyle", nodeId: m.nodeId, styles });
+			return;
+		}
+		if (m.type === "pin-at" && m.selection && activeFileRef.current) {
+			const file = activeFileRef.current;
+			const raw = m.selection as Record<string, unknown>;
+			const nodeId = typeof raw.nodeId === "string" ? raw.nodeId : undefined;
+			const parsedNode = nodeId ? parsed?.byId.get(nodeId) : undefined;
+			const rect = typeof raw.rect === "object" && raw.rect ? (raw.rect as BoxRect) : undefined;
+			const dynamic = Boolean(raw.dynamic || nodeId?.startsWith("dyn"));
+			if (nodeId && rect) {
+				selectOverlayRef.current = {
+					nodeId,
+					rect,
+					label: typeof raw.label === "string" ? raw.label : `${String(raw.tag ?? "div")}`,
+					dynamic,
+				};
+				schedulePaint();
+			}
+			const sel: DesignSelection = {
+				file,
+				nodeId,
+				tag: String(raw.tag ?? "div"),
+				id: typeof raw.id === "string" ? raw.id : undefined,
+				classes: Array.isArray(raw.classes) ? raw.classes.map(String) : [],
+				selector: String(raw.selector ?? "element"),
+				lines: parsedNode ? { start: parsedNode.lineStart, end: parsedNode.lineEnd } : undefined,
+				text: typeof raw.text === "string" ? raw.text : undefined,
+				html: typeof raw.html === "string" ? raw.html : undefined,
+				styles: typeof raw.styles === "object" && raw.styles ? (raw.styles as Record<string, string>) : undefined,
+				rect,
+				source: "canvas",
+			};
+			selectionRef.current = sel;
+			void store.updateDesign(tab, { open: true, selection: sel });
+			setPendingPin({ x: Number(m.x ?? 0), y: Number(m.y ?? 0), selection: sel });
+			setPinDraft("");
+			return;
+		}
+		if (m.type === "pin-click" && typeof m.pinId === "string") {
+			setInspectorOpen(true);
+			setInspectorTab("notes");
+			return;
+		}
+		if (m.type === "context-action" && typeof m.nodeId === "string") {
+			if (m.action === "delete") applyPatch({ op: "delete", nodeId: m.nodeId });
+			else if (m.action === "duplicate") applyPatch({ op: "duplicate", nodeId: m.nodeId });
+		}
+	};
+
+	// One-time bootstrap handshake per iframe mount: accept `{ type: "booted" }` ONCE per frameKey
+	// (before any design script runs) and transfer a private MessageChannel port. Design JS calling
+	// `window.parent.postMessage(...)` afterward can never spoof host messages or rebind the port.
 	useEffect(() => {
-		const onMessage = (e: MessageEvent) => {
+		const onBootstrap = (e: MessageEvent) => {
 			if (!frameRef.current || e.source !== frameRef.current.contentWindow) return;
 			const m = e.data;
-			if (!m || typeof m !== "object") return;
-			if (m.type === "booted") {
-				setFrameBootSeq((n) => n + 1);
-				return;
+			if (!m || typeof m !== "object" || m.type !== "booted") return;
+			if (portBoundKeyRef.current === frameKeyRef.current) return;
+			const win = frameRef.current.contentWindow;
+			if (!win) return;
+			portBoundKeyRef.current = frameKeyRef.current;
+			if (portRef.current) {
+				portRef.current.onmessage = null;
+				portRef.current.close();
 			}
-			if (m.type === "rendered") {
-				if (typeof m.scrollHeight === "number" && m.scrollHeight > 100) {
-					setContentHeight(Math.min(4000, Math.max(400, Math.round(m.scrollHeight))));
-				}
-				if (m.selected && typeof m.selected === "object") {
-					selectOverlayRef.current = m.selected as OverlayBox;
-				} else if (!selectionRef.current) {
-					selectOverlayRef.current = null;
-				}
-				if (m.pinRects && typeof m.pinRects === "object") {
-					pinRectsRef.current = m.pinRects as Record<string, BoxRect>;
-				}
-				schedulePaint();
-				return;
-			}
-			if (m.type === "rects") {
-				if (m.selected && typeof m.selected === "object") {
-					selectOverlayRef.current = m.selected as OverlayBox;
-				} else if (m.selected === null) {
-					selectOverlayRef.current = null;
-				}
-				if (m.pinRects && typeof m.pinRects === "object") {
-					pinRectsRef.current = m.pinRects as Record<string, BoxRect>;
-				}
-				schedulePaint();
-				return;
-			}
-			if (m.type === "hovered") {
-				hoverOverlayRef.current = m.target && typeof m.target === "object" ? (m.target as OverlayBox) : null;
-				schedulePaint();
-				return;
-			}
-			if (m.type === "selected-rect" && m.rect && typeof m.nodeId === "string") {
-				selectOverlayRef.current = {
-					nodeId: m.nodeId,
-					rect: m.rect as BoxRect,
-					label: typeof m.label === "string" ? m.label : selectOverlayRef.current?.label ?? "",
-				};
-				schedulePaint();
-				return;
-			}
-			if (m.type === "editing") {
-				setInlineEditing(Boolean(m.active));
-				if (m.active) hoverOverlayRef.current = null;
-				schedulePaint();
-				return;
-			}
-			if (m.type === "wheel") {
-				applyWheel({
-					deltaX: Number(m.deltaX ?? 0),
-					deltaY: Number(m.deltaY ?? 0),
-					deltaMode: Number(m.deltaMode ?? 0),
-					ctrlKey: Boolean(m.ctrlKey),
-					metaKey: Boolean(m.metaKey),
-					shiftKey: Boolean(m.shiftKey),
-					x: Number(m.clientX ?? 0),
-					y: Number(m.clientY ?? 0),
-					space: "artboard",
-				});
-				return;
-			}
-			if (m.type === "pinch" && typeof m.factor === "number") {
-				zoomByFactor(m.factor, { x: Number(m.clientX ?? 0), y: Number(m.clientY ?? 0), space: "artboard" });
-				return;
-			}
-			if (m.type === "pan-delta") {
-				panBy(Number(m.dx ?? 0), Number(m.dy ?? 0));
-				return;
-			}
-			if (m.type === "space") {
-				setSpaceHeld(Boolean(m.held));
-				return;
-			}
-			if (m.type === "selected") {
-				const file = activeFileRef.current;
-				if (!m.selection || !file) {
-					selectOverlayRef.current = null;
-					schedulePaint();
-					void store.updateDesign(tab, { selection: null });
+			const channel = new MessageChannel();
+			portRef.current = channel.port1;
+			channel.port1.onmessage = (pe: MessageEvent) => {
+				const pm = pe.data;
+				if (!pm || typeof pm !== "object") return;
+				if (pm.type === "port-ready") {
+					setFrameBootSeq((n) => n + 1);
 					return;
 				}
-				const raw = m.selection as Record<string, unknown>;
-				const nodeId = typeof raw.nodeId === "string" ? raw.nodeId : undefined;
-				const parsedNode = nodeId ? parsed?.byId.get(nodeId) : undefined;
-				const rect = typeof raw.rect === "object" && raw.rect ? (raw.rect as BoxRect) : undefined;
-				if (nodeId && rect) {
-					selectOverlayRef.current = {
-						nodeId,
-						rect,
-						label: typeof raw.label === "string" ? raw.label : `${String(raw.tag ?? "div")} · ${Math.round(rect.width)}×${Math.round(rect.height)}`,
-					};
-					schedulePaint();
-				}
-				const nextSel: DesignSelection = {
-					file,
-					nodeId,
-					tag: String(raw.tag ?? parsedNode?.tag ?? "div"),
-					id: typeof raw.id === "string" ? raw.id : undefined,
-					classes: Array.isArray(raw.classes) ? raw.classes.map(String) : [],
-					selector: String(raw.selector ?? (parsedNode && parsed ? selectorOf(parsedNode, parsed.byId) : "element")),
-					lines: parsedNode ? { start: parsedNode.lineStart, end: parsedNode.lineEnd } : undefined,
-					text: typeof raw.text === "string" ? raw.text : undefined,
-					html: typeof raw.html === "string" ? raw.html : undefined,
-					attrs: typeof raw.attrs === "object" && raw.attrs ? (raw.attrs as Record<string, string>) : undefined,
-					styles: typeof raw.styles === "object" && raw.styles ? (raw.styles as Record<string, string>) : undefined,
-					rect,
-					source: "canvas",
-				};
-				void store.updateDesign(tab, { open: true, selection: nextSel });
-				if (!m.silent) {
-					setInspectorOpen(true);
-					setInspectorTab("style");
-				}
-				return;
-			}
-			if (m.type === "text-edit" && typeof m.nodeId === "string" && typeof m.text === "string") {
-				applyPatch({ op: "setText", nodeId: m.nodeId, text: m.text });
-				return;
-			}
-			if (m.type === "resize" && typeof m.nodeId === "string") {
-				const styles: Record<string, string | null> = {};
-				if (typeof m.width === "string") styles.width = m.width;
-				if (typeof m.height === "string") styles.height = m.height;
-				if (Object.keys(styles).length) applyPatch({ op: "setStyle", nodeId: m.nodeId, styles });
-				return;
-			}
-			if (m.type === "pin-at" && m.selection && activeFileRef.current) {
-				const file = activeFileRef.current;
-				const raw = m.selection as Record<string, unknown>;
-				const nodeId = typeof raw.nodeId === "string" ? raw.nodeId : undefined;
-				const parsedNode = nodeId ? parsed?.byId.get(nodeId) : undefined;
-				const rect = typeof raw.rect === "object" && raw.rect ? (raw.rect as BoxRect) : undefined;
-				if (nodeId && rect) {
-					selectOverlayRef.current = {
-						nodeId,
-						rect,
-						label: typeof raw.label === "string" ? raw.label : `${String(raw.tag ?? "div")}`,
-					};
-					schedulePaint();
-				}
-				const sel: DesignSelection = {
-					file,
-					nodeId,
-					tag: String(raw.tag ?? "div"),
-					id: typeof raw.id === "string" ? raw.id : undefined,
-					classes: Array.isArray(raw.classes) ? raw.classes.map(String) : [],
-					selector: String(raw.selector ?? "element"),
-					lines: parsedNode ? { start: parsedNode.lineStart, end: parsedNode.lineEnd } : undefined,
-					text: typeof raw.text === "string" ? raw.text : undefined,
-					html: typeof raw.html === "string" ? raw.html : undefined,
-					styles: typeof raw.styles === "object" && raw.styles ? (raw.styles as Record<string, string>) : undefined,
-					rect,
-					source: "canvas",
-				};
-				void store.updateDesign(tab, { open: true, selection: sel });
-				setPendingPin({ x: Number(m.x ?? 0), y: Number(m.y ?? 0), selection: sel });
-				setPinDraft("");
-				return;
-			}
-			if (m.type === "pin-click" && typeof m.pinId === "string") {
-				setInspectorOpen(true);
-				setInspectorTab("notes");
-				return;
-			}
-			if (m.type === "context-action" && typeof m.nodeId === "string") {
-				if (m.action === "delete") applyPatch({ op: "delete", nodeId: m.nodeId });
-				else if (m.action === "duplicate") applyPatch({ op: "duplicate", nodeId: m.nodeId });
+				onFrameMessageRef.current(pm as Record<string, unknown>);
+			};
+			channel.port1.start();
+			win.postMessage({ type: "init-port" }, "*", [channel.port2]);
+		};
+		window.addEventListener("message", onBootstrap);
+		return () => {
+			window.removeEventListener("message", onBootstrap);
+			if (portRef.current) {
+				portRef.current.onmessage = null;
+				portRef.current.close();
+				portRef.current = null;
 			}
 		};
-		window.addEventListener("message", onMessage);
-		return () => window.removeEventListener("message", onMessage);
-	}, [applyPatch, applyWheel, panBy, parsed, schedulePaint, tab, zoomByFactor]);
+	}, []);
 
 	// Attach non-passive trackpad wheel & WebKit gesture pinch listeners directly to the canvas.
 	useEffect(() => {
@@ -909,13 +1237,11 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			if (!insideDesign) return;
 			const selId = selectionRef.current?.nodeId;
 			if (e.key === "Escape" && selId) {
-				selectOverlayRef.current = null;
-				schedulePaint();
-				void store.updateDesign(tab, { selection: null });
-			} else if ((e.key === "Backspace" || e.key === "Delete") && selId) {
+				clearSelection();
+			} else if ((e.key === "Backspace" || e.key === "Delete") && selId && !selId.startsWith("dyn")) {
 				e.preventDefault();
 				applyPatch({ op: "delete", nodeId: selId });
-			} else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d" && selId) {
+			} else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d" && selId && !selId.startsWith("dyn")) {
 				e.preventDefault();
 				applyPatch({ op: "duplicate", nodeId: selId });
 			}
@@ -932,7 +1258,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			window.removeEventListener("keyup", onKeyUp);
 			window.removeEventListener("blur", onBlur);
 		};
-	}, [applyPatch, inlineEditing, schedulePaint, tab]);
+	}, [applyPatch, clearSelection, inlineEditing]);
 
 	// Fit & center artboard inside the available canvas viewport.
 	const fitZoom = useCallback(() => {
@@ -1051,7 +1377,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			if (hoverOverlayRef.current) {
 				hoverOverlayRef.current = null;
 				schedulePaint();
-				frameRef.current?.contentWindow?.postMessage({ type: "hover-clear" }, "*");
+				sendFrame({ type: "hover-clear" });
 			}
 			pendingHoverPtRef.current = null;
 			return;
@@ -1061,7 +1387,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			hoverRafRef.current = requestAnimationFrame(() => {
 				hoverRafRef.current = undefined;
 				const next = pendingHoverPtRef.current;
-				if (next) frameRef.current?.contentWindow?.postMessage({ type: "hover", x: next.x, y: next.y }, "*");
+				if (next) sendFrame({ type: "hover", x: next.x, y: next.y });
 			});
 		}
 	};
@@ -1077,11 +1403,9 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		if (sess.moved) return;
 		const pt = toArtboard(e.clientX, e.clientY);
 		if (pt?.inside) {
-			frameRef.current?.contentWindow?.postMessage({ type: "pick", x: pt.ax, y: pt.ay, annotate: modeRef.current === "annotate" }, "*");
-		} else if (selectionRef.current) {
-			selectOverlayRef.current = null;
-			schedulePaint();
-			void store.updateDesign(tab, { selection: null });
+			sendFrame({ type: "pick", x: pt.ax, y: pt.ay, annotate: modeRef.current === "annotate" });
+		} else if (selectionRef.current || selectOverlayRef.current) {
+			clearSelection();
 		}
 	};
 
@@ -1090,7 +1414,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		if (hoverOverlayRef.current) {
 			hoverOverlayRef.current = null;
 			schedulePaint();
-			frameRef.current?.contentWindow?.postMessage({ type: "hover-clear" }, "*");
+			sendFrame({ type: "hover-clear" });
 		}
 	};
 
@@ -1098,20 +1422,39 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		if (modeRef.current !== "select") return;
 		const pt = toArtboard(e.clientX, e.clientY);
 		if (!pt?.inside) return;
-		frameRef.current?.contentWindow?.postMessage({ type: "dblclick", x: pt.ax, y: pt.ay }, "*");
+		sendFrame({ type: "dblclick", x: pt.ax, y: pt.ay });
 	};
 
-	// Crisp 1× screen-space resize handle drag (works identically at 15% or 400% zoom).
+	// Crisp 1× screen-space 8-handle resize drag (works identically at 15% or 400% zoom).
 	const resizeDragRef = useRef<
-		| { pointerId: number; dir: "e" | "s" | "se"; nodeId: string; startX: number; startY: number; startW: number; startH: number; lastW?: string; lastH?: string }
+		| {
+				pointerId: number;
+				dir: ResizeDir;
+				nodeId: string;
+				startX: number;
+				startY: number;
+				startW: number;
+				startH: number;
+				positioned: boolean;
+				startLeft: number;
+				startTop: number;
+				lastW?: string;
+				lastH?: string;
+				lastLeft?: string;
+				lastTop?: string;
+		  }
 		| undefined
 	>(undefined);
 
-	const onHandlePointerDown = (dir: "e" | "s" | "se") => (e: React.PointerEvent<HTMLDivElement>) => {
+	const onHandlePointerDown = (dir: ResizeDir) => (e: React.PointerEvent<HTMLDivElement>) => {
 		const sel = selectOverlayRef.current;
-		if (!sel || modeRef.current !== "select") return;
+		if (!sel || sel.dynamic || sel.nodeId.startsWith("dyn") || modeRef.current !== "select") return;
 		e.preventDefault();
 		e.stopPropagation();
+		const pos = selectionRef.current?.styles?.position;
+		const positioned = pos === "absolute" || pos === "fixed" || pos === "relative";
+		const startLeft = Number.parseFloat(selectionRef.current?.styles?.left ?? "") || 0;
+		const startTop = Number.parseFloat(selectionRef.current?.styles?.top ?? "") || 0;
 		resizeDragRef.current = {
 			pointerId: e.pointerId,
 			dir,
@@ -1120,6 +1463,9 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			startY: e.clientY,
 			startW: sel.rect.width,
 			startH: sel.rect.height,
+			positioned,
+			startLeft,
+			startTop,
 		};
 		try {
 			e.currentTarget.setPointerCapture(e.pointerId);
@@ -1133,11 +1479,33 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		const z = cameraRef.current.zoom || 1;
 		const dx = (e.clientX - r.startX) / z;
 		const dy = (e.clientY - r.startY) / z;
-		const width = r.dir === "e" || r.dir === "se" ? `${Math.max(16, Math.round(r.startW + dx))}px` : undefined;
-		const height = r.dir === "s" || r.dir === "se" ? `${Math.max(16, Math.round(r.startH + dy))}px` : undefined;
+		const hasE = r.dir === "e" || r.dir === "ne" || r.dir === "se";
+		const hasW = r.dir === "w" || r.dir === "nw" || r.dir === "sw";
+		const hasS = r.dir === "s" || r.dir === "se" || r.dir === "sw";
+		const hasN = r.dir === "n" || r.dir === "ne" || r.dir === "nw";
+		let width: string | undefined;
+		let height: string | undefined;
+		let left: string | undefined;
+		let top: string | undefined;
+		if (hasE) {
+			width = `${Math.max(16, Math.round(r.startW + dx))}px`;
+		} else if (hasW) {
+			const nextW = Math.max(16, Math.round(r.startW - dx));
+			width = `${nextW}px`;
+			if (r.positioned) left = `${Math.round(r.startLeft + (r.startW - nextW))}px`;
+		}
+		if (hasS) {
+			height = `${Math.max(16, Math.round(r.startH + dy))}px`;
+		} else if (hasN) {
+			const nextH = Math.max(16, Math.round(r.startH - dy));
+			height = `${nextH}px`;
+			if (r.positioned) top = `${Math.round(r.startTop + (r.startH - nextH))}px`;
+		}
 		r.lastW = width;
 		r.lastH = height;
-		frameRef.current?.contentWindow?.postMessage({ type: "resize-preview", nodeId: r.nodeId, width, height }, "*");
+		r.lastLeft = left;
+		r.lastTop = top;
+		sendFrame({ type: "resize-preview", nodeId: r.nodeId, width, height, left, top });
 	};
 
 	const onHandlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1148,8 +1516,8 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		try {
 			e.currentTarget.releasePointerCapture(e.pointerId);
 		} catch {}
-		if (r.lastW !== undefined || r.lastH !== undefined) {
-			frameRef.current?.contentWindow?.postMessage({ type: "resize-commit", nodeId: r.nodeId, width: r.lastW, height: r.lastH }, "*");
+		if (r.lastW !== undefined || r.lastH !== undefined || r.lastLeft !== undefined || r.lastTop !== undefined) {
+			sendFrame({ type: "resize-commit", nodeId: r.nodeId, width: r.lastW, height: r.lastH, left: r.lastLeft, top: r.lastTop });
 		}
 	};
 
@@ -1176,6 +1544,25 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		}
 		await api.writeFile(tab.agent, tab.session, name, html);
 		return name;
+	};
+
+	// Create a new blank HTML artboard at an exact path (used when `/design test.html` opens a file that doesn't exist yet).
+	const createExactFile = async (targetPath: string, chosenPreset: DesignPreset = preset === "auto" ? "desktop" : preset) => {
+		const clean = targetPath.replace(/^\/+|\/+$/g, "");
+		if (!clean) return;
+		const title = basenameOf(clean).replace(/\.html?$/i, "").replace(/[-_]+/g, " ") || "Untitled Design";
+		const html = blankDesignHtml(title, chosenPreset);
+		try {
+			await api.changeFiles(tab.agent, tab.session, { op: "file", path: clean });
+			await api.writeFile(tab.agent, tab.session, clean, html);
+			tab.codeTick++;
+			await refreshList();
+			await store.openDesign(tab, clean);
+			await loadBundle(clean, true);
+			store.flash(`Created ${basenameOf(clean)}`, "good", 2000);
+		} catch (e) {
+			store.flash(`Could not create ${basenameOf(clean)}: ${errText(e)}`, "bad");
+		}
 	};
 
 	// Create a new blank HTML artboard in `designs/`.
@@ -1390,7 +1777,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 
 	const selectLayerNode = (node: HtmlNode) => {
 		if (!bundle || !parsed) return;
-		frameRef.current?.contentWindow?.postMessage({ type: "select", nodeId: node.nodeId, scroll: true }, "*");
+		sendFrame({ type: "select", nodeId: node.nodeId, scroll: true });
 		const sel: DesignSelection = {
 			file: bundle.file,
 			nodeId: node.nodeId,
@@ -1403,6 +1790,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			html: bundle.html.slice(node.start, node.end).slice(0, 1400),
 			source: "canvas",
 		};
+		selectionRef.current = sel;
 		void store.updateDesign(tab, { open: true, selection: sel });
 	};
 
@@ -1419,10 +1807,20 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	);
 
 	const selectedNode = selection?.nodeId ? parsed?.byId.get(selection.nodeId) : undefined;
+	const selectedDynamic = Boolean(selection?.nodeId?.startsWith("dyn"));
 	const selectedClass = selectedNode?.attrs.find((a) => a.name === "class")?.value ?? selection?.attrs?.class ?? "";
 	const selectedHref = selectedNode?.attrs.find((a) => a.name === "href")?.value ?? selection?.attrs?.href ?? "";
 	const selectedSrc = selectedNode?.attrs.find((a) => a.name === "src")?.value ?? selection?.attrs?.src ?? "";
 	const selectedAlt = selectedNode?.attrs.find((a) => a.name === "alt")?.value ?? selection?.attrs?.alt ?? "";
+
+	const liveStyle = useCallback(
+		(prop: string, val: string) => {
+			const id = selectionRef.current?.nodeId;
+			if (!id || id.startsWith("dyn")) return;
+			sendFrame({ type: "live-style", nodeId: id, styles: { [prop]: val || null } });
+		},
+		[sendFrame],
+	);
 
 	return (
 		<div data-slot="design-panel" className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden text-sm">
@@ -1723,6 +2121,31 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 
 				{/* Canvas Area */}
 				<div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-muted/40">
+					{/* Sandboxed external CDN script notice (local & inline JS run; remote scripts are blocked offline) */}
+					{externalScripts.length && !dismissedExtBanner ? (
+						<div data-slot="design-ext-scripts" className="flex flex-none items-center gap-2 border-b border-line-soft bg-background px-3 py-1.5 text-xs text-muted-foreground">
+							<ShieldAlertIcon className="size-3.5 shrink-0 text-amber-500" />
+							<span className="min-w-0 flex-1 truncate">
+								Blocked {externalScripts.length} external {externalScripts.length === 1 ? "script" : "scripts"} in offline sandbox.
+							</span>
+							<Button
+								size="xs"
+								variant="outline"
+								onClick={() =>
+									void store.submit(
+										tab,
+										`Make ${activeFile ?? "this design"} self-contained so it renders offline without external script URLs (${externalScripts.slice(0, 3).join(", ")}).`,
+									)
+								}
+							>
+								Ask agent to inline
+							</Button>
+							<Button size="icon-xs" variant="ghost" aria-label="Dismiss notice" onClick={() => setDismissedExtBanner(true)}>
+								<XIcon />
+							</Button>
+						</div>
+					) : null}
+
 					{/* Inline annotation note bar when dropping a pin */}
 					{pendingPin ? (
 						<div className="flex flex-none items-center gap-2 border-b border-line-soft bg-background px-3 py-2">
@@ -1757,89 +2180,98 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 						</div>
 					) : null}
 
-					{!activeFile && !loadingList ? (
-						<Empty className="m-auto max-w-lg px-6">
-							<EmptyHeader>
-								<EmptyMedia variant="icon"><PaletteIcon /></EmptyMedia>
-								<EmptyTitle>Design with {tab.agent}</EmptyTitle>
-								<EmptyDescription>
-									A live canvas for HTML flyers, posters, slides, and webpages in{" "}
-									<span className="font-mono text-foreground">{folderLabel}</span>. You and {tab.agent} edit the same file together.
-								</EmptyDescription>
-							</EmptyHeader>
-							<div className="my-1 grid w-full gap-2 rounded-lg border border-line-soft bg-background/70 p-3 text-left text-xs text-muted-foreground">
-								<div className="flex items-start gap-2">
-									<MousePointer2Icon className="mt-0.5 size-3.5 shrink-0 text-primary" />
-									<span>
-										<strong className="font-medium text-foreground">Click to edit</strong> colors, fonts, and spacing — or double-click any text to rewrite it directly.
-									</span>
-								</div>
-								<div className="flex items-start gap-2">
-									<MessageSquarePlusIcon className="mt-0.5 size-3.5 shrink-0 text-primary" />
-									<span>
-										<strong className="font-medium text-foreground">Point & ask {tab.agent}</strong> by selecting an element or dropping pins, then typing in chat.
-									</span>
-								</div>
-								<div className="flex items-start gap-2">
-									<FolderOpenIcon className="mt-0.5 size-3.5 shrink-0 text-primary" />
-									<span>
-										<strong className="font-medium text-foreground">Files stay plain HTML</strong> — create a new one, drop an <span className="font-mono">.html</span> file here, or open any folder.
-									</span>
-								</div>
+					{!activeFile ? (
+						loadingList ? (
+							<div className="flex flex-1 flex-col items-center justify-center gap-3 p-8">
+								<Skeleton className="h-6 w-48" />
+								<Skeleton className="h-72 w-full max-w-md rounded-xl" />
 							</div>
-							<EmptyContent className="flex flex-wrap justify-center gap-2">
-								<Button size="sm" onClick={() => void createBlank("flyer-a4")}>
-									<PlusIcon data-icon="inline-start" />
-									New A4 Flyer
-								</Button>
-								<Button size="sm" variant="outline" onClick={() => void createBlank("desktop")}>
-									New Webpage
-								</Button>
-								<Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
-									<UploadIcon data-icon="inline-start" />
-									Load HTML file
-								</Button>
-								<Button size="sm" variant="outline" onClick={() => void store.pickFolder(tab)}>
-									<FolderOpenIcon data-icon="inline-start" />
-									Open folder
-								</Button>
-								<Button
-									size="sm"
-									variant="ghost"
-									onClick={() => void store.submit(tab, "Design a clean modern launch flyer in designs/flyer.html (A4 format with :root CSS theme tokens) and open it in Design.")}
-								>
-									<SparklesIcon data-icon="inline-start" />
-									Ask {tab.agent} for a flyer
-								</Button>
-							</EmptyContent>
-						</Empty>
-					) : loadingBundle && !bundle ? (
+						) : (
+							<Empty data-state="no-design" className="m-auto max-w-md">
+								<EmptyHeader>
+									<EmptyMedia variant="icon">
+										<PaletteIcon />
+									</EmptyMedia>
+									<EmptyTitle>No design is open</EmptyTitle>
+									<EmptyDescription>
+										Just ask the agent in chat to design a flyer, webpage, or slide—it knows about Design, can see what is open here, and creates or edits HTML files in {folderLabel} automatically. You can also start a blank file, drop an HTML file here, or open a folder.
+									</EmptyDescription>
+								</EmptyHeader>
+								<EmptyContent className="flex-row flex-wrap justify-center gap-2">
+									<Button size="sm" onClick={() => void createBlank("flyer-a4")}>
+										<PlusIcon data-icon="inline-start" />
+										New design
+									</Button>
+									<Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
+										<UploadIcon data-icon="inline-start" />
+										Load HTML…
+									</Button>
+									<Button size="sm" variant="outline" onClick={() => void store.pickFolder(tab)}>
+										<FolderOpenIcon data-icon="inline-start" />
+										Open folder…
+									</Button>
+								</EmptyContent>
+							</Empty>
+						)
+					) : loadError && !bundle ? (
+						isMissingFileError(loadError) ? (
+							<Empty data-state="missing-design" className="m-auto max-w-md">
+								<EmptyHeader>
+									<EmptyMedia variant="icon">
+										<PaletteIcon />
+									</EmptyMedia>
+									<EmptyTitle>{basenameOf(activeFile)} does not exist yet</EmptyTitle>
+									<EmptyDescription>
+										Create it as a blank canvas in {folderLabel}, or ask the agent in chat to design {activeFile} for you.
+									</EmptyDescription>
+								</EmptyHeader>
+								<EmptyContent className="flex-row flex-wrap justify-center gap-2">
+									<Button size="sm" data-action="design-create-missing" onClick={() => void createExactFile(activeFile)}>
+										<PlusIcon data-icon="inline-start" />
+										Create {basenameOf(activeFile)}
+									</Button>
+									<Button
+										size="sm"
+										variant="outline"
+										onClick={() => void store.submit(tab, `Create ${activeFile} and open it in Design.`)}
+									>
+										Ask agent
+									</Button>
+									<Button size="sm" variant="ghost" onClick={() => void store.updateDesign(tab, { activeFile: null })}>
+										Cancel
+									</Button>
+								</EmptyContent>
+							</Empty>
+						) : (
+							<Empty className="m-auto max-w-md">
+								<EmptyHeader>
+									<EmptyMedia variant="icon">
+										<PaletteIcon />
+									</EmptyMedia>
+									<EmptyTitle>Could not load {basenameOf(activeFile)}</EmptyTitle>
+									<EmptyDescription>{loadError}</EmptyDescription>
+								</EmptyHeader>
+								<EmptyContent className="flex-row flex-wrap justify-center gap-2">
+									<Button size="sm" variant="outline" onClick={() => void loadBundle(activeFile, true)}>
+										Try again
+									</Button>
+									<Button size="sm" variant="outline" onClick={() => void store.pickFolder(tab)}>
+										Open folder…
+									</Button>
+								</EmptyContent>
+							</Empty>
+						)
+					) : !bundle ? (
 						<div className="flex flex-1 flex-col items-center justify-center gap-3 p-8">
 							<Skeleton className="h-6 w-48" />
 							<Skeleton className="h-96 w-full max-w-2xl rounded-xl" />
 						</div>
-					) : loadError ? (
-						<Empty className="m-auto max-w-md">
-							<EmptyHeader>
-								<EmptyMedia variant="icon"><PaletteIcon /></EmptyMedia>
-								<EmptyTitle>Could not load {activeFile ? basenameOf(activeFile) : "design"}</EmptyTitle>
-								<EmptyDescription>{loadError}</EmptyDescription>
-							</EmptyHeader>
-							<EmptyContent className="flex flex-wrap justify-center gap-2">
-								<Button size="sm" variant="outline" onClick={() => activeFile && void loadBundle(activeFile, true)}>
-									Try again
-								</Button>
-								<Button size="sm" variant="outline" onClick={() => void store.pickFolder(tab)}>
-									Open folder
-								</Button>
-							</EmptyContent>
-						</Empty>
 					) : (
 						<div
 							ref={setCanvasEl}
 							tabIndex={-1}
 							data-slot="design-canvas"
-							className="relative min-h-0 min-w-0 flex-1 overflow-hidden select-none touch-none outline-none"
+							className="relative isolate min-h-0 min-w-0 flex-1 overflow-hidden select-none touch-none outline-none"
 						>
 							{/* Crisp 1× artboard header label (never scales with zoom) */}
 							<div
@@ -1848,36 +2280,22 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 								className="pointer-events-none absolute top-0 left-0 z-10 -mt-6 flex items-center justify-between gap-2 px-0.5 text-xs text-muted-foreground"
 							>
 								<span className="truncate font-mono">
-									{meta.label ? `${meta.label} · ${activeFile ? basenameOf(activeFile) : ""}` : activeFile ? basenameOf(activeFile) : ""}
+									{meta.label ? `${meta.label} · ${basenameOf(activeFile)}` : basenameOf(activeFile)}
 								</span>
 								<span className="shrink-0 font-mono">
 									{artboardSize.width}×{artboardSize.height}
 								</span>
 							</div>
 
-							{/* GPU-composited artboard stage: fixed-size iframe, transformed imperatively via stageRef */}
-							<div
-								ref={stageRef}
-								data-slot="design-stage"
-								style={{
-									width: `${artboardSize.width}px`,
-									height: `${artboardSize.height}px`,
-									transformOrigin: "0 0",
-								}}
-								className="absolute top-0 left-0 bg-white shadow-md ring-1 ring-black/10 dark:ring-white/15"
-							>
-								<iframe
-									ref={frameRef}
-									src="design.html"
-									title={activeFile ?? "Design artboard"}
-									sandbox="allow-scripts"
-									style={{
-										width: `${artboardSize.width}px`,
-										height: `${artboardSize.height}px`,
-									}}
-									className="block border-0 bg-white"
-								/>
-							</div>
+							{/* Memoized GPU-composited artboard stage: isolated from streaming re-renders */}
+							<ArtboardStage
+								stageRef={stageRef}
+								frameRef={frameRef}
+								frameKey={frameKey}
+								width={artboardSize.width}
+								height={artboardSize.height}
+								title={activeFile}
+							/>
 
 							{/* Transparent canvas interaction shield: keeps ALL wheel/pinch/pan gestures on the parent
 							    so panning across the artboard edge never breaks trackpad latching. Steps aside only
@@ -1897,15 +2315,15 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 								)}
 							/>
 
-							{/* Crisp 1× screen-space overlays: hover box, selection ring + handles, annotation pins.
-							    Always stay exact screen pixel sizes regardless of zoom level. */}
+							{/* Crisp 1× screen-space overlays: hover box, selection ring + 8 handles, annotation pins.
+							    No React `style={{ display }}` prop here — visibility is driven purely imperatively via
+							    paintCamera() so React re-renders during streaming can never blink overlays off. */}
 							<div data-slot="design-overlays" className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
 								{/* Hover outline */}
 								<div
 									ref={hoverBoxRef}
 									data-slot="design-hover-box"
-									style={{ display: "none" }}
-									className="pointer-events-none absolute top-0 left-0 box-border border-[1.5px] border-dashed border-sky-500 bg-sky-500/5"
+									className="pointer-events-none absolute top-0 left-0 hidden box-border border-[1.5px] border-dashed border-sky-500 bg-sky-500/5"
 								>
 									<div
 										ref={hoverTagRef}
@@ -1913,44 +2331,32 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 									/>
 								</div>
 
-								{/* Selection ring + 1× tag pill + 1× resize handles */}
+								{/* Selection ring + 1× tag pill + all 8 symmetrical 1× resize handles */}
 								<div
 									ref={selectBoxRef}
 									data-slot="design-select-box"
-									style={{ display: "none" }}
-									className="pointer-events-none absolute top-0 left-0 box-border border-2 border-blue-600 bg-blue-600/5"
+									className="pointer-events-none absolute top-0 left-0 hidden box-border border-2 border-blue-600 bg-blue-600/5"
 								>
 									<div
 										ref={selectTagRef}
 										className="pointer-events-none absolute -top-6 -left-0.5 rounded bg-blue-600 px-1.5 py-0.5 font-mono text-[11px] leading-tight font-semibold whitespace-nowrap text-white shadow-xs"
 									/>
 									{mode === "select" && !inlineEditing ? (
-										<>
+										RESIZE_HANDLES.map((h) => (
 											<div
-												data-handle="e"
-												onPointerDown={onHandlePointerDown("e")}
+												key={h.dir}
+												data-handle={h.dir}
+												onPointerDown={onHandlePointerDown(h.dir)}
 												onPointerMove={onHandlePointerMove}
 												onPointerUp={onHandlePointerUp}
 												onPointerCancel={onHandlePointerUp}
-												className="pointer-events-auto absolute top-1/2 -right-1.5 size-2.5 -translate-y-1/2 cursor-ew-resize rounded-[2px] border-[1.5px] border-blue-600 bg-white shadow-xs"
+												className={cn(
+													"pointer-events-auto absolute size-2 rounded-[2px] border-[1.5px] border-blue-600 bg-white shadow-xs",
+													h.pos,
+													h.cursor,
+												)}
 											/>
-											<div
-												data-handle="s"
-												onPointerDown={onHandlePointerDown("s")}
-												onPointerMove={onHandlePointerMove}
-												onPointerUp={onHandlePointerUp}
-												onPointerCancel={onHandlePointerUp}
-												className="pointer-events-auto absolute -bottom-1.5 left-1/2 size-2.5 -translate-x-1/2 cursor-ns-resize rounded-[2px] border-[1.5px] border-blue-600 bg-white shadow-xs"
-											/>
-											<div
-												data-handle="se"
-												onPointerDown={onHandlePointerDown("se")}
-												onPointerMove={onHandlePointerMove}
-												onPointerUp={onHandlePointerUp}
-												onPointerCancel={onHandlePointerUp}
-												className="pointer-events-auto absolute -right-1.5 -bottom-1.5 size-2.5 cursor-nwse-resize rounded-[2px] border-[1.5px] border-blue-600 bg-white shadow-xs"
-											/>
-										</>
+										))
 									) : null}
 								</div>
 
@@ -1965,13 +2371,12 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 											if (el) pinElsRef.current.set(pin.id, el);
 											else pinElsRef.current.delete(pin.id);
 										}}
-										style={{ display: "none" }}
 										onClick={(e) => {
 											e.stopPropagation();
 											setInspectorOpen(true);
 											setInspectorTab("notes");
 										}}
-										className="pointer-events-auto absolute top-0 left-0 flex h-[22px] min-w-[22px] cursor-pointer items-center justify-center rounded-full border-2 border-white bg-amber-500 px-1 text-[11px] font-bold text-zinc-950 shadow-md transition-colors hover:bg-blue-600 hover:text-white"
+										className="pointer-events-auto absolute top-0 left-0 hidden h-[22px] min-w-[22px] cursor-pointer items-center justify-center rounded-full border-2 border-white bg-amber-500 px-1 text-[11px] font-bold text-zinc-950 shadow-md transition-colors hover:bg-blue-600 hover:text-white"
 									>
 										{idx + 1}
 									</button>
@@ -1981,8 +2386,8 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 					)}
 				</div>
 
-				{/* Right Inspector Panel */}
-				{inspectorOpen ? (
+				{/* Right Inspector Panel (only shown while a design is open so onboarding stays clean and uncluttered) */}
+				{inspectorOpen && bundle ? (
 					<div data-slot="design-inspector" className="flex h-60 shrink-0 flex-col border-t border-line-soft bg-background text-sm @[640px]:h-auto @[640px]:w-72 @[640px]:border-t-0 @[640px]:border-l">
 						<div className="flex flex-none items-center border-b border-line-soft px-2 pt-1.5 pb-1">
 							<Tabs value={inspectorTab} onValueChange={(v) => setInspectorTab(v as InspectorTab)} className="w-full">
@@ -2017,6 +2422,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 												<div className="min-w-0 flex-1">
 													<div className="flex items-center gap-1.5">
 														<Badge variant="secondary" className="font-mono text-xs">&lt;{selection.tag}&gt;</Badge>
+														{selectedDynamic ? <Badge variant="outline" className="text-[10px]">JS</Badge> : null}
 														{selection.lines ? <span className="font-mono text-xs text-muted-foreground">L{selection.lines.start}–{selection.lines.end}</span> : null}
 													</div>
 													<p className="mt-1 truncate font-mono text-[11px] text-muted-foreground" title={selection.selector}>
@@ -2027,10 +2433,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 													variant="ghost"
 													size="icon-xs"
 													aria-label="Clear selection"
-													onClick={() => {
-														void store.updateDesign(tab, { selection: null });
-														frameRef.current?.contentWindow?.postMessage({ type: "select", nodeId: undefined }, "*");
-													}}
+													onClick={clearSelection}
 												>
 													<XIcon />
 												</Button>
@@ -2066,231 +2469,248 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 
 											<Separator />
 
-											{/* Direct Content Editing */}
-											{selectedNode && !selectedNode.void && !selectedNode.selfClosing && selectedNode.children.length === 0 ? (
-												<div className="flex flex-col gap-1">
-													<Label className="text-xs text-muted-foreground">Text</Label>
-													<Textarea
-														key={`${selection.nodeId}:text`}
-														defaultValue={selection.text ?? ""}
-														rows={2}
-														className="min-h-12 resize-y text-xs"
-														onBlur={(e) => applyPatch({ op: "setText", nodeId: selection.nodeId!, text: e.target.value })}
-													/>
-												</div>
-											) : null}
+											{selectedDynamic ? (
+												<p className="text-xs leading-relaxed text-muted-foreground">
+													This element is rendered by JavaScript. Pin a note above or ask the agent in chat to change it in source.
+												</p>
+											) : (
+												<>
+													{/* Direct Content Editing (instant live preview + debounced save) */}
+													{selectedNode && !selectedNode.void && !selectedNode.selfClosing && selectedNode.children.length === 0 ? (
+														<LiveTextInput
+															nodeId={selection.nodeId}
+															value={selection.text ?? ""}
+															onLive={(text) => sendFrame({ type: "live-text", nodeId: selection.nodeId!, text })}
+															onCommit={(text) => applyPatch({ op: "setText", nodeId: selection.nodeId!, text })}
+														/>
+													) : null}
 
-											<PropInput
-												label="Classes"
-												value={selectedClass}
-												placeholder="hero title"
-												onCommit={(v) => applyPatch({ op: "setAttr", nodeId: selection.nodeId!, name: "class", value: v || null })}
-											/>
-
-											{selection.tag === "img" ? (
-												<div className="grid grid-cols-1 gap-2">
 													<PropInput
-														label="Image src"
-														value={selectedSrc}
-														placeholder="./photo.png"
-														onCommit={(v) => applyPatch({ op: "setAttr", nodeId: selection.nodeId!, name: "src", value: v || null })}
+														label="Classes"
+														value={selectedClass}
+														placeholder="hero title"
+														onCommit={(v) => applyPatch({ op: "setAttr", nodeId: selection.nodeId!, name: "class", value: v || null })}
 													/>
-													<PropInput
-														label="Alt text"
-														value={selectedAlt}
-														placeholder="Description"
-														onCommit={(v) => applyPatch({ op: "setAttr", nodeId: selection.nodeId!, name: "alt", value: v || null })}
-													/>
-												</div>
-											) : null}
 
-											{selection.tag === "a" ? (
-												<PropInput
-													label="Link href"
-													value={selectedHref}
-													placeholder="https://..."
-													onCommit={(v) => applyPatch({ op: "setAttr", nodeId: selection.nodeId!, name: "href", value: v || null })}
-												/>
-											) : null}
+													{selection.tag === "img" ? (
+														<div className="grid grid-cols-1 gap-2">
+															<PropInput
+																label="Image src"
+																value={selectedSrc}
+																placeholder="./photo.png"
+																onCommit={(v) => applyPatch({ op: "setAttr", nodeId: selection.nodeId!, name: "src", value: v || null })}
+															/>
+															<PropInput
+																label="Alt text"
+																value={selectedAlt}
+																placeholder="Description"
+																onCommit={(v) => applyPatch({ op: "setAttr", nodeId: selection.nodeId!, name: "alt", value: v || null })}
+															/>
+														</div>
+													) : null}
 
-											<Separator />
+													{selection.tag === "a" ? (
+														<PropInput
+															label="Link href"
+															value={selectedHref}
+															placeholder="https://..."
+															onCommit={(v) => applyPatch({ op: "setAttr", nodeId: selection.nodeId!, name: "href", value: v || null })}
+														/>
+													) : null}
 
-											{/* Typography */}
-											<div className="flex flex-col gap-2">
-												<span className="text-xs font-medium text-foreground">Typography</span>
-												<div className="grid grid-cols-2 gap-2">
-													<PropInput
-														label="Size"
-														value={selection.styles?.fontSize ?? ""}
-														placeholder="16px"
-														onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "font-size": v || null } })}
-													/>
-													<div className="flex flex-col gap-1">
-														<Label className="text-xs text-muted-foreground">Weight</Label>
-														<Select
-															items={WEIGHT_ITEMS}
-															value={WEIGHT_ITEMS.some((w) => w.value === selection.styles?.fontWeight) ? (selection.styles?.fontWeight ?? "") : ""}
-															onValueChange={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "font-weight": v ? String(v) : null } })}
-														>
-															<SelectTrigger size="sm" className="h-7 text-xs">
-																<SelectValue />
-															</SelectTrigger>
-															<SelectContent alignItemWithTrigger={false}>
-																<SelectGroup>
-																	{WEIGHT_ITEMS.map((w) => (
-																		<SelectItem key={w.value || "__def"} value={w.value}>{w.label}</SelectItem>
-																	))}
-																</SelectGroup>
-															</SelectContent>
-														</Select>
+													<Separator />
+
+													{/* Typography */}
+													<div className="flex flex-col gap-2">
+														<span className="text-xs font-medium text-foreground">Typography</span>
+														<div className="grid grid-cols-2 gap-2">
+															<PropInput
+																label="Size"
+																value={selection.styles?.fontSize ?? ""}
+																placeholder="16px"
+																onLive={(v) => liveStyle("font-size", v)}
+																onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "font-size": v || null } })}
+															/>
+															<div className="flex flex-col gap-1">
+																<Label className="text-xs text-muted-foreground">Weight</Label>
+																<Select
+																	items={WEIGHT_ITEMS}
+																	value={WEIGHT_ITEMS.some((w) => w.value === selection.styles?.fontWeight) ? (selection.styles?.fontWeight ?? "") : ""}
+																	onValueChange={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "font-weight": v ? String(v) : null } })}
+																>
+																	<SelectTrigger size="sm" className="h-7 text-xs">
+																		<SelectValue />
+																	</SelectTrigger>
+																	<SelectContent alignItemWithTrigger={false}>
+																		<SelectGroup>
+																			{WEIGHT_ITEMS.map((w) => (
+																				<SelectItem key={w.value || "__def"} value={w.value}>{w.label}</SelectItem>
+																			))}
+																		</SelectGroup>
+																	</SelectContent>
+																</Select>
+															</div>
+														</div>
+														<ColorInput
+															label="Text color"
+															value={selection.styles?.color ?? ""}
+															onLive={(v) => liveStyle("color", v)}
+															onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { color: v || null } })}
+														/>
+														<div className="grid grid-cols-2 gap-2">
+															<PropInput
+																label="Line height"
+																value={selection.styles?.lineHeight ?? ""}
+																placeholder="1.4"
+																onLive={(v) => liveStyle("line-height", v)}
+																onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "line-height": v || null } })}
+															/>
+															<PropInput
+																label="Letter spacing"
+																value={selection.styles?.letterSpacing ?? ""}
+																placeholder="0px"
+																onLive={(v) => liveStyle("letter-spacing", v)}
+																onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "letter-spacing": v || null } })}
+															/>
+														</div>
+														<div className="flex items-center justify-between">
+															<Label className="text-xs text-muted-foreground">Align</Label>
+															<ToggleGroup
+																variant="outline"
+																size="sm"
+																value={selection.styles?.textAlign ? [selection.styles.textAlign] : []}
+																onValueChange={(v) => v[0] && applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "text-align": v[0] } })}
+															>
+																<ToggleGroupItem value="left" aria-label="Align left"><AlignLeftIcon /></ToggleGroupItem>
+																<ToggleGroupItem value="center" aria-label="Align center"><AlignCenterIcon /></ToggleGroupItem>
+																<ToggleGroupItem value="right" aria-label="Align right"><AlignRightIcon /></ToggleGroupItem>
+															</ToggleGroup>
+														</div>
 													</div>
-												</div>
-												<ColorInput
-													label="Text color"
-													value={selection.styles?.color ?? ""}
-													onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { color: v || null } })}
-												/>
-												<div className="grid grid-cols-2 gap-2">
-													<PropInput
-														label="Line height"
-														value={selection.styles?.lineHeight ?? ""}
-														placeholder="1.4"
-														onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "line-height": v || null } })}
-													/>
-													<PropInput
-														label="Letter spacing"
-														value={selection.styles?.letterSpacing ?? ""}
-														placeholder="0px"
-														onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "letter-spacing": v || null } })}
-													/>
-												</div>
-												<div className="flex items-center justify-between">
-													<Label className="text-xs text-muted-foreground">Align</Label>
-													<ToggleGroup
-														variant="outline"
-														size="sm"
-														value={selection.styles?.textAlign ? [selection.styles.textAlign] : []}
-														onValueChange={(v) => v[0] && applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "text-align": v[0] } })}
-													>
-														<ToggleGroupItem value="left" aria-label="Align left"><AlignLeftIcon /></ToggleGroupItem>
-														<ToggleGroupItem value="center" aria-label="Align center"><AlignCenterIcon /></ToggleGroupItem>
-														<ToggleGroupItem value="right" aria-label="Align right"><AlignRightIcon /></ToggleGroupItem>
-													</ToggleGroup>
-												</div>
-											</div>
 
-											<Separator />
+													<Separator />
 
-											{/* Appearance */}
-											<div className="flex flex-col gap-2">
-												<span className="text-xs font-medium text-foreground">Appearance</span>
-												<ColorInput
-													label="Background"
-													value={selection.styles?.backgroundColor ?? ""}
-													onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "background-color": v || null } })}
-												/>
-												<div className="grid grid-cols-2 gap-2">
-													<PropInput
-														label="Radius"
-														value={selection.styles?.borderRadius ?? ""}
-														placeholder="8px"
-														onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "border-radius": v || null } })}
-													/>
-													<PropInput
-														label="Opacity"
-														value={selection.styles?.opacity ?? ""}
-														placeholder="1"
-														onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { opacity: v || null } })}
-													/>
-												</div>
-												<PropInput
-													label="Border"
-													value={selection.styles?.border ?? ""}
-													placeholder="1px solid #e4e4e7"
-													onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { border: v || null } })}
-												/>
-											</div>
-
-											<Separator />
-
-											{/* Layout & Spacing */}
-											<div className="flex flex-col gap-2">
-												<span className="text-xs font-medium text-foreground">Layout & Spacing</span>
-												<div className="grid grid-cols-2 gap-2">
-													<PropInput
-														label="Width"
-														value={selection.styles?.width ?? ""}
-														placeholder="auto"
-														onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { width: v || null } })}
-													/>
-													<PropInput
-														label="Height"
-														value={selection.styles?.height ?? ""}
-														placeholder="auto"
-														onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { height: v || null } })}
-													/>
-													<PropInput
-														label="Padding"
-														value={selection.styles?.padding ?? ""}
-														placeholder="16px"
-														onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { padding: v || null } })}
-													/>
-													<PropInput
-														label="Margin"
-														value={selection.styles?.margin ?? ""}
-														placeholder="0px"
-														onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { margin: v || null } })}
-													/>
-													<PropInput
-														label="Gap"
-														value={selection.styles?.gap ?? ""}
-														placeholder="12px"
-														onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { gap: v || null } })}
-													/>
-													<div className="flex flex-col gap-1">
-														<Label className="text-xs text-muted-foreground">Display</Label>
-														<Select
-															items={DISPLAY_ITEMS}
-															value={DISPLAY_ITEMS.some((d) => d.value === selection.styles?.display) ? (selection.styles?.display ?? "") : ""}
-															onValueChange={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { display: v ? String(v) : null } })}
-														>
-															<SelectTrigger size="sm" className="h-7 text-xs">
-																<SelectValue />
-															</SelectTrigger>
-															<SelectContent alignItemWithTrigger={false}>
-																<SelectGroup>
-																	{DISPLAY_ITEMS.map((d) => (
-																		<SelectItem key={d.value || "__def"} value={d.value}>{d.label}</SelectItem>
-																	))}
-																</SelectGroup>
-															</SelectContent>
-														</Select>
+													{/* Appearance */}
+													<div className="flex flex-col gap-2">
+														<span className="text-xs font-medium text-foreground">Appearance</span>
+														<ColorInput
+															label="Background"
+															value={selection.styles?.backgroundColor ?? ""}
+															onLive={(v) => liveStyle("background-color", v)}
+															onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "background-color": v || null } })}
+														/>
+														<div className="grid grid-cols-2 gap-2">
+															<PropInput
+																label="Radius"
+																value={selection.styles?.borderRadius ?? ""}
+																placeholder="8px"
+																onLive={(v) => liveStyle("border-radius", v)}
+																onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "border-radius": v || null } })}
+															/>
+															<PropInput
+																label="Opacity"
+																value={selection.styles?.opacity ?? ""}
+																placeholder="1"
+																onLive={(v) => liveStyle("opacity", v)}
+																onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { opacity: v || null } })}
+															/>
+														</div>
+														<PropInput
+															label="Border"
+															value={selection.styles?.border ?? ""}
+															placeholder="1px solid #e4e4e7"
+															onLive={(v) => liveStyle("border", v)}
+															onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { border: v || null } })}
+														/>
 													</div>
-												</div>
-											</div>
 
-											<Separator />
+													<Separator />
 
-											{/* Structural Actions */}
-											<div className="flex items-center gap-1">
-												<HoverTooltip>
-													<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Move element up" onClick={() => applyPatch({ op: "move", nodeId: selection.nodeId!, direction: "up" })} />}><ArrowUpIcon /></TooltipTrigger>
-													<TooltipContent>Move earlier</TooltipContent>
-												</HoverTooltip>
-												<HoverTooltip>
-													<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Move element down" onClick={() => applyPatch({ op: "move", nodeId: selection.nodeId!, direction: "down" })} />}><ArrowDownIcon /></TooltipTrigger>
-													<TooltipContent>Move later</TooltipContent>
-												</HoverTooltip>
-												<HoverTooltip>
-													<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Duplicate element" onClick={() => applyPatch({ op: "duplicate", nodeId: selection.nodeId! })} />}><CopyIcon /></TooltipTrigger>
-													<TooltipContent>Duplicate</TooltipContent>
-												</HoverTooltip>
-												<span className="flex-1" />
-												<HoverTooltip>
-													<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Delete element" className="text-destructive" onClick={() => applyPatch({ op: "delete", nodeId: selection.nodeId! })} />}><Trash2Icon /></TooltipTrigger>
-													<TooltipContent>Delete element</TooltipContent>
-												</HoverTooltip>
-											</div>
+													{/* Layout & Spacing */}
+													<div className="flex flex-col gap-2">
+														<span className="text-xs font-medium text-foreground">Layout & Spacing</span>
+														<div className="grid grid-cols-2 gap-2">
+															<PropInput
+																label="Width"
+																value={selection.styles?.width ?? ""}
+																placeholder="auto"
+																onLive={(v) => liveStyle("width", v)}
+																onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { width: v || null } })}
+															/>
+															<PropInput
+																label="Height"
+																value={selection.styles?.height ?? ""}
+																placeholder="auto"
+																onLive={(v) => liveStyle("height", v)}
+																onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { height: v || null } })}
+															/>
+															<PropInput
+																label="Padding"
+																value={selection.styles?.padding ?? ""}
+																placeholder="16px"
+																onLive={(v) => liveStyle("padding", v)}
+																onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { padding: v || null } })}
+															/>
+															<PropInput
+																label="Margin"
+																value={selection.styles?.margin ?? ""}
+																placeholder="0px"
+																onLive={(v) => liveStyle("margin", v)}
+																onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { margin: v || null } })}
+															/>
+															<PropInput
+																label="Gap"
+																value={selection.styles?.gap ?? ""}
+																placeholder="12px"
+																onLive={(v) => liveStyle("gap", v)}
+																onCommit={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { gap: v || null } })}
+															/>
+															<div className="flex flex-col gap-1">
+																<Label className="text-xs text-muted-foreground">Display</Label>
+																<Select
+																	items={DISPLAY_ITEMS}
+																	value={DISPLAY_ITEMS.some((d) => d.value === selection.styles?.display) ? (selection.styles?.display ?? "") : ""}
+																	onValueChange={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { display: v ? String(v) : null } })}
+																>
+																	<SelectTrigger size="sm" className="h-7 text-xs">
+																		<SelectValue />
+																	</SelectTrigger>
+																	<SelectContent alignItemWithTrigger={false}>
+																		<SelectGroup>
+																			{DISPLAY_ITEMS.map((d) => (
+																				<SelectItem key={d.value || "__def"} value={d.value}>{d.label}</SelectItem>
+																			))}
+																		</SelectGroup>
+																	</SelectContent>
+																</Select>
+															</div>
+														</div>
+													</div>
+
+													<Separator />
+
+													{/* Structural Actions */}
+													<div className="flex items-center gap-1">
+														<HoverTooltip>
+															<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Move element up" onClick={() => applyPatch({ op: "move", nodeId: selection.nodeId!, direction: "up" })} />}><ArrowUpIcon /></TooltipTrigger>
+															<TooltipContent>Move earlier</TooltipContent>
+														</HoverTooltip>
+														<HoverTooltip>
+															<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Move element down" onClick={() => applyPatch({ op: "move", nodeId: selection.nodeId!, direction: "down" })} />}><ArrowDownIcon /></TooltipTrigger>
+															<TooltipContent>Move later</TooltipContent>
+														</HoverTooltip>
+														<HoverTooltip>
+															<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Duplicate element" onClick={() => applyPatch({ op: "duplicate", nodeId: selection.nodeId! })} />}><CopyIcon /></TooltipTrigger>
+															<TooltipContent>Duplicate</TooltipContent>
+														</HoverTooltip>
+														<span className="flex-1" />
+														<HoverTooltip>
+															<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Delete element" className="text-destructive" onClick={() => applyPatch({ op: "delete", nodeId: selection.nodeId! })} />}><Trash2Icon /></TooltipTrigger>
+															<TooltipContent>Delete element</TooltipContent>
+														</HoverTooltip>
+													</div>
+												</>
+											)}
 										</>
 									) : (
 										<Empty className="py-10">

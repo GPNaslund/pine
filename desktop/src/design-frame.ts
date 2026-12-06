@@ -1,9 +1,8 @@
 // The sandboxed artboard frame (design.html). Loaded inside `<iframe sandbox="allow-scripts">`
-// with an opaque origin and strict DESIGN_CSP (`script-src 'self'`, `connect-src 'none'`).
-// Receives instrumented HTML + local assets from Design.tsx via postMessage, renders the design
-// with persistent blob URL caching (zero image flashing on edits), and answers fast hit-tests,
-// element measurements, inline text editing, and live resize previews so Design.tsx can render
-// crisp 1× screen-space selection rings, handles, labels, and annotation pins at any zoom level.
+// with an opaque origin and strict DESIGN_CSP (`script-src 'self' blob: 'unsafe-eval'`,
+// `connect-src 'none'`). All communication with Design.tsx flows over a private MessageChannel
+// port transferred on boot before any design script runs, so design JavaScript can never spoof
+// host messages or trigger file writes.
 import { rewriteCssUrls } from "../../src/design.ts";
 
 type ToolMode = "select" | "annotate" | "preview";
@@ -24,8 +23,10 @@ type InMsg =
 	| { type: "hover-clear" }
 	| { type: "pick"; x: number; y: number; annotate?: boolean }
 	| { type: "dblclick"; x: number; y: number }
-	| { type: "resize-preview"; nodeId: string; width?: string; height?: string }
-	| { type: "resize-commit"; nodeId: string; width?: string; height?: string }
+	| { type: "live-text"; nodeId: string; text: string }
+	| { type: "live-style"; nodeId: string; styles: Record<string, string | null> }
+	| { type: "resize-preview"; nodeId: string; width?: string; height?: string; left?: string; top?: string }
+	| { type: "resize-commit"; nodeId: string; width?: string; height?: string; left?: string; top?: string }
 	| { type: "measure"; selectedId?: string; pinNodeIds?: string[] };
 
 interface BoxRect {
@@ -37,6 +38,7 @@ interface BoxRect {
 
 interface ElementInfo {
 	nodeId: string;
+	dynamic?: boolean;
 	tag: string;
 	id?: string;
 	classes: string[];
@@ -49,7 +51,11 @@ interface ElementInfo {
 	rect: BoxRect;
 }
 
-const tell = (msg: Record<string, unknown>) => window.parent.postMessage(msg, "*");
+// Private MessageChannel port transferred from Design.tsx before any design script executes.
+let hostPort: MessagePort | null = null;
+const tell = (msg: Record<string, unknown>) => {
+	if (hostPort) hostPort.postMessage(msg);
+};
 
 let currentFile = "";
 let mode: ToolMode = "select";
@@ -58,28 +64,64 @@ let lastHoverId: string | undefined;
 let editingEl: HTMLElement | undefined;
 let editingOrigText = "";
 let pinNodeIds: string[] = [];
+let renderSeq = 0;
+
+// Runtime IDs for dynamically JS-created DOM nodes (e.g. React/Vue/Chart elements without data-pine-id).
+let dynSeq = 0;
+const dynByEl = new WeakMap<Element, string>();
+const dynById = new Map<string, Element>();
+
+function idOf(el: Element): { id: string; dynamic: boolean } {
+	const staticId = el.getAttribute("data-pine-id");
+	if (staticId) return { id: staticId, dynamic: false };
+	let dyn = dynByEl.get(el);
+	if (!dyn) {
+		dyn = `dyn${++dynSeq}`;
+		dynByEl.set(el, dyn);
+		dynById.set(dyn, el);
+	}
+	return { id: dyn, dynamic: true };
+}
 
 // Persistent asset blob cache keyed by relative path so edits that don't touch images/fonts
 // keep the exact same blob URLs (eliminating image flicker and redundant base64 decoding).
 const blobCache = new Map<string, { mime: string; data: string; url: string }>();
+const scriptBlobUrls: string[] = [];
 
 // ---- Element inspection helpers ----------------------------------------------------------------
 
 const findEl = (nodeId: string | undefined): HTMLElement | SVGElement | undefined => {
 	if (!nodeId) return undefined;
+	if (nodeId.startsWith("dyn")) {
+		const dyn = dynById.get(nodeId);
+		if (dyn && dyn.isConnected && (dyn instanceof HTMLElement || dyn instanceof SVGElement)) return dyn;
+		return undefined;
+	}
 	const found = document.querySelector(`[data-pine-id="${CSS.escape(nodeId)}"]`);
 	return found instanceof HTMLElement || found instanceof SVGElement ? found : undefined;
 };
 
 function designTarget(raw: EventTarget | null): HTMLElement | SVGElement | undefined {
 	let cur = raw instanceof Node ? raw : null;
+	let fallback: HTMLElement | SVGElement | undefined;
 	while (cur) {
-		if ((cur instanceof HTMLElement || cur instanceof SVGElement) && cur.hasAttribute("data-pine-id")) {
-			return cur;
+		if (cur instanceof HTMLElement || cur instanceof SVGElement) {
+			const tag = cur.tagName.toLowerCase();
+			if (tag === "html" || tag === "body") break;
+			if (!fallback) fallback = cur;
+			if (cur.hasAttribute("data-pine-id")) {
+				// If we hit a small static element directly or an ancestor of a JS-rendered subtree,
+				// prefer the actual clicked JS element over an opaque `#root` wrapper so users can inspect
+				// React/JS-rendered components accurately!
+				if (fallback !== cur && (cur.id === "root" || cur.id === "app" || cur.children.length > 0)) {
+					return fallback;
+				}
+				return cur;
+			}
 		}
 		cur = cur.parentNode;
 	}
-	return undefined;
+	return fallback;
 }
 
 function elementAt(x: number, y: number): HTMLElement | SVGElement | undefined {
@@ -134,7 +176,7 @@ function rgbToHex(color: string): string {
 }
 
 function describeElement(el: HTMLElement | SVGElement): ElementInfo {
-	const nodeId = el.getAttribute("data-pine-id") ?? "";
+	const { id: nodeId, dynamic } = idOf(el);
 	const tag = el.tagName.toLowerCase();
 	const id = el.id ? el.id.slice(0, 120) : undefined;
 	const classes = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 30) : [];
@@ -155,6 +197,9 @@ function describeElement(el: HTMLElement | SVGElement): ElementInfo {
 		border: cs.borderWidth !== "0px" ? `${cs.borderWidth} ${cs.borderStyle} ${rgbToHex(cs.borderColor)}` : "none",
 		opacity: cs.opacity,
 		display: cs.display,
+		position: cs.position,
+		left: cs.left,
+		top: cs.top,
 		gap: cs.gap,
 		width: `${Math.round(rect.width)}px`,
 		height: `${Math.round(rect.height)}px`,
@@ -171,6 +216,7 @@ function describeElement(el: HTMLElement | SVGElement): ElementInfo {
 	const text = (el instanceof HTMLElement ? el.innerText : el.textContent ?? "").trim().slice(0, 500);
 	return {
 		nodeId,
+		...(dynamic ? { dynamic: true } : {}),
 		tag,
 		...(id ? { id } : {}),
 		classes,
@@ -203,7 +249,7 @@ function emitRects() {
 	const selRect = selEl ? rectOf(selEl) : null;
 	tell({
 		type: "rects",
-		selected: selEl && selRect ? { nodeId: selectedId, rect: selRect, label: labelOf(selEl, selRect) } : null,
+		selected: selEl && selRect ? { nodeId: selectedId, rect: selRect, label: labelOf(selEl, selRect), dynamic: selectedId?.startsWith("dyn") || false } : null,
 		pinRects: measurePinRects(pinNodeIds),
 	});
 }
@@ -228,7 +274,7 @@ function finishInlineEdit(commit: boolean) {
 }
 
 function startInlineEdit(el: HTMLElement) {
-	if (el.children.length > 0) return;
+	if (!el.hasAttribute("data-pine-id") || el.children.length > 0) return;
 	finishInlineEdit(true);
 	editingEl = el;
 	editingOrigText = (el.innerText ?? "").replace(/\r/g, "");
@@ -366,7 +412,7 @@ window.addEventListener(
 	{ passive: false, capture: true } as AddEventListenerOptions,
 );
 
-// ---- Rendering documents into the sandboxed frame ----------------------------------------------
+// ---- Rendering documents & safely executing local JavaScript inside the sandbox ----------------
 
 function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
 	const bin = atob(b64);
@@ -376,7 +422,6 @@ function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
 }
 
 function buildAssetUrls(assets: Record<string, { mime: string; data: string }>): Record<string, string> {
-	// Revoke entries that are no longer referenced by the current bundle.
 	for (const [rel, cached] of blobCache) {
 		if (!(rel in assets)) {
 			URL.revokeObjectURL(cached.url);
@@ -384,7 +429,6 @@ function buildAssetUrls(assets: Record<string, { mime: string; data: string }>):
 		}
 	}
 	const map: Record<string, string> = {};
-	// First pass: non-CSS assets (images, fonts).
 	for (const [rel, info] of Object.entries(assets)) {
 		if (rel.toLowerCase().endsWith(".css")) continue;
 		const prev = blobCache.get(rel);
@@ -397,7 +441,6 @@ function buildAssetUrls(assets: Record<string, { mime: string; data: string }>):
 		blobCache.set(rel, { mime: info.mime, data: info.data, url });
 		map[rel] = url;
 	}
-	// Second pass: CSS files with relative url(...) rewritten to blob URLs.
 	for (const [rel, info] of Object.entries(assets)) {
 		if (!rel.toLowerCase().endsWith(".css")) continue;
 		const rawCss = new TextDecoder().decode(base64ToBytes(info.data));
@@ -415,15 +458,81 @@ function buildAssetUrls(assets: Record<string, { mime: string; data: string }>):
 	return map;
 }
 
-function renderDocument(msg: Extract<InMsg, { type: "render" }>) {
+function isExecutableScriptType(typeAttr: string | null): "classic" | "module" | "data" {
+	const t = (typeAttr ?? "").trim().toLowerCase();
+	if (!t || t === "text/javascript" || t === "application/javascript" || t === "application/ecmascript" || t === "text/ecmascript") {
+		return "classic";
+	}
+	if (t === "module") return "module";
+	return "data";
+}
+
+function waitForLink(link: HTMLLinkElement): Promise<void> {
+	return new Promise((resolve) => {
+		const done = () => resolve();
+		const timer = window.setTimeout(done, 450);
+		link.addEventListener("load", () => (clearTimeout(timer), done()), { once: true });
+		link.addEventListener("error", () => (clearTimeout(timer), done()), { once: true });
+	});
+}
+
+function runBlobScript(src: string, isModule: boolean): Promise<void> {
+	return new Promise((resolve) => {
+		const el = document.createElement("script");
+		el.setAttribute("data-pine-design-script", "1");
+		if (isModule) el.type = "module";
+		el.src = src;
+		const done = () => resolve();
+		const timer = window.setTimeout(done, 4000);
+		el.addEventListener("load", () => (clearTimeout(timer), done()), { once: true });
+		el.addEventListener("error", () => (clearTimeout(timer), done()), { once: true });
+		document.body.appendChild(el);
+	});
+}
+
+function bindInlineEventHandlers(root: ParentNode) {
+	const all = root.querySelectorAll("*");
+	const check = (el: Element) => {
+		for (const attr of [...el.attributes]) {
+			const name = attr.name.toLowerCase();
+			if (!name.startsWith("on") || name.length <= 2) continue;
+			const code = attr.value;
+			el.removeAttribute(attr.name);
+			try {
+				const fn = new Function("event", code) as (ev: Event) => unknown;
+				el.addEventListener(name.slice(2), (ev) => {
+					try {
+						fn.call(el, ev);
+					} catch {
+						// ignore design handler runtime error
+					}
+				});
+			} catch {
+				// ignore invalid handler syntax
+			}
+		}
+	};
+	if (root instanceof Element) check(root);
+	for (const el of all) check(el);
+}
+
+let lastHeadSignature = "";
+
+async function renderDocument(msg: Extract<InMsg, { type: "render" }>) {
+	const seq = ++renderSeq;
 	finishInlineEdit(false);
 	currentFile = msg.file;
 	mode = msg.mode;
 	selectedId = msg.selectedId;
 	pinNodeIds = msg.pinNodeIds ?? [];
 	lastHoverId = undefined;
+	dynById.clear();
 	const scrollX = window.scrollX;
 	const scrollY = window.scrollY;
+
+	// Revoke any previous ephemeral inline-script blob URLs.
+	for (const u of scriptBlobUrls.splice(0)) URL.revokeObjectURL(u);
+	for (const old of document.querySelectorAll("[data-pine-design-script]")) old.remove();
 
 	let html = msg.html;
 	const assets = msg.assets ?? {};
@@ -433,27 +542,99 @@ function renderDocument(msg: Extract<InMsg, { type: "render" }>) {
 	}
 
 	const parsed = new DOMParser().parseFromString(html, "text/html");
-	for (const s of parsed.querySelectorAll("script")) s.remove();
 
-	// FOUC-free style swap: append new <head> styles/links BEFORE removing previous ones.
-	const prevHead = [...document.head.querySelectorAll("[data-pine-design-head]")];
-	for (const child of [...parsed.head.children]) {
-		const tag = child.tagName.toLowerCase();
-		if (tag === "style" || tag === "link") {
-			const adopted = document.importNode(child, true);
-			adopted.setAttribute("data-pine-design-head", "1");
-			document.head.appendChild(adopted);
+	// Scripting IS enabled in this frame — remove <noscript> fallback blocks so Claude/SPA exports
+	// never display "This page requires JavaScript to display."
+	for (const ns of parsed.querySelectorAll("noscript")) ns.remove();
+
+	// Collect executable <script> tags in document order (head + body), keeping data scripts in place.
+	interface PendingScript {
+		kind: "classic" | "module";
+		src?: string;
+		code?: string;
+	}
+	const pendingScripts: PendingScript[] = [];
+	const externalScripts: string[] = [];
+	for (const s of [...parsed.querySelectorAll("script")]) {
+		const kind = isExecutableScriptType(s.getAttribute("type"));
+		if (kind === "data") continue;
+		const srcAttr = s.getAttribute("src")?.trim();
+		s.remove();
+		if (srcAttr) {
+			if (srcAttr.startsWith("blob:")) {
+				pendingScripts.push({ kind, src: srcAttr });
+			} else if (/^https?:\/\//i.test(srcAttr) || srcAttr.startsWith("//")) {
+				externalScripts.push(srcAttr);
+			}
+		} else {
+			const code = s.textContent ?? "";
+			if (code.trim()) pendingScripts.push({ kind, code });
 		}
 	}
 
-	// Copy body attributes (class, style, data-*) and body contents.
-	for (const attr of [...document.body.attributes]) document.body.removeAttribute(attr.name);
-	for (const attr of [...parsed.body.attributes]) {
-		if (!attr.name.toLowerCase().startsWith("on")) document.body.setAttribute(attr.name, attr.value);
+	// Copy <html> attributes (e.g. class="dark", style, data-theme) so theme selectors work cleanly.
+	for (const attr of [...document.documentElement.attributes]) {
+		if (attr.name !== "lang") document.documentElement.removeAttribute(attr.name);
 	}
+	for (const attr of [...parsed.documentElement.attributes]) {
+		if (!attr.name.toLowerCase().startsWith("on")) document.documentElement.setAttribute(attr.name, attr.value);
+	}
+
+	// Compute a signature for <head> styles/links/data-scripts so unchanged CSS is NEVER re-parsed or flashed.
+	const headNodes = [...parsed.head.children].filter((c) => {
+		const tag = c.tagName.toLowerCase();
+		return tag === "style" || tag === "link" || tag === "script";
+	});
+	const nextHeadSig = headNodes.map((n) => n.outerHTML).join("\n");
+	if (nextHeadSig !== lastHeadSignature) {
+		const prevHead = [...document.head.querySelectorAll("[data-pine-design-head]")];
+		const linkWaits: Promise<void>[] = [];
+		for (const child of headNodes) {
+			const adopted = document.importNode(child, true);
+			adopted.setAttribute("data-pine-design-head", "1");
+			if (adopted instanceof HTMLLinkElement && adopted.rel.toLowerCase().includes("stylesheet") && adopted.href.startsWith("blob:")) {
+				linkWaits.push(waitForLink(adopted));
+			}
+			document.head.appendChild(adopted);
+		}
+		if (linkWaits.length) await Promise.all(linkWaits);
+		if (seq !== renderSeq) return;
+		for (const old of prevHead) old.remove();
+		lastHeadSignature = nextHeadSig;
+	}
+
+	// Copy body attributes and body contents.
+	for (const attr of [...document.body.attributes]) document.body.removeAttribute(attr.name);
+	for (const attr of [...parsed.body.attributes]) document.body.setAttribute(attr.name, attr.value);
 	document.body.replaceChildren(...[...parsed.body.childNodes].map((n) => document.importNode(n, true)));
-	for (const old of prevHead) old.remove();
+	bindInlineEventHandlers(document.body);
 	window.scrollTo(scrollX, scrollY);
+
+	// Execute design scripts sequentially via blob: URLs (allowed by DESIGN_CSP `script-src 'self' blob:`).
+	if (pendingScripts.length) {
+		for (const ps of pendingScripts) {
+			if (seq !== renderSeq) return;
+			if (ps.src) {
+				await runBlobScript(ps.src, ps.kind === "module");
+			} else if (ps.code) {
+				const url = URL.createObjectURL(new Blob([ps.code], { type: "text/javascript; charset=utf-8" }));
+				scriptBlobUrls.push(url);
+				await runBlobScript(url, ps.kind === "module");
+			}
+		}
+		if (seq !== renderSeq) return;
+		try {
+			document.dispatchEvent(new Event("DOMContentLoaded", { bubbles: true }));
+			window.dispatchEvent(new Event("load"));
+		} catch {
+			// ignore design lifecycle errors
+		}
+		// Give React / JS scripts a frame to flush initial render before measuring.
+		await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+		if (seq !== renderSeq) return;
+		// Re-bind any `on*` inline handlers inserted dynamically via innerHTML so they work cleanly under CSP.
+		bindInlineEventHandlers(document.body);
+	}
 
 	const selEl = findEl(selectedId);
 	if (selEl) tell({ type: "selected", selection: describeElement(selEl), silent: true });
@@ -461,25 +642,45 @@ function renderDocument(msg: Extract<InMsg, { type: "render" }>) {
 	tell({
 		type: "rendered",
 		file: currentFile,
+		hasScripts: pendingScripts.length > 0,
+		externalScripts,
 		scrollWidth: document.documentElement.scrollWidth,
 		scrollHeight: document.documentElement.scrollHeight,
-		selected: selEl && selRect ? { nodeId: selectedId, rect: selRect, label: labelOf(selEl, selRect) } : null,
+		selected: selEl && selRect ? { nodeId: selectedId, rect: selRect, label: labelOf(selEl, selRect), dynamic: selectedId?.startsWith("dyn") || false } : null,
 		pinRects: measurePinRects(pinNodeIds),
 	});
-	// Re-measure once webfonts finish loading in case typography shifts element rects.
 	if (document.fonts?.ready) {
 		void document.fonts.ready.then(() => {
-			if (currentFile === msg.file) emitRects();
+			if (seq === renderSeq && currentFile === msg.file) emitRects();
 		});
+	}
+	if (pendingScripts.length) {
+		const initialHeight = document.documentElement.scrollHeight;
+		window.setTimeout(() => {
+			if (seq !== renderSeq || currentFile !== msg.file) return;
+			const nextHeight = document.documentElement.scrollHeight;
+			if (Math.abs(nextHeight - initialHeight) > 16) {
+				const curEl = findEl(selectedId);
+				const curRect = curEl ? rectOf(curEl) : null;
+				tell({
+					type: "rendered",
+					file: currentFile,
+					hasScripts: true,
+					externalScripts,
+					scrollWidth: document.documentElement.scrollWidth,
+					scrollHeight: nextHeight,
+					selected: curEl && curRect ? { nodeId: selectedId, rect: curRect, label: labelOf(curEl, curRect), dynamic: selectedId?.startsWith("dyn") || false } : null,
+					pinRects: measurePinRects(pinNodeIds),
+				});
+			}
+		}, 250);
 	}
 }
 
-window.addEventListener("message", (e: MessageEvent<InMsg>) => {
-	if (e.source !== window.parent) return;
-	const m = e.data;
+function handleMessage(m: InMsg) {
 	if (!m || typeof m !== "object") return;
 	if (m.type === "render") {
-		renderDocument(m);
+		void renderDocument(m);
 		return;
 	}
 	if (m.type === "select") {
@@ -497,15 +698,16 @@ window.addEventListener("message", (e: MessageEvent<InMsg>) => {
 	if (m.type === "hover") {
 		if (mode === "preview" || editingEl) return;
 		const el = elementAt(m.x, m.y);
-		const id = el?.getAttribute("data-pine-id") ?? undefined;
+		const info = el ? idOf(el) : undefined;
+		const id = info?.id;
 		if (id === lastHoverId) return;
 		lastHoverId = id;
-		if (!el || id === selectedId) {
+		if (!el || !id || id === selectedId) {
 			tell({ type: "hovered", target: null });
 			return;
 		}
 		const rect = rectOf(el);
-		tell({ type: "hovered", target: rect.width > 0 || rect.height > 0 ? { nodeId: id, rect, label: labelOf(el, rect) } : null });
+		tell({ type: "hovered", target: rect.width > 0 || rect.height > 0 ? { nodeId: id, rect, label: labelOf(el, rect), dynamic: info?.dynamic } : null });
 		return;
 	}
 	if (m.type === "hover-clear") {
@@ -537,9 +739,29 @@ window.addEventListener("message", (e: MessageEvent<InMsg>) => {
 		if (mode !== "select") return;
 		const el = elementAt(m.x, m.y);
 		if (!(el instanceof HTMLElement)) return;
-		selectedId = el.getAttribute("data-pine-id") ?? undefined;
-		tell({ type: "selected", selection: describeElement(el), silent: true });
-		startInlineEdit(el);
+		const info = describeElement(el);
+		selectedId = info.nodeId;
+		tell({ type: "selected", selection: info, silent: true });
+		if (!info.dynamic) startInlineEdit(el);
+		return;
+	}
+	if (m.type === "live-text") {
+		const el = findEl(m.nodeId);
+		if (!el) return;
+		el.textContent = m.text;
+		const rect = rectOf(el);
+		tell({ type: "selected-rect", nodeId: m.nodeId, rect, label: labelOf(el, rect), dynamic: m.nodeId.startsWith("dyn") });
+		return;
+	}
+	if (m.type === "live-style") {
+		const el = findEl(m.nodeId);
+		if (!el) return;
+		for (const [k, v] of Object.entries(m.styles)) {
+			if (v === null || v === "") el.style.removeProperty(k);
+			else el.style.setProperty(k, v);
+		}
+		const rect = rectOf(el);
+		tell({ type: "selected-rect", nodeId: m.nodeId, rect, label: labelOf(el, rect), dynamic: m.nodeId.startsWith("dyn") });
 		return;
 	}
 	if (m.type === "resize-preview") {
@@ -547,8 +769,10 @@ window.addEventListener("message", (e: MessageEvent<InMsg>) => {
 		if (!el) return;
 		if (m.width !== undefined) el.style.width = m.width;
 		if (m.height !== undefined) el.style.height = m.height;
+		if (m.left !== undefined) el.style.left = m.left;
+		if (m.top !== undefined) el.style.top = m.top;
 		const rect = rectOf(el);
-		tell({ type: "selected-rect", nodeId: m.nodeId, rect, label: labelOf(el, rect) });
+		tell({ type: "selected-rect", nodeId: m.nodeId, rect, label: labelOf(el, rect), dynamic: m.nodeId.startsWith("dyn") });
 		return;
 	}
 	if (m.type === "resize-commit") {
@@ -560,6 +784,8 @@ window.addEventListener("message", (e: MessageEvent<InMsg>) => {
 			nodeId: m.nodeId,
 			...(m.width !== undefined ? { width: `${Math.round(rect.width)}px` } : {}),
 			...(m.height !== undefined ? { height: `${Math.round(rect.height)}px` } : {}),
+			...(m.left !== undefined ? { left: m.left } : {}),
+			...(m.top !== undefined ? { top: m.top } : {}),
 		});
 		return;
 	}
@@ -568,6 +794,21 @@ window.addEventListener("message", (e: MessageEvent<InMsg>) => {
 		if (m.pinNodeIds) pinNodeIds = m.pinNodeIds;
 		emitRects();
 	}
-});
+}
 
-tell({ type: "booted" });
+// One-time bootstrap handshake: receive the private MessageChannel port before any design script runs.
+const onBootstrap = (e: MessageEvent) => {
+	if (e.source !== window.parent) return;
+	const m = e.data;
+	if (!m || typeof m !== "object") return;
+	if (m.type === "init-port" && e.ports[0]) {
+		window.removeEventListener("message", onBootstrap);
+		hostPort = e.ports[0];
+		hostPort.onmessage = (pe: MessageEvent<InMsg>) => handleMessage(pe.data);
+		hostPort.start();
+		tell({ type: "port-ready" });
+	}
+};
+window.addEventListener("message", onBootstrap);
+
+window.parent.postMessage({ type: "booted" }, "*");

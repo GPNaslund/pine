@@ -174,4 +174,14 @@ test("/design supports @file syntax, folder paths, and file rename/duplicate/del
 
 	await api.changeFiles(tab.agent, tab.session, { op: "delete", paths: [copied.paths[0]] });
 	assert.equal(fs.existsSync(path.join(folder, copied.paths[0])), false);
+
+	// Switching to a different design file clears stale element selection from the previous file.
+	fs.writeFileSync(path.join(folder, "designs/second.html"), `<!doctype html><html><body><h1>Second</h1></body></html>`);
+	await p.store.updateDesign(tab, {
+		selection: { file: "designs/launch.html", nodeId: "dyn1", tag: "h1", classes: [], selector: "#title" },
+	});
+	assert.equal(tab.design.selection?.nodeId, "dyn1");
+	await p.store.openDesign(tab, "designs/second.html");
+	assert.equal(tab.design.activeFile, "designs/second.html");
+	assert.equal(tab.design.selection, undefined, "stale selection cleared when switching design files");
 });

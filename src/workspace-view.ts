@@ -998,6 +998,8 @@ export function prepareHomeDownload(places: HomePlaces, rel: unknown, opts?: { m
 const DESIGN_SKIP_DIRS = new Set([".git", "node_modules", ".pine", "dist", "build", ".next", ".nuxt", ".svelte-kit", ".cache", "coverage", "out"]);
 const DESIGN_MIME: Record<string, string> = {
 	".css": "text/css; charset=utf-8",
+	".js": "text/javascript; charset=utf-8",
+	".mjs": "text/javascript; charset=utf-8",
 	".svg": "image/svg+xml",
 	".png": "image/png",
 	".jpg": "image/jpeg",
@@ -1079,7 +1081,7 @@ export interface DesignBundle {
 export function bundleDesignFile(root: string, rel: string, opts: { maxAssets?: number; maxTotalBytes?: number } = {}): DesignBundle | undefined {
 	const cleaned = cleanDesignFile(rel);
 	if (!cleaned) return undefined;
-	const doc = readText(root, cleaned, MAX_EDIT);
+	const doc = readText(root, cleaned, Math.max(MAX_EDIT, 6 * 1024 * 1024));
 	if (!doc || doc.binary || doc.text === undefined) return undefined;
 	const maxAssets = opts.maxAssets ?? 60;
 	const maxTotalBytes = opts.maxTotalBytes ?? 12 * 1024 * 1024;

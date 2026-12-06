@@ -215,7 +215,7 @@ export function sanitizeSelection(raw: unknown): DesignSelection | undefined {
 	const tag = cleanLine(r.tag, 40).toLowerCase();
 	const selector = cleanLine(r.selector, 300);
 	if (!file || !tag || !selector) return undefined;
-	const nodeId = typeof r.nodeId === "string" && /^n\d{1,6}$/.test(r.nodeId) ? r.nodeId : undefined;
+	const nodeId = typeof r.nodeId === "string" && /^(?:n|dyn)\d{1,6}$/.test(r.nodeId) ? r.nodeId : undefined;
 	const id = cleanLine(r.id, 120) || undefined;
 	const classes = Array.isArray(r.classes) ? r.classes.map((c) => cleanLine(c, 80)).filter(Boolean).slice(0, 30) : [];
 	const lines = cleanLines(r.lines);
@@ -237,7 +237,7 @@ export function sanitizePin(raw: unknown): DesignPin | undefined {
 	const selector = cleanLine(r.selector, 300);
 	const note = cleanBlock(r.note, 2000);
 	if (!id || !file || !tag || !selector || !note) return undefined;
-	const nodeId = typeof r.nodeId === "string" && /^n\d{1,6}$/.test(r.nodeId) ? r.nodeId : undefined;
+	const nodeId = typeof r.nodeId === "string" && /^(?:n|dyn)\d{1,6}$/.test(r.nodeId) ? r.nodeId : undefined;
 	const lines = cleanLines(r.lines);
 	const text = cleanBlock(r.text, 400) || undefined;
 	const html = cleanBlock(r.html, 1200) || undefined;
@@ -729,7 +729,7 @@ export function instrumentHtml(html: string, opts: { baseFile?: string; assetMap
 				if (next !== attr.value) edits.push({ start: attr.start, end: attr.end, replace: `style="${escapeHtmlAttr(next)}"` });
 			}
 		}
-		if (!hasPineId && node.tag !== "html" && node.tag !== "head" && node.tag !== "meta" && node.tag !== "title" && node.tag !== "link" && node.tag !== "style") {
+		if (!hasPineId && node.tag !== "html" && node.tag !== "head" && node.tag !== "meta" && node.tag !== "title" && node.tag !== "link" && node.tag !== "style" && node.tag !== "script" && node.tag !== "noscript") {
 			edits.push({ start: node.openInsert, end: node.openInsert, replace: ` data-pine-id="${node.nodeId}"` });
 		}
 	}

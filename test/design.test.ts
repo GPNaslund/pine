@@ -13,6 +13,7 @@ import {
 	instrumentHtml,
 	parseHtmlSource,
 	patchHtml,
+	sanitizeDesignState,
 } from "../src/design.ts";
 import { bundleDesignFile, exportStandaloneHtml, listDesignFiles } from "../src/workspace-view.ts";
 import { harness, mockMsg, notesOf } from "./support/harness.ts";
@@ -340,4 +341,43 @@ test("daemon end-to-end: design tool, HTTP endpoints, contextNote selection awar
 	await h.pine.agents.run({ agent: "main", session: "ext-1", trust: "untrusted", prompt: mockMsg([{ text: "UNTRUSTED-OK" }]) });
 	const untrustedReq = h.mock.state.requests[untrustedBefore];
 	assert.equal(h.toolsOffered(untrustedReq).includes("design"), false, "untrusted session must not have design tool");
+});
+
+test("design JS bundling, stripScripts: false instrumentation, and dyn* nodeId sanitization", () => {
+	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pine-design-js-"));
+	try {
+		fs.mkdirSync(path.join(tmp, "js"), { recursive: true });
+		fs.writeFileSync(path.join(tmp, "js/app.js"), "console.log('ok');");
+		fs.writeFileSync(path.join(tmp, "js/mod.mjs"), "export const x = 1;");
+		const rawHtml = `<!doctype html><html><body><noscript>Need JS</noscript><div id="root"></div><button onclick="go()">Go</button><script src="js/app.js"></script><script type="module" src="js/mod.mjs"></script></body></html>`;
+		fs.writeFileSync(path.join(tmp, "app.html"), rawHtml);
+
+		const bundle = bundleDesignFile(tmp, "app.html");
+		assert.ok(bundle);
+		assert.equal(bundle.assets["js/app.js"]?.mime, "text/javascript; charset=utf-8");
+		assert.equal(bundle.assets["js/mod.mjs"]?.mime, "text/javascript; charset=utf-8");
+
+		const inst = instrumentHtml(rawHtml, {
+			baseFile: "app.html",
+			assetMap: { "js/app.js": "pine-asset://js/app.js", "js/mod.mjs": "pine-asset://js/mod.mjs" },
+			stripScripts: false,
+		});
+		assert.match(inst.html, /<script src="pine-asset:\/\/js\/app\.js">/);
+		assert.match(inst.html, /<script type="module" src="pine-asset:\/\/js\/mod\.mjs">/);
+		assert.match(inst.html, /onclick="go\(\)"/);
+		assert.doesNotMatch(inst.html, /<script[^>]*data-pine-id=/);
+		assert.doesNotMatch(inst.html, /<noscript[^>]*data-pine-id=/);
+		assert.match(inst.html, /<div id="root" data-pine-id="n\d+">/);
+
+		const state = sanitizeDesignState({
+			open: true,
+			activeFile: "app.html",
+			selection: { file: "app.html", nodeId: "dyn12", tag: "h1", classes: [], selector: "#js-title" },
+			pins: [{ id: "p1", file: "app.html", nodeId: "dyn12", tag: "h1", selector: "#js-title", note: "Larger font", x: 10, y: 20, at: 1 }],
+		});
+		assert.equal(state.selection?.nodeId, "dyn12", "preserves dyn* nodeId on JS-rendered selection");
+		assert.equal(state.pins[0]?.nodeId, "dyn12", "preserves dyn* nodeId on JS-rendered pin");
+	} finally {
+		fs.rmSync(tmp, { recursive: true, force: true });
+	}
 });

@@ -345,14 +345,16 @@ export const VIEW_CSP = [
 ].join("; ");
 
 /**
- * The policy of the sandboxed artboard frame (design.html, src/design-frame.ts): only pine's own
- * bundled frame script (`script-src 'self'`, never inline or blob scripts from the design HTML),
- * plus local styles, images, fonts and media passed as blob:/data: URLs. No network access at all
- * (`connect-src 'none'`), no nested frames, no workers, no forms.
+ * The policy of the sandboxed artboard frame (design.html, src/design-frame.ts): pine's own
+ * bundled frame script (`'self'`) plus local `blob:` scripts created by the frame for the design's
+ * own JavaScript (and `'unsafe-eval'` for single-file React/template exports), matching VIEW_CSP's
+ * opaque-origin sandbox model. No remote scripts, no network access at all (`connect-src 'none'`),
+ * no nested frames, no workers, no forms. All parent communication runs over a private MessageChannel
+ * port transferred at boot so design scripts cannot spoof host messages.
  */
 export const DESIGN_CSP = [
 	"default-src 'none'",
-	"script-src 'self'",
+	"script-src 'self' blob: 'unsafe-eval'",
 	"style-src 'self' 'unsafe-inline' blob: data:",
 	"img-src data: blob:",
 	"font-src 'self' data: blob:",

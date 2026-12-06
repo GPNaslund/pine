@@ -5407,8 +5407,9 @@ export class Store extends Model {
 	/** Opens the Design view in the code panel for `tab`, optionally focusing a specific HTML file in its folder. */
 	async openDesign(tab: Tab, file?: string): Promise<void> {
 		if (tab.kind !== "chat") return;
-		const patch: Partial<DesignState> = { open: true };
+		const patch: Omit<Partial<DesignState>, "selection"> & { selection?: DesignSelection | null } = { open: true };
 		if (file) {
+			if (file !== tab.design.activeFile) patch.selection = null;
 			patch.activeFile = file;
 			patch.files = [file, ...tab.design.files.filter((f) => f !== file)];
 		}

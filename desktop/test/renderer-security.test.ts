@@ -79,9 +79,9 @@ test("CSP and Electron webPreferences isolate renderer and sandbox view frames",
 	assert.match(VIEW_CSP, /img-src data: blob:/);
 
 	assert.match(DESIGN_CSP, /default-src 'none'/);
-	assert.match(DESIGN_CSP, /script-src 'self'/);
+	assert.match(DESIGN_CSP, /script-src 'self' blob:/);
 	assert.doesNotMatch(DESIGN_CSP, /script-src[^;]*'unsafe-inline'/, "DESIGN_CSP must never allow inline scripts");
-	assert.doesNotMatch(DESIGN_CSP, /script-src[^;]*blob:/, "DESIGN_CSP must never allow blob scripts");
+	assert.doesNotMatch(DESIGN_CSP, /script-src[^;]*https?:/, "DESIGN_CSP must never allow remote scripts");
 	assert.match(DESIGN_CSP, /connect-src 'none'/);
 	assert.match(DESIGN_CSP, /frame-src 'none'/);
 	assert.match(DESIGN_CSP, /object-src 'none'/);
