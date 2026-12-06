@@ -30,7 +30,7 @@ import { type AgentChange, applyAgentChange, checkAgentChange, checkAgentId, cou
 import { createAgent, type NewAgent } from "./agent-admin.ts";
 import type { Router } from "./router.ts";
 import { fitQuotes, type SentQuote, shortQuotes, withQuotes } from "./quotes.ts";
-import { type DesignState, EMPTY_DESIGN, formatDesignNote, sanitizeDesignState } from "./design.ts";
+import { cleanDesignFile, type DesignRegistryEntry, type DesignState, EMPTY_DESIGN, formatDesignNote, sanitizeDesignRegistry, sanitizeDesignState } from "./design.ts";
 import { type Bookmark, bookmarkList, MAX_BOOKMARKS, readBookmark, remapBookmarks } from "./bookmarks.ts";
 import { Denials, fromOutput, gather, looksFailed, reaches, sortDenials, there, type Want, wantKey, wantText } from "./access.ts";
 import type { Bus, Kv, State, TaskStore } from "./store.ts";
@@ -6425,6 +6425,98 @@ export class AgentManager {
 		return kept ? sanitizeDesignState(kept, EMPTY_DESIGN) : { ...EMPTY_DESIGN, files: [], pins: [] };
 	}
 
+	/**
+	 * Deliberately opened/created/loaded designs registered for an agent (persisted per agent).
+	 * Entries whose files no longer exist on disk are filtered out. Never scrapes arbitrary HTML files.
+	 */
+	designRegistry(agentId: string, session?: string): Array<DesignRegistryEntry & { inCurrentFolder: boolean }> {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) return [];
+		const currentRoot = realish(this.viewRoot(agentId, session ? sessionKey(session) : "main") ?? agent.workspace);
+		const wsReal = realish(agent.workspace);
+		const raw = sanitizeDesignRegistry(this.kv.get<DesignRegistryEntry[]>(`design-registry:${agentId}`));
+		const kept: DesignRegistryEntry[] = [];
+		const out: Array<DesignRegistryEntry & { inCurrentFolder: boolean }> = [];
+		for (const entry of raw) {
+			const base = entry.folder ? realish(entry.folder) : wsReal;
+			const full = path.resolve(base, entry.file);
+			if (!isInside(base, full)) continue;
+			try {
+				if (!fs.statSync(full).isFile()) continue;
+			} catch {
+				continue;
+			}
+			kept.push(entry);
+			out.push({ ...entry, inCurrentFolder: base === currentRoot });
+		}
+		if (kept.length !== raw.length) this.kv.set(`design-registry:${agentId}`, kept);
+		return out;
+	}
+
+	/** Records deliberately opened design files into an agent's persistent registry. */
+	private registerDesignFiles(agentId: string, session: string, files: string[]): void {
+		const agent = this.cfg.agents[agentId];
+		if (!agent || !files.length) return;
+		const root = this.viewRoot(agentId, session) ?? agent.workspace;
+		const base = realish(root);
+		const wsReal = realish(agent.workspace);
+		const folder = base === wsReal ? undefined : root;
+		const existing = sanitizeDesignRegistry(this.kv.get<DesignRegistryEntry[]>(`design-registry:${agentId}`));
+		const now = Date.now();
+		let next = [...existing];
+		let changed = false;
+		for (const rawFile of files) {
+			const file = cleanDesignFile(rawFile);
+			if (!file) continue;
+			const full = path.resolve(base, file);
+			if (!isInside(base, full)) continue;
+			try {
+				if (!fs.statSync(full).isFile()) continue;
+			} catch {
+				continue;
+			}
+			const idx = next.findIndex((e) => e.file === file && (e.folder ? realish(e.folder) : wsReal) === base);
+			const entry: DesignRegistryEntry = { file, ...(folder ? { folder } : {}), openedAt: now };
+			if (idx >= 0) next.splice(idx, 1);
+			next.unshift(entry);
+			changed = true;
+		}
+		if (changed) {
+			this.kv.set(`design-registry:${agentId}`, sanitizeDesignRegistry(next));
+		}
+	}
+
+	/** Updates an agent's persistent Design registry when a design is closed, deleted, or renamed. */
+	updateDesignRegistry(
+		agentId: string,
+		session: string,
+		op: { action: "remove"; file: string; folder?: string } | { action: "rename"; file: string; to: string; folder?: string },
+	): Array<DesignRegistryEntry & { inCurrentFolder: boolean }> {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		const key = sessionKey(session);
+		const wsReal = realish(agent.workspace);
+		const defaultRoot = this.viewRoot(agentId, key) ?? agent.workspace;
+		const targetBase = realish(op.folder ?? defaultRoot);
+		const file = cleanDesignFile(op.file);
+		if (!file) return this.designRegistry(agentId, key);
+		const existing = sanitizeDesignRegistry(this.kv.get<DesignRegistryEntry[]>(`design-registry:${agentId}`));
+		if (op.action === "remove") {
+			const next = existing.filter((e) => !(e.file === file && (e.folder ? realish(e.folder) : wsReal) === targetBase));
+			this.kv.set(`design-registry:${agentId}`, next);
+		} else if (op.action === "rename") {
+			const to = cleanDesignFile(op.to);
+			if (to) {
+				const folder = targetBase === wsReal ? undefined : (op.folder ?? defaultRoot);
+				const next = existing.map((e) =>
+					e.file === file && (e.folder ? realish(e.folder) : wsReal) === targetBase ? { file: to, ...(folder ? { folder } : {}), openedAt: Date.now() } : e,
+				);
+				this.kv.set(`design-registry:${agentId}`, sanitizeDesignRegistry(next));
+			}
+		}
+		return this.designRegistry(agentId, key);
+	}
+
 	/** Updates a conversation's Design pane state and notifies UIs on `pine/design`. */
 	setDesign(agentId: string, session: string, patch: unknown, source: "owner" | "agent"): DesignState {
 		if (!this.cfg.agents[agentId]) throw new Error(`unknown agent "${agentId}"`);
@@ -6433,6 +6525,16 @@ export class AgentManager {
 		const cur = this.designOf(agentId, key);
 		const next = sanitizeDesignState(patch, cur);
 		this.kv.set(`design:${perm}`, next);
+		// Register explicitly opened/created/loaded design files in this agent's persistent registry.
+		if (patch && typeof patch === "object") {
+			const p = patch as Record<string, unknown>;
+			const toRegister: string[] = [];
+			if (typeof p.activeFile === "string" && next.activeFile) toRegister.push(next.activeFile);
+			if (Array.isArray(p.files)) {
+				for (const f of next.files) if (!toRegister.includes(f)) toRegister.push(f);
+			}
+			if (toRegister.length) this.registerDesignFiles(agentId, key, toRegister);
+		}
 		this.bus.publish("pine/design", { agent: agentId, session: key, source, state: next }, { persist: false, source: source === "agent" ? `agent:${agentId}` : "pine" });
 		return next;
 	}

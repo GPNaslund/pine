@@ -1238,8 +1238,19 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					const session = live.key;
 					const root = manager.viewRoot(agent.id, session) ?? live.folder ?? agent.workspace;
 					if (p.action === "list") {
+						const registered = manager.designRegistry(agent.id, session);
 						const found = listDesignFiles(root);
-						return ok(found.length ? `HTML design files in folder:\n${found.map((f) => `- ${f}`).join("\n")}` : "No HTML files found in the conversation folder yet. Create one (e.g. designs/flyer.html) with write, then call design with action \"open\".");
+						const lines: string[] = [];
+						if (registered.length) {
+							lines.push("Registered designs for this agent:");
+							for (const e of registered) lines.push(`- ${e.file}${e.folder ? ` (${e.folder})` : ""}`);
+						}
+						const unregistered = found.filter((f) => !registered.some((e) => e.inCurrentFolder && e.file === f));
+						if (unregistered.length) {
+							lines.push(registered.length ? "\nOther HTML files in the current folder:" : "HTML files in the current folder (not yet opened in Design):");
+							for (const f of unregistered) lines.push(`- ${f}`);
+						}
+						return ok(lines.length ? lines.join("\n") : 'No designs registered or HTML files found in the folder yet. Create one (e.g. designs/flyer.html) with write, then call design with action "open".');
 					}
 					if (p.action === "status") {
 						return ok(formatDesignStatus(manager.designOf(agent.id, session)));
@@ -1269,8 +1280,8 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					const active = p.file ? cleanDesignFile(p.file) : undefined;
 					if (p.file && !active) throw new Error(`invalid design file path: ${p.file}`);
 					if (active && !wantedFiles.includes(active)) wantedFiles.unshift(active);
-					const discovered = listDesignFiles(root);
-					const mergedFiles = wantedFiles.length ? wantedFiles : cur.files.length ? cur.files : discovered;
+					const registeredInFolder = manager.designRegistry(agent.id, session).filter((e) => e.inCurrentFolder).map((e) => e.file);
+					const mergedFiles = wantedFiles.length ? wantedFiles : cur.files.length ? cur.files : registeredInFolder;
 					const activeFile = active ?? mergedFiles[0];
 					const missing = mergedFiles.filter((f) => !fs.existsSync(path.join(root, f)));
 					const next = manager.setDesign(

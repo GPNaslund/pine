@@ -81,6 +81,16 @@ export interface DesignState {
 	updatedAt: number;
 }
 
+/** One deliberately opened/created/loaded design recorded in an agent's persistent Design registry. */
+export interface DesignRegistryEntry {
+	/** Relative POSIX path inside `folder` (or inside the agent's workspace when `folder` is omitted). */
+	file: string;
+	/** Absolute folder path when the design lives in an opened folder outside the agent's workspace. */
+	folder?: string;
+	/** Unix ms timestamp of when this design was last deliberately opened. */
+	openedAt: number;
+}
+
 export interface DesignToken {
 	name: string;
 	value: string;
@@ -257,7 +267,7 @@ export function sanitizeDesignState(raw: unknown, base: DesignState = EMPTY_DESI
 		: [...base.files];
 	let activeFile = r.activeFile === null ? undefined : r.activeFile !== undefined ? cleanDesignFile(r.activeFile) : base.activeFile;
 	if (activeFile && !files.includes(activeFile)) files.unshift(activeFile);
-	if (!activeFile && files.length) activeFile = files[0];
+	if (r.activeFile !== null && !activeFile && files.length) activeFile = files[0];
 	const preset = r.preset === null ? undefined : isDesignPreset(r.preset) ? r.preset : base.preset;
 	const selection = r.selection === null ? undefined : r.selection !== undefined ? sanitizeSelection(r.selection) : base.selection;
 	const pins = Array.isArray(r.pins)
@@ -265,6 +275,28 @@ export function sanitizeDesignState(raw: unknown, base: DesignState = EMPTY_DESI
 		: [...base.pins];
 	const open = typeof r.open === "boolean" ? r.open : base.open;
 	return { open, files, ...(activeFile ? { activeFile } : {}), ...(preset ? { preset } : {}), ...(selection ? { selection } : {}), pins, updatedAt: Date.now() };
+}
+
+const MAX_REGISTRY = 40;
+
+export function sanitizeDesignRegistry(raw: unknown): DesignRegistryEntry[] {
+	if (!Array.isArray(raw)) return [];
+	const out: DesignRegistryEntry[] = [];
+	const seen = new Set<string>();
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const r = item as Record<string, unknown>;
+		const file = cleanDesignFile(r.file);
+		if (!file) continue;
+		const folder = typeof r.folder === "string" && r.folder.trim() && !r.folder.includes("\0") ? r.folder.trim() : undefined;
+		const key = `${folder ?? ""}\0${file}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const openedAt = typeof r.openedAt === "number" && Number.isFinite(r.openedAt) && r.openedAt > 0 ? Math.round(r.openedAt) : Date.now();
+		out.push({ file, ...(folder ? { folder } : {}), openedAt });
+		if (out.length >= MAX_REGISTRY) break;
+	}
+	return out;
 }
 
 // ---- Source-mapped HTML parser -----------------------------------------------------------------

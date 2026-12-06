@@ -377,7 +377,76 @@ test("design JS bundling, stripScripts: false instrumentation, and dyn* nodeId s
 		});
 		assert.equal(state.selection?.nodeId, "dyn12", "preserves dyn* nodeId on JS-rendered selection");
 		assert.equal(state.pins[0]?.nodeId, "dyn12", "preserves dyn* nodeId on JS-rendered pin");
+
+		// Explicit activeFile: null must keep activeFile undefined even if files list still has entries.
+		const closed = sanitizeDesignState({ activeFile: null }, { ...state, files: ["app.html"] });
+		assert.equal(closed.activeFile, undefined, "activeFile: null is respected");
 	} finally {
 		fs.rmSync(tmp, { recursive: true, force: true });
 	}
+});
+
+test("per-agent deliberate Design registry isolates agents, ignores untracked HTML, and supports large HTML writes", async (t) => {
+	const h = await harness({
+		pine: { main: "main", http: { port: 0 } },
+		agents: { main: {}, coder: {} },
+	});
+	t.after(() => h.close());
+
+	const base = `http://127.0.0.1:${h.pine.http!.port}`;
+	const get = async (url: string) => {
+		const res = await fetch(base + url, { headers: { authorization: `Bearer ${h.pine.token}` } });
+		return { status: res.status, body: (await res.json()) as any };
+	};
+	const post = async (url: string, body: unknown) => {
+		const res = await fetch(base + url, {
+			method: "POST",
+			headers: { authorization: `Bearer ${h.pine.token}`, "content-type": "application/json" },
+			body: JSON.stringify(body),
+		});
+		return { status: res.status, body: (await res.json()) as any };
+	};
+
+	// Untracked index.html files sit in both workspaces.
+	fs.writeFileSync(path.join(h.workspace("main"), "index.html"), "<html><body>main index</body></html>");
+	fs.writeFileSync(path.join(h.workspace("coder"), "index.html"), "<html><body>coder index</body></html>");
+
+	// Neither agent has anything in its Design registry yet.
+	const mainEmpty = await get("/agents/main/view/design/registry?session=main");
+	assert.equal(mainEmpty.status, 200);
+	assert.deepEqual(mainEmpty.body.entries, []);
+	const coderEmpty = await get("/agents/coder/view/design/registry?session=main");
+	assert.deepEqual(coderEmpty.body.entries, []);
+
+	// Import a >2 MB self-contained HTML design into main's workspace via the owner write endpoint.
+	await post("/agents/main/view/files", { session: "main", op: "file", path: "designs/large-export.html" });
+	const largeHtml = `<!doctype html><html><body><h1>Big</h1><!-- ${"a".repeat(3_000_000)} --></body></html>`;
+	const writeRes = await post("/agents/main/view/write", { session: "main", path: "designs/large-export.html", text: largeHtml });
+	assert.equal(writeRes.status, 200, "accepts HTML files larger than 2 MB");
+
+	// Opening it deliberately registers it ONLY for main (never coder).
+	await post("/agents/main/design", { session: "main", open: true, activeFile: "designs/large-export.html", files: ["designs/large-export.html"] });
+	const mainReg = await get("/agents/main/view/design/registry?session=main");
+	assert.equal(mainReg.body.entries.length, 1);
+	assert.equal(mainReg.body.entries[0].file, "designs/large-export.html");
+	assert.equal(mainReg.body.entries[0].inCurrentFolder, true);
+
+	const coderStillEmpty = await get("/agents/coder/view/design/registry?session=main");
+	assert.deepEqual(coderStillEmpty.body.entries, [], "coder agent registry stays untouched");
+
+	// Bundling the >2 MB file succeeds without truncation.
+	const bundleRes = await get("/agents/main/view/design/bundle?session=main&file=designs/large-export.html");
+	assert.equal(bundleRes.status, 200);
+	assert.equal(bundleRes.body.truncated, undefined);
+	assert.equal(bundleRes.body.html.length, largeHtml.length);
+
+	// Rename & remove via registry endpoint.
+	fs.renameSync(path.join(h.workspace("main"), "designs/large-export.html"), path.join(h.workspace("main"), "designs/renamed.html"));
+	const ren = await post("/agents/main/design/registry", { session: "main", action: "rename", file: "designs/large-export.html", to: "designs/renamed.html" });
+	assert.equal(ren.status, 200);
+	assert.equal(ren.body.entries[0]?.file, "designs/renamed.html");
+
+	const rem = await post("/agents/main/design/registry", { session: "main", action: "remove", file: "designs/renamed.html" });
+	assert.equal(rem.status, 200);
+	assert.deepEqual(rem.body.entries, []);
 });

@@ -8,7 +8,7 @@ import { browserPlaces } from "../src/browser-build.ts";
 import { loadConfig } from "../src/config.ts";
 import { Logins } from "../src/owner.ts";
 import { sandboxAvailable } from "../src/security.ts";
-import { diffOf, git, putInto } from "../src/workspace-view.ts";
+import { diffOf, git, MAX_EDIT, putInto } from "../src/workspace-view.ts";
 import { assertPrivate, type Harness, harness, until } from "./support/harness.ts";
 
 // What the owner does to pine's setup through the control API (src/owner.ts): the same things
@@ -675,7 +675,7 @@ test("the owner's editor writes a file of a conversation's folder, and a link pl
 	assert.equal(fs.readFileSync(path.join(h.workspace("other"), "theirs.md"), "utf8"), "theirs\n");
 	assert.equal((await a.post("/agents/nobody/view/write", { path: "x", text: "x" })).status, 404);
 	assert.equal((await a.post("/agents/main/view/write", { path: "x" })).status, 400);
-	assert.equal((await a.post("/agents/main/view/write", { path: "big.txt", text: "x".repeat(2 * 1024 * 1024 + 1) })).status, 413);
+	assert.equal((await a.post("/agents/main/view/write", { path: "big.txt", text: "x".repeat(MAX_EDIT + 1) })).status, 413);
 	assert.equal((await fetch(`${a.base}/agents/main/view/write`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 401);
 
 	// An editor reads the whole of a file that the pane only shows the start of.

@@ -352,6 +352,7 @@ export class HttpServer {
 					} else if (parts.length === 5 && sub === "view" && parts[3] === "design") {
 						const root = this.manager.viewRoot(agentId, session);
 						if (!root) throw new HttpError(404, "no such agent");
+						if (parts[4] === "registry") return send(200, { entries: this.manager.designRegistry(agentId, session), folder: root });
 						if (parts[4] === "list") return send(200, { files: listDesignFiles(root) });
 						if (parts[4] === "bundle") {
 							const bundled = bundleDesignFile(root, q.get("file") ?? "");
@@ -389,9 +390,9 @@ export class HttpServer {
 			if (method !== "POST") throw new HttpError(405, "method not allowed");
 			// A message may carry attached files; everything else stays small.
 			const isPrompt = parts[0] === "agents" && parts[2] === "prompt" && parts.length === 3;
-			// (So does a file's text from an editor: what it may hold, and room for how JSON writes it.)
+			// (So does a file's text from an editor or imported HTML design: room for JSON escaping.)
 			const isFile = (parts[0] === "agents" && parts[2] === "view" && parts[3] === "write" && parts.length === 4) || (parts[0] === "home" && parts[1] === "write" && parts.length === 2);
-			const body = (await this.json(req, isPrompt ? 64 * MAX_BODY : isFile ? 8 * MAX_BODY : MAX_BODY)) as any;
+			const body = (await this.json(req, isPrompt || isFile ? 64 * MAX_BODY : MAX_BODY)) as any;
 			const changed = await this.owner.post(parts, body, () => res.setTimeout(0));
 			if (changed !== undefined) return send(200, changed);
 			if (url.pathname === "/images/fetch") {
@@ -710,6 +711,15 @@ export class HttpServer {
 				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
 				const session = String(body.session ?? "main");
 				return send(200, this.manager.setDesign(parts[1], session, body, "owner"));
+			}
+			// Remove or rename an entry in an agent's persistent Design registry.
+			if (parts[0] === "agents" && parts[2] === "design" && parts[3] === "registry" && parts.length === 4) {
+				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+				const session = String(body.session ?? "main");
+				if (body.action !== "remove" && body.action !== "rename") throw new HttpError(400, 'action: "remove" or "rename"');
+				if (typeof body.file !== "string" || !body.file.trim()) throw new HttpError(400, "file required");
+				if (body.action === "rename" && (typeof body.to !== "string" || !body.to.trim())) throw new HttpError(400, "to required");
+				return send(200, { entries: this.manager.updateDesignRegistry(parts[1], session, body) });
 			}
 			// A UI that shows the browser itself says so, again and again while it runs: browser_show then opens no window.
 			// The Pine app on this computer also says where its own browser is (`host`), which the agents' browsers become.

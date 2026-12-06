@@ -2,7 +2,7 @@
 import { bridge, MEDIA_BASE } from "./bridge.ts";
 import type { ThemeEntry } from "./theme.ts";
 import type { SentQuote } from "../../src/quotes.ts";
-import type { DesignSelection, DesignState } from "../../src/design.ts";
+import type { DesignRegistryEntry, DesignSelection, DesignState } from "../../src/design.ts";
 import type { Bookmark, NewBookmark } from "../../src/bookmarks.ts";
 export interface GitPrBrief {
 	/** Pull request number on GitHub. */
@@ -942,6 +942,12 @@ export const api = {
 	browserInspect: (agent: string, session: string, x: number, y: number) => post<{ element: (Omit<DesignSelection, "file"> & { url: string }) | null }>(`${a(agent)}/browser/inspect`, { session, x, y }),
 	design: (agent: string, session: string) => get<DesignState>(`${a(agent)}/design${s(session)}`),
 	setDesign: (agent: string, session: string, patch: Omit<Partial<DesignState>, "activeFile" | "preset" | "selection"> & { activeFile?: string | null; preset?: DesignState["preset"] | null; selection?: DesignState["selection"] | null }) => post<DesignState>(`${a(agent)}/design`, { session, ...patch }),
+	designRegistry: (agent: string, session: string) => get<{ entries: Array<DesignRegistryEntry & { inCurrentFolder: boolean }>; folder: string }>(`${a(agent)}/view/design/registry${s(session)}`),
+	updateDesignRegistry: (
+		agent: string,
+		session: string,
+		op: { action: "remove"; file: string; folder?: string } | { action: "rename"; file: string; to: string; folder?: string },
+	) => post<{ entries: Array<DesignRegistryEntry & { inCurrentFolder: boolean }> }>(`${a(agent)}/design/registry`, { session, ...op }),
 	designList: (agent: string, session: string) => get<{ files: string[] }>(`${a(agent)}/view/design/list${s(session)}`),
 	designBundle: (agent: string, session: string, file: string) => get<{ file: string; html: string; assets: Record<string, { mime: string; data: string }>; truncated?: boolean }>(`${a(agent)}/view/design/bundle${s(session)}&file=${e(file)}`),
 	designExport: (agent: string, session: string, file: string) => get<{ name: string; html: string }>(`${a(agent)}/view/design/export${s(session)}&file=${e(file)}`),

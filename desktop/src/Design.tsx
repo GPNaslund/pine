@@ -68,6 +68,7 @@ import {
 	type DesignPatchOp,
 	type DesignPin,
 	type DesignPreset,
+	type DesignRegistryEntry,
 	type DesignSelection,
 	extractArtboardMeta,
 	extractTokens,
@@ -371,6 +372,18 @@ function sameStrings(a: string[], b: string[]): boolean {
 	return true;
 }
 
+type RegistryItem = DesignRegistryEntry & { inCurrentFolder: boolean };
+
+function sameRegistry(a: RegistryItem[], b: RegistryItem[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i].file !== b[i].file || a[i].folder !== b[i].folder || a[i].inCurrentFolder !== b[i].inCurrentFolder) return false;
+	}
+	return true;
+}
+
+const registryKey = (file: string, folder?: string) => `${folder ?? ""}\0${file}`;
+
 function sameAssets(
 	a: Record<string, { mime: string; data: string }>,
 	b: Record<string, { mime: string; data: string }>,
@@ -474,12 +487,11 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	const [externalScripts, setExternalScripts] = useState<string[]>([]);
 	const [dismissedExtBanner, setDismissedExtBanner] = useState(false);
 
-	// Discovered HTML files in the conversation folder + active file content & assets.
-	const [discovered, setDiscovered] = useState<string[]>([]);
-	const discoveredRef = useRef<string[]>([]);
-	discoveredRef.current = discovered;
-	const hasLoadedListRef = useRef(false);
-	const [loadingList, setLoadingList] = useState(true);
+	// Agent's persistent Design registry (deliberately opened/created/loaded projects only — never auto-scraped).
+	const [registry, setRegistry] = useState<RegistryItem[]>([]);
+	const registryRef = useRef<RegistryItem[]>([]);
+	registryRef.current = registry;
+	const loadedRegistryAgentRef = useRef<string | undefined>(undefined);
 	const [bundle, setBundle] = useState<{ file: string; html: string; assets: Record<string, { mime: string; data: string }> }>();
 	const bundleRef = useRef(bundle);
 	bundleRef.current = bundle;
@@ -521,12 +533,15 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	const modeRef = useRef<ToolMode>(mode);
 	modeRef.current = mode;
 
+	// Files openable directly in the current folder (only deliberately registered designs + this session's files).
 	const allFiles = useMemo(() => {
-		const merged = [...tab.design.files, ...discovered];
+		const inFolder = registry.filter((e) => e.inCurrentFolder).map((e) => e.file);
+		const merged = [...tab.design.files, ...inFolder];
 		return [...new Set(merged)];
-	}, [tab.design.files, discovered]);
+	}, [tab.design.files, registry]);
 
-	const activeFile = tab.design.activeFile && allFiles.includes(tab.design.activeFile) ? tab.design.activeFile : (tab.design.activeFile ?? allFiles[0]);
+	// Deliberate only: never auto-open a file unless this conversation explicitly opened one.
+	const activeFile = tab.design.activeFile;
 	activeFileRef.current = activeFile;
 
 	const preset: DesignPreset = tab.design.preset ?? "auto";
@@ -671,31 +686,26 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		}
 	}, [selection, schedulePaint, sendFrame]);
 
-	// Discover HTML design files in the conversation's folder (never flickers loading state on background ticks).
-	const refreshList = useCallback(async () => {
-		const isInitial = !hasLoadedListRef.current;
-		if (isInitial) setLoadingList(true);
+	// Load the agent's deliberate Design registry (never auto-scrapes or auto-opens arbitrary HTML files).
+	const refreshRegistry = useCallback(async () => {
+		const agent = tab.agent;
 		try {
-			const res = await api.designList(tab.agent, tab.session);
-			const prev = discoveredRef.current;
-			setDiscovered((cur) => (sameStrings(cur, res.files) ? cur : res.files));
-			const curActive = tab.design.activeFile;
-			if (curActive && prev.includes(curActive) && !res.files.includes(curActive) && res.files.length) {
-				void store.updateDesign(tab, { open: true, files: res.files, activeFile: res.files[0], selection: null });
-			} else if (!curActive && res.files.length) {
-				void store.updateDesign(tab, { open: true, files: res.files, activeFile: res.files[0] });
-			}
+			const res = await api.designRegistry(agent, tab.session);
+			if (tab.agent !== agent) return;
+			setRegistry((cur) => (sameRegistry(cur, res.entries) ? cur : res.entries));
 		} catch {
-			// folder may be empty or unavailable
+			if (loadedRegistryAgentRef.current !== agent) setRegistry([]);
 		} finally {
-			hasLoadedListRef.current = true;
-			if (isInitial) setLoadingList(false);
+			loadedRegistryAgentRef.current = agent;
 		}
-	}, [tab]);
+	}, [tab.agent, tab.session]);
 
 	useEffect(() => {
-		void refreshList();
-	}, [refreshList, tab.codeTick, tab.folder, store.diskTick]);
+		if (loadedRegistryAgentRef.current !== tab.agent) {
+			setRegistry([]);
+		}
+		void refreshRegistry();
+	}, [refreshRegistry, tab.agent, tab.codeTick, tab.folder, tab.design.activeFile, tab.design.files.length, store.diskTick]);
 
 	// Load active HTML file + local relative assets bundle (zero state churn when unchanged to prevent flicker).
 	const loadBundle = useCallback(
@@ -1547,6 +1557,41 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	};
 
 	// Create a new blank HTML artboard at an exact path (used when `/design test.html` opens a file that doesn't exist yet).
+	const openRegistryEntry = async (entry: Pick<DesignRegistryEntry, "file" | "folder">) => {
+		const targetFolder = entry.folder ?? null;
+		const curFolder = tab.folder ?? null;
+		if (targetFolder !== curFolder) {
+			await store.setFolder(tab, targetFolder);
+		}
+		await store.openDesign(tab, entry.file);
+		await refreshRegistry();
+	};
+
+	// Deliberately pick an existing HTML file from the current folder and register it in Design.
+	const openExistingFromFolder = async () => {
+		try {
+			const res = await api.designList(tab.agent, tab.session);
+			if (!res.files.length) {
+				store.flash(`No HTML files found in ${folderLabel}.`, "warn", 2600);
+				return;
+			}
+			const chosen = await store.pick({
+				title: "Open HTML file in Design",
+				placeholder: "Filter HTML files in this folder…",
+				items: res.files.map((f) => ({
+					value: f,
+					label: basenameOf(f),
+					detail: dirnameOf(f) ? `${dirnameOf(f)}/` : folderLabel,
+				})),
+			});
+			if (!chosen) return;
+			await store.openDesign(tab, chosen);
+			await refreshRegistry();
+		} catch (e) {
+			store.flash(`Could not list HTML files: ${errText(e)}`, "bad");
+		}
+	};
+
 	const createExactFile = async (targetPath: string, chosenPreset: DesignPreset = preset === "auto" ? "desktop" : preset) => {
 		const clean = targetPath.replace(/^\/+|\/+$/g, "");
 		if (!clean) return;
@@ -1556,8 +1601,8 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			await api.changeFiles(tab.agent, tab.session, { op: "file", path: clean });
 			await api.writeFile(tab.agent, tab.session, clean, html);
 			tab.codeTick++;
-			await refreshList();
 			await store.openDesign(tab, clean);
+			await refreshRegistry();
 			await loadBundle(clean, true);
 			store.flash(`Created ${basenameOf(clean)}`, "good", 2000);
 		} catch (e) {
@@ -1587,8 +1632,8 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		try {
 			const name = await writeNewDesignFile(`designs/${base}.html`, html);
 			tab.codeTick++;
-			await refreshList();
 			await store.openDesign(tab, name);
+			await refreshRegistry();
 			store.flash(`Created ${basenameOf(name)}`, "good", 2000);
 		} catch (e) {
 			store.flash(`Could not create design: ${errText(e)}`, "bad");
@@ -1603,19 +1648,24 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			return;
 		}
 		try {
-			let firstOpened: string | undefined;
+			const savedPaths: string[] = [];
 			for (const file of htmlFiles) {
 				const rawName = file.name.replace(/[/\\:\0]/g, "-").trim() || "imported.html";
 				const safeName = /\.html?$/i.test(rawName) ? rawName : `${rawName}.html`;
 				const html = await file.text();
 				const saved = await writeNewDesignFile(`designs/${safeName}`, html);
-				if (!firstOpened) firstOpened = saved;
+				savedPaths.push(saved);
 			}
 			tab.codeTick++;
-			await refreshList();
-			if (firstOpened) {
-				await store.openDesign(tab, firstOpened);
-				store.flash(`Loaded ${htmlFiles.length === 1 ? basenameOf(firstOpened) : `${htmlFiles.length} designs`}`, "good", 2200);
+			if (savedPaths.length) {
+				await store.updateDesign(tab, {
+					open: true,
+					activeFile: savedPaths[0],
+					files: [...new Set([...savedPaths, ...tab.design.files])],
+					selection: null,
+				});
+				await refreshRegistry();
+				store.flash(`Loaded ${savedPaths.length === 1 ? basenameOf(savedPaths[0]) : `${savedPaths.length} designs`}`, "good", 2200);
 			}
 		} catch (e) {
 			store.flash(`Could not load HTML file: ${errText(e)}`, "bad");
@@ -1647,11 +1697,12 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		if (nextPath === activeFile) return;
 		try {
 			await api.changeFiles(tab.agent, tab.session, { op: "rename", path: activeFile, to: nextPath });
+			await api.updateDesignRegistry(tab.agent, tab.session, { action: "rename", file: activeFile, to: nextPath, folder: tab.folder }).catch(() => undefined);
 			const nextFiles = allFiles.map((f) => (f === activeFile ? nextPath : f));
 			const nextPins = tab.design.pins.map((p) => (p.file === activeFile ? { ...p, file: nextPath } : p));
 			tab.codeTick++;
 			await store.updateDesign(tab, { open: true, files: nextFiles, activeFile: nextPath, pins: nextPins, selection: null });
-			await refreshList();
+			await refreshRegistry();
 			store.flash(`Renamed to ${nextName}`, "good", 2000);
 		} catch (e) {
 			store.flash(`Could not rename: ${errText(e)}`, "bad");
@@ -1666,9 +1717,9 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			const res = await api.changeFiles(tab.agent, tab.session, { op: "copy", paths: [activeFile], into: dir });
 			const copyPath = res.paths[0];
 			tab.codeTick++;
-			await refreshList();
 			if (copyPath) {
 				await store.openDesign(tab, copyPath);
+				await refreshRegistry();
 				store.flash(`Duplicated as ${basenameOf(copyPath)}`, "good", 2000);
 			}
 		} catch (e) {
@@ -1676,10 +1727,28 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		}
 	};
 
+	// Close a design from Design mode & this agent's registry without deleting the file on disk.
+	const closeActiveFromDesign = async () => {
+		if (!activeFile) return;
+		const closing = activeFile;
+		selectOverlayRef.current = null;
+		hoverOverlayRef.current = null;
+		const remaining = tab.design.files.filter((f) => f !== closing);
+		await api.updateDesignRegistry(tab.agent, tab.session, { action: "remove", file: closing, folder: tab.folder }).catch(() => undefined);
+		await store.updateDesign(tab, {
+			open: true,
+			files: remaining,
+			activeFile: null,
+			selection: null,
+		});
+		await refreshRegistry();
+	};
+
 	// Delete a design file after confirmation.
 	const confirmDeleteFile = async (filePath: string) => {
 		try {
 			await api.changeFiles(tab.agent, tab.session, { op: "delete", paths: [filePath] });
+			await api.updateDesignRegistry(tab.agent, tab.session, { action: "remove", file: filePath, folder: tab.folder }).catch(() => undefined);
 			const remaining = allFiles.filter((f) => f !== filePath);
 			const nextPins = tab.design.pins.filter((p) => p.file !== filePath);
 			const nextActive = activeFile === filePath ? (remaining[0] ?? null) : activeFile;
@@ -1695,7 +1764,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 				pins: nextPins,
 				selection: tab.design.selection?.file === filePath ? null : tab.design.selection,
 			});
-			await refreshList();
+			await refreshRegistry();
 			store.flash(`Deleted ${basenameOf(filePath)}`, "good", 2000);
 		} catch (e) {
 			store.flash(`Could not delete: ${errText(e)}`, "bad");
@@ -1794,13 +1863,24 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		void store.updateDesign(tab, { open: true, selection: sel });
 	};
 
-	const fileItems = useMemo(
-		() =>
-			allFiles.length
-				? allFiles.map((f) => ({ label: basenameOf(f), folder: dirnameOf(f), value: f }))
-				: [{ label: "No designs yet", folder: "", value: "" }],
-		[allFiles],
-	);
+	// File dropdown items: this conversation's open designs + this agent's persistent Design registry.
+	const fileItems = useMemo(() => {
+		const out: Array<{ label: string; hint: string; value: string; file: string; folder?: string }> = [];
+		const seen = new Set<string>();
+		const push = (file: string, folder: string | undefined, inCur: boolean) => {
+			const key = inCur ? registryKey(file, tab.folder) : registryKey(file, folder);
+			if (seen.has(key)) return;
+			seen.add(key);
+			const sub = dirnameOf(file);
+			const hint = inCur ? (sub ? `${sub}/` : "") : folder ? tilde(folder) : `${tab.agent} workspace`;
+			out.push({ label: basenameOf(file), hint, value: key, file, folder: inCur ? tab.folder : folder });
+		};
+		if (activeFile) push(activeFile, tab.folder, true);
+		for (const f of tab.design.files) push(f, tab.folder, true);
+		for (const e of registry) push(e.file, e.folder, e.inCurrentFolder);
+		return out.length ? out : [{ label: "No open design", hint: "", value: "", file: "" }];
+	}, [activeFile, tab.design.files, tab.folder, tab.agent, registry]);
+	const activeSelectValue = activeFile ? registryKey(activeFile, tab.folder) : "";
 	const presetItems = useMemo(
 		() => DESIGN_PRESETS.map((p) => ({ label: p.width && p.height ? `${p.label} (${p.width}×${p.height})` : p.label, value: p.id })),
 		[],
@@ -1829,18 +1909,21 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 				{/* Active design selector */}
 					<Select
 						items={fileItems}
-						value={activeFile ?? ""}
-						onValueChange={(v) => v && void store.openDesign(tab, String(v))}
+						value={activeSelectValue}
+						onValueChange={(v) => {
+							const hit = fileItems.find((it) => it.value === String(v));
+							if (hit?.file) void openRegistryEntry({ file: hit.file, folder: hit.folder });
+						}}
 					>
-						<SelectTrigger size="sm" className="h-7 max-w-40 min-w-24 font-mono text-xs" aria-label="Design file">
-							<SelectValue />
+						<SelectTrigger size="sm" className="h-7 max-w-52 min-w-32 font-mono text-xs" aria-label="Design file">
+							<SelectValue className="block min-w-0 truncate" />
 						</SelectTrigger>
-						<SelectContent alignItemWithTrigger={false}>
+						<SelectContent alignItemWithTrigger={false} align="start" className="w-fit min-w-60 max-w-96">
 							<SelectGroup>
 								{fileItems.map((it) => (
 									<SelectItem key={it.value || "__none"} value={it.value} disabled={!it.value}>
-										<span className="truncate">{it.label}</span>
-										{it.folder ? <span className="ml-2 font-mono text-[10px] text-muted-foreground">{it.folder}/</span> : null}
+										<span className="max-w-56 truncate font-mono text-xs">{it.label}</span>
+										{it.hint ? <span className="ml-auto max-w-28 shrink-0 truncate font-mono text-[10px] text-muted-foreground">{it.hint}</span> : null}
 									</SelectItem>
 								))}
 							</SelectGroup>
@@ -1861,36 +1944,40 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 							</TooltipTrigger>
 							<TooltipContent>New or load design</TooltipContent>
 						</HoverTooltip>
-						<DropdownMenuContent align="start">
-							<DropdownMenuItem onClick={() => void createBlank("flyer-a4")}>
+						<DropdownMenuContent align="start" className="w-fit min-w-56">
+							<DropdownMenuItem className="whitespace-nowrap" onClick={() => void createBlank("flyer-a4")}>
 								<FilePlus2Icon />
 								New A4 Flyer
 							</DropdownMenuItem>
-							<DropdownMenuItem onClick={() => void createBlank("desktop")}>
+							<DropdownMenuItem className="whitespace-nowrap" onClick={() => void createBlank("desktop")}>
 								<FilePlus2Icon />
 								New Webpage
 							</DropdownMenuItem>
-							<DropdownMenuItem onClick={() => void createBlank("slide")}>
+							<DropdownMenuItem className="whitespace-nowrap" onClick={() => void createBlank("slide")}>
 								<FilePlus2Icon />
 								New Slide (16:9)
 							</DropdownMenuItem>
-							<DropdownMenuItem onClick={() => void createBlank("square")}>
+							<DropdownMenuItem className="whitespace-nowrap" onClick={() => void createBlank("square")}>
 								<FilePlus2Icon />
 								New Social Post
 							</DropdownMenuItem>
 							<DropdownMenuSeparator />
-							<DropdownMenuItem onClick={() => fileInputRef.current?.click()}>
+							<DropdownMenuItem className="whitespace-nowrap" onClick={() => void openExistingFromFolder()}>
+								<CodeXmlIcon />
+								Open HTML from folder…
+							</DropdownMenuItem>
+							<DropdownMenuItem className="whitespace-nowrap" onClick={() => fileInputRef.current?.click()}>
 								<UploadIcon />
 								Load HTML file…
 							</DropdownMenuItem>
-							<DropdownMenuItem onClick={() => void store.pickFolder(tab)}>
+							<DropdownMenuItem className="whitespace-nowrap" onClick={() => void store.pickFolder(tab)}>
 								<FolderOpenIcon />
 								Open folder…
 							</DropdownMenuItem>
 						</DropdownMenuContent>
 					</DropdownMenu>
 
-					{/* File actions menu (Rename, Duplicate, Edit HTML, Export, Delete) */}
+					{/* File actions menu (Rename, Duplicate, Edit HTML, Export, Close, Delete) */}
 					{activeFile ? (
 						<DropdownMenu>
 							<HoverTooltip>
@@ -1905,25 +1992,29 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 								</TooltipTrigger>
 								<TooltipContent>Rename, duplicate, or delete {basenameOf(activeFile)}</TooltipContent>
 							</HoverTooltip>
-							<DropdownMenuContent align="start">
-								<DropdownMenuItem onClick={() => void renameActive()}>
+							<DropdownMenuContent align="start" className="w-fit min-w-56">
+								<DropdownMenuItem className="whitespace-nowrap" onClick={() => void renameActive()}>
 									<PencilIcon />
 									Rename…
 								</DropdownMenuItem>
-								<DropdownMenuItem onClick={() => void duplicateActive()}>
+								<DropdownMenuItem className="whitespace-nowrap" onClick={() => void duplicateActive()}>
 									<CopyIcon />
 									Duplicate
 								</DropdownMenuItem>
-								<DropdownMenuItem onClick={() => openInCode(activeFile)}>
+								<DropdownMenuItem className="whitespace-nowrap" onClick={() => openInCode(activeFile)}>
 									<CodeXmlIcon />
 									Edit HTML in Files
 								</DropdownMenuItem>
-								<DropdownMenuItem onClick={() => void exportHtml()}>
+								<DropdownMenuItem className="whitespace-nowrap" onClick={() => void exportHtml()}>
 									<DownloadIcon />
 									Export standalone HTML
 								</DropdownMenuItem>
 								<DropdownMenuSeparator />
-								<DropdownMenuItem variant="destructive" onClick={() => setDeletingFile(activeFile)}>
+								<DropdownMenuItem className="whitespace-nowrap" onClick={() => void closeActiveFromDesign()}>
+									<XIcon />
+									Close from Design
+								</DropdownMenuItem>
+								<DropdownMenuItem className="whitespace-nowrap" variant="destructive" onClick={() => setDeletingFile(activeFile)}>
 									<Trash2Icon />
 									Delete {basenameOf(activeFile)}…
 								</DropdownMenuItem>
@@ -2072,9 +2163,9 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 					onValueChange={(v) => v && void store.updateDesign(tab, { preset: v as DesignPreset })}
 				>
 					<SelectTrigger size="sm" className="h-6 w-32 shrink-0 text-xs" aria-label="Artboard size preset">
-						<SelectValue />
+						<SelectValue className="block min-w-0 truncate" />
 					</SelectTrigger>
-					<SelectContent alignItemWithTrigger={false}>
+					<SelectContent alignItemWithTrigger={false} align="end" className="w-fit min-w-56">
 						<SelectGroup>
 							{presetItems.map((p) => (
 								<SelectItem key={p.value} value={p.value}>
@@ -2086,7 +2177,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 				</Select>
 
 				<HoverTooltip>
-					<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Refresh design" onClick={() => (void refreshList(), activeFile && void loadBundle(activeFile, false))} />}><RotateCwIcon /></TooltipTrigger>
+					<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Refresh design" onClick={() => (void refreshRegistry(), activeFile && void loadBundle(activeFile, false))} />}><RotateCwIcon /></TooltipTrigger>
 					<TooltipContent>Refresh</TooltipContent>
 				</HoverTooltip>
 			</div>
@@ -2181,23 +2272,18 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 					) : null}
 
 					{!activeFile ? (
-						loadingList ? (
-							<div className="flex flex-1 flex-col items-center justify-center gap-3 p-8">
-								<Skeleton className="h-6 w-48" />
-								<Skeleton className="h-72 w-full max-w-md rounded-xl" />
-							</div>
-						) : (
-							<Empty data-state="no-design" className="m-auto max-w-md">
-								<EmptyHeader>
-									<EmptyMedia variant="icon">
-										<PaletteIcon />
-									</EmptyMedia>
-									<EmptyTitle>No design is open</EmptyTitle>
-									<EmptyDescription>
-										Just ask the agent in chat to design a flyer, webpage, or slide—it knows about Design, can see what is open here, and creates or edits HTML files in {folderLabel} automatically. You can also start a blank file, drop an HTML file here, or open a folder.
-									</EmptyDescription>
-								</EmptyHeader>
-								<EmptyContent className="flex-row flex-wrap justify-center gap-2">
+						<Empty data-state="no-design" className="m-auto max-w-md">
+							<EmptyHeader>
+								<EmptyMedia variant="icon">
+									<PaletteIcon />
+								</EmptyMedia>
+								<EmptyTitle>No design is open</EmptyTitle>
+								<EmptyDescription>
+									Just ask the agent in chat to design a flyer, webpage, or slide—it knows about Design, can see what is open here, and creates or edits HTML files in {folderLabel} automatically. You can also start a blank file, drop an HTML file here, or open a folder.
+								</EmptyDescription>
+							</EmptyHeader>
+							<EmptyContent className="gap-3">
+								<div className="flex flex-row flex-wrap justify-center gap-2">
 									<Button size="sm" onClick={() => void createBlank("flyer-a4")}>
 										<PlusIcon data-icon="inline-start" />
 										New design
@@ -2210,9 +2296,28 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 										<FolderOpenIcon data-icon="inline-start" />
 										Open folder…
 									</Button>
-								</EmptyContent>
-							</Empty>
-						)
+								</div>
+								{registry.length ? (
+									<div data-slot="design-recent" className="flex w-full flex-col gap-1.5 pt-2">
+										<span className="text-xs text-muted-foreground">Opened with {tab.agent}</span>
+										<div className="flex flex-wrap justify-center gap-1.5">
+											{registry.slice(0, 6).map((entry) => (
+												<Button
+													key={registryKey(entry.file, entry.folder)}
+													size="xs"
+													variant="secondary"
+													className="max-w-56 font-mono text-xs"
+													title={entry.folder ? `${tilde(entry.folder)}/${entry.file}` : entry.file}
+													onClick={() => void openRegistryEntry(entry)}
+												>
+													<span className="truncate">{basenameOf(entry.file)}</span>
+												</Button>
+											))}
+										</div>
+									</div>
+								) : null}
+							</EmptyContent>
+						</Empty>
 					) : loadError && !bundle ? (
 						isMissingFileError(loadError) ? (
 							<Empty data-state="missing-design" className="m-auto max-w-md">
@@ -2539,9 +2644,9 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 																	onValueChange={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { "font-weight": v ? String(v) : null } })}
 																>
 																	<SelectTrigger size="sm" className="h-7 text-xs">
-																		<SelectValue />
+																		<SelectValue className="block min-w-0 truncate" />
 																	</SelectTrigger>
-																	<SelectContent alignItemWithTrigger={false}>
+																	<SelectContent alignItemWithTrigger={false} align="start" className="w-fit min-w-44">
 																		<SelectGroup>
 																			{WEIGHT_ITEMS.map((w) => (
 																				<SelectItem key={w.value || "__def"} value={w.value}>{w.label}</SelectItem>
@@ -2673,9 +2778,9 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 																	onValueChange={(v) => applyPatch({ op: "setStyle", nodeId: selection.nodeId!, styles: { display: v ? String(v) : null } })}
 																>
 																	<SelectTrigger size="sm" className="h-7 text-xs">
-																		<SelectValue />
+																		<SelectValue className="block min-w-0 truncate" />
 																	</SelectTrigger>
-																	<SelectContent alignItemWithTrigger={false}>
+																	<SelectContent alignItemWithTrigger={false} align="start" className="w-fit min-w-40">
 																		<SelectGroup>
 																			{DISPLAY_ITEMS.map((d) => (
 																				<SelectItem key={d.value || "__def"} value={d.value}>{d.label}</SelectItem>

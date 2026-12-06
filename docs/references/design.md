@@ -11,6 +11,8 @@ You can open Design mode in four ways:
 - Press `⇧⌘U` (`Ctrl+Shift+U` on Windows/Linux) or choose **Design** from the **View** menu.
 - Click the **Design** button in the toolbar when viewing any `.html` file in the Code panel, or simply ask the agent in chat — agents know about Design, can see what is open, and create or edit files automatically.
 
+Design mode is deliberate and tracks a persistent registry of opened designs per agent: switching to an agent that has never used Design stays on the empty state instead of auto-picking up unrelated `.html` files in its workspace. Designs you create, import, open from a folder, or ask an agent to open are saved in that agent's registry and can be reopened or removed from Design at any time.
+
 ## What you can do in the Design tab
 
 - **Select and inspect elements**: click any element on the artboard (both static HTML and JavaScript-rendered elements, or in the **Layers** tree) to inspect its tag, CSS selector, source line range, classes, inline/computed styles, and dimensions.

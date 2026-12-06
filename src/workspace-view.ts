@@ -454,8 +454,8 @@ export function listDir(root: string, rel: string): { entries: Entry[]; more: bo
 }
 
 /** A file's text, for reading. Binary files and very large ones are only described. */
-/** The most text one read or one write of a file carries: what an editor in a UI works on. */
-export const MAX_EDIT = 2 * 1024 * 1024;
+/** The most text one read or one write of a file carries: what an editor or Design import works on. */
+export const MAX_EDIT = 32 * 1024 * 1024;
 
 export function readText(root: string, rel: string, max = 256 * 1024): { text?: string; size: number; binary: boolean; truncated: boolean } | undefined {
 	const file = inside(root, rel);
@@ -1081,10 +1081,10 @@ export interface DesignBundle {
 export function bundleDesignFile(root: string, rel: string, opts: { maxAssets?: number; maxTotalBytes?: number } = {}): DesignBundle | undefined {
 	const cleaned = cleanDesignFile(rel);
 	if (!cleaned) return undefined;
-	const doc = readText(root, cleaned, Math.max(MAX_EDIT, 6 * 1024 * 1024));
+	const doc = readText(root, cleaned, MAX_EDIT);
 	if (!doc || doc.binary || doc.text === undefined) return undefined;
 	const maxAssets = opts.maxAssets ?? 60;
-	const maxTotalBytes = opts.maxTotalBytes ?? 12 * 1024 * 1024;
+	const maxTotalBytes = opts.maxTotalBytes ?? 64 * 1024 * 1024;
 	const assets: Record<string, { mime: string; data: string }> = {};
 	const queue = collectRelativeAssets(doc.text, cleaned);
 	const visited = new Set<string>();
