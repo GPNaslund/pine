@@ -505,3 +505,17 @@ test("submenu flow runs merge and safe discard directly with no picker dialog, w
 	assert.ok(!fs.existsSync(tree2));
 	assert.equal(p.store.selected.size, 0);
 });
+
+test("worktreeByDefault defaults to true and follows Settings > General", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	assert.equal(p.store.worktreeByDefault, true);
+	p.store.prefs = await (globalThis as any).window.pine.prefs({ worktreeByDefault: false });
+	p.store.touch();
+	assert.equal(p.store.worktreeByDefault, false);
+	assert.equal(p.prefs().worktreeByDefault, false);
+	p.store.prefs = await (globalThis as any).window.pine.prefs({ worktreeByDefault: true });
+	p.store.touch();
+	assert.equal(p.store.worktreeByDefault, true);
+	assert.equal(p.prefs().worktreeByDefault, true);
+});
