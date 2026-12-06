@@ -39,7 +39,7 @@ const meta = {
 	component: Rows,
 	parameters: { layout: "centered" },
 	beforeEach: () => {
-		const { agents, titled, scope, lens, lensViews, busy, busySince, gitFolders, gitWorktrees } = store;
+		const { agents, titled, scope, lens, lensViews, busy, busySince, subtasks, gitFolders, gitWorktrees } = store;
 		store.agents = AGENTS;
 		store.titled = true;
 		store.scope = [];
@@ -47,9 +47,10 @@ const meta = {
 		store.lensViews = { ...freshLensViews(), all: { group: "time", filters: [] } };
 		store.busy = new Map([["books:vat 2026", new Set([1])]]);
 		store.busySince = new Map();
+		store.subtasks = new Map();
 		store.gitFolders = new Map();
 		store.gitWorktrees = new Map();
-		return () => void Object.assign(store, { agents, titled, scope, lens, lensViews, busy, busySince, gitFolders, gitWorktrees });
+		return () => void Object.assign(store, { agents, titled, scope, lens, lensViews, busy, busySince, subtasks, gitFolders, gitWorktrees });
 	},
 } satisfies Meta<typeof Rows>;
 export default meta;
@@ -182,5 +183,28 @@ export const WithPrAndStackDeferredDiff: Story = {
 		await expect(getComputedStyle(gitEl.querySelector("[data-slot=git-diff]")!).display).toBe("none");
 		await expect(getComputedStyle(gitEl.querySelector("[data-slot=git-stack]")!).display).not.toBe("none");
 		await expect(getComputedStyle(gitEl.querySelector("[data-slot=git-pr]")!).display).not.toBe("none");
+	},
+};
+
+/** Running sub-agents and one-off delegated tasks appear indented directly beneath their parent conversation while active. */
+export const WithSubtasks: Story = {
+	beforeEach: () => {
+		store.scope = ["books"];
+		store.lensViews = { ...freshLensViews(), all: { group: "time", filters: [] } };
+		store.busy = new Map([["books:vat 2026", new Set([1])]]);
+		store.busySince = new Map([["books:vat 2026", Date.now() - 42_000]]);
+		store.subtasks = new Map([
+			[10, { task: 10, agent: "books", kind: "subagent", label: "reconcile Q1 receipts", started: Date.now() - 18_000, origin: { agent: "books", session: "vat 2026" } }],
+			[11, { task: 11, agent: "scout", kind: "delegate", label: "check VAT filing deadline", started: Date.now() - 9_000, origin: { agent: "books", session: "vat 2026" } }],
+		]);
+	},
+	play: async ({ canvasElement }) => {
+		await waitFor(() => expect(canvasElement.querySelectorAll("[data-subtask][data-slot=sidebar-menu-item]")).toHaveLength(2));
+		const parent = canvasElement.querySelector<HTMLElement>('[data-slot=sidebar-menu-item][data-agent="books"][data-session="vat 2026"]')!;
+		const sub1 = canvasElement.querySelector<HTMLElement>('[data-slot=sidebar-menu-item][data-subtask="10"]')!;
+		const sub2 = canvasElement.querySelector<HTMLElement>('[data-slot=sidebar-menu-item][data-subtask="11"]')!;
+		await expect(parent.nextElementSibling).toBe(sub1);
+		await expect(sub1.nextElementSibling).toBe(sub2);
+		await expect(sub2.textContent).toContain("scout · check VAT filing deadline");
 	},
 };

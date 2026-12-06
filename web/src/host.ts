@@ -3,7 +3,7 @@
 // SSH key, the machines and their trusted host keys, the SSH connection and the daemon's token, and
 // makes every call to the control API for the page, which asks through serve.ts and never sees
 // the token. The browser has no pine of its own (`local: false`).
-import { MEDIA } from "../../desktop/electron/daemon.ts";
+import { cleanDownloadName, dispositionName, isDownloadPath, MEDIA } from "../../desktop/electron/daemon.ts";
 import type { AppState, Prefs, ServiceState } from "../../desktop/src/bridge.ts";
 import { isPaired, PAIRED, YOUR_COMPUTER } from "../../desktop/src/machines.ts";
 import { cleanLook, type Look } from "../../desktop/src/theme.ts";
@@ -13,7 +13,7 @@ import { daemonPath, type BridgeEvent } from "./protocol.ts";
 import { REMOTE_COMMAND } from "./remote-command.ts";
 import { askToPair, cleanName, deviceName, pairedFingerprint, PAIRED_USER, pairUser, type PairLink } from "./pairing.ts";
 import { generateKey, PeerClosed, publicKeyLine, RelayClosed, SshRefused, type Channel, type Connection, type ConnectOptions, type OpenStream } from "./ssh.ts";
-import { callDaemon, followEvents, loopbackEnd, mediaOf, runService, ServiceTrouble, type Daemon } from "./tunnel.ts";
+import { callDaemon, downloadOf, followEvents, loopbackEnd, mediaOf, runService, ServiceTrouble, type Daemon } from "./tunnel.ts";
 
 /** Where the bridge keeps what it remembers: IndexedDB in a browser (idb-store.ts), a map in the tests. Values are structured-cloned, CryptoKeys included. */
 export type Store = {
@@ -66,8 +66,20 @@ export type WebBridgeDeps = {
 	open?(url: string): void;
 	/** Hands a text to the browser as a file to save (a download), under that name. */
 	save?(name: string, text: string): void;
+	/** Hands raw bytes to the browser as a file to save (a download), under that name and MIME type. */
+	saveBytes?(name: string, bytes: Uint8Array, type: string): void;
 	/** Opens `pine://pair`, the Pine app on this computer (ADR 0005); none where the browser is not on a computer. */
 	openApp?(): void;
+	/** Whether the document is currently hidden (a sleeping device or backgrounded tab); none: always visible. */
+	hidden?: () => boolean;
+	/** How long a wake-up liveness probe (`/health`) may wait before treating the connection as dead; none: 8 seconds. */
+	probeMs?: number;
+	/** Minimum interval between wake-up liveness probes when no hidden→visible transition occurred; none: 5 seconds. */
+	probeCooldownMs?: number;
+	/** Minimum time hidden before an in-flight dial is treated as stale and replaced on wake; none: 5 seconds. */
+	staleDialMs?: number;
+	/** Clock for wake-up cooldowns and hidden duration (tests); none: `Date.now`. */
+	now?: () => number;
 };
 
 /** How long to wait before the attempt after the `n`th failed one to connect again: doubling from a second, at most half a minute. */
@@ -76,6 +88,12 @@ export const backoff = (n: number) => Math.min(1000 * 2 ** n, 30_000);
 const QUIET_TRIES = 3;
 /** Losses of the event stream in a row, with SSH still up, after which pine there is taken for gone and the connection is made again (as desktop/electron/main.ts does). */
 const STREAM_LOSSES = 5;
+/** Default timeout for a wake-up `/health` probe on an existing connection. */
+const PROBE_MS = 8000;
+/** Default cooldown between visible wake-up probes without a hidden→visible transition. */
+const PROBE_COOLDOWN_MS = 5000;
+/** Default hidden duration before an in-flight dial is replaced on wake (avoids aborting dials on quick tab switches). */
+const STALE_DIAL_MS = 5000;
 /** Reads of the deployment's configuration before the page is first answered; a configuration still not read is read again at the next state read. */
 const CONFIG_TRIES = 3;
 /** A read of the configuration that said nothing: it failed, or took too long. */
@@ -228,6 +246,7 @@ export function webBridge(deps: WebBridgeDeps) {
 			hostKeys = keys ?? {};
 			if (deps.pairLink) state = { status: "starting", pairing: {} };
 			else if (!kept.use) state = noMachine();
+			else state = { status: "starting", host: kept.use };
 			// Not read: the first answer does not wait for more tries, which go on meanwhile.
 			if (!configKnown) relearning = learnConfig(CONFIG_TRIES - 1, true).finally(() => (relearning = undefined));
 		})());
@@ -305,9 +324,29 @@ export function webBridge(deps: WebBridgeDeps) {
 		emit("connection", up);
 	};
 
-	// The connection in use: its SSH, the channel that holds pine service, the daemon, the event stream.
-	let current: { connection: Connection; service?: Channel; daemon?: Daemon; events?: AbortController } | undefined;
+	const now = () => (deps.now ?? Date.now)();
+	// The connection in use: its host, SSH, the channel that holds pine service, the daemon, the event stream.
+	let current: { host: string; connection: Connection; service?: Channel; daemon?: Daemon; events?: AbortController } | undefined;
+	// An in-flight dial (`connectTo`), so `wake()` can detect a dial that spanned prolonged sleep and replace it.
+	let dialing: { host: string; round: number } | undefined;
+	let hiddenAt: number | undefined = deps.hidden?.() ? now() : undefined;
+	let lastProbeAt = 0;
+	let probing: typeof current | undefined;
 	let round = 0;
+	let nudge: (() => void) | undefined;
+	let loops = 0;
+	const wakeNudge = () => {
+		const fn = nudge;
+		nudge = undefined;
+		fn?.();
+	};
+	/** Moves the round on, clears any superseded dial, and wakes any suspended reconnect pause so nothing stays pending. */
+	const nextRound = () => {
+		const mine = ++round;
+		dialing = undefined;
+		wakeNudge();
+		return mine;
+	};
 	const letGo = async () => {
 		const c = current;
 		current = undefined;
@@ -323,14 +362,27 @@ export function webBridge(deps: WebBridgeDeps) {
 	 * trouble that may pass only when `say`. A trouble only the owner can fix is always told.
 	 */
 	const connectTo = async (host: string, again?: { say: boolean }): Promise<Outcome> => {
-		const mine = ++round;
+		const mine = nextRound();
+		const entry = { host, round: mine };
+		dialing = entry;
+		try {
+			return await runConnect(mine, host, again);
+		} finally {
+			if (dialing === entry) dialing = undefined;
+		}
+	};
+
+	const runConnect = async (mine: number, host: string, again?: { say: boolean }): Promise<Outcome> => {
 		await letGo();
+		if (mine !== round) return "superseded";
 		const say = !again || again.say;
 		const passing = (message: string): Outcome => {
-			if (say) setState({ status: "error", kind: "ssh", host, message });
+			const hidden = deps.hidden?.() === true;
+			if (say && !hidden) setState({ status: "error", kind: "ssh", host, message });
 			// A first attempt that fails for a reason that may pass (the relay, the network) is tried
 			// again like a lost connection, so that the network coming back (`wake`) connects.
-			if (!again) void reconnect(host, 1);
+			// While hidden, stay in "starting" without flashing an error and pause in reconnect(host, 0) until wake.
+			if (!again) void reconnect(host, hidden ? 0 : 1);
 			return "passing";
 		};
 		const final = (next: ServiceState): Outcome => {
@@ -372,7 +424,7 @@ export function webBridge(deps: WebBridgeDeps) {
 		}
 		let dropped = false;
 		void connection.closed.then(() => (dropped = true));
-		const held: NonNullable<typeof current> = (current = { connection });
+		const held: NonNullable<typeof current> = (current = { host, connection });
 		const label = labelOf(host);
 		try {
 			const { said, channel } = await runService(connection, REMOTE_COMMAND, deps.serviceMs);
@@ -411,16 +463,32 @@ export function webBridge(deps: WebBridgeDeps) {
 	// anything else connects or lets go (`round` moved on). A newer loop ends the one before.
 	// `failed`: attempts that failed already and were told (a first one); then every trouble is told,
 	// since the page is not in its conversations.
-	let nudge: (() => void) | undefined;
-	let loops = 0;
 	const reconnect = async (host: string, failed = 0) => {
 		const me = ++loops;
-		nudge?.();
+		wakeNudge();
+		const pause = async (waitFor?: Promise<void>): Promise<boolean> => {
+			const before = round;
+			let resolve!: () => void;
+			const nudged = new Promise<void>((r) => (resolve = r));
+			nudge = resolve;
+			await (waitFor ? Promise.race([waitFor, nudged]) : nudged);
+			if (nudge === resolve) nudge = undefined;
+			return me === loops && round === before;
+		};
 		for (let n = failed; ; n++) {
-			if (n > 0) {
+			if (n > 0 && !deps.hidden?.()) {
+				if (!(await pause(wait(backoff(n - 1))))) return;
+			}
+			if (deps.hidden?.()) {
+				if (hiddenAt === undefined) hiddenAt = now();
 				const before = round;
-				await Promise.race([wait(backoff(n - 1)), new Promise<void>((r) => (nudge = r))]);
+				await letGo();
 				if (me !== loops || round !== before) return;
+				while (deps.hidden?.()) {
+					if (!(await pause())) return;
+				}
+				// Fresh quiet tries after waking from sleep, unless an error is already shown.
+				if (state.status !== "error") n = failed;
 			}
 			const outcome = await connectTo(host, { say: failed > 0 || n >= QUIET_TRIES - 1 });
 			if (outcome !== "passing" || me !== loops) return;
@@ -431,7 +499,7 @@ export function webBridge(deps: WebBridgeDeps) {
 	const leave = async () => {
 		const { use: _gone, ...rest } = kept;
 		kept = rest;
-		round++;
+		nextRound();
 		await letGo();
 		setState(noMachine());
 	};
@@ -444,7 +512,7 @@ export function webBridge(deps: WebBridgeDeps) {
 	 * machine alone, unless one is kept for it already. Then it is connected to as a paired browser.
 	 */
 	const pairWith = async (link: PairLink) => {
-		const mine = ++round;
+		const mine = nextRound();
 		await letGo();
 		const host = `${PAIRED}${link.id}`;
 		const name = deviceName(deps.userAgent ?? "");
@@ -518,7 +586,7 @@ export function webBridge(deps: WebBridgeDeps) {
 			started = true;
 			const link = deps.pairLink;
 			if (link) void (deps.choose ? deps.choose(link) : Promise.resolve()).then(() => pairWith(link));
-			else if (kept.use) void connectTo(kept.use);
+			else if (kept.use) void (deps.hidden?.() ? reconnect(kept.use, 0) : connectTo(kept.use));
 		},
 		async retry() {
 			await load();
@@ -623,19 +691,105 @@ export function webBridge(deps: WebBridgeDeps) {
 			deps.save(named, text);
 			return named;
 		},
+		/** Streams a raw file or ZIP archive from an allowed daemon download endpoint straight into the browser's downloads. */
+		async download(url: string, body: unknown, suggestedName?: string) {
+			if (!isDownloadPath(url)) throw new Error("not a download endpoint");
+			const daemon = state.status === "ready" ? current?.daemon : undefined;
+			if (!daemon) throw new Error("pine is not connected. Wait until it is, or choose a machine in Settings > Environments.");
+			if (!deps.saveBytes) throw new Error("This browser cannot download files.");
+			try {
+				const res = await downloadOf(daemon, url, body);
+				const named = dispositionName(res.disposition) ?? cleanDownloadName(suggestedName);
+				deps.saveBytes(named, res.bytes, res.type);
+				return named;
+			} catch (e) {
+				const err = e as Error & { status?: number };
+				if (err?.status !== 404 || err.message !== "not found") throw e;
+				// Older remote daemons predate /view/download and /home/download: fall back for single media or text files.
+				const rec = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+				const agentMatch = /^\/agents\/([^/]+)\/view\/download$/.exec(url);
+				let mediaUrl: string | undefined;
+				let fileUrl: string | undefined;
+				let singlePath: string | undefined;
+				if (agentMatch) {
+					const paths = Array.isArray(rec.paths) ? rec.paths.filter((p): p is string => typeof p === "string" && p.length > 0) : [];
+					if (paths.length === 1) {
+						singlePath = paths[0];
+						const session = typeof rec.session === "string" && rec.session ? rec.session : "main";
+						const qs = `path=${encodeURIComponent(singlePath)}&session=${encodeURIComponent(session)}`;
+						mediaUrl = `/agents/${agentMatch[1]}/image?${qs}`;
+						fileUrl = `/agents/${agentMatch[1]}/view/file?${qs}&max=2000000`;
+					}
+				} else if (url === "/home/download" && typeof rec.path === "string" && rec.path) {
+					singlePath = rec.path;
+					const qs = `path=${encodeURIComponent(singlePath)}`;
+					mediaUrl = `/home/media?${qs}`;
+					fileUrl = `/home/file?${qs}&max=2000000`;
+				}
+				if (singlePath && mediaUrl && fileUrl) {
+					const named = cleanDownloadName(singlePath);
+					const media = await mediaOf(daemon, mediaUrl).catch(() => undefined);
+					if (media) {
+						deps.saveBytes(named, media.bytes, media.type);
+						return named;
+					}
+					const textRes = await callDaemon(daemon, "GET", fileUrl);
+					if (textRes.ok && textRes.data) {
+						if (textRes.data.secret) throw new Error(`${singlePath} holds secrets and is not downloaded`);
+						if (!textRes.data.binary && !textRes.data.truncated && typeof textRes.data.text === "string") {
+							deps.saveBytes(named, new TextEncoder().encode(textRes.data.text), "application/octet-stream");
+							return named;
+						}
+					}
+				}
+				throw new Error("The remote pine daemon is older and does not support this download yet. Update pine on that machine (`pine update`) and reconnect.");
+			}
+		},
 		deviceKey: () => keyLine(),
 		copyKey: async () => deps.clipboard(await keyLine()),
 		shareKey: async () => {
 			const line = await keyLine();
 			return deps.share ? deps.share("This browser's SSH key", line) : deps.clipboard(line);
 		},
-		/** The network is back or the tab is shown again: a connection being made again is tried now, not after its wait. */
+		/**
+		 * The network is back, the window regained focus, or visibility changed:
+		 * - When hidden, record when hiding started and wake reconnect loops so they park.
+		 * - When visible, replace an in-flight dial that spanned prolonged sleep, probe live
+		 *   connections for half-open sockets, and nudge any waiting backoff loop.
+		 */
 		wake() {
-			nudge?.();
+			if (deps.hidden?.()) {
+				if (hiddenAt === undefined) hiddenAt = now();
+				wakeNudge();
+				return;
+			}
+			const t = now();
+			const fromSleep = hiddenAt !== undefined;
+			const sleptMs = fromSleep ? t - hiddenAt! : 0;
+			hiddenAt = undefined;
+			if (dialing && fromSleep && sleptMs >= (deps.staleDialMs ?? STALE_DIAL_MS)) {
+				const host = dialing.host;
+				void reconnect(host, 0);
+				return;
+			}
+			const held = current;
+			const probeCooldownMs = deps.probeCooldownMs ?? PROBE_COOLDOWN_MS;
+			if (held?.daemon && probing !== held && (fromSleep || !connected || t - lastProbeAt >= probeCooldownMs)) {
+				probing = held;
+				lastProbeAt = t;
+				void callDaemon(held.daemon, "GET", "/health", undefined, deps.probeMs ?? PROBE_MS)
+					.then((res) => {
+						if (current === held && res.status === 0) void reconnect(held.host);
+					})
+					.finally(() => {
+						if (probing === held) probing = undefined;
+					});
+			}
+			wakeNudge();
 		},
 		/** Lets go of the connection (the tests; a closed tab ends it anyway). */
 		stop() {
-			round++;
+			nextRound();
 			void letGo();
 		},
 	};

@@ -1,0 +1,2 @@
+# Linked read-only into pine worktrees so tests and typechecks run out of the box
+node_modules/

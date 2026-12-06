@@ -128,6 +128,7 @@ Type `/` for the list; keep typing to narrow it.
 | `/pin`, `/unpin` | Keep this conversation however long it is unused, or stop |
 | `/group [name\|-]` | Puts this conversation and its branches into a group, made if new; `-` takes it out ([agents.md](agents.md#groups-of-conversations)) |
 | `/reset` | Starts this conversation fresh and clears "outside content" |
+| `/untaint` | Clears this conversation's "outside content" mark without resetting its history |
 | `/undo` | Takes back your last message, to ask again differently: stops what the agent did, reverts the files it changed, puts your text back in the input. Repeat for earlier ones ([coding.md](coding.md), "Taking a message back") |
 | `/redo` | Brings back what `/undo` took, until you send a new message |
 | `/compact` | Shortens the conversation: the earlier part becomes a summary, freeing context. Waits its turn like a message |
@@ -142,8 +143,8 @@ Type `/` for the list; keep typing to narrow it.
 | `/goal [objective\|pause\|resume\|clear]` | Goal mode: the agent works round after round until a judge says the objective is met ("Goals") |
 | `/swarm [what is to be done\|pause\|resume\|clear]` | The agent leads sub-agents through a job on the board, and its answer is checked ("Swarms") |
 | `/model [provider/id\|default]` | Switches this conversation's model (saved across restarts; other conversations of the agent keep theirs). `default` goes back to the agent's default model; alone, a list to search |
-| `/reasoning [level]` | How much the model thinks: off, minimal, low, medium, high, xhigh, max. Saved like the model |
-| `/mode [auto\|safe\|manual\|bypass\|plan]` | How much the agent does without asking ("Modes") |
+| `/reasoning [level\|default]` | Switches this conversation's reasoning level: off, minimal, low, medium, high, xhigh, max (saved across restarts; other conversations of the agent keep theirs). `default` goes back to the agent's default |
+| `/mode [auto\|safe\|manual\|bypass\|plan\|default]` | Switches this conversation's mode (`auto`, `safe`, `manual` saved across restarts; `bypass`, `plan` until restart; other conversations keep theirs). `default` goes back to the agent's default ("Modes") |
 | `/voice [language]` | Dictate (`ctrl+r`). A language (`/voice de-DE`) holds from then on |
 | `/attach <path>`, `/detach [n]` | Attach files to the next message, or remove them |
 | `/paste` | Attach the clipboard's picture (paste text with the terminal's own paste) |

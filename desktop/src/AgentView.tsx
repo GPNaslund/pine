@@ -22,7 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { type AgentFileKey, AgentFiles, changedFiles, FilesSkeleton, UnsavedBar } from "./AgentFiles.tsx";
 import { api } from "./api.ts";
 import { bridge } from "./bridge.ts";
-import { store, type Tab, useModel } from "./model.ts";
+import { DISK, store, type Tab, useModel } from "./model.ts";
 import { childKind, oneLine, plural, tilde } from "./text.ts";
 import { goTo, LISTS, openThing, routeOf, routeSaid, whenShort } from "./things.ts";
 import { useLoad } from "./use-load.ts";
@@ -97,6 +97,7 @@ function state(load: { data?: unknown; error?: string }) {
 
 export function AgentView({ tab }: { tab: Tab }) {
 	useModel(tab);
+	useModel(DISK);
 	useModel(LISTS);
 	const s = useModel(store);
 	const info = s.agent(tab.agent);
@@ -160,7 +161,7 @@ export function AgentView({ tab }: { tab: Tab }) {
 						</ItemActions>
 					</Item>
 					<div className={cn("flex flex-wrap gap-1.5", INSET)}>
-						<AgentFacts agent={{ ...info, model: store.modelOf(tab) }} mainId={store.agents.find((a) => a.main)?.id} pick={{ model: () => void s.pickModel(tab), reasoning: () => void s.pickReasoning(tab), mode: () => void s.pickMode(tab) }} />
+						<AgentFacts agent={{ ...info, model: store.modelOf(tab), thinking: store.thinkingOf(tab), mode: store.modeOf(tab) }} mainId={store.agents.find((a) => a.main)?.id} pick={{ model: () => void s.pickModel(tab), reasoning: () => void s.pickReasoning(tab), mode: () => void s.pickMode(tab) }} />
 					</div>
 				</header>
 

@@ -77,8 +77,11 @@ class Pines(
 		get() = shelf.get(PREFS)
 		set(value) = shelf.set(PREFS, value)
 
-	/** The state as the page was last told it. */
-	fun state(): JSONObject = synchronized(lock) { JSONObject(state.toString()) }
+	/** The state as the page was last told it (or the stored machine / unpaired error before `ready()`). */
+	fun state(): JSONObject = synchronized(lock) {
+		if (!begun && pairing == null) use?.let(::starting) ?: nobody()
+		else JSONObject(state.toString())
+	}
 
 	/** The page has started: it is told the state, and on the first time the machine in use is connected to. */
 	fun ready() {

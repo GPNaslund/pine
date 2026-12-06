@@ -163,7 +163,7 @@ in the prompt. There is no setting for it. Tools nearly every task uses stand al
 
 | Family | Its actions |
 |---|---|
-| `pine_list` | `sources`, `schedules`, `mcp_servers`, `skills`, `models`, `boards`; for the main agent `agents`, `settings`, `routes`, `conversations`. `what` takes several (`["sources", "schedules"]`) |
+| `pine_list` | `sources`, `schedules`, `mcp_servers`, `skills`, `models`, `boards`, `conversations`; for the main agent `agents`, `settings`, `routes`. `what` takes several (`["sources", "schedules"]`) |
 | `pine_sources` | `subscribe`, `unsubscribe`, `add_source`, `send`, `read_source`, `remove_source`, `publish_event`; for the main agent `add_source_type`, `remove_source_type` |
 | `pine_schedules` | `add_schedule`, `remove_schedule` |
 | `pine_mcp` | `add_mcp_server`, `remove_mcp_server`, `sign_in_mcp_server` (the main agent's), and the three tools for a server's resources |
@@ -172,7 +172,7 @@ in the prompt. There is no setting for it. Tools nearly every task uses stand al
 | `pine_settings` | The main agent's: `set_setting`, `add_route`, `remove_route`, `add_decision_model`, `remove_decision_model`, `add_model_server`, `remove_model_server`, `add_model`, `configure_model`, `remove_model`, `sign_in`, `sign_out` |
 | `pine_board` | `board_read`, `board_post`, `board_claim`, `board_done`, `board_answer`, `board_remove` ([boards.md](boards.md)) |
 | `pine_other` | `request_access`, `stop_program`, `state_get`, `state_set` |
-| `pine_conversations` | The main agent's: `read_conversation`, `set_conversation`, `remove_conversation`, `rename_group`, `remove_group` |
+| `pine_conversations` | `read_conversation`, `ask_conversation`; for the main agent also `set_conversation`, `remove_conversation`, `rename_group`, `remove_group` |
 | One per MCP server, named after it (`browser`, `media`) | The server's tools under their own names (`browser_navigate`) |
 
 This manual names tools by their own names. "Call `add_source`" means `pine_sources` with
@@ -240,9 +240,11 @@ elsewhere (a Telegram message during other work), a route with `"whenBusy": "que
 sent with `alt+enter` in the terminal UI. A steered message the work never read is answered next.
 
 pine tells the agent to answer your steered message first, briefly. A long command can delay the
-next step for minutes. The Pine app shows "not read yet" or "read 14:03" under it; "send now"
-stops the step under way. Reading is not answering: stop the work if no answer comes. Other
-programs use `POST /tasks/<id>/now` ([api.md](api.md)).
+next step for minutes. The Pine app shows "not read yet" or "read 14:03" under it; until it is read,
+"send now" stops the step under way, "edit" pulls it back into the input box, and "cancel" removes
+it (queued messages offer "edit" and "cancel" too). Reading is not answering: stop the work if no
+answer comes. Other programs use `POST /tasks/<id>/now` and `POST /tasks/<id>/withdraw`
+([api.md](api.md)).
 
 ### When the agent asks you something
 
@@ -324,8 +326,11 @@ delegate(agent, task, wait?, thread?, worktree?, files?)
   and the answer comes later as a message.
 - An agent already waiting up the chain cannot be called. Chains stop at
   `limits.maxDelegationDepth` (3).
-- `worktree: true` (your conversations with a folder): the work is done in its own worktree and
-  comes back as a branch. Not with `thread` or `wait: false`.
+- `worktree` (`true` or `"<name>"`, your conversations with a folder): runs the task in its own
+  worktree (creating a new one or re-entering an existing open sub-task worktree of this
+  conversation). Worktrees with changes or a moved `HEAD` stay open with no auto-commit so you can
+  inspect, re-enter, merge, or remove them with `remove_worktree`; untouched newly-created ones are
+  removed automatically. Not with `thread` or `wait: false`.
 - Without `thread`, the task works on the board of the conversation it came from
   ([boards.md](boards.md)).
 
@@ -343,8 +348,8 @@ makes, with a task or with its answer:
 
 | Tool | What it does |
 |---|---|
-| `delegate` with `files` | Files of the caller's go along with the task, as paths the caller can read. The other agent gets copies in its own workspace, in `inbox/from-<caller>-…/`, and the task says where they are |
-| `give_files` `files` | The agent that does a task gives files to the agent that handed it on. The copies land in that agent's workspace, in `inbox/from-<agent>-…/`, and the answer says where they are |
+| `delegate` or `ask_conversation` with `files` | Files of the caller's go along with the task or message, as paths the caller can read. The other agent gets copies in its own workspace, in `inbox/from-<caller>-…/`, and the task says where they are (omit `files` when messaging another conversation of your own, since you share a workspace) |
+| `give_files` `files` | The agent that does a task gives files to the agent that handed it on (via `delegate` or cross-agent `ask_conversation`). The copies land in that agent's workspace, in `inbox/from-<agent>-…/`, and the answer says where they are |
 
 So an agent that needs pictures or documents another agent keeps asks for them in the task
 ("give me the six aerial pictures of the case"), and the other agent answers with `give_files`.
@@ -363,6 +368,59 @@ neither can open the other's folders.
 The caller sees the first paragraph of the other agent's `AGENTS.md`, up to 240 characters (else
 `description` in `agent.json`). Write it for a model: "You are gonzo. Contract law; you know the
 case files in your workspace", not "Gonzo".
+
+## Talking to another conversation
+
+Threads can talk to each other directly, within the same agent or across agents. Every agent (in
+your conversations, not sub-agents or untrusted runs) has `conversations` (in `pine_list`) and
+`read_conversation` and `ask_conversation` (in `pine_conversations`).
+
+```
+ask_conversation(name, message, agent?, wait?, files?)
+```
+
+- **Discovery**: Call `conversations` first if you do not know a thread's exact name. It lists your
+  own conversations and those of every agent in your `delegates` list (for the main agent, all
+  agents), along with each conversation's name, key, open tab, working status, and folder or
+  worktree.
+- **How it runs**: `ask_conversation` sends `message` into that existing conversation. The target
+  runs with its own history, working folder or worktree, model, grants and tools, and returns its
+  answer to the caller. If the target is busy, the message queues behind the current turn rather
+  than interrupting it.
+- **Visibility**: In the Pine app and terminal UI, the caller's tab shows a collapsible child line
+  while waiting, and the target's tab shows the incoming message (`from <thread>`) and its answer
+  live and in history.
+- **Working things out together**: Because the caller keeps the answer in its turn, it can follow up
+  with another `ask_conversation` call in the same turn or later, and both threads keep the full
+  exchange in their own histories.
+- **Non-waiting (`wait: false`)**: Returns at once; when the target finishes, its answer arrives in
+  the caller's conversation as a notification message.
+- **Files**: Conversations of the same agent share one workspace, so name file paths directly and
+  omit `files`. Across different agents, workspaces stay closed to each other: send files with
+  `files` and ask the other agent to return files with `give_files`.
+
+### When to use which
+
+| Need | Use |
+|---|---|
+| Ask or collaborate with an existing thread that already holds context, a repo folder or a worktree | `ask_conversation` (`pine_conversations`) |
+| Peek at what another conversation did without waking it or adding a turn | `read_conversation` (`pine_conversations`) |
+| Hand a fresh one-off task (or a private agent-to-agent thread) to another agent | `delegate` |
+| Coordinate a list of tasks with dependencies, claims and retries across workers | Boards (`pine_board`, [boards.md](boards.md)) |
+
+### Safeguards
+
+- **Deadlock prevention**: pine tracks which conversations are waiting on which. A cycle (`A` waits
+  on `B` while `B` tries to wait on `A`, directly or through another thread) is refused immediately
+  — the target should reply directly instead of calling `ask_conversation` back, or pass
+  `wait: false`. Chains also stop at `limits.maxDelegationDepth` (3).
+- **Mode boundaries**: A conversation in a stricter mode (`manual` or `safe`) cannot message a
+  conversation of an agent running in a wider mode (`auto` or `bypass`). Use `read_conversation` to
+  look at it, or `delegate` for a task held to the stricter mode.
+- **Outside content**: Taint flows in both directions — if the caller has read outside content,
+  calling `ask_conversation` asks you for approval (like `delegate`) and marks the target; if the
+  target has read outside content, its answer marks the caller. Untrusted runs have no conversation
+  tools, and `~u` sessions cannot be messaged.
 
 ## Sub-agents
 
@@ -383,7 +441,7 @@ talking with you while they work in the background, and their answers come later
 | `tasks` | One task per sub-agent. It sees nothing of the conversation, so each task names the files and what to answer. |
 | `model` | A different model than the agent's own (`provider/model`): one that sees pictures, a fast one, a bigger one. `models` lists them. |
 | `thinking` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Default: the agent's level. |
-| `worktree` | `true`: each works in its own worktree, so they don't overwrite each other's files. Changes come back on `pine/<conversation>-sub`, `-sub-2`, ... Not with a pool ([coding.md](coding.md)). |
+| `worktree` | `true` (a fresh worktree per task), `"<name>"` (1 task), or `["name1", "name2", ...]` (one per task): each runs in its own checkout, creating named worktrees or re-entering existing open sub-task worktrees of this conversation. Use for parallel edits or different git states (such as reviewing and testing PRs simultaneously); omit for plain read-only checks on the current checkout. Works with `pool`, `note`, `check`, `verify`, and `stages` (`check` runs in the checked task's worktree). Worktrees with changes or a moved `HEAD` stay open with no auto-commit; untouched newly-created ones are removed automatically. Drop open sub-task worktrees with `remove_worktree` ([coding.md](coding.md)). |
 | `wait` | `false`: the call returns at once and the agent goes on; when all its sub-agents have ended, their answers arrive together as one message, like `delegate` with `wait: false`. At most `subagents.maxParallel` tasks, not with `worktree` or a pool, only in your own conversations; in a swarm or under a goal the call waits anyway. Only cancelling their tasks, undo of the message that started them, or a reset or removal of the conversation stops them. After a restart of pine their answer still comes. `subagents.wait` (or the setting `defaults.subagentWait`, Settings > General > Wait for sub-agents) can decide it instead: with `always` every call waits whatever `wait` says, with `never` every call of plain `tasks` goes on as with `false`; the call's answer says so. A change holds from the next call on. |
 | `pool` | `true`: up to `limits.maxPoolTasks` (100) tasks, worked through on the board. |
 | `note` | What all sub-agents go by. Makes a pool. |
@@ -495,6 +553,15 @@ description: Read and interpret the inverter's daily export. Use for questions a
 The agent sees the description and reads the file when a task calls for it. Files it refers to
 lie beside `SKILL.md`. A fact goes into `MEMORY.md` instead.
 
+To run a skill yourself, start your message with `/skill:<name>` (or `/skill:<pack>:<name>` for a
+skill from an installed extension) followed by any arguments. In the Pine app and the terminal UI,
+typing `/skill:` opens a sub-menu for each `:` (extension packs first, then the skills inside each
+pack) with `Tab` to autocomplete each segment; typing `/<name>` also searches skills below built-in
+commands and completes straight into `/skill:<pack>:<name>`. Skills that set
+`disable-model-invocation: true` in their header are hidden from the model's automatic list and run
+only when you invoke them with `/skill:`. An optional `argument-hint:` header line is shown in the
+`/skill:` menu.
+
 ### Ask the agent
 
 > Remember how to do this: make a skill for filing invoices.
@@ -575,7 +642,7 @@ their tools, and cannot edit them. A folder of skills elsewhere is listed under 
 as if `add_skill` had made it. Any other the agents read and cannot change.
 
 Names: lowercase letters, digits and single hyphens, at most 64 characters; `pine` is taken.
-Description up to 1024 characters, instructions 40 000, files at most 200 and 4 MB, no links.
+Description up to 1024 characters, instructions 40 000, files at most 2000 and 256 MB, no links.
 `pine skills` lists every skill; an agent lists its own with `skills`.
 
 ### A skill that cannot be loaded

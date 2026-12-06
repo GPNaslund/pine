@@ -112,7 +112,7 @@ task, the results of the tasks it waited for, the notes about it, the call's `no
   counts like the agent's.
 - If the agent's turn ends while sub-agents work, they finish and report at the next pool call.
   Stopping the conversation stops them and opens their tasks again.
-- `pool` and `worktree` don't go together.
+- `pool` works with `worktree` (`true`, `"<name>"`, or one name per task in `"tasks"`): each task runs in its own checkout (and re-enters the same worktree on rework or after a blocked question), and `check` inspects the checked task's worktree. Changed worktrees stay open with no auto-commit ([coding.md](coding.md)).
 
 ### The agent stays in the loop
 
@@ -200,7 +200,7 @@ it); another model also catches what the first misreads every time.
 
 The lead is told to look first, ask you for values given nowhere, hand a larger job out in one
 `subagent` call with a `note` of every shared decision, and answer in full. During a swarm every
-`subagent` call (not with `worktree`) and every `delegate` without `thread` go over the board.
+`subagent` call and every `delegate` without `thread` go over the board.
 
 | Command | What it does |
 |---|---|

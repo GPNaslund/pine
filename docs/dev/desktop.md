@@ -7,7 +7,9 @@ does with it is in [references/desktop.md](../references/desktop.md). Before you
 
 ## Starting it from a checkout
 
-`npm install` in `desktop/` once (it has its own `package.json` and `node_modules`).
+`npm install` in `desktop/` once (it has its own `package.json` and `node_modules`). From the
+repository root, `npm run desktop`, `npm run desktop:test`, and `npm run desktop:pack` run it
+automatically when `desktop/node_modules` is missing.
 
 | Command (in `desktop/`) | What it does |
 |---|---|

@@ -33,7 +33,7 @@ function Why({ req }: { req: Approval }) {
 }
 
 /** A request for the owner's approval. Values only the owner has are typed here and go straight to the daemon. */
-export function ApprovalDialog({ req }: { req: Approval }) {
+export function ApprovalDialog({ req, position, total }: { req: Approval; position?: number; total?: number }) {
 	const s = store;
 	const fields = req.inputs ?? [];
 	const [values, setValues] = useState<Record<string, string>>({});
@@ -70,14 +70,15 @@ export function ApprovalDialog({ req }: { req: Approval }) {
 		<Dialog open onOpenChange={(open) => open || s.closeAsking()}>
 			<DialogContent showCloseButton={false} initialFocus={fields.length ? first : true} className="sm:max-w-xl" data-dialog="approval" data-tool={req.tool} data-inputs={fields.length || undefined}>
 				<DialogHeader>
-					<DialogTitle className="flex items-center gap-2"><TriangleAlertIcon className="text-warn" /> {fields.length ? "Approval needed, plus something only you can provide" : "Approval needed"}</DialogTitle>
+					<DialogTitle className="flex items-center gap-2"><TriangleAlertIcon className="shrink-0 text-warn" /> {fields.length ? "Approval needed, plus something only you can provide" : "Approval needed"}</DialogTitle>
 				</DialogHeader>
 				<ScrollArea className="-mx-4 max-h-[50vh] min-w-0 wrap-break-word flex min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 					<ScrollContent className="flex flex-col gap-3 px-4 select-text">
-					<div className="flex items-center gap-2 text-muted-foreground">
+					<div className="flex flex-wrap items-center gap-2 text-muted-foreground">
 						<span>{req.agent}</span>
 						{req.task ? <span className="text-faint">task #{req.task}</span> : null}
 						<Badge variant="secondary">{req.tool}</Badge>
+						{total && total > 1 ? <Badge variant="secondary" className="ml-auto" data-mark="queue">{position ?? 1} of {total} approvals waiting</Badge> : null}
 					</div>
 					<Printed sm text={req.summary} />
 					{/* Lines of their own inside it: a div, since the stock description is a paragraph. */}
@@ -122,7 +123,7 @@ const SETTLE_MS = 500;
  * the owner opens it. What a row warns of shows while it is closed. Allowed or denied all together, or
  * one at a time from an open row.
  */
-export function ApprovalsDialog({ reqs }: { reqs: Approval[] }) {
+export function ApprovalsDialog({ reqs, more = 0 }: { reqs: Approval[]; more?: number }) {
 	const s = store;
 	const newest = reqs[reqs.length - 1]?.id;
 	const [settledAt, setSettledAt] = useState<string>();
@@ -153,7 +154,11 @@ export function ApprovalsDialog({ reqs }: { reqs: Approval[] }) {
 		<Dialog open onOpenChange={(open) => open || s.closeAsking()}>
 			<DialogContent showCloseButton={false} className="sm:max-w-xl" data-dialog="approvals">
 				<DialogHeader>
-					<DialogTitle className="flex items-center gap-2"><TriangleAlertIcon className="text-warn" /> {reqs.length === 1 ? "Approval needed" : `${reqs.length} approvals needed`}</DialogTitle>
+					<DialogTitle className="flex flex-wrap items-center gap-2">
+						<TriangleAlertIcon className="shrink-0 text-warn" />
+						<span>{reqs.length === 1 ? "Approval needed" : `${reqs.length} approvals needed`}</span>
+						{more > 0 ? <Badge variant="secondary" className="ml-auto" data-mark="queue">+{more} more waiting</Badge> : null}
+					</DialogTitle>
 					<DialogDescription>Open a row to read it in full, or to answer it by itself. “Allow all” allows every row once.</DialogDescription>
 				</DialogHeader>
 				<ScrollArea className="-mx-4 max-h-[50vh] min-w-0 wrap-break-word flex min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
@@ -190,7 +195,7 @@ function Row({ req, showAgent }: { req: Approval; showAgent: boolean }) {
 							{showAgent ? <span className="text-muted-foreground">{req.agent}</span> : null}
 							{req.critical ? <Badge variant="destructive" data-mark="critical">critical</Badge> : null}
 							{req.tainted ? <Badge variant="destructive" data-mark="tainted">after outside content</Badge> : null}
-							{req.holds ? <Badge variant="outline" data-mark="holds">for {req.holds}</Badge> : null}
+							{req.holds ? <Badge variant="secondary" data-mark="holds">for {req.holds}</Badge> : null}
 						</ItemTitle>
 						{/* On one paragraph: a command's second line must not be the part that a closed row leaves out unsaid. */}
 						<ItemDescription>{req.summary.replace(/\s+/g, " ")}</ItemDescription>

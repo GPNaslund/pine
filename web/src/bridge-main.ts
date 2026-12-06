@@ -64,9 +64,19 @@ async function main() {
 		open: (url) => void window.open(url, "_blank", "noopener,noreferrer"),
 		// From this document, the top one: the browser asks the owner before it hands the address to the app.
 		openApp: isDesktopBrowser(navigator.userAgent, navigator.maxTouchPoints) ? () => location.assign(computerAddress(location.origin)) : undefined,
+		hidden: () => document.visibilityState === "hidden",
 		save: (name, text) => {
 			const a = document.createElement("a");
 			a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+			a.download = name;
+			a.click();
+			setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+		},
+		saveBytes: (name, data, type) => {
+			const a = document.createElement("a");
+			const copy = new Uint8Array(data.byteLength);
+			copy.set(data);
+			a.href = URL.createObjectURL(new Blob([copy], { type }));
 			a.download = name;
 			a.click();
 			setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
@@ -75,11 +85,17 @@ async function main() {
 	const frame = document.createElement("iframe");
 	// Scripts and nothing else: no same origin (so no storage of the bridge's), no popups, no top navigation, no forms.
 	frame.setAttribute("sandbox", "allow-scripts");
+	// Let `<video>` players enter fullscreen on a click (requires a user gesture; never widens sandbox).
+	frame.setAttribute("allow", "fullscreen");
+	frame.allowFullscreen = true;
 	frame.title = "Pine";
 	serve(bridge, window, () => frame.contentWindow);
-	// A connection being made again is tried at once when the network is back or the tab is looked at again.
+	// A connection being made again is tried at once when the network is back or the tab is looked at again,
+	// and paused at once when hidden so a sleeping tab parks instead of freezing mid-backoff.
 	window.addEventListener("online", () => bridge.wake());
-	document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && bridge.wake());
+	window.addEventListener("focus", () => bridge.wake());
+	document.addEventListener("visibilitychange", () => bridge.wake());
+	window.addEventListener("pageshow", (e) => e.persisted && bridge.wake());
 	// The page is loaded once. A frame that loads anything again was navigated by what it drew:
 	// the whole client starts anew, so that nothing is told to another document in its place.
 	let loads = 0;

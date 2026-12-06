@@ -5,8 +5,7 @@
 // (and can repeat outside content): it is drawn as plain text, never as markup.
 import { CircleCheckIcon, CircleHelpIcon, CircleIcon, CircleXIcon, ClipboardListIcon, EllipsisIcon, HourglassIcon, PlusIcon, SendIcon, StickyNoteIcon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { ConfirmButton } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -92,7 +91,7 @@ function Fields({ data }: { data?: Record<string, unknown> }) {
 	return (
 		<span className="flex flex-wrap gap-1">
 			{fields.map(([k, v]) => (
-				<Badge variant="outline" key={k} className="max-w-full">
+				<Badge variant="secondary" key={k} className="max-w-full">
 					<span className="truncate font-mono">{fieldText(k, v)}</span>
 				</Badge>
 			))}
@@ -137,7 +136,7 @@ export function BoardList({ view, actions }: { view: BoardView; actions: BoardAc
 											{t.by === "owner" ? " · yours" : null}
 											{about.length ? ` · ${plural(about.length, "note")}` : null}
 										</ItemDescription>
-										{t.outside ? <Badge variant="outline">from outside content</Badge> : null}
+										{t.outside ? <Badge variant="secondary">from outside content</Badge> : null}
 										<CollapsibleContent className="flex flex-col gap-1">
 											<Fields data={t.data} />
 											{result}
@@ -195,7 +194,7 @@ function Note({ note, remove }: { note: BoardItem; remove?: () => void }) {
 				<span>
 					#{note.id} · {note.by === "owner" ? "you" : note.by}
 				</span>
-				{note.outside ? <Badge variant="outline">from outside content</Badge> : null}
+				{note.outside ? <Badge variant="secondary">from outside content</Badge> : null}
 				<span className="flex-1" />
 				{remove ? (
 					<Button variant="ghost" size="xs" onClick={remove}>
@@ -272,21 +271,15 @@ export function BoardTab({ tab }: { tab: Tab }) {
 					<span className="text-foreground">{boardLabel(board)}</span>
 				)}
 				<span className="min-w-0 flex-1 truncate">{countsLine(board)}</span>
-				<AlertDialog>
-					<AlertDialogTrigger render={<Button variant="ghost" size="xs" data-action="clear" />}>Clear</AlertDialogTrigger>
-					<AlertDialogContent>
-						<AlertDialogHeader>
-							<AlertDialogTitle>Remove this board?</AlertDialogTitle>
-							<AlertDialogDescription>This also deletes the board's tasks, results and notes. A sub-agent still working on one of the tasks finishes without the board.</AlertDialogDescription>
-						</AlertDialogHeader>
-						<AlertDialogFooter>
-							<AlertDialogCancel>Cancel</AlertDialogCancel>
-							<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void store.attempt(() => api.boardRemove(board.id)).then(done)}>
-								Remove
-							</AlertDialogPrimitive.Close>
-						</AlertDialogFooter>
-					</AlertDialogContent>
-				</AlertDialog>
+				<ConfirmButton
+					label="Clear"
+					size="xs"
+					action="clear"
+					title="Remove this board?"
+					description="This also deletes the board's tasks, results and notes. A sub-agent still working on one of the tasks finishes without the board."
+					confirmLabel="Remove"
+					onConfirm={() => store.attempt(() => api.boardRemove(board.id)).then(done)}
+				/>
 			</div>
 			{view.data ? <BoardList view={view.data} actions={actions} /> : view.error ? <Empty><EmptyHeader><EmptyMedia variant="icon"><ClipboardListIcon /></EmptyMedia><EmptyTitle>Could not load the board</EmptyTitle><EmptyDescription>{view.error}</EmptyDescription></EmptyHeader></Empty> : <Pulse label="Loading" className="m-auto" />}
 			{add}

@@ -3,16 +3,16 @@
 // agent itself (AgentView.tsx), and, while there is something in them, what its commands left
 // running and the board it shares with its sub-agents (Board.tsx). Everything is read through the control API; a file is written through it too, by
 // the daemon, inside a sandbox that reaches only this folder.
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon, FileIcon, FolderIcon, GitBranchIcon, GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestDraftIcon, GitPullRequestIcon, LockIcon, PencilIcon, PlayIcon, RotateCwIcon, SaveIcon, SearchIcon, SquareTerminalIcon, TextSearchIcon, Undo2Icon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon, ExternalLinkIcon, FileIcon, FolderIcon, GitBranchIcon, GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestDraftIcon, GitPullRequestIcon, LockIcon, PencilIcon, PlayIcon, RotateCwIcon, SaveIcon, SearchIcon, SquareTerminalIcon, TextSearchIcon, Undo2Icon, XIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useMediaQuery } from "usehooks-ts";
-import { CodeBlock, CodeBlockContent, CodeBlockLine } from "@/components/ui/code-block";
+import { DiffBlock } from "@/components/diff-block";
 import { Printed } from "@/components/printed";
 import { SideSheet } from "@/components/side-sheet";
 import { api, type Change, type GitBrief, type GitPrBrief, media, type TranscriptEntry } from "./api.ts";
@@ -20,22 +20,22 @@ import { AgentView } from "./AgentView.tsx";
 import { Editor } from "./Editor.tsx";
 import { BoardTab } from "./Board.tsx";
 import { bridge } from "./bridge.ts";
+import { onMediaContextMenu } from "./media-menu.ts";
 import { Steps } from "./Conversation.tsx";
-import { type CodeView, mediaKind, ROOM, store, type Tab, useModel, useSignal } from "./model.ts";
+import { type CodeView, DISK, mediaKind, ROOM, store, type Tab, useModel, useSignal } from "./model.ts";
 import { ciDotTone, ciLabel, ciTextTone, prTone } from "./sidebar/git.tsx";
 import { clock, errText, oneLine, plural, short, size, tilde, took } from "./text.ts";
-import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { ConfirmButton, ConfirmDialog } from "@/components/confirm-dialog";
 import { CODE_LINES, LISTBOX, onPick, rowClass, TREE_ITEM } from "./lists.tsx";
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
 import { Tree, TreeGroup, TreeItem, TreeItemLabel } from "@ui-sdk/react/tree";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { useLoad } from "./use-load.ts";
 import { TerminalView } from "./Terminal.tsx";
 import { BrowserView } from "./Browser.tsx";
 import { Pulse } from "@/components/pulse";
 import { FileIcon as FileKind } from "@/components/file-icon";
-import { SHOW_IN, useFileActions } from "./FileActions.tsx";
+import { downloadFromView, SHOW_IN, useFileActions } from "./FileActions.tsx";
 import { Skeleton } from "@/components/ui/skeleton";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -54,7 +54,7 @@ import { ScrollContent } from "@/components/scroll-content";
 // be wider than the panel. Inside, a flex column at least its height, for an Empty centred with `m-auto`.
 export const SUB = "flex min-h-9 flex-none items-center gap-1.5 border-b border-line-soft px-2.5 py-1.5 text-sm text-muted-foreground";
 const PICTURE = "block max-h-80 max-w-full rounded-lg border sm:max-w-md";
-const STATUS: Record<string, string> = { M: "text-warn", A: "text-add", "?": "text-add", D: "text-del", R: "text-info" };
+const STATUS: Record<string, string> = { M: "text-warn", A: "text-add", "?": "text-add", C: "text-add", D: "text-del", U: "text-del", R: "text-info" };
 
 /**
  * The color git gives a path of the folder, for its icon in the tree and the search: a file by its
@@ -65,41 +65,34 @@ function gitTones(data?: { root: string; top?: string; files: Change[] }): (path
 	if (!data?.top || !data.files.length) return () => undefined;
 	// git names a path from the top of the repository, which the folder may lie below.
 	const below = data.root.startsWith(`${data.top}/`) ? `${data.root.slice(data.top.length + 1)}/` : "";
-	const status = new Map(data.files.map((f) => [f.path, f.status]));
-	// A folder git does not know yet is named once, with a "/" at its end, for everything in it.
-	const newDirs = data.files.filter((f) => f.path.endsWith("/"));
+	const status = new Map<string, string>();
+	const newDirs: Change[] = [];
+	// Precompute every ancestor directory's aggregated tone once in O(files * depth) instead of scanning files per directory row.
+	const dirTone = new Map<string, string>();
+	for (const f of data.files) {
+		status.set(f.path, f.status);
+		if (f.path.endsWith("/")) newDirs.push(f);
+		const isNew = f.status === "?" || f.status === "A";
+		const cleaned = f.path.endsWith("/") ? f.path.slice(0, -1) : f.path;
+		for (let slash = cleaned.lastIndexOf("/"); slash > 0; slash = cleaned.lastIndexOf("/", slash - 1)) {
+			const ancestor = cleaned.slice(0, slash);
+			const prev = dirTone.get(ancestor);
+			if (prev === STATUS.M) break;
+			dirTone.set(ancestor, isNew ? STATUS.A : STATUS.M);
+		}
+	}
 	return (p, dir) => {
 		const full = below + p;
 		const own = status.get(full) ?? status.get(`${full}/`) ?? newDirs.find((f) => full.startsWith(f.path))?.status;
 		if (own) return STATUS[own];
 		if (!dir) return undefined;
-		const inside = data.files.filter((f) => f.path.startsWith(`${full}/`));
-		return inside.length ? (inside.every((f) => f.status === "?" || f.status === "A") ? STATUS.A : STATUS.M) : undefined;
+		return dirTone.get(full);
 	};
 }
 
-// What a line of a unified diff is: a change is drawn by the stock line variants, which put the
-// sign in front themselves, so its own sign is taken off; a hunk header is highlighted; the
-// lines about the file itself are muted. The stock variants mark a line by its sign and a tint
-// (added is the neutral muted one), so pine's diff colors are laid over them.
-const META = ["+++", "---", "diff ", "index ", "new file", "deleted file", "similarity", "rename "];
-
-/** A unified diff, colored line by line. */
+/** A unified diff, colored line by line (shared with markdown diffs in chat and the manual). */
 export function Diff({ text }: { text: string }) {
-	const lines = text.split("\n");
-	return (
-		<CodeBlock className="m-2 w-auto select-text">
-			<CodeBlockContent className={CODE_LINES}>
-				{lines.map((l, i) => {
-					if (l.startsWith("@@")) return <CodeBlockLine key={i} variant="highlighted">{l}</CodeBlockLine>;
-					if (META.some((m) => l.startsWith(m))) return <CodeBlockLine key={i} className="text-muted-foreground">{l}</CodeBlockLine>;
-					if (l.startsWith("+")) return <CodeBlockLine key={i} variant="added">{l.slice(1)}</CodeBlockLine>;
-					if (l.startsWith("-")) return <CodeBlockLine key={i} variant="removed">{l.slice(1)}</CodeBlockLine>;
-					return <CodeBlockLine key={i}>{l.startsWith(" ") ? l.slice(1) : l}</CodeBlockLine>;
-				})}
-			</CodeBlockContent>
-		</CodeBlock>
-	);
+	return <DiffBlock text={text} className="m-2 w-auto" />;
 }
 
 /** A path in the folder, a crumb per folder and the file last. */
@@ -142,11 +135,11 @@ export function MediaFile({ kind, src, name, fill }: { kind: "image" | "video" |
 	return (
 		<div data-slot="media-file" data-kind={kind} className={fill ? "flex min-h-0 min-w-0 flex-1 items-center justify-center p-3.5" : "p-3.5"}>
 			{kind === "image" ? (
-				<img className={fill ? "block max-h-full max-w-full rounded-lg border object-contain" : PICTURE} src={src} alt={name} />
+				<img className={fill ? "block max-h-full max-w-full rounded-lg border object-contain" : PICTURE} src={src} alt={name} onContextMenu={onMediaContextMenu("image", src)} />
 			) : kind === "video" ? (
-				<video className={cn("block max-w-full rounded-lg bg-black", fill ? "max-h-full" : "max-h-90 sm:max-w-lg")} src={src} controls />
+				<video className={cn("block max-w-full rounded-lg bg-black", fill ? "max-h-full" : "max-h-90 sm:max-w-lg")} src={src} controls onContextMenu={onMediaContextMenu("video", src)} />
 			) : (
-				<audio className="block w-full max-w-md" src={src} controls />
+				<audio className="block w-full max-w-md" src={src} controls onContextMenu={onMediaContextMenu("audio", src)} />
 			)}
 		</div>
 	);
@@ -543,6 +536,8 @@ export interface FileSource {
 	media(file: string): string;
 	/** The folder the files lie in, on a computer that can show one in its file manager. */
 	root?: string;
+	/** Download this file when viewing a remote environment (replaces Show in Finder). */
+	download?: (file: string) => Promise<boolean>;
 	/** Counts up when the files may have changed: the file is read again. */
 	tick: number;
 	/** After a save: whatever else shows the place reads it again. */
@@ -564,6 +559,7 @@ const conversationFiles = (tab: Tab): FileSource => ({
 	write: (file, text) => api.writeFile(tab.agent, tab.session, file, text),
 	media: (file) => media.workspace(tab.agent, file, tab.session),
 	root: tab.folder ?? tab.workspace,
+	download: (file) => downloadFromView(`/agents/${encodeURIComponent(tab.agent)}/view/download`, { session: tab.session, paths: [file] }, file.slice(file.lastIndexOf("/") + 1)),
 	tick: tab.codeTick,
 	saved: () => (tab.codeTick++, tab.touch()),
 });
@@ -573,6 +569,7 @@ const conversationFiles = (tab: Tab): FileSource => ({
  * read again when its place says so (`tick`) and whenever anything may have changed on disk (`store.diskTick`).
  */
 export function FileView({ source, at, file, close }: { source: FileSource; at: string; file: string; close?: () => void }) {
+	useModel(DISK);
 	const disk = useLoad(() => source.read(file), [at, file, source.tick, store.diskTick]);
 	const edits = source.edits;
 	const [, redraw] = useState(0);
@@ -581,14 +578,9 @@ export function FileView({ source, at, file, close }: { source: FileSource; at: 
 	const setDraft = (draft?: string) => edit({ draft });
 	const setBase = (base?: string) => edit({ base });
 	const [saving, setSaving] = useState(false);
+	const [downloading, setDownloading] = useState(false);
 	// By its name a picture, a video or a sound, unless it turned out to be text or to hold a secret.
 	const kind = disk.data && (disk.data.secret || !disk.data.binary) ? undefined : mediaKind(file);
-	// What another program wrote meanwhile is read when the window is looked at again.
-	useEffect(() => {
-		const looked = () => store.diskChanged();
-		window.addEventListener("focus", looked);
-		return () => window.removeEventListener("focus", looked);
-	}, []);
 	const text = disk.data?.text;
 	const locked = disk.data?.locked;
 	const dirty = draft !== undefined && draft !== base;
@@ -617,27 +609,29 @@ export function FileView({ source, at, file, close }: { source: FileSource; at: 
 	const [leaving, setLeaving] = useState(false);
 	const changedOnDisk = dirty && text !== undefined && text !== base;
 	const root = source.root;
+	const local = store.local && !store.remote;
+	const canDownload = !local && Boolean(source.download) && typeof bridge.download === "function" && !disk.data?.secret;
+	const doDownload = async () => {
+		if (!source.download || downloading) return;
+		setDownloading(true);
+		try {
+			await source.download(file);
+		} finally {
+			setDownloading(false);
+		}
+	};
 	const shown = !kind && !disk.error && disk.data && !disk.data.binary && !disk.data.secret;
 	return (
 		<>
 			<div className={SUB} data-slot="file-view" data-path={file}>
 				{close ? <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={() => (dirty ? setLeaving(true) : leave())} data-action="back" aria-label="Back to the files"><ChevronLeftIcon /></Button>} /><TooltipContent>Back to the files</TooltipContent></HoverTooltip> : null}
-				<AlertDialog open={leaving} onOpenChange={setLeaving}>
-					<AlertDialogContent>
-						<AlertDialogHeader>
-							<AlertDialogTitle>Leave {file} without saving your changes?</AlertDialogTitle>
-						</AlertDialogHeader>
-						<AlertDialogFooter>
-							<AlertDialogCancel>Cancel</AlertDialogCancel>
-							<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={leave}>Leave</AlertDialogPrimitive.Close>
-						</AlertDialogFooter>
-					</AlertDialogContent>
-				</AlertDialog>
+				<ConfirmDialog open={leaving} onOpenChange={setLeaving} title={`Leave ${file} without saving your changes?`} confirmLabel="Leave" onConfirm={leave} />
 				<PathCrumbs path={file}>{dirty ? <span className="text-warn"> ●</span> : null}</PathCrumbs>
-				{disk.data?.truncated ? <Badge variant="outline">too large to edit</Badge> : null}
-				{locked && shown ? <HoverTooltip><TooltipTrigger render={<Badge variant="outline" data-locked={locked} />}>read-only</TooltipTrigger><TooltipContent>{LOCKED[locked]}</TooltipContent></HoverTooltip> : null}
-				{kind && disk.data ? <Badge variant="outline">{size(disk.data.size)}</Badge> : null}
-				{root && !store.remote ? <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={() => void bridge.reveal(`${root}/${file}`)} aria-label={SHOW_IN[store.platform] ?? SHOW_IN.darwin}><ExternalLinkIcon /></Button>} /><TooltipContent>{SHOW_IN[store.platform] ?? SHOW_IN.darwin}</TooltipContent></HoverTooltip> : null}
+				{disk.data?.truncated ? <Badge variant="secondary">too large to edit</Badge> : null}
+				{locked && shown ? <HoverTooltip><TooltipTrigger render={<Badge variant="secondary" data-locked={locked} />}>read-only</TooltipTrigger><TooltipContent>{LOCKED[locked]}</TooltipContent></HoverTooltip> : null}
+				{kind && disk.data ? <Badge variant="secondary">{size(disk.data.size)}</Badge> : null}
+				{root && local ? <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={() => void bridge.reveal(`${root}/${file}`)} aria-label={SHOW_IN[store.platform] ?? SHOW_IN.darwin}><ExternalLinkIcon /></Button>} /><TooltipContent>{SHOW_IN[store.platform] ?? SHOW_IN.darwin}</TooltipContent></HoverTooltip> : null}
+				{canDownload ? <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="download" disabled={downloading} onClick={() => void doDownload()} aria-label="Download"><DownloadIcon /></Button>} /><TooltipContent>Download</TooltipContent></HoverTooltip> : null}
 				{!shown || locked ? null : <Button variant={dirty ? "default" : "ghost"} size="xs" data-action="save" disabled={!dirty || saving} onClick={() => void save()}><SaveIcon data-icon="inline-start" />Save</Button>}
 			</div>
 			{changedOnDisk ? (
@@ -666,7 +660,17 @@ export function FileView({ source, at, file, close }: { source: FileSource; at: 
 				) : disk.data.secret ? (
 					<Empty data-slot="home-secret"><EmptyHeader><EmptyMedia variant="icon"><LockIcon /></EmptyMedia><EmptyTitle>This file holds secrets</EmptyTitle><EmptyDescription>Keys, tokens and sign-ins are not shown in the app. Change them in Settings, or open the file in an editor of your own.</EmptyDescription></EmptyHeader></Empty>
 				) : (
-					<Empty><EmptyHeader><EmptyMedia variant="icon"><FileIcon /></EmptyMedia><EmptyTitle>A binary file</EmptyTitle><EmptyDescription>{size(disk.data.size)}. It is not shown as text.</EmptyDescription></EmptyHeader></Empty>
+					<Empty>
+						<EmptyHeader><EmptyMedia variant="icon"><FileIcon /></EmptyMedia><EmptyTitle>A binary file</EmptyTitle><EmptyDescription>{size(disk.data.size)}. It is not shown as text.</EmptyDescription></EmptyHeader>
+						{canDownload ? (
+							<EmptyContent>
+								<Button variant="outline" size="sm" data-action="download-binary" disabled={downloading} onClick={() => void doDownload()}>
+									<DownloadIcon data-icon="inline-start" />
+									Download
+								</Button>
+							</EmptyContent>
+						) : null}
+					</Empty>
 				)}
 			</ScrollContent></ScrollArea>
 			)}
@@ -676,11 +680,19 @@ export function FileView({ source, at, file, close }: { source: FileSource; at: 
 
 function Files({ tab, file, setFile }: { tab: Tab; file?: string; setFile: (file?: string) => void }) {
 	const state = treeOf(tab.key);
-	const [tick, setTick] = useState(0);
+	const [manualTick, setManualTick] = useState(0);
+	const tick = tab.codeTick + manualTick;
 	const [, redrawn] = useState(0);
 	const redraw = () => redrawn((n) => n + 1);
 	const [query, setQuery] = useState("");
-	const q = query.trim();
+	const [debouncedQuery, setDebouncedQuery] = useState("");
+	useEffect(() => {
+		const trimmed = query.trim();
+		if (!trimmed) return void setDebouncedQuery("");
+		const id = setTimeout(() => setDebouncedQuery(trimmed), 150);
+		return () => clearTimeout(id);
+	}, [query]);
+	const q = debouncedQuery;
 	// Names first, then (with the toggle) files whose text holds it; a file found both ways shows its line.
 	const found = useLoad(async () => {
 		if (!q) return undefined;
@@ -693,9 +705,9 @@ function Files({ tab, file, setFile }: { tab: Tab; file?: string; setFile: (file
 		}
 		return rows;
 	}, [tab.key, q, state.contents, tick]);
-	useEffect(() => setTick((n) => n + 1), [tab.codeTick]);
 	// What git says of the folder's files, for the color of their icons; nothing where it is no repository.
 	const git = useLoad(() => api.changes(tab.agent, tab.session).catch(() => undefined), [tab.key, tick]);
+	const tone = useMemo(() => gitTones(git.data), [git.data]);
 	const coarse = useMediaQuery("(pointer: coarse)");
 	const root = tab.folder ?? tab.workspace;
 	const isDir = (full: string) => {
@@ -729,7 +741,7 @@ function Files({ tab, file, setFile }: { tab: Tab; file?: string; setFile: (file
 			redraw();
 		},
 	});
-	const rows: Rows = { pick: setFile, isCut: actions.isCut, coarse, tone: gitTones(git.data), own: actions.own };
+	const rows: Rows = { pick: setFile, isCut: actions.isCut, coarse, tone, own: actions.own };
 	if (file) return <FileView source={conversationFiles(tab)} at={tab.key} file={file} close={() => setFile(undefined)} />;
 	const inside = state.contents ? "Search inside files too: on" : "Search inside files too";
 	return (
@@ -749,7 +761,7 @@ function Files({ tab, file, setFile }: { tab: Tab; file?: string; setFile: (file
 						</HoverTooltip>
 					</InputGroupAddon>
 				</InputGroup>
-				<HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={() => setTick((n) => n + 1)} data-action="refresh" aria-label="Refresh"><RotateCwIcon /></Button>} /><TooltipContent>Refresh</TooltipContent></HoverTooltip>
+				<HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={() => setManualTick((n) => n + 1)} data-action="refresh" aria-label="Refresh"><RotateCwIcon /></Button>} /><TooltipContent>Refresh</TooltipContent></HoverTooltip>
 			</div>
 			<ScrollArea className="flex min-h-0 min-w-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 				{/* A right click beside the rows is about the folder itself: new files go to its top. */}
@@ -796,11 +808,12 @@ function Files({ tab, file, setFile }: { tab: Tab; file?: string; setFile: (file
 function Output({ tab }: { tab: Tab }) {
 	const calls = useLoad(async () => {
 		const tasks = (await api.history(tab.agent, tab.session, 8)).filter((x) => x.depth === 0 && !x.meta?.compact);
+		const transcripts = await Promise.all(tasks.map((task) => api.transcript(task.id, true).catch(() => undefined)));
 		const out: Array<{ task: number; n: number; entry: TranscriptEntry }> = [];
-		for (const task of tasks) {
-			const entries = (await api.transcript(task.id, true).catch(() => undefined))?.entries ?? [];
+		tasks.forEach((task, i) => {
+			const entries = transcripts[i]?.entries ?? [];
 			entries.filter((e) => e.kind === "tool").forEach((entry, n) => out.push({ task: task.id, n, entry }));
-		}
+		});
 		return out;
 	}, [tab.key, tab.codeTick]);
 	const [open, setOpen] = useState<string>();
@@ -817,7 +830,10 @@ function Output({ tab }: { tab: Tab }) {
 				</div>
 				<ScrollArea className="flex min-h-0 min-w-0 flex-1 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade"><ScrollContent className="flex min-h-full flex-col">
 					<Printed text={shown.entry.result || "(no output)"} failed={shown.entry.ok === false} className="m-2" contentClassName={CODE_LINES} />
-					{(shown.entry.images ?? []).map((id) => <div className="p-3" key={id}><img className={PICTURE} src={media.tool(id)} alt="" /></div>)}
+					{(shown.entry.images ?? []).map((id) => {
+						const url = media.tool(id);
+						return <div className="p-3" key={id}><img className={PICTURE} src={url} alt="" onContextMenu={onMediaContextMenu("image", url)} /></div>;
+					})}
 				</ScrollContent></ScrollArea>
 			</>
 		);
@@ -867,18 +883,14 @@ function Running({ tab }: { tab: Tab }) {
 								</HoverTooltip>
 							))}
 							{/* Stop, asked first. */}
-							<AlertDialog>
-								<AlertDialogTrigger render={<Button variant="ghost" size="xs" data-action="stop" />}>Stop</AlertDialogTrigger>
-								<AlertDialogContent>
-									<AlertDialogHeader>
-										<AlertDialogTitle>Stop {short(p.command, 80)}?</AlertDialogTitle>
-									</AlertDialogHeader>
-									<AlertDialogFooter>
-										<AlertDialogCancel>Cancel</AlertDialogCancel>
-										<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void store.attempt(() => api.stopProgram(tab.agent, tab.session, p.id)).then(() => store.flash("Stopping…"))}>Stop</AlertDialogPrimitive.Close>
-									</AlertDialogFooter>
-								</AlertDialogContent>
-							</AlertDialog>
+							<ConfirmButton
+								label="Stop"
+								size="xs"
+								action="stop"
+								title={`Stop ${short(p.command, 80)}?`}
+								confirmLabel="Stop"
+								onConfirm={() => store.attempt(() => api.stopProgram(tab.agent, tab.session, p.id)).then(() => store.flash("Stopping…"))}
+							/>
 						</ItemActions>
 					</Item>
 					{p.output ? <Printed text={p.output} capped contentClassName={CODE_LINES} /> : null}

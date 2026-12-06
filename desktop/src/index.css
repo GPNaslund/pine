@@ -19,13 +19,13 @@
 	--raised: #232633;
 	--sunk: #171922;
 	--side: #13151de0;
-	--hover: #a6accd12;
-	--press: #a6accd1f;
+	--hover: #9ca2c212;
+	--press: #9ca2c21f;
 	--line: #2b2e3c;
 	--line-soft: #242734;
-	--text: #e4f0fb;
-	--text-muted: #a6accd;
-	--faint: #767c9d;
+	--text: #d4e0ec;
+	--text-muted: #9ca2c2;
+	--faint: #707695;
 	--brand: #5de4c7;
 	--on-accent: #171922;
 	--warn: #fffac2;
@@ -38,17 +38,17 @@
 	--select: #717cb44d;
 	/* The colors of code: the code editor's (CodePanel.tsx: its CodeMirror theme and highlight style read only these) and
 	   the answers' (markdown.tsx: the highlighter's theme reads them too). */
-	--code-text: #a6accd;
-	--code-gutter: #767c9d8c;
-	--code-gutter-active: #a6accd;
+	--code-text: #9ca2c2;
+	--code-gutter: #7076958c;
+	--code-gutter-active: #9ca2c2;
 	--code-active-line: #717cb413;
-	--code-cursor: #a6accd;
+	--code-cursor: #9ca2c2;
 	--code-match: #add7ff40;
 	--code-match-line: #add7ff80;
-	--code-comment: #767c9db3;
-	--code-meta: #a6accd;
+	--code-comment: #707695b3;
+	--code-meta: #9ca2c2;
 	--code-meta-style: normal;
-	--code-keyword: #a6accd;
+	--code-keyword: #9ca2c2;
 	--code-definition: #91b4d5;
 	--code-control: #5de4c7bf;
 	--code-modifier: #5de4c7;
@@ -56,20 +56,20 @@
 	--code-regexp: #5fb3a1;
 	--code-literal: #5de4c7;
 	--code-null: #d0679d;
-	--code-name: #e4f0fb;
+	--code-name: #d4e0ec;
 	--code-attribute: #91b4d5;
 	--code-attribute-style: italic;
-	--code-call: #e4f0fbcc;
+	--code-call: #d4e0eccc;
 	--code-function: #add7ff;
-	--code-type: #a6accdbf;
+	--code-type: #9ca2c2bf;
 	--code-namespace: #91b4d5;
 	--code-tag: #5de4c7;
 	--code-heading: #5de4c7;
 	--code-emphasis: #7390aa;
 	--code-link: #add7ff;
-	--code-inserted: #add7ff;
+	--code-inserted: #5de4c7;
 	--code-deleted: #d0679d;
-	--code-punctuation: #a6accd;
+	--code-punctuation: #9ca2c2;
 	--code-operator: #91b4d5;
 	/* The terminal beside a conversation (Terminal.tsx): its sixteen colors, then its page, text, cursor and selection. */
 	--term-0: #1b1e28;
@@ -79,18 +79,18 @@
 	--term-4: #89ddff;
 	--term-5: #f087bd;
 	--term-6: #89ddff;
-	--term-7: #ffffff;
-	--term-8: #a6accd;
+	--term-7: #d4e0ec;
+	--term-8: #9ca2c2;
 	--term-9: #d0679d;
 	--term-10: #5de4c7;
 	--term-11: #fffac2;
 	--term-12: #add7ff;
 	--term-13: #f087bd;
 	--term-14: #add7ff;
-	--term-15: #ffffff;
+	--term-15: #e4ecf5;
 	--term-bg: #1b1e28;
-	--term-fg: #a6accd;
-	--term-cursor: #a6accd;
+	--term-fg: #9ca2c2;
+	--term-cursor: #9ca2c2;
 	--term-select: #717cb425;
 }
 
@@ -338,6 +338,22 @@ html[data-translucent="true"] [data-slot="avatar-group"] {
 	100% { opacity: 1; }
 }
 
+/* Stock MessageScrollerItem sets `content-visibility: auto` with a 10rem placeholder height.
+   When a thread opens at the end (`defaultScrollPosition="end"`), scrolling up uncovers items
+   that lay out for the first time and snap from 160px to their real height (40px–2000px+).
+   Browsers without CSS Scroll Anchoring (`overflow-anchor: auto`), as well as WebKit (whose
+   `overflow-anchor` does not compensate for `content-visibility: auto` size transitions),
+   teleport the viewport and can snap back to the bottom until every item has been measured once.
+   `-webkit-backdrop-filter: none` matches WebKit without matching Blink or Gecko (the same
+   engine feature check Base UI uses). Outside any layer so it wins over stock utilities in
+   `components/ui/message-scroller.tsx` without modifying `ui/`. */
+@supports (not (overflow-anchor: auto)) or (-webkit-backdrop-filter: none) {
+	[data-slot="message-scroller-item"] {
+		content-visibility: visible;
+		contain-intrinsic-size: none;
+	}
+}
+
 /* MessageScrollArea pairs MessageScroller with Base UI's ScrollArea so the native Chromium
    scrollbar (which can get stuck expanded with a permanent track on macOS due to Blink testing
    root-frame pointer coordinates against element-local scrollbar rects) stays disabled even before
@@ -378,6 +394,82 @@ html[data-translucent="true"] [data-slot="avatar-group"] {
    with a hardcoded #000 behind it. Clear it so the terminal inherits the panel's surface. */
 .xterm .xterm-viewport {
 	background-color: transparent;
+}
+
+/* Diff lines: stock CodeBlockLine marks added/highlighted with neutral bg-muted and places the
+   +/- sign inside px-3 where it crowds the code. Give every diff variant pine's semantic roles
+   (--add, --del, --info) with a left accent stripe, tinted row, and a clean sign gutter so diffs
+   look identical and sharp in the Changes panel, chat markdown, and the manual. Outside any layer
+   so it wins over stock components/ui/code-block.tsx utilities without modifying ui/. */
+[data-slot="code-block"][data-diff] [data-slot="code-block-line"] {
+	padding-inline-start: 1.75rem;
+}
+[data-slot="code-block"][data-diff] [data-slot="code-block-line"]::after {
+	inset-inline-start: 0.5rem;
+	font-weight: 600;
+}
+[data-slot="code-block"][data-diff] [data-slot="code-block-line"][data-variant="default"] {
+	color: var(--code-text);
+}
+[data-slot="code-block-line"][data-variant="added"] {
+	background-color: color-mix(in srgb, var(--add) 14%, transparent);
+	color: color-mix(in srgb, var(--add) 80%, var(--foreground));
+	box-shadow: inset 2px 0 0 var(--add);
+}
+[data-slot="code-block-line"][data-variant="added"]::after {
+	color: var(--add);
+}
+[data-slot="code-block-line"][data-variant="removed"] {
+	background-color: color-mix(in srgb, var(--del) 14%, transparent);
+	color: color-mix(in srgb, var(--del) 80%, var(--foreground));
+	box-shadow: inset 2px 0 0 var(--del);
+}
+[data-slot="code-block-line"][data-variant="removed"]::after {
+	color: var(--del);
+}
+[data-slot="code-block-line"][data-variant="highlighted"] {
+	background-color: color-mix(in srgb, var(--info) 11%, transparent);
+	color: var(--info);
+	box-shadow: inset 2px 0 0 color-mix(in srgb, var(--info) 65%, transparent);
+}
+[data-slot="code-block"][data-diff] [data-slot="code-block-line"][data-diff-kind="file"] {
+	color: var(--muted-foreground);
+	font-weight: 500;
+}
+[data-slot="code-block"][data-diff] [data-slot="code-block-line"][data-diff-kind="meta"] {
+	color: var(--faint);
+}
+
+/* Quiet tags: stock default badges fill with full-strength --primary (which shouts beside titles
+   and log lines), and stock secondary/outline badges use full foreground text. Match the sidebar's
+   `merged` pill everywhere: --secondary surface with --primary text for active/positive tags and
+   --muted-foreground for neutral ones, keeping StatusMark's unread dot solid. Outside any layer so
+   it wins over stock components/ui/badge.tsx utilities without modifying ui/. */
+[data-slot="badge"] {
+	font-family: var(--font-sans);
+}
+[data-slot="badge"][data-variant="default"] {
+	background-color: var(--secondary);
+	color: var(--primary);
+}
+[data-slot="badge"][data-variant="secondary"] {
+	color: var(--muted-foreground);
+}
+[data-slot="badge"][data-variant="outline"] {
+	border-color: var(--line-soft);
+	color: var(--muted-foreground);
+}
+[data-slot="badge"][data-variant="outline"] b {
+	color: var(--foreground);
+	font-weight: 500;
+}
+button[data-slot="badge"][data-variant="outline"]:hover {
+	background-color: var(--accent);
+	color: var(--foreground);
+}
+[data-slot="status-mark"] [data-slot="badge"][data-variant="default"] {
+	background-color: var(--primary);
+	color: var(--primary-foreground);
 }
 
 /* No thick 3px translucent glow halos on focus: bordered controls already show keyboard focus with

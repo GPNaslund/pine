@@ -9,9 +9,9 @@ import { count, plural } from "../text.ts";
  *   1. diff (`+added −removed`) sheds below 340px when PR/stack is present (232px on plain rows)
  *   2. folder branch+sync w/ PR sheds below 264px row (~280px sidebar) so `[⎇ #PR ●]` never clips
  *   3. folder sync & worktree stack (`index/size`) shed below 232px row (~248px sidebar)
- *   4. PR (`#number` + CI dot)  sheds below 212px row (~228px sidebar), folding to a CI dot when checks exist
+ *   4. PR (`#number` + CI dot) & folder branch label shed below 212px row (~228px sidebar), preventing 1-char truncation
  *   5. worktree sync (`↑↓`)     sheds below 200px row (~216px sidebar)
- *   6. branch label / row-git   sheds below 190px row (~206px sidebar; SIDE_MIN is 180px)
+ *   6. row-git                  sheds below 190px row (~206px sidebar; SIDE_MIN is 180px)
  */
 const SHOW_DIFF_LATE = "hidden @[340px]/row:inline-flex";
 const SHOW_DIFF = "hidden @[232px]/row:inline-flex";
@@ -21,7 +21,7 @@ const SHOW_FOLDER_SYNC = "hidden @[232px]/row:inline-flex";
 const SHOW_STACK = "hidden @[232px]/row:inline";
 const SHOW_PR = "hidden @[212px]/row:inline-flex";
 const SHOW_SYNC = "hidden @[200px]/row:inline-flex";
-const SHOW_BRANCH = "hidden @[190px]/row:inline";
+const SHOW_BRANCH = "hidden @[212px]/row:inline";
 const SHOW_ROW_GIT = "hidden @[190px]/row:inline-flex";
 
 /** Semantic text color token for a pull request's state. */
@@ -95,13 +95,14 @@ export function gitTitle(git: GitBrief, kind: "folder" | "worktree"): string {
 
 /**
  * Calm unified git chip for a folder header (`ProjectLine`): checked-out branch, optional `#PR` + CI dot,
- * upstream sync (`↑↓`), and a quiet dirty dot (`•`). Uses `justify-start` and keeps `shrink-0` whenever the
+ * upstream sync (`↑↓`), and a quiet dirty dot (`•`). Right-aligned on the same vertical rail as worktree
+ * `GitCounts`, capped so folder names never starve, with `justify-start` and `shrink-0` whenever the
  * branch label is hidden so icons and counters never clip inside `Badge`'s `overflow-hidden`.
  */
 export function FolderGitChip({ git, className }: { git: GitBrief; className?: string }) {
 	if (!git.branch) return null;
-	const hasSync = git.ahead > 0 || git.behind > 0;
 	const hasPr = Boolean(git.pr);
+	const hasSync = hasPr ? git.behind > 0 : git.ahead > 0 || git.behind > 0;
 	const ciTone = ciDotTone(git.pr?.ci);
 	const collapsedSyncTone = !git.dirty && !ciTone && hasSync ? (git.behind > 0 ? "bg-warn" : "bg-add") : undefined;
 	return (
@@ -109,12 +110,12 @@ export function FolderGitChip({ git, className }: { git: GitBrief; className?: s
 			variant="secondary"
 			data-slot="project-branch"
 			className={cn(
-				"max-w-44 shrink-0 justify-start",
-				hasPr ? "@[264px]/row:min-w-0 @[264px]/row:shrink" : "@[190px]/row:min-w-0 @[190px]/row:shrink",
+				"max-w-[65%] shrink-0 justify-start",
+				hasPr ? "@[264px]/row:min-w-0 @[264px]/row:shrink" : "@[212px]/row:min-w-0 @[212px]/row:shrink",
 				className,
 			)}
 		>
-			<GitBranchIcon data-icon="inline-start" className="shrink-0" />
+			<GitBranchIcon data-icon="inline-start" className={cn("shrink-0", hasPr && "@[212px]/row:hidden @[264px]/row:block")} />
 			<span data-slot="git-branch" className={cn(hasPr ? SHOW_BRANCH_LATE : SHOW_BRANCH, "min-w-0 truncate font-mono")}>{git.branch}</span>
 			{git.pr ? (
 				<span data-slot="git-pr" className={cn(SHOW_PR, "shrink-0 items-center gap-0.5 font-mono tabular-nums")}>
@@ -124,7 +125,7 @@ export function FolderGitChip({ git, className }: { git: GitBrief; className?: s
 			) : null}
 			{hasSync ? (
 				<span data-slot="git-sync" className={cn(hasPr ? SHOW_SYNC_LATE : SHOW_FOLDER_SYNC, "shrink-0 items-center gap-1 font-mono tabular-nums")}>
-					{git.ahead > 0 ? <span className="text-add">↑{count(git.ahead)}</span> : null}
+					{!hasPr && git.ahead > 0 ? <span className="text-add">↑{count(git.ahead)}</span> : null}
 					{git.behind > 0 ? <span className="text-warn">↓{count(git.behind)}</span> : null}
 				</span>
 			) : null}

@@ -98,6 +98,10 @@ export const Standard: Story = {
 		await expect(polishRow.textContent).toContain("+184");
 		await expect(polishRow.textContent).toContain("−42");
 		await expect(polishRow.querySelector("[data-slot=git-dirty]")).toBeNull();
+		// Folder chips and worktree chips share one vertical right rail beside the time/action column.
+		const visibleChips = [...canvasElement.querySelectorAll<HTMLElement>("[data-slot=project-branch], [data-slot=row-git]")].filter((el) => getComputedStyle(el).display !== "none");
+		const rights = new Set(visibleChips.map((el) => Math.round(el.getBoundingClientRect().right)));
+		await expect(rights.size).toBe(1);
 	},
 };
 
@@ -151,14 +155,15 @@ export const WithPrAndStack: Story = {
 		const mergedRow = canvasElement.querySelector(`[data-session="Sidebar git chips refactor"] [data-slot=row-git]`)!;
 		await expect(mergedRow.textContent).toContain("#38");
 		await expect(mergedRow.textContent).not.toContain("merged");
-		// No chip may clip its own icons or counters inside overflow-hidden.
-		for (const chip of canvasElement.querySelectorAll<HTMLElement>("[data-slot=project-branch], [data-slot=row-git]")) {
-			await expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1);
-		}
+		// No chip may clip its own icons or counters, and all folder + worktree chips share one right edge.
+		const chips = [...canvasElement.querySelectorAll<HTMLElement>("[data-slot=project-branch], [data-slot=row-git]")];
+		for (const chip of chips) await expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1);
+		const rights = new Set(chips.filter((el) => getComputedStyle(el).display !== "none").map((el) => Math.round(el.getBoundingClientRect().right)));
+		await expect(rights.size).toBe(1);
 	},
 };
 
-/** 240px sidebar (224px row): folder PR chips shed branch+sync so `[⎇ #312 ●]` never clips, and worktree rows shed stack (`@[232px]`) while keeping `[#42 ●]`. */
+/** 240px sidebar (224px row): folder PR chips shed branch+sync so `[#312 ●]` never clips, worktree rows shed stack (`@[232px]`), and every chip aligns to the same right rail. */
 export const PrAndStackMidWidth: Story = {
 	args: { width: 240 },
 	beforeEach: () => {
@@ -175,13 +180,14 @@ export const PrAndStackMidWidth: Story = {
 		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-stack]")!).display).toBe("none");
 		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-pr]")!).display).not.toBe("none");
 		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-ci-dot]")!).display).toBe("none");
-		for (const chip of canvasElement.querySelectorAll<HTMLElement>("[data-slot=project-branch], [data-slot=row-git]")) {
-			await expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1);
-		}
+		const chips = [...canvasElement.querySelectorAll<HTMLElement>("[data-slot=project-branch], [data-slot=row-git]")];
+		for (const chip of chips) await expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1);
+		const rights = new Set(chips.filter((el) => getComputedStyle(el).display !== "none").map((el) => Math.round(el.getBoundingClientRect().right)));
+		await expect(rights.size).toBe(1);
 	},
 };
 
-/** 220px sidebar (204px row): PR sheds below 212px and folds into its collapsed CI status dot (`[●]`) without clipping. */
+/** 220px sidebar (204px row): PR sheds below 212px and folds into its collapsed CI status dot (`[●]`) aligned to the same right rail without clipping. */
 export const PrAndStackCompact: Story = {
 	args: { width: 220 },
 	beforeEach: () => {
@@ -193,9 +199,10 @@ export const PrAndStackCompact: Story = {
 		const authRow = canvasElement.querySelector(`[data-session="Fix auth token refresh"] [data-slot=row-git]`)!;
 		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-pr]")!).display).toBe("none");
 		await expect(getComputedStyle(authRow.querySelector("[data-slot=git-ci-dot]")!).display).not.toBe("none");
-		for (const chip of canvasElement.querySelectorAll<HTMLElement>("[data-slot=project-branch], [data-slot=row-git]")) {
-			await expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1);
-		}
+		const chips = [...canvasElement.querySelectorAll<HTMLElement>("[data-slot=project-branch], [data-slot=row-git]")];
+		for (const chip of chips) await expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1);
+		const rights = new Set(chips.filter((el) => getComputedStyle(el).display !== "none").map((el) => Math.round(el.getBoundingClientRect().right)));
+		await expect(rights.size).toBe(1);
 	},
 };
 

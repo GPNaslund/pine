@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isInside } from "./security.ts";
 
 // The agent sandbox on Linux, built with bubblewrap (bwrap).
 //
@@ -34,6 +35,8 @@ export interface Jail {
 	closed: string[];
 	/** What the agent's event sources received: read only, also inside what is closed (pine's data folder). */
 	sources?: string[];
+	/** Read-only folders inside an ACP program's home that this conversation may read (e.g. spilled tool outputs). */
+	acpRead?: string[];
 	/**
 	 * Folders in which the services of the machine listen (/run). They stay readable, but the
 	 * sockets in them are covered, for the case that the network (and with it sockets) is
@@ -48,7 +51,6 @@ export interface Jail {
 	fixed?: string[];
 }
 
-const isInside = (root: string, p: string) => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 const exists = (p: string) => {
 	try {
 		fs.lstatSync(p);
@@ -224,9 +226,9 @@ export function bwrapArgs(jail: Jail): string[] {
 	// Whether the agent writes there. In pine's home only its own folders count: the home is closed
 	// even where it lies inside a folder the agent writes (a home in the shared temp folder).
 	const writable = (p: string) => (isInside(jail.pineHome, p) ? jail.ownedWrite : [...jail.write, ...jail.ownedWrite]).some((r) => isInside(r, p));
-	// What its event sources received is put back for reading, after everything was closed. A
-	// folder the agent writes anyway (a watched one in its workspace) is left as it is.
-	for (const p of shallowFirst(jail.sources ?? [])) if (!writable(p)) ro(p);
+	// What its event sources received and read-only ACP session output folders are put back for reading,
+	// after everything was closed. A folder the agent writes anyway (a watched one in its workspace) is left as it is.
+	for (const p of shallowFirst([...(jail.sources ?? []), ...(jail.acpRead ?? [])])) if (!writable(p)) ro(p);
 	// The services of the machine and of the desktop: what the macOS profile denies by name
 	// (keychain, clipboard, other programs) is reached through sockets here.
 	for (const p of sockets(jail.shared ?? SHARED, jail.closed)) if (!jail.closed.some((c) => isInside(c, p))) args.push("--ro-bind", "/dev/null", p);

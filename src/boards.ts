@@ -30,7 +30,6 @@ CREATE INDEX IF NOT EXISTS board_items_run ON board_items(run);
 /** Whom a board is for, in the words the other setup tools use: one conversation, an agent, all agents. */
 export type BoardScope = "local" | "agent" | "global";
 export type BoardState = "open" | "taken" | "done" | "failed" | "blocked";
-export const SETTLED: BoardState[] = ["done", "failed", "blocked"];
 
 export interface Board {
 	id: number;
@@ -471,10 +470,4 @@ export class Boards {
 			after: Array.isArray(after) ? after.map(Number) : [], about: r.about ?? undefined, created: r.created, updated: r.updated,
 		};
 	}
-}
-
-/** A board as people call it: "the board of this conversation", or its name with whom it is for. */
-export function boardTitle(b: Board): string {
-	const whose = b.scope === "global" ? "for all agents" : b.scope === "agent" ? `of ${b.agent}` : `of the conversation ${b.session} of ${b.agent}`;
-	return b.name ? `"${b.name}" (${whose})` : `the board ${whose}`;
 }

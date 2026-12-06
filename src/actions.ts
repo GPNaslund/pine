@@ -152,11 +152,13 @@ export function criticalCommand(command: string): string | undefined {
  * of the command line, so it is a net and not a wall: what a script or a variable holds is not
  * seen, and a command that walks a whole folder is not followed into it.
  */
-export function pineOwn(command: string, o: { home: string; own: string[]; code: string; cwd: string; ownerHome: string; port?: number; received?: string[] }): string | undefined {
+export function pineOwn(command: string, o: { home: string; own: string[]; code: string; cwd: string; ownerHome: string; port?: number; received?: string[]; acpRead?: string[] }): string | undefined {
 	const where = { cwd: o.cwd, shellHome: o.ownerHome, ownerHome: o.ownerHome };
 	const closed = (p: string) => isInside(o.home, p) && !o.own.some((r) => isInside(r, p));
 	// What the agent's event sources received lies in pine's home and is read all the same.
 	const fromSource = (p: string) => Boolean(o.received?.some((r) => isInside(r, p)));
+	// Spilled tool outputs of the conversation's ACP session lie in pine's home and are read-only.
+	const fromAcp = (p: string) => Boolean(o.acpRead?.some((r) => isInside(r, p)));
 	// A path with ".." is read from where the shell starts. After a "cd" that is no longer where
 	// the command is, so only what stands up to the first one is read that way.
 	const moved = /(^|[;&|(\n])\s*(cd|pushd)\s+("[^"]*"|'[^']*'|[^\s;&|)]+)/.exec(command);
@@ -164,7 +166,9 @@ export function pineOwn(command: string, o: { home: string; own: string[]; code:
 	const named = [...reaches(command, where).filter((r) => !r.text.startsWith("..")), ...reaches(start, where).filter((r) => r.text.startsWith(".."))];
 	const changed = named.find((r) => r.write && closed(realish(r.path)) && fromSource(realish(r.path)));
 	if (changed) return `${changed.text} is a file an event source received, which you can read and not change: copy it into your workspace and work on the copy`;
-	const hit = named.find((r) => closed(realish(r.path)) && !fromSource(realish(r.path)));
+	const changedAcp = named.find((r) => r.write && closed(realish(r.path)) && fromAcp(realish(r.path)));
+	if (changedAcp) return `${changedAcp.text} is an ACP session output folder, which you can read and not change: copy it into your workspace and work on the copy`;
+	const hit = named.find((r) => closed(realish(r.path)) && !fromSource(realish(r.path)) && !fromAcp(realish(r.path)));
 	if (hit) return `${hit.text} is part of pine itself, which is closed to every agent in every mode`;
 	// pine's program files can be read. What a command plainly writes there (a redirect, touch, rm, cp to it) is not run.
 	const written = named.find((r) => r.write && isInside(o.code, realish(r.path)));
@@ -268,8 +272,13 @@ export function classify(tool: string, input: any, ctx: ActionContext): Action {
 	// What another agent hands back can carry its files into this conversation, and one that read
 	// outside content could send them on: after outside content every delegation is put to the owner.
 	if (tool === "delegate") return { cls: "send", note: "hands a task to another agent, whose answer can bring that agent's files back" };
+	// Messaging another conversation wakes that conversation (with its own tools, folder and history)
+	// and brings its answer back: after outside content it is put to the owner like delegate.
+	if (tool === "ask_conversation") return { cls: "send", note: "messages another conversation, which runs there and brings its answer back" };
 	// Files for the agent whose task this is: copies, made by pine, into that agent's workspace. Nothing leaves pine.
 	if (tool === "give_files") return { cls: "local", note: "gives copies of files to the agent that handed this task on" };
+	// Listing open sub-task worktrees only reads; removing one deletes that worktree (and its branch unless keepBranch).
+	if (tool === "remove_worktree") return typeof input?.name === "string" && input.name.trim() ? { cls: "local", note: "removes a sub-task worktree of this conversation" } : { cls: "look" };
 	return { cls: "local" };
 }
 

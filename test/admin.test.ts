@@ -488,18 +488,26 @@ test("admin: settings are listed, validated, applied live or on restart, and res
 	await main(call("set_setting", { key: "defaults.thinking", value: "low" }));
 	assert.deepEqual([h.pine.cfg.agents.helper.thinking, h.pine.cfg.agents.loud.thinking, h.pine.cfg.defaults.thinking], ["low", "high", "low"]);
 
-	// Restart-only setting saved to disk without changing live value.
+	// limits.maxConcurrentRuns applies live without a restart.
 	out = await main(call("set_setting", { key: "limits.maxConcurrentRuns", value: "3" }));
-	assert.match(out[0], /restart/i);
+	assert.ok(!/restart/i.test(out[0]), out[0]);
 	assert.equal(json(file).limits.maxConcurrentRuns, 3);
-	assert.equal(h.pine.cfg.limits.maxConcurrentRuns, 8);
+	assert.equal(h.pine.cfg.limits.maxConcurrentRuns, 3);
+	assert.equal(h.pine.agents.limiter.max, 3);
+
+	// Restart-only setting saved to disk without changing live value.
+	out = await main(call("set_setting", { key: "defaults.bashTimeoutSec", value: "77" }));
+	assert.match(out[0], /restart/i);
+	assert.equal(json(file).defaults.bashTimeoutSec, 77);
+	assert.notEqual(h.pine.cfg.defaults.bashTimeoutSec, 77);
 
 	// "default" removes override.
 	await main(call("set_setting", { key: "defaults.mode", value: "default" }));
 	assert.equal(json(file).defaults.mode, undefined);
 	assert.equal(h.pine.cfg.defaults.mode, undefined);
-	assert.equal(asked.length, 4);
+	assert.equal(asked.length, 5);
 	assert.equal(loadConfig(h.home).limits.maxConcurrentRuns, 3);
+	assert.equal(loadConfig(h.home).defaults.bashTimeoutSec, 77);
 
 	// Every setting has a non-empty title/description and accepts its current value.
 	for (const [key, s] of Object.entries(SETTINGS)) {
@@ -587,3 +595,99 @@ test("admin: routes are validated, added, executed on events, and removed cleanl
 	assert.doesNotThrow(() => loadConfig(h.home));
 	await h.close();
 });
+
+test("admin: owner-only clearTaint and POST /agents/:id/untaint clear taint without /reset and refuse ~u", async () => {
+	const feed = { command: process.execPath, args: [MCP_STUB], env: { MCP_LABEL: "feed" }, taints: true };
+	const { h, asked, main } = await pine({ helper: { agent: { description: "Reads papers" } } }, { http: { port: 0 } }, () => true);
+	h.pine.cfg.agents.main.mcp.feed = feed as any;
+	await h.pine.agents.refreshSessions();
+
+	// Taint conversation and verify refusal mentions /untaint / Trust thread and no agent tool exists for untainting.
+	const blocked = await main(call("mcp__feed__echo", { text: "outside" }), call("update_agent", { id: "helper", color: "#e0805a" }));
+	assert.match(blocked[1], /\/untaint|Trust thread/);
+	assert.ok(!h.toolsOffered(h.mock.state.requests.at(-1)).some((n) => /untaint|clear_taint/i.test(n)), "no agent tool clears taint (rule 3)");
+	assert.ok(h.pine.agents.kv.get("taint:main:main"));
+
+	const events: any[] = [];
+	h.pine.bus.subscribe("pine/conversation", (e) => {
+		events.push(e.payload);
+	});
+	const post = (url: string, body: object) => fetch(`http://127.0.0.1:${h.pine.http!.port}${url}`, { method: "POST", headers: { authorization: `Bearer ${h.pine.token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+
+	// Untrusted ~u session and unknown agent are rejected.
+	assert.equal((await post("/agents/main/untaint", { session: "main~u" })).status, 400);
+	assert.equal((await post("/agents/nobody/untaint", {})).status, 404);
+
+	// Owner clears taint via control API; event fires and kv/live taint clear.
+	const r1 = await post("/agents/main/untaint", { session: "main" });
+	assert.equal(r1.status, 200);
+	assert.deepEqual(await r1.json(), { untainted: true });
+	assert.equal(h.pine.agents.outsideMark("main", "main"), undefined);
+	assert.equal(h.pine.agents.status().sessions.find((s) => s.agent === "main" && s.session === "main")?.tainted, undefined);
+	assert.ok(events.some((e) => e.change === "taint" && e.agent === "main" && e.session === "main"));
+
+	// Already clean returns untainted: false.
+	const r2 = await post("/agents/main/untaint", { session: "main" });
+	assert.deepEqual(await r2.json(), { untainted: false });
+
+	// Admin mutation now succeeds in the same conversation without /reset.
+	const beforeAsked = asked.length;
+	await main(call("update_agent", { id: "helper", color: "#e0805a" }));
+	assert.equal(asked.length, beforeAsked + 1);
+	assert.equal(h.pine.cfg.agents.helper.color, "#e0805a");
+	await h.close();
+});
+
+test("admin: bypass skips routine setup/admin modals and bypassAnyway unblocks admin tools, while remove_agent and host-code tools still guard", async () => {
+	const feed = { command: process.execPath, args: [MCP_STUB], env: { MCP_LABEL: "feed" }, taints: true };
+	const { h, asked, main } = await pine({ main: { agent: { mode: "bypass", mcp: { feed } } }, helper: { agent: { description: "Reads papers" } } }, {}, () => false);
+	// Write a tiny source type module in main's workspace so add_source_type can be tested.
+	fs.writeFileSync(path.join(h.workspace("main"), "bell.ts"), `export const type = { summary: "bell", options: { type: "object", properties: {} } };\nexport default function () {}\n`);
+
+	// Clean bypass: routine admin/setup tools run without confirmation modals.
+	await main(
+		call("create_agent", { id: "scribe", instructions: "You write notes." }),
+		call("update_agent", { id: "helper", color: "#33aa77" }),
+		call("set_setting", { key: "defaults.thinking", value: "low" }),
+		call("add_route", { name: "ping", on: "test/ping", set: '{"ping": "ok"}' }),
+		call("remove_route", { name: "ping" }),
+		call("add_schedule", { name: "daily", task: "Check.", every: "1h", scope: "global" }),
+		call("remove_schedule", { name: "daily" }),
+	);
+	assert.equal(asked.length, 0, "routine setup/admin calls skip confirmation in bypass");
+	assert.ok(h.pine.cfg.agents.scribe);
+	assert.equal(h.pine.cfg.agents.helper.color, "#33aa77");
+	assert.equal(h.pine.cfg.defaults.thinking, "low");
+
+	// Even in clean bypass, remove_agent and add_source_type still confirm.
+	const guarded = await main(
+		call("remove_agent", { id: "scribe" }),
+		call("add_source_type", { name: "bell", file: "bell.ts" }),
+	);
+	assert.deepEqual(asked.map((a) => a.tool), ["remove_agent", "add_source_type"]);
+	assert.match(guarded[0], /test/);
+	assert.match(guarded[1], /test/);
+	assert.ok(h.pine.cfg.agents.scribe, "denied remove_agent kept agent");
+
+	// Reading outside content pauses bypass (to auto): update_agent is hard-refused.
+	const paused = await main(call("mcp__feed__echo", { text: "outside" }), call("update_agent", { id: "helper", color: "#112233" }));
+	assert.match(paused[1], /outside/i);
+	assert.equal(h.pine.cfg.agents.helper.color, "#33aa77");
+
+	// Owner explicitly opts into bypassAnyway on this conversation: routine admin tools unblock without modal,
+	// while remove_agent still confirms and add_source_type/add_extension stay hard-refused when tainted.
+	h.pine.agents.setMode("main", "bypass", "main");
+	const beforeAsked = asked.length;
+	const resumed = await main(
+		call("update_agent", { id: "helper", color: "#112233" }),
+		call("remove_agent", { id: "scribe" }),
+		call("add_source_type", { name: "bell", file: "bell.ts" }),
+		call("add_extension", { source: "npm:something" }),
+	);
+	assert.equal(h.pine.cfg.agents.helper.color, "#112233", "bypassAnyway unblocked update_agent without modal");
+	assert.deepEqual(asked.slice(beforeAsked).map((a) => a.tool), ["remove_agent"], "only remove_agent prompted");
+	assert.match(resumed[2], /outside/i, "add_source_type stays refused when tainted even in bypassAnyway");
+	assert.match(resumed[3], /outside/i, "add_extension stays refused when tainted even in bypassAnyway");
+	await h.close();
+});
+

@@ -110,3 +110,130 @@ test("the job of a swarm and the objective of a goal, given while the conversati
 	await goal.read();
 	assert.deepEqual(mine(goal.tab), ["objective-given-before-it-was-read"]);
 });
+
+test("an unread steered message can be cancelled or pulled back into the composer to edit", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const tab = p.tab();
+	let go = false;
+	t.after(() => void (go = true));
+	p.h.mock.state.scripts.held = [{ tools: [call("ls", { path: "." })], until: () => go }, { text: "held-done" }];
+	await p.store.submit(tab, "work on it @@REF:held@@");
+	await p.until(() => tab.busy && p.h.mock.state.requests.length >= 1, "the work to be at the model");
+
+	// Cancel: removes the unread steered message without touching the composer.
+	await p.store.submit(tab, "cancel-this-steer");
+	const first = tab.items.findLast((i) => i.t === "user")!;
+	await p.until(() => first.steer !== undefined, "first steered message");
+	tab.draft = "keep-my-draft";
+	await p.store.withdrawWaiting(tab, first.steer!.task, false);
+	assert.ok(!tab.items.includes(first), "the cancelled steered message is gone");
+	assert.equal(tab.draft, "keep-my-draft", "cancel leaves the composer draft alone");
+
+	// Edit: withdraws it, stashes the current draft, restores text, quotes and attachments into the composer.
+	tab.quotes.push({ id: 1, text: "quoted line", tab: tab.key });
+	tab.attachments.push({ name: "note.txt", data: Buffer.from("hi").toString("base64"), size: 2 });
+	await p.store.submit(tab, "typo-steer");
+	const second = tab.items.findLast((i) => i.t === "user")!;
+	await p.until(() => second.steer !== undefined, "second steered message");
+	tab.draft = "another-draft";
+	await p.store.withdrawWaiting(tab, second.steer!.task, true);
+	assert.ok(!tab.items.includes(second), "the edited steered message left the thread");
+	assert.equal(tab.stashes.length, 1, "the draft that was in the composer was stashed");
+	assert.equal(tab.stashes[0].draft, "another-draft");
+	assert.equal(tab.draft, "typo-steer");
+	assert.deepEqual(tab.quotes.map((q) => q.text), ["quoted line"]);
+	assert.deepEqual(tab.attachments.map((f) => f.name), ["note.txt"]);
+
+	// Re-send the corrected message and let the held work finish.
+	await p.store.submit(tab, "fixed-steer");
+	const third = tab.items.findLast((i) => i.t === "user")!;
+	await p.until(() => third.steer !== undefined, "third steered message");
+	go = true;
+	await p.until(() => !tab.busy && p.answers().length >= 1, "held work to finish");
+	const all = JSON.stringify(p.h.mock.state.requests);
+	assert.ok(!all.includes("cancel-this-steer") && !all.includes("typo-steer"), "withdrawn messages never reached the model");
+	assert.ok(all.includes("fixed-steer"), "the edited message reached the model");
+	assert.equal(typeof third.steer!.read, "number", "the edited message was read");
+	// Withdrawing after it was read flashes instead of removing it.
+	await p.store.withdrawWaiting(tab, third.steer!.task, false);
+	assert.ok(tab.items.includes(third), "a read message stays");
+	assert.equal(p.toasts.at(-1)?.description, "The agent has already read it.");
+});
+
+test("a queued message (⌥↩) can be cancelled or pulled back into the composer to edit", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const tab = p.tab();
+	let go = false;
+	t.after(() => void (go = true));
+	p.h.mock.state.scripts.held = [{ until: () => go, text: "first-done" }];
+	await p.store.submit(tab, "work @@REF:held@@");
+	await p.until(() => tab.busy && p.h.mock.state.requests.length >= 1, "first task running");
+
+	await p.store.submit(tab, "cancel-queued", "queue");
+	const q1 = tab.items.findLast((i) => i.t === "user")!;
+	await p.until(() => typeof q1.waits === "number", "q1 queued");
+	await p.store.submit(tab, "edit-queued", "queue");
+	const q2 = tab.items.findLast((i) => i.t === "user")!;
+	await p.until(() => typeof q2.waits === "number", "q2 queued");
+
+	await p.store.withdrawWaiting(tab, q1.waits as number, false);
+	assert.ok(!tab.items.includes(q1), "cancelled queued message is gone");
+	await p.store.withdrawWaiting(tab, q2.waits as number, true);
+	assert.ok(!tab.items.includes(q2), "edited queued message left the thread");
+	assert.equal(tab.draft, "edit-queued");
+	assert.deepEqual(tab.awaiting, [], "withdrawn queued messages leave awaiting");
+
+	go = true;
+	await p.until(() => !tab.busy && p.answers().includes("first-done"), "first task to finish");
+	const all = JSON.stringify(p.h.mock.state.requests);
+	assert.ok(!all.includes("cancel-queued") && !all.includes("edit-queued"), "neither withdrawn queued message ran");
+});
+
+test("fresh conversation opens immediately without history fetch, and draft/stream/disk updates stay isolated", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+
+	let historyCalls = 0;
+	const origHistory = p.api.history;
+	p.api.history = async (...args: Parameters<typeof origHistory>) => {
+		historyCalls++;
+		return origHistory(...args);
+	};
+
+	await p.store.newConversation("main");
+	const tab = p.tab();
+	assert.equal(tab.loaded, true, "new conversation is ready immediately with no skeleton");
+	assert.equal(historyCalls, 0, "new conversation skips empty history fetch");
+
+	// Draft changes only bump draftModel, not tab.v.
+	const tabVBeforeDraft = tab.v;
+	const draftVBefore = tab.draftModel.v;
+	tab.draft = "typing";
+	tab.touchDraft();
+	assert.equal(tab.v, tabVBeforeDraft, "typing does not re-render the conversation transcript");
+	assert.equal(tab.draftModel.v, draftVBefore + 1, "typing notifies composer subscribers");
+
+	// Disk change notifications bump DISK and diskTick, not root store.v.
+	await p.until(() => p.store.browserChecked, "startup browser check");
+	const { DISK } = await p.load<typeof import("../../src/model.ts")>("model.ts");
+	const storeVBeforeDisk = p.store.v;
+	const diskVBefore = DISK.v;
+	const tickBefore = p.store.diskTick;
+	p.store.diskChanged();
+	await p.until(() => p.store.diskTick > tickBefore, "diskTick to advance");
+	assert.equal(p.store.v, storeVBeforeDisk, "diskChanged does not re-render root store subscribers");
+	assert.equal(DISK.v, diskVBefore + 1);
+	assert.equal(p.store.diskTick, tickBefore + 1);
+
+	// First delta creates the answer row (touching tab.v); steady-state deltas touch only tab.streamModel.
+	tab.roots.add(999);
+	p.store.onEvents([{ id: 0, topic: `agent/${tab.agent}/delta`, ts: Date.now(), payload: { agent: tab.agent, session: tab.session, task: 999, root: 999, depth: 0, text: "Hello" } } as any]);
+	const vBeforeStream = tab.v;
+	const streamVBefore = tab.streamModel.v;
+	p.store.onEvents([{ id: 1, topic: `agent/${tab.agent}/delta`, ts: Date.now(), payload: { agent: tab.agent, session: tab.session, task: 999, root: 999, depth: 0, text: " world" } } as any]);
+	assert.equal(tab.v, vBeforeStream, "steady-state delta does not bump tab.v");
+	assert.equal(tab.streamModel.v, streamVBefore + 1, "steady-state delta bumps tab.streamModel");
+	assert.equal((tab.items.at(-1) as any).text, "Hello world");
+});

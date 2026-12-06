@@ -140,7 +140,7 @@ In Settings > General:
 |---|---|
 | Keep pine running after the app quits | Schedules fire, sources report and Telegram answers after you close the app; the next start attaches again |
 | Home folder | A pine home other than `~/.pine` (another home is another pine) |
-| Notifications | When an agent is done, fails, needs your approval or asks you something while the window is not in front. Always in pine's own words ("main is done"), never the agent's |
+| Notifications | When an agent is done, fails, needs your approval or asks you something while Pine is in the background (no Pine window is focused). Shows a short plain-text preview (the action summary, question, answer snippet or error); plain approvals include action buttons (**Allow once** / **Allow**, **Always here** where safe, **Deny**) so you can answer without switching windows, and dismiss automatically once decided or when you return to Pine |
 | Answer questions with a card | On by default. Off: an agent's questions get no card above the input; the conversation shows them in full and you answer by typing. Kept by the app (`prefs.json`), not a setting of pine's |
 
 On a Mac, closing the window doesn't quit the app or a daemon it started (`⌘Q` does). On Linux and
@@ -194,8 +194,8 @@ stay with the window.
 
 | On a line | What it does |
 |---|---|
-| The plus | A new conversation there: with that agent, in that group, in that folder |
-| The folder button, the branch button | A conversation with that agent in a folder you choose; a fresh conversation in a new worktree of that folder (no name dialog — auto-titled from your first message, with Worktree… in its menu and header to merge, update or discard it) |
+| The plus | A new conversation there: with that agent, in that group, in that folder. On a git repository folder, opens a menu: New conversation or As worktree (a fresh conversation in a new worktree — no name dialog, auto-titled from your first message, with Worktree… in its menu and header to merge, update or discard it) |
+| The folder button | A conversation with that agent in a folder you choose |
 | More (⋯) or a right click, on an agent | The agent's menu: New Conversation, Open a Folder…, New Group…, Rename…, Avatar…, Agent Settings…, Remove… (not the main agent). Also on its row in the agent picker, and on the picker while it shows that agent alone |
 | More (⋯) or a right click, on a folder | New Conversation, New Worktree, Rename… (a name of your own in the side bar; the folder keeps its name), Pin or Unpin: pinned, it goes first and has a star |
 
@@ -292,8 +292,8 @@ terminal.
 
 | Key or part | What it does |
 |---|---|
-| `↩` | Sends. While the agent works, the message goes into that work, marked "not read yet" or "read 14:03"; **send now** stops the current step so it is read at once ([agents.md](agents.md#a-message-while-the-agent-works)) |
-| `⌥↩` | Sends a message that waits its turn: it stays below the work going on, marked "queued", until its turn starts. **Go back to before this message** withdraws it (and any queued after it, which are kept as stashes) |
+| `↩` | Sends. While the agent works, the message goes into that work, marked "not read yet" or "read 14:03"; until it is read, **send now** stops the current step so it is read at once, **edit** pulls it back into the input box (stashing any draft), and **cancel** removes it ([agents.md](agents.md#a-message-while-the-agent-works)) |
+| `⌥↩` | Sends a message that waits its turn: it stays below the work going on, marked "queued", until its turn starts, with **edit** and **cancel** to pull it back or remove it. **Go back to before this message** also withdraws it (and any queued after it, which are kept as stashes) |
 | `⇧↩`, `↑`, `esc` | A new line; earlier inputs; stops the agent |
 | `/`, `@` | Commands; the folder's files and files attached to this message |
 | The bar under the input | `+` attaches files (or drop up to 10, 20 MB each; a dropped folder is opened for the conversation; click an attached file to insert `@name` into the message), stash (puts the message aside: "Stashing a message", below), the microphone, model, reasoning, mode and folder. `outside content` shows once the conversation has read something from outside |
@@ -305,7 +305,7 @@ terminal.
 
 ### The file browser: pine's home folder
 
-Files in the top-right menu (or `Files` in the palette) opens pine's home folder in a tab, with the folder tree on the left and the selected file on the right in the same editor used for conversation files. Pictures, videos, and sounds open directly in an image view or player. Drag the divider between the tree and the file to resize them (double-click to reset). **Read the folders again** at the top of the tree refreshes the listing, and the button beside a file's name reveals it in Finder. In a narrow tab, the tree and file view alternate.
+Files in the top-right menu (or `Files` in the palette) opens pine's home folder in a tab, with the folder tree on the left and the selected file on the right in the same editor used for conversation files. Pictures, videos, and sounds open directly in an image view or player. Drag the divider between the tree and the file to resize them (double-click to reset). **Read the folders again** at the top of the tree refreshes the listing, and the button beside a file's name reveals it in Finder locally or downloads it on a remote environment (secret files are never downloaded). In a narrow tab, the tree and file view alternate.
 
 | A file in pine's home | In the Files tab |
 |---|---|
@@ -543,6 +543,7 @@ yourself, `AGENTS.md` behaves like any ordinary file.
 |---|---|---|---|
 | Open | In the editor (or the player) | `↩` | Enter |
 | Show in Finder (Explorer, Files) | In the system's file manager, for a folder on this computer | `⌥⌘R` | Alt+Shift+R |
+| Download… | On a remote environment (or the web client): saves a single file directly, or a folder / multi-file selection as a `.zip` archive (up to 100 MB / 2,000 files) | | |
 | New File…, New Folder… | `docs/notes.md` makes the folders on the way | | |
 | Cut, Copy | Keeps the rows for Paste and puts their paths on the clipboard | `⌘X`, `⌘C` | Ctrl+X, Ctrl+C |
 | Paste | Within the conversation's folder. A copy onto a taken name is renamed (`notes copy.md`); a move onto one is refused | `⌘V` | Ctrl+V |
@@ -828,7 +829,7 @@ local home.
 | Add a machine | In Settings > Environments, the host as typed after `ssh` (`server`, `user@server`, a name from `~/.ssh/config`), then Add. Options, spaces and `;` are refused |
 | Use another pine | Pick it in the side bar's foot, Use in Settings > Environments, or "Use the pine on …" / "Use the pine in …" in the palette. Only that window switches; **Open in new window** (or `⌘`-click) opens it in its own |
 | Switch back | The pine you left keeps working; its approvals and notices wait until a window uses it |
-| Connecting, or not reached | "Connecting to <host>", then "Loading the agents…". If unreachable, ssh's reason with Try again and Use this Mac (and Disconnect where offered) |
+| Connecting, or not reached | Paired reloads and machine switches from an open workspace open into the workspace shell with skeleton placeholders and a live "connecting to `<host>`" indicator until agents and tabs load. If unreachable, the gate shows ssh's reason with Try again and Use this Mac (and Disconnect where offered). Switching from the gate stays on the gate's connecting screen until the machine is reached |
 | Agents that do not load | "Could not load the agents on <host>", the reason, Try again and the machine list |
 | Forget a machine | Forget on its line; if it is open in another window, **Close the window and forget** |
 | Disconnect | Web client only: logs out of the machine in use but keeps it and its host key, unlike Forget. In the machine menu, Settings > Environments and the first screen |
@@ -956,7 +957,7 @@ never as a page of its own.
 | A link says where it leads | The address shows beside a link whose words differ; only `http` and `https` open. A web address opens in the conversation's browser, a local one in your own browser. `⌘`-click or `⌥`-click opens any link in your own browser; the right click offers both and Copy Address |
 | Nothing is fetched because an answer contains it | The window loads nothing from the web. A picture or sound at a web address is a line to click (`Load picture · https://…`), then fetched by the daemon through its guard against local addresses |
 | What the page may ask the system for | Writing to the clipboard only: no camera, microphone, location, or reading the clipboard |
-| Notifications and the window's title | pine's own words only |
+| Notifications | Shown only while no Pine window is focused. Text is stripped of control and directionality characters and markdown; approval buttons are attached only to pending plain approvals (never inputs, sign-in flows or "Always here" on critical/outside-content requests) |
 | What the app asks the web | GitHub, for releases and updates. While browser access is on, its service, which introduces devices; conversations never pass through it |
 
 The app doesn't read any of pine's files, configuration, or tokens directly; everything it knows

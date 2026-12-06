@@ -1,25 +1,75 @@
-import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderIcon, GitBranchPlusIcon, PlusIcon, StarIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderIcon, GitBranchPlusIcon, MessageSquarePlusIcon, PlusIcon, StarIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { cn } from "cn";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SidebarGroup, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { contextMenu } from "@/components/page-menu";
 import { StatusMark } from "@/components/status-mark";
+import { bridge } from "../bridge.ts";
+import { SHOW_IN } from "../FileActions.tsx";
 import { type FolderView, type Project, projectEntries, projectKey, sectionStanding } from "../lenses.ts";
 import { store } from "../model.ts";
 import { baseName, plural, tilde } from "../text.ts";
-import { agentEntries, oneAgent, StartWith } from "./add-menu.tsx";
+import { agentEntries, AgentItems, oneAgent, StartWith } from "./add-menu.tsx";
 import { FolderGitChip, gitTitle } from "./git.tsx";
 import { EntryRows } from "./rows.tsx";
 import { LensSection } from "./section.tsx";
 
 /**
+ * The `+` button on a git repository folder's line: a menu to start a new conversation in the folder or as a new
+ * worktree. With one agent shown each acts directly with it; with several, each is a submenu of the agents shown.
+ */
+function ProjectAdd({ name, onNew, onWorktree }: { name: string; onNew: (agent: string) => void; onWorktree: (agent: string) => void }) {
+	const one = oneAgent();
+	const items = [
+		{ action: "new-conversation", icon: MessageSquarePlusIcon, label: "New conversation", run: onNew },
+		{ action: "new-worktree", icon: GitBranchPlusIcon, label: "As worktree", run: onWorktree },
+	];
+	return (
+		<DropdownMenu>
+			<HoverTooltip>
+				<TooltipTrigger render={<DropdownMenuTrigger render={<SidebarMenuAction data-project-action="new" aria-label={`New in ${name}`} />} />}>
+					<PlusIcon />
+				</TooltipTrigger>
+				<TooltipContent side="bottom">{one ? `New in ${name}, with ${one.id}` : `New in ${name}`}</TooltipContent>
+			</HoverTooltip>
+			<DropdownMenuContent align="end" className="w-fit min-w-44">
+				<DropdownMenuGroup>
+					{items.map(({ action, icon: Icon, label, run }) =>
+						one ? (
+							<DropdownMenuItem key={action} data-project-action={action} data-agent={one.id} onClick={() => run(one.id)}>
+								<Icon />
+								{label}
+							</DropdownMenuItem>
+						) : (
+							<DropdownMenuSub key={action}>
+								<DropdownMenuSubTrigger data-project-action={action}>
+									<Icon />
+									{label}
+								</DropdownMenuSubTrigger>
+								<DropdownMenuSubContent className="w-fit min-w-44">
+									<DropdownMenuGroup>
+										<AgentItems onPick={(agent) => agent && run(agent)} />
+									</DropdownMenuGroup>
+								</DropdownMenuSubContent>
+							</DropdownMenuSub>
+						),
+					)}
+				</DropdownMenuGroup>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
+/**
  * A folder in the list by folder, drawn as an agent's line is in the list by agent: the line folds what is under it
  * (its conversations, including those running in a worktree of the repository) and is the folder itself: its name (the
- * owner's, where they gave it one) and where it lies, what its conversations call for, and its own buttons (a new
- * conversation in it, a new worktree of it, More). Its right click and More are the folder's menu.
+ * owner's, where they gave it one) and where it lies, what its conversations call for, and its own buttons (`+` to
+ * start a new conversation — or a worktree, on a git repository — and More). Its right click and More are the folder's
+ * menu.
  */
 function ProjectLine({ project }: { project: Project }) {
 	const s = store;
@@ -35,15 +85,26 @@ function ProjectLine({ project }: { project: Project }) {
 	const isRepo = project.entries.some((e) => e.c.repo || e.c.worktree);
 	const git = s.folderGit(project.folder);
 	const gitSummary = git ? gitTitle(git, "folder") : "";
+	const showAgent = s.rowShowsAgent();
+	// Share the exact right-edge rail (`pr-16` / `pr-22`) with `ConversationRow` whenever row git chips are shown
+	// (`@[190px]/row`), which also keeps room for the hover actions (`pr-14`) with zero reflow.
+	const pad = showAgent
+		? "@[190px]/row:pr-22! @max-[190px]/row:group-hover/menu-item:pr-14! @max-[190px]/row:group-focus-within/menu-item:pr-14! @max-[190px]/row:max-md:pr-14!"
+		: "@[190px]/row:pr-16! @max-[190px]/row:group-hover/menu-item:pr-14! @max-[190px]/row:group-focus-within/menu-item:pr-14! @max-[190px]/row:max-md:pr-14!";
 	const fresh = (agent: string) => s.openFolder(project.folder, agent, false, true);
 	const inWorktree = (agent: string) => s.openFolder(project.folder, agent, true);
 	const menu = async (where?: { x: number; y: number }) => {
 		// With one agent shown both are with it; with several, each is a submenu of the agents, as on the line's buttons.
 		const one = oneAgent();
+		const showIn = SHOW_IN[s.platform] ?? SHOW_IN.darwin;
 		const picked = await contextMenu(
 			[
 				{ id: one ? `new:${one.id}` : "new", label: `New Conversation in ${name}`, ...(one ? {} : { items: agentEntries("new:") }) },
 				...(isRepo ? [{ id: one ? `worktree:${one.id}` : "worktree", label: "New Worktree", ...(one ? {} : { items: agentEntries("worktree:") }) }] : []),
+				{ id: "sep-copy", label: "", separator: true },
+				{ id: "copy-path", label: "Copy Path" },
+				...(git?.branch ? [{ id: "copy-branch", label: "Copy Branch" }] : []),
+				...(!s.remote ? [{ id: "reveal", label: showIn }] : []),
 				{ id: "sep", label: "", separator: true },
 				{ id: "rename", label: "Rename…" },
 				...(name === own ? [] : [{ id: "own-name", label: `Call It ${own} Again` }]),
@@ -53,6 +114,9 @@ function ProjectLine({ project }: { project: Project }) {
 		);
 		if (picked?.startsWith("new:")) await fresh(picked.slice(4));
 		if (picked?.startsWith("worktree:")) await inWorktree(picked.slice(9));
+		if (picked === "copy-path") await s.copyText(project.folder, "Copied the path.");
+		if (picked === "copy-branch" && git?.branch) await s.copyText(git.branch, `Copied ${git.branch}.`);
+		if (picked === "reveal") void bridge.reveal(project.folder);
 		if (picked === "rename") await s.renameProject(project.folder);
 		if (picked === "own-name") s.nameProject(project.folder);
 		if (picked === "pin") s.toggleLensPin(key);
@@ -61,13 +125,13 @@ function ProjectLine({ project }: { project: Project }) {
 		<Collapsible open={open} onOpenChange={() => s.toggleSection(key)} render={<div data-slot="project" data-section={key} data-folder={project.folder} data-state={open ? "open" : "closed"} data-pinned={pinned || undefined} className="flex flex-col" />}>
 			<SidebarMenu>
 				<SidebarMenuItem className="@container/row" onContextMenu={(e) => (e.preventDefault(), void menu())}>
-					{/* Room for its buttons with the pointer or the keyboard on the line (see the agent's line). */}
-					<CollapsibleTrigger render={<SidebarMenuButton data-slot="project-line" className={isRepo ? "group-hover/menu-item:pr-20! group-focus-within/menu-item:pr-20! max-md:pr-20!" : "group-hover/menu-item:pr-14! group-focus-within/menu-item:pr-14! max-md:pr-14!"} title={`${project.folder}: ${plural(project.count, "conversation")}${gitSummary ? ` · ${gitSummary}` : ""}`} />}>
+					{/* Room for its buttons with the pointer or the keyboard on the line, aligned to the conversation rows' right rail. */}
+					<CollapsibleTrigger render={<SidebarMenuButton data-slot="project-line" className={pad} title={`${project.folder}: ${plural(project.count, "conversation")}${gitSummary ? ` · ${gitSummary}` : ""}`} />}>
 						{open ? <ChevronDownIcon className="text-faint" /> : <ChevronRightIcon className="text-faint" />}
 						{/* The icon stands where an agent's avatar stands, so that names start at the same place in both lists. */}
 						<span className="grid size-6 flex-none place-items-center"><Icon className="text-faint" /></span>
 						<span className="flex min-w-0 flex-1 items-center gap-2">
-							<span data-slot="project-name" className={cn("min-w-0 flex-initial truncate font-semibold", git?.branch && "@[190px]/row:min-w-12 @[190px]/row:max-w-1/2")}>{name}</span>
+							<span data-slot="project-name" className={cn("min-w-0 truncate font-semibold", git?.branch ? "flex-1" : "flex-initial")}>{name}</span>
 							{git?.branch ? (
 								<FolderGitChip git={git} />
 							) : within ? (
@@ -76,9 +140,12 @@ function ProjectLine({ project }: { project: Project }) {
 						</span>
 						{mark ? <StatusMark standing={mark} /> : null}
 					</CollapsibleTrigger>
-					<HoverTooltip><TooltipTrigger render={<SidebarMenuAction showOnHover className={isRepo ? "right-13" : "right-7"} data-project-action="more" aria-haspopup="menu" aria-label={`More for ${name}`} onClick={(e) => { const at = e.currentTarget.getBoundingClientRect(); void menu({ x: at.left, y: at.bottom }); }} />}><EllipsisIcon /></TooltipTrigger><TooltipContent>{`Rename ${name}, pin it and more`}</TooltipContent></HoverTooltip>
-					{isRepo ? <StartWith render={<SidebarMenuAction showOnHover className="right-7" data-project-action="worktree" aria-label={`New worktree in ${name}`} />} label={`New worktree in ${name} with`} tooltip={(agent) => (agent ? `New worktree in ${name}, with ${agent}` : `New worktree in ${name}: pick the agent`)} onPick={(agent) => void inWorktree(agent)}><GitBranchPlusIcon /></StartWith> : null}
-					<StartWith render={<SidebarMenuAction data-project-action="new" aria-label={`New conversation in ${name}`} />} label={`New conversation in ${name} with`} tooltip={(agent) => (agent ? `New conversation in ${name}, with ${agent}` : `New conversation in ${name}: pick the agent`)} onPick={(agent) => void fresh(agent)}><PlusIcon /></StartWith>
+					<HoverTooltip><TooltipTrigger render={<SidebarMenuAction showOnHover className="right-7" data-project-action="more" aria-haspopup="menu" aria-label={`More for ${name}`} onClick={(e) => { const at = e.currentTarget.getBoundingClientRect(); void menu({ x: at.left, y: at.bottom }); }} />}><EllipsisIcon /></TooltipTrigger><TooltipContent>{`Rename ${name}, pin it and more`}</TooltipContent></HoverTooltip>
+					{isRepo ? (
+						<ProjectAdd name={name} onNew={(agent) => void fresh(agent)} onWorktree={(agent) => void inWorktree(agent)} />
+					) : (
+						<StartWith render={<SidebarMenuAction data-project-action="new" aria-label={`New conversation in ${name}`} />} label={`New conversation in ${name} with`} tooltip={(agent) => (agent ? `New conversation in ${name}, with ${agent}` : `New conversation in ${name}: pick the agent`)} onPick={(agent) => void fresh(agent)}><PlusIcon /></StartWith>
+					)}
 				</SidebarMenuItem>
 			</SidebarMenu>
 			<CollapsibleContent className="flex flex-col">

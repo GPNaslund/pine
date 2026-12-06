@@ -1,7 +1,8 @@
 import type { AgentManager } from "./agents.ts";
 import { asksAtEnd, type BoardItem, verdictOf } from "./boards.ts";
+import { type LoopItem, LoopStore } from "./goals.ts";
 import type { Task } from "./types.ts";
-import { errText, type Logger } from "./util.ts";
+import { errText } from "./util.ts";
 
 /**
  * A swarm: the owner gives a conversation a job with /swarm, and its agent leads it: a job too
@@ -33,20 +34,8 @@ import { errText, type Logger } from "./util.ts";
 
 export type SwarmStatus = "active" | "waiting" | "done" | "paused" | "limit";
 
-export interface Swarm {
-	agent: string;
-	/** The conversation, by its session key. */
-	session: string;
-	/** The job, in the owner's words. */
-	objective: string;
+export interface Swarm extends LoopItem {
 	status: SwarmStatus;
-	/** The lead's turn it is in, or ended in. The first is the owner's own message with the job. */
-	round: number;
-	/** The round after which it stops by itself. */
-	until: number;
-	set: number;
-	/** The lead's turn that pine started and that waits or runs. */
-	task?: number;
 	/** The sub-agent that checks the lead's answer right now. */
 	checking?: number;
 	/** The newest post of the conversation's board when the swarm began: what came after is the swarm's. */
@@ -55,8 +44,6 @@ export interface Swarm {
 	checks: number;
 	/** What the owner said while the swarm worked: answers to the lead's questions, and messages of their own. For the check: a value they gave is given, not made up. */
 	told?: Array<{ asked: string; said: string }>;
-	/** What happened last, in pine's words. */
-	note: string;
 }
 
 /** How often pine has the lead's answer checked: once, and once more after a check that failed. */
@@ -123,57 +110,11 @@ const CHECK_LABEL = "checks the answer against what you asked";
 
 type Manager = Pick<AgentManager, "cfg" | "kv" | "tasks" | "bus" | "boards" | "goals" | "submit" | "cancel" | "taintOf" | "startBoardTask" | "retrying" | "resolveModel" | "openQuestions">;
 
-export class Swarms {
-	private m: Manager;
-	private log: Logger;
-	private key: (session: string) => string;
-	/** True while this class submits a message itself: that one is the swarm's, not the owner speaking. */
-	private starting = false;
+export class Swarms extends LoopStore<Swarm, Manager> {
+	protected readonly kind = "swarm" as const;
 
-	constructor(manager: Manager, log: Logger, sessionKey: (session: string) => string) {
-		this.m = manager;
-		this.log = log;
-		this.key = sessionKey;
-	}
-
-	private id(agent: string, session: string): string {
-		return `swarm:${agent}:${session}`;
-	}
-
-	private conversation(agent: string, session: string): string {
-		if (!this.m.cfg.agents[agent]) throw new Error(`unknown agent "${agent}"`);
-		if (session.endsWith("~u")) throw new Error("this conversation holds what came from outside; a swarm is started in a conversation of your own");
-		const key = this.key(session);
-		if (key === "new") throw new Error("a swarm needs a conversation that stays: give it a name");
-		return key;
-	}
-
-	/** The swarm of a conversation, if it has one. */
-	get(agent: string, session: string): Swarm | undefined {
-		if (session.endsWith("~u")) return undefined;
-		return this.m.kv.get<Swarm>(this.id(agent, this.key(session))) ?? undefined;
-	}
-
-	/** Every swarm currently kept across agents, newest first. */
-	list(): Swarm[] {
-		const out: Swarm[] = [];
-		for (const key of this.m.kv.keys("swarm:")) {
-			const swarm = this.m.kv.get<Swarm>(key);
-			if (swarm && this.m.cfg.agents[swarm.agent]) out.push(swarm);
-		}
-		return out.sort((x, y) => y.set - x.set);
-	}
-
-	private save(swarm: Swarm, event: string): Swarm {
-		this.m.kv.set(this.id(swarm.agent, swarm.session), swarm);
-		this.tell(swarm, event);
-		return swarm;
-	}
-
-	/** For whoever shows the conversation: where the swarm stands and what just happened. */
-	private tell(swarm: Swarm, event: string): void {
-		this.log.info(`swarm of ${swarm.agent}/${swarm.session}: ${swarm.note}`);
-		this.m.bus.publish(`agent/${swarm.agent}/swarm`, { ...swarm, event }, { source: "pine" });
+	protected override clearedFields(): Partial<Swarm> {
+		return { task: undefined, checking: undefined };
 	}
 
 	private rounds(): number {
@@ -204,13 +145,7 @@ export class Swarms {
 		}
 		const board = this.m.boards.find("local", agent, key, "");
 		const since = board ? this.m.boards.last(board.id) : 0;
-		let task: Task;
-		this.starting = true;
-		try {
-			task = this.m.submit({ agent, session: key, kind: "prompt", trust: "owner", priority: 10, prompt: startPrompt(objective), shown: objective });
-		} finally {
-			this.starting = false;
-		}
+		const task = this.submitFirst(agent, key, startPrompt(objective), objective);
 		this.end(agent, key);
 		const until = this.rounds();
 		return this.save({ agent, session: key, objective, status: "active", round: 1, until, set: Date.now(), task: task.id, since, checks: 0, note: `started: ${agent} leads it` }, "set");
@@ -239,7 +174,7 @@ export class Swarms {
 		const until = round > swarm.until ? swarm.round + this.rounds() : swarm.until;
 		const next = { ...swarm, status: "active" as const, round, until, checking: undefined };
 		const prompt = open.length || blocked.length ? continuePrompts.unfinished(swarm.objective, open, blocked) : last && swarm.checks < MAX_CHECKS ? continuePrompts.failed(swarm.objective, last.item.id) : continuePrompts.goOn(swarm.objective);
-		const task = this.next(next, prompt);
+		const task = this.submitNext(next, prompt);
 		return this.save({ ...next, task: task.id, note: `resumed: round ${round} of ${until}` }, "resumed");
 	}
 
@@ -250,62 +185,11 @@ export class Swarms {
 		return Boolean(swarm);
 	}
 
-	/** The conversation is reset or removed: its swarm goes with it. */
-	drop(agent: string, session: string): void {
-		if (!session.endsWith("~u")) this.end(agent, this.key(session));
-	}
-
-	/** The conversation has another name now. */
-	rename(agent: string, from: string, to: string): void {
-		const swarm = this.m.kv.get<Swarm>(this.id(agent, from));
-		if (!swarm) return;
-		this.m.kv.set(this.id(agent, from), null);
-		this.m.kv.set(this.id(agent, to), { ...swarm, session: to });
-	}
-
-	/** After a start of the daemon: a swarm that was at work waits for the owner's word, like a goal. */
-	restore(): void {
-		for (const key of this.m.kv.keys("swarm:")) {
-			const swarm = this.m.kv.get<Swarm>(key);
-			if (swarm?.status === "active") this.halt(swarm, "paused", "paused: pine was restarted. /swarm resume goes on");
-		}
-	}
-
-	private end(agent: string, key: string): Swarm | undefined {
-		const swarm = this.m.kv.get<Swarm>(this.id(agent, key)) ?? undefined;
-		if (!swarm) return undefined;
-		this.m.kv.set(this.id(agent, key), null);
-		this.unqueue(swarm);
-		return swarm;
-	}
-
-	/** A round that has not started does not start. */
-	private unqueue(swarm: Swarm): boolean {
-		if (swarm.task === undefined || this.m.tasks.get(swarm.task)?.status !== "pending") return false;
-		return this.m.cancel(swarm.task);
-	}
-
-	private halt(swarm: Swarm, status: SwarmStatus, note: string): Swarm {
-		// Stored first: cancelling the waiting round reports its end back here, and must find the swarm stopped.
-		const stopped: Swarm = { ...swarm, status, note };
-		this.m.kv.set(this.id(swarm.agent, swarm.session), stopped);
-		if (this.unqueue(swarm)) stopped.round = Math.max(0, stopped.round - 1);
-		return this.save({ ...stopped, task: undefined, checking: undefined }, status);
-	}
-
-	/**
-	 * The task that calls the lead again: trust "owner" and kind "notify", like a goal's round. Its text
-	 * is pine's own with the owner's objective; nothing the agent wrote or read is in it.
-	 */
-	private next(swarm: Swarm, prompt: string): Task {
-		return this.m.submit({ agent: swarm.agent, session: swarm.session, kind: "notify", trust: "owner", priority: 10, label: `swarm: round ${swarm.round} of ${swarm.until}`, prompt });
-	}
-
 	/** Call the lead again, unless it has had its rounds. */
 	private again(swarm: Swarm, prompt: string, note: string): void {
 		if (swarm.round >= swarm.until) return void this.halt(swarm, "limit", `stopped after ${plural(swarm.round)}, which is the limit (limits.swarmRounds), with work left. /swarm resume gives it ${this.rounds()} more`);
 		const round = swarm.round + 1;
-		const next = this.next({ ...swarm, round }, prompt);
+		const next = this.submitNext({ ...swarm, round }, prompt);
 		this.save({ ...swarm, round, task: next.id, checking: undefined, note }, "continue");
 	}
 

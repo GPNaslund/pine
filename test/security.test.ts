@@ -5,7 +5,9 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { audit, globMatch, matchesToolPattern, sandboxAvailable, sandboxKind } from "../src/security.ts";
+import { Approvals, audit, globMatch, matchesToolPattern, sandboxAvailable, sandboxKind } from "../src/security.ts";
+import { Bus, openDb } from "../src/store.ts";
+import { createLogger } from "../src/util.ts";
 import { assertPrivate, harness, MCP_STUB, mockMsg, notesOf, refused, sleep, textOf, toolRefused, until } from "./support/harness.ts";
 
 const owner = { trust: "owner" as const };
@@ -230,7 +232,8 @@ test("a run started by an outside event gets a reduced tool set and its own sess
 	h.pine.bus.publish("hook/mail", { text: inject }, { source: "http" });
 	await until(() => h.pine.tasks.list({ status: "done" }).length === 2);
 	const [ownerReq, outsideReq] = [h.mock.state.requests[0], h.mock.state.requests[1]];
-	assert.deepEqual(h.toolsOffered(ownerReq).filter((t) => !["boards", "board_read", "board_post", "board_claim", "board_done", "board_answer", "board_remove", "conversations", "read_conversation", "set_conversation", "remove_conversation", "rename_group", "remove_group", "find_tools", "question", "todo", "request_access", "give_files", "stop_program", "mcp_servers", "add_mcp_server", "remove_mcp_server", "subscribe", "unsubscribe", "add_source", "read_source", "remove_source", "add_source_type", "remove_source_type", "extensions", "add_extension", "update_extension", "remove_extension", "skills", "add_skill", "remove_skill", "schedules", "add_schedule", "remove_schedule", "manual", "send", "models", "create_agent", "agents", "update_agent", "rename_agent", "remove_agent", "settings", "set_setting", "routes", "add_route", "remove_route", "add_decision_model", "remove_decision_model", "add_model_server", "remove_model_server", "add_model", "configure_model", "remove_model", "sign_in", "sign_out", "sign_in_mcp_server", "storage", "workspace_files", "clean_workspace", "release_files", "cleanup"].includes(t)).sort(), ["bash", "delegate", "download", "edit", "publish_event", "read", "sources", "state_get", "state_set", "subagent", "write"]);
+	assert.deepEqual(h.toolsOffered(ownerReq).filter((t) => !["boards", "board_read", "board_post", "board_claim", "board_done", "board_answer", "board_remove", "conversations", "read_conversation", "ask_conversation", "set_conversation", "remove_conversation", "rename_group", "remove_group", "find_tools", "question", "todo", "request_access", "give_files", "stop_program", "remove_worktree", "mcp_servers", "add_mcp_server", "remove_mcp_server", "subscribe", "unsubscribe", "add_source", "read_source", "remove_source", "add_source_type", "remove_source_type", "extensions", "add_extension", "update_extension", "remove_extension", "skills", "add_skill", "remove_skill", "schedules", "add_schedule", "remove_schedule", "manual", "send", "models", "create_agent", "agents", "update_agent", "rename_agent", "remove_agent", "settings", "set_setting", "routes", "add_route", "remove_route", "add_decision_model", "remove_decision_model", "add_model_server", "remove_model_server", "add_model", "configure_model", "remove_model", "sign_in", "sign_out", "sign_in_mcp_server", "storage", "workspace_files", "clean_workspace", "release_files", "cleanup"].includes(t)).sort(), ["bash", "delegate", "download", "edit", "publish_event", "read", "sources", "state_get", "state_set", "subagent", "write"]);
+	assert.ok(h.toolsOffered(ownerReq).includes("ask_conversation") && !h.toolsOffered(outsideReq).includes("ask_conversation") && !h.toolsOffered(outsideReq).includes("conversations") && !h.toolsOffered(outsideReq).includes("read_conversation"));
 	assert.ok(h.toolsOffered(ownerReq).includes("add_mcp_server") && h.toolsOffered(ownerReq).includes("send"));
 	// A board is where the owner's conversations share work: a run that outside content started has none unless its profile says so.
 	assert.ok(h.toolsOffered(ownerReq).includes("board_post") && !h.toolsOffered(outsideReq).some((t) => t.startsWith("board")));
@@ -382,7 +385,7 @@ test("after outside content, in safe mode, the agent's own memory and instructio
 	await h.close();
 });
 
-test("own memory and instructions after outside content: a no holds for the conversation and keeps the shell out, a reset asks again, a sub-agent does not ask, and auto and plan mode are as before", { skip: !sandboxAvailable() }, async () => {
+test("own memory and instructions after outside content: a no holds only for the current turn, the next turn asks again, a reset clears taint, a sub-agent does not ask, and auto and plan mode are as before", { skip: !sandboxAvailable() }, async () => {
 	const h = await harness({ pine: { security: { approvalTimeout: "5s" } }, agents: { main: { agent: { mcp: { feed } }, files: { "MEMORY.md": "OLD\n" } } } });
 	const ws = h.workspace("main");
 	const memory = () => fs.readFileSync(path.join(ws, "MEMORY.md"), "utf8");
@@ -401,34 +404,48 @@ test("own memory and instructions after outside content: a no holds for the conv
 	assert.equal(asked.length, 0);
 	assert.equal(memory(), "CLEAN\n");
 
-	// A command that names its memory asks as the write tool does. A no holds for the conversation: the tool
-	// is refused without a second question, and the sandbox keeps out a command that writes it unnamed.
-	await run([{ tools: [read] }, { tools: [{ name: "bash", args: { command: "echo PLANTED | tee -a MEMORY.md" } }] }, { tools: [write("PLANTED\n")] }, { tools: [{ name: "bash", args: { command: "f=MEMORY; echo PLANTED | tee -a $f.md; echo after" } }] }]);
-	assert.equal(asked.length, 1, "one question for the conversation");
+	// Tainting alone never claims the owner said no in the pine-note: it says changing own files asks once first.
+	await run([{ tools: [read] }]);
+	await run([{ text: "ok" }]);
+	const noteAfterTaint = notesOf(h.mock.state.requests.at(-1)).at(-1) ?? "";
+	assert.match(noteAfterTaint, /Changing your own memory or instructions .* asks your owner once first/);
+	assert.doesNotMatch(noteAfterTaint, /Your owner said no/);
+
+	// A command that names its memory asks as the write tool does. A no holds for the rest of this turn: a second
+	// tool call in the same turn is refused without a second question, and the sandbox keeps out an unnamed write.
+	await run([{ tools: [{ name: "bash", args: { command: "echo PLANTED | tee -a MEMORY.md" } }] }, { tools: [write("PLANTED\n")] }, { tools: [{ name: "bash", args: { command: "f=MEMORY; echo PLANTED | tee -a $f.md; echo after" } }] }]);
+	assert.equal(asked.length, 1, "one question for the turn");
 	assert.match(asked[0].summary, /^bash: echo PLANTED \| tee -a MEMORY\.md -> MEMORY\.md, main's own memory/);
 	const out = h.toolResults().slice(-3);
 	assert.match(out[0], /MEMORY\.md is your own memory or instructions.*has not let it change them \(they said no\)/);
-	assert.match(out[1], /has not let it change them \(they said no in this conversation\)/);
+	assert.match(out[1], /has not let it change them \(they said no in this turn\)/);
 	assert.ok(refused.test(out[2]) && out[2].includes("after"), out[2]);
 	assert.equal(memory(), "CLEAN\n");
+
+	// The next owner message is NOT locked out: pine asks again, and a yes opens it for the rest of the conversation.
+	answer = true;
+	await run([{ tools: [write("ALLOWED-LATER\n")] }]);
+	assert.equal(asked.length, 2, "asked again on the next turn without needing a reset");
+	assert.equal(memory(), "ALLOWED-LATER\n");
+	const noteAfterNo = notesOf(h.mock.state.requests.at(-1)).at(-1) ?? "";
+	assert.doesNotMatch(noteAfterNo, /Your owner said no/);
 
 	// A reset gives a clean conversation: nothing is asked until it reads outside content again, and then it is.
 	await h.pine.agents.resetSession("main");
 	await run([{ tools: [write("AFTER-RESET\n")] }]);
-	assert.equal(asked.length, 1);
-	answer = true;
+	assert.equal(asked.length, 2);
 	await run([{ tools: [read] }, { tools: [write("KEPT\n")] }]);
-	assert.equal(asked.length, 2, "asked again after the reset");
+	assert.equal(asked.length, 3, "asked again after the reset");
 	assert.equal(memory(), "KEPT\n");
 
 	// A sub-agent never waits for the owner: without its conversation's yes it is refused, with it it writes.
 	h.mock.state.scripts.sub = [{ tools: [write("FROM-SUB\n")] }];
 	await run([{ tools: [read] }, { tools: [{ name: "subagent", args: { tasks: ["@@REF:sub@@"] } }] }], "other");
-	assert.equal(asked.length, 2, "nobody is asked on a sub-agent's behalf");
+	assert.equal(asked.length, 3, "nobody is asked on a sub-agent's behalf");
 	assert.ok(h.toolResults().some((r) => /MEMORY\.md is your own memory or instructions.*You are a sub-agent: your owner is not asked on your behalf/s.test(r)), h.toolResults().slice(-3).join(" | "));
 	assert.equal(memory(), "KEPT\n");
 	await run([{ tools: [write("FROM-OTHER\n")] }, { tools: [{ name: "subagent", args: { tasks: ["@@REF:sub@@"] } }] }], "other");
-	assert.equal(asked.length, 3);
+	assert.equal(asked.length, 4);
 	assert.equal(memory(), "FROM-SUB\n", "the conversation's yes is its sub-agents' too");
 
 	// The yes is kept with the conversation's mark, also after a restart.
@@ -438,7 +455,7 @@ test("own memory and instructions after outside content: a no holds for the conv
 		h.pine.approvals.decide((e.payload as any).id, false, "test");
 	});
 	await run([{ tools: [write("AFTER-RESTART\n")] }]);
-	assert.equal(asked.length, 3);
+	assert.equal(asked.length, 4);
 	assert.equal(memory(), "AFTER-RESTART\n");
 
 	// Plan mode refuses the change and does not ask. Auto mode has no sandbox to hold the shell back: nothing is asked there, as before.
@@ -447,7 +464,7 @@ test("own memory and instructions after outside content: a no holds for the conv
 	assert.match(h.toolResults().at(-1)!, /plan mode/);
 	h.pine.agents.setMode("main", "auto");
 	await run([{ tools: [read] }, { tools: [write("AUTO\n")] }], "auto");
-	assert.equal(asked.length, 3, "neither plan nor auto mode asks");
+	assert.equal(asked.length, 4, "neither plan nor auto mode asks");
 	assert.equal(memory(), "AUTO\n");
 	await h.close();
 });
@@ -718,3 +735,63 @@ test("a server's taints and approve settings apply whatever its name looks like"
 	assert.match(h.pine.agents.status().sessions[0].tainted ?? "", /mcp__my_notes__lookup returned outside content/);
 	await h.close();
 });
+
+test("approvals: deciding one request refreshes timeout timers for sibling requests of the same root or agent", async (t) => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pine-approvals-"));
+	const db = openDb(path.join(dir, "pine.db"));
+	const log = createLogger("error");
+	const bus = new Bus(db, log);
+	t.after(() => {
+		db.close();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+
+	const approvals = new Approvals(bus, log, 1000);
+	const pA = approvals.request({ agent: "main", task: 10, root: 1, tool: "add_mcp_server", summary: "first", why: "secret", inputs: [{ name: "key", label: "Key", secret: true }] });
+	const pB = approvals.request({ agent: "main", task: 11, root: 1, tool: "add_source", summary: "sibling", why: "second" });
+	const pC = approvals.request({ agent: "other", task: 20, root: 2, tool: "bash", summary: "unrelated", why: "other root" });
+	const [reqA, reqB, reqC] = approvals.pending();
+	const origB = reqB.expires;
+	const origC = reqC.expires;
+
+	t.mock.timers.tick(700);
+	assert.equal(approvals.pending().length, 3);
+
+	// Owner answers A: sibling B (same root) gets a fresh 1000ms window; unrelated C does not.
+	assert.equal(approvals.decide(reqA.id, true, "api", false, { key: "s3cr3t" }), true);
+	assert.deepEqual(await pA, { allow: true, by: "api", always: false, values: { key: "s3cr3t" } });
+	assert.equal(reqB.expires, origB + 700, "sibling expires refreshed");
+	assert.equal(reqC.expires, origC, "unrelated root expires unchanged");
+
+	// At t=1100, C times out, while B stays open until t=1700.
+	t.mock.timers.tick(400);
+	assert.equal((await pC).by, "timeout");
+	assert.deepEqual(approvals.pending().map((r) => r.id), [reqB.id], "sibling B survived past its original timeout");
+
+	// Answering B before its refreshed deadline succeeds.
+	t.mock.timers.tick(500);
+	assert.equal(approvals.decide(reqB.id, true, "api"), true);
+	assert.equal((await pB).allow, true);
+
+	// Fallback when no root is set: matches same agent only, and denyAll/timeout do not refresh siblings.
+	const pD = approvals.request({ agent: "alpha", task: 30, tool: "bash", summary: "d", why: "d" });
+	const pE = approvals.request({ agent: "alpha", task: 31, tool: "bash", summary: "e", why: "e" });
+	const pF = approvals.request({ agent: "beta", task: 32, tool: "bash", summary: "f", why: "f" });
+	const [reqD, reqE, reqF] = approvals.pending();
+	const origE = reqE.expires;
+	const origF = reqF.expires;
+
+	t.mock.timers.tick(600);
+	approvals.decide(reqD.id, false, "api");
+	assert.equal((await pD).allow, false);
+	assert.equal(reqE.expires, origE + 600, "same-agent sibling refreshed when no root");
+	assert.equal(reqF.expires, origF, "other agent not refreshed");
+
+	t.mock.timers.tick(500);
+	assert.equal((await pF).by, "timeout");
+	assert.deepEqual(approvals.pending().map((r) => r.id), [reqE.id]);
+	approvals.denyAll("shutdown");
+	assert.equal((await pE).by, "shutdown");
+});
+

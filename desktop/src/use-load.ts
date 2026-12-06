@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 /**
  * How a first load is shown, in step with the skeleton's own timing in index.css (`skeleton-wait`): a skeleton
@@ -39,4 +39,47 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[] = []): { data
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [...deps, tick]);
 	return { ...state, reload: () => setTick((t) => t + 1) };
+}
+
+/** Shared interval clocks keyed by period: one timer per interval app-wide, running only while subscribed. */
+const clocks = new Map<number, { tick: number; timer?: number; listeners: Set<() => void>; subscribe: (fn: () => void) => () => void; get: () => number }>();
+const noopSub = () => () => {};
+const zeroTick = () => 0;
+
+function clockFor(ms: number) {
+	let entry = clocks.get(ms);
+	if (!entry) {
+		const listeners = new Set<() => void>();
+		const c = {
+			tick: 0,
+			timer: undefined as number | undefined,
+			listeners,
+			subscribe: (fn: () => void) => {
+				listeners.add(fn);
+				if (c.timer === undefined && typeof window !== "undefined") {
+					c.timer = window.setInterval(() => {
+						c.tick++;
+						for (const l of listeners) l();
+					}, ms);
+				}
+				return () => {
+					listeners.delete(fn);
+					if (listeners.size === 0 && c.timer !== undefined) {
+						window.clearInterval(c.timer);
+						c.timer = undefined;
+					}
+				};
+			},
+			get: () => c.tick,
+		};
+		clocks.set(ms, c);
+		entry = c;
+	}
+	return entry;
+}
+
+/** Re-renders the component on a shared app-wide interval while `active` is true. */
+export function useTick(ms: number, active = true): number {
+	const c = clockFor(ms);
+	return useSyncExternalStore(active ? c.subscribe : noopSub, active ? c.get : zeroTick);
 }

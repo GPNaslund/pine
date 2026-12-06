@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { playwrightCli } from "./browser-build.ts";
 import { containerFlags, inContainer, sandboxFound, sandboxMissing, sandboxRecheck } from "./security.ts";
 
 // On Linux pine needs things that only an administrator can give. For the sandbox: the
@@ -118,11 +118,6 @@ export function browserPlan(m: Machine, cli = playwrightCli()): { step?: Step; c
 	if (!m.has("apt-get")) return { cannot: `The browser the web tools drive lacks ${lacks}. pine installs them only where apt is; here they come from this system's package manager. Web search and page reading work without the browser.` };
 	if (!m.root && !m.has("sudo")) return { cannot: `The browser the web tools drive lacks ${lacks}, and installing them needs an administrator. As root: npx playwright install-deps chromium` };
 	return { step: { says: `install the ${lacks} the browser of the web tools lacks (apt-get, through Playwright)`, argv: [process.execPath, cli, "install-deps", "chromium"], elevates: true } };
-}
-
-/** Playwright's own command, of the copy pine ships with. */
-function playwrightCli(): string {
-	return path.join(path.dirname(createRequire(import.meta.url).resolve("playwright-core")), "cli.js");
 }
 
 /** A step as the owner reads it. */

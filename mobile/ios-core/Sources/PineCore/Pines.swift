@@ -90,8 +90,13 @@ public final class Pines: @unchecked Sendable {
 	/** This phone's public key, as a line for ~/.ssh/authorized_keys. */
 	public func publicKey() throws -> String { try remote.key.publicKey() }
 
-	/** The state as the page was last told it. */
-	public func state() -> [String: Any] { lock.withLock { current } }
+	/** The state as the page was last told it (or the stored machine / unpaired error before `ready()`). */
+	public func state() -> [String: Any] {
+		lock.withLock {
+			if !begun && pairingNow == nil { return inUse.map(Self.starting) ?? nobody() }
+			return current
+		}
+	}
 
 	/** The page has started: it is told the state, and on the first time the machine in use is connected to. */
 	public func ready() {

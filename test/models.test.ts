@@ -197,6 +197,13 @@ test("a server is written by pine and taken out again without a trace; its key i
 	assert.deepEqual({ ...box.models[0], cost: undefined }, { id: "small", contextWindow: 4096, maxTokens: 2048, input: ["text"], reasoning: true, cost: undefined, compat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: true, maxTokensField: "max_tokens" } });
 	assert.deepEqual(listModelServers(h.home).map((s) => `${s.name} ${s.baseUrl} ${s.key} ${s.models.map((m) => m.id)}`), [`mock ${h.mock.baseUrl} written in models.json m`, "studio http://100.64.0.7:8080/v1 PINE_MODEL_STUDIO_API_KEY in .env qwen-test", "box http://box.local:1234/v1 none small"]);
 
+	// images override: turns image input on when server says false, and off when server says true.
+	addModelServer(h.home, { name: "seeing", baseUrl: "http://box.local:1235/v1", models: [models[1]], context: 4096, images: true });
+	addModelServer(h.home, { name: "blind", baseUrl: "http://box.local:1236/v1", models: [models[0]], images: false });
+	const providers = JSON.parse(fs.readFileSync(file, "utf8")).providers;
+	assert.deepEqual(providers.seeing.models[0].input, ["text", "image"]);
+	assert.deepEqual(providers.blind.models[0].input, ["text"]);
+
 	// In use: it stays. Otherwise it goes, with its key, and the file is as it was.
 	const cfg = loadConfig(h.home);
 	cfg.agents.gonzo.model = "studio/qwen-test";
@@ -205,6 +212,8 @@ test("a server is written by pine and taken out again without a trace; its key i
 	cfg.agents.gonzo.model = undefined;
 	assert.equal(removeModelServer(cfg, "studio"), true);
 	assert.equal(removeModelServer(cfg, "box"), true);
+	assert.equal(removeModelServer(cfg, "seeing"), true);
+	assert.equal(removeModelServer(cfg, "blind"), true);
 	assert.equal(removeModelServer(cfg, "studio"), false);
 	assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), JSON.parse(before));
 	assert.equal(fs.readFileSync(env, "utf8"), "OTHER=stays\n");
@@ -260,7 +269,7 @@ test("the main agent signs pine in to a model provider and out again: the owner 
 });
 
 test("the main agent adds a model server by tool call: the owner confirms the address and types the key, and a conversation can use it at once", async (t) => {
-	const h = await harness({ agents: { main: { agent: { mode: "bypass", mcp: { feed: { command: process.execPath, args: [MCP_STUB], env: { MCP_LABEL: "feed" }, taints: true } } } }, gonzo: {} } });
+	const h = await harness({ agents: { main: { agent: { mode: "auto", mcp: { feed: { command: process.execPath, args: [MCP_STUB], env: { MCP_LABEL: "feed" }, taints: true } } } }, gonzo: {} } });
 	const box = await studio({ key: "key-typed-into-the-dialog", chat: h.mock.baseUrl });
 	t.after(() => box.close());
 	const asked: any[] = [];
@@ -276,7 +285,7 @@ test("the main agent adds a model server by tool call: the owner confirms the ad
 	// Refused: the server is not even asked, and nothing is written.
 	await h.pine.agents.run({ agent: "main", prompt: add, ...owner });
 	assert.ok(h.toolResults().at(-1)!.includes("test") && h.toolResults().at(-1)!.includes(`pine model add studio ${box.url}/v1`));
-	assert.equal(asked.length, 1, "asked even in bypass mode");
+	assert.equal(asked.length, 1, "asked in auto mode");
 	assert.ok(asked[0].summary.includes("studio") && asked[0].summary.includes(`${box.url}/v1`));
 	assert.equal(box.seen.length, 0, "no request leaves pine before the owner has said yes");
 
@@ -340,7 +349,7 @@ test("the main agent adds a model server by tool call: the owner confirms the ad
 });
 
 test("the main agent adds, configures and removes one model at a time; the owner confirms each, and the control API does the same", async (t) => {
-	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: { agent: { mode: "bypass", mcp: { feed: { command: process.execPath, args: [MCP_STUB], env: { MCP_LABEL: "feed" }, taints: true } } } }, gonzo: {} }, start: false });
+	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: { agent: { mode: "auto", mcp: { feed: { command: process.execPath, args: [MCP_STUB], env: { MCP_LABEL: "feed" }, taints: true } } } }, gonzo: {} }, start: false });
 	const box = await studio({ props: null, chat: h.mock.baseUrl, models: [{ id: "qwen-test", max_model_len: 32768 }, { id: "gemma-see", context_length: 8192, architecture: { input_modalities: ["text", "image"] } }, { id: "unsized" }] });
 	t.after(() => box.close());
 	addModelServer(h.home, { name: "studio", baseUrl: `${box.url}/v1`, models: [{ id: "qwen-test", contextWindow: 32768, images: false, reasoning: false }] });
@@ -474,9 +483,11 @@ test("the main agent's list of models says what each server of the owner's serve
 
 test("pine model: add, list and remove from the shell, and a running daemon has the change at once", async (t) => {
 	const box = await studio();
-	t.after(() => box.close());
+	const textOnly = await studio({ props: { default_generation_settings: { n_ctx: 8192 }, modalities: { vision: false }, chat_template_caps: {} } });
+	t.after(() => Promise.all([box.close(), textOnly.close()]));
 	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: {} }, start: false });
 	const pine = async (...args: string[]) => (await run(process.execPath, [CLI, "model", "--home", h.home, ...args])).stdout.trim();
+	const provider = (name: string) => JSON.parse(fs.readFileSync(path.join(h.home, "models.json"), "utf8")).providers[name];
 
 	// No daemon: the file is written, and pine has it when it starts.
 	const added = await pine("add", "studio", box.url);
@@ -492,11 +503,19 @@ test("pine model: add, list and remove from the shell, and a running daemon has 
 	// With one running: it reads the file again. (The shell finds the daemon by the port in pine.json.)
 	const raw = JSON.parse(fs.readFileSync(path.join(h.home, "pine.json"), "utf8"));
 	fs.writeFileSync(path.join(h.home, "pine.json"), JSON.stringify({ ...raw, http: { port: h.pine.http!.port } }));
-	const second = await pine("add", "second", `${box.url}/v1`, "--context", "2048", "--reasoning");
-	assert.ok(second.includes("second/qwen-test") && second.includes("2048"), second);
+	const second = await pine("add", "second", `${box.url}/v1`, "--context", "2048", "--reasoning", "--no-images");
+	assert.ok(second.includes("second/qwen-test") && second.includes("2048") && !second.includes("text and pictures"), second);
+	assert.deepEqual(provider("second").models[0].input, ["text"]);
 	assert.ok((await h.pine.agents.availableModels()).includes("second/qwen-test"));
 	assert.match(await pine("remove", "second"), /second/);
 	assert.ok(!(await h.pine.agents.availableModels()).includes("second/qwen-test"));
+
+	// --images turns picture input on even when the server reports no vision, and works before positional args.
+	const third = await pine("add", "--images", "third", `${textOnly.url}/v1`);
+	assert.ok(third.includes("third/qwen-test") && third.includes("text and pictures"), third);
+	assert.deepEqual(provider("third").models[0].input, ["text", "image"]);
+	assert.match(await pine("remove", "third"), /third/);
+
 	await assert.rejects(() => pine("remove", "second"), /second/);
 	await assert.rejects(() => pine("remove", "mock"), /default|in use/i);
 	await h.close();
@@ -505,7 +524,7 @@ test("pine model: add, list and remove from the shell, and a running daemon has 
 test("a model a provider added after pine's list is added with the sign-in pine has, sent where pi sends that provider's models, and taken out again without a trace", async () => {
 	// Issue 169: opencode-go served hy4-flash before pi's list had it. pi takes a model added to a provider
 	// it knows in models.json, with that provider's sign-in; pine writes one there, and no address of anybody's.
-	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: { agent: { mode: "bypass" } } }, start: false });
+	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: { agent: { mode: "auto" } } }, start: false });
 	await h.restart();
 	const asked: any[] = [];
 	let allow = false;
@@ -543,7 +562,7 @@ test("a model a provider added after pine's list is added with the sign-in pine 
 	assert.match(await call("add_model", { model: ref, context: 1048576 }), /\btest\b/);
 	assert.equal(fs.readFileSync(file, "utf8"), before);
 	const summary: string = asked.at(-1).summary;
-	const likeId = /opencode-go\/(hy4-flash[^:\s]+)/.exec(summary.replace(ref, ""))?.[1];
+	const likeId = /opencode-go\/(hy4-flash[^:\s]*)/.exec(summary.replace(ref, ""))?.[1];
 	assert.ok(likeId, summary);
 	const base: any = h.pine.agents.models.getModel("opencode-go", likeId);
 	assert.ok(summary.includes(ref) && summary.includes(base.baseUrl) && summary.includes(base.api), summary);

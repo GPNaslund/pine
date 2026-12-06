@@ -32,6 +32,9 @@ const RUN_KEEP = 64 * 1024;
 
 /** Variables of the app's own process that a shell of the owner's has no business with. */
 const NOT_THEIRS = /^(ELECTRON_|PINE_DESKTOP_|CHROME_|NODE_OPTIONS$|__CF|XPC_SERVICE_NAME$)/;
+/** Terminal replies to OSC 10/11/12 color queries, DSR cursor-position reports, and DA queries. */
+const QUERY_REPLY = /\x1b\]1[012];[^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[\d+;\d+R|\x1b\[[?>]?\d+(?:;\d+)*c/g;
+const CPR_REPLY = /^\x1b\[\d+;\d+R$/;
 
 /** What a block run with a Run button did, as the conversation is told. */
 export interface RunReport {
@@ -75,6 +78,8 @@ interface Shell {
 	busy: boolean;
 	/** Bracketed paste is on: a block of several lines arrives as one command. */
 	bracketed: boolean;
+	/** Unanswered DSR cursor-position queries (`\x1b[6n`) sent by the shell while at its prompt (e.g. PSReadLine). */
+	pendingCpr: number;
 	run?: Run;
 	waiting: Array<() => void>;
 }
@@ -234,12 +239,12 @@ export class Terminals {
 		// Without the app's open files (fds.ts): node-pty's fork on Linux keeps them, and so would whatever the owner starts in it.
 		const [program, ...argv] = withoutFds([launch.file, ...launch.args]);
 		const proc = pty.spawn(program, argv, { name: "xterm-256color", cols: size(cols, 2, 1000), rows: size(rows, 1, 500), cwd: dir, env: launch.env });
-		const shell: Shell = { windowId, pty: proc, kept: "", cwd: dir, marks: launch.marks, reader: new MarkReader(), prompted: false, busy: false, bracketed: false, waiting: [] };
+		const shell: Shell = { windowId, pty: proc, kept: "", cwd: dir, marks: launch.marks, reader: new MarkReader(), prompted: false, busy: false, bracketed: false, pendingCpr: 0, waiting: [] };
 		this.setShell(windowId, id, shell);
 		proc.onData((data) => {
 			shell.kept = (shell.kept + data).slice(-KEEP);
-			this.events.data(id, data, shell.windowId);
 			if (shell.marks) this.follow(id, shell, data);
+			this.events.data(id, data, shell.windowId);
 		});
 		// Said only of a shell that ended by itself: one that was closed has a successor, or nobody, to tell.
 		proc.onExit(({ exitCode }) => {
@@ -287,6 +292,7 @@ export class Terminals {
 		if (data.includes("\x1b[?2004l")) shell.bracketed = false;
 		for (const piece of shell.reader.read(data)) {
 			if (typeof piece === "string") {
+				if (shell.prompted && !shell.busy && piece.includes("\x1b[6n")) shell.pendingCpr += piece.split("\x1b[6n").length - 1;
 				if (shell.run?.started) shell.run.out = (shell.run.out + piece).slice(-RUN_KEEP);
 				continue;
 			}
@@ -298,6 +304,7 @@ export class Terminals {
 		const run = shell.run;
 		if (mark.kind === "A") {
 			shell.prompted = true;
+			shell.pendingCpr = 0;
 			for (const wake of shell.waiting.splice(0)) wake();
 			return;
 		}
@@ -305,6 +312,7 @@ export class Terminals {
 		if (mark.kind === "B") return;
 		if (mark.kind === "C") {
 			shell.busy = true;
+			shell.pendingCpr = 0;
 			if (!run) return;
 			// A further line of the same block (no bracketed paste): it goes on.
 			clearTimeout(run.timers.settle);
@@ -321,6 +329,7 @@ export class Terminals {
 		}
 		// D: a command has ended.
 		shell.busy = false;
+		shell.pendingCpr = 0;
 		if (!run?.started) return;
 		// Another integration may mark after pine's hooks, and one that says no code (a bare D) does not wipe the one known.
 		if (mark.code !== undefined || run.code === undefined) run.code = mark.code;
@@ -337,7 +346,23 @@ export class Terminals {
 
 	/** What was typed, or pasted, into a terminal. */
 	write(id: string, data: unknown, windowId = ""): void {
-		if (typeof data === "string" && data) this.getShell(windowId, id)?.pty.write(data);
+		if (typeof data !== "string" || !data) return;
+		const shell = this.getShell(windowId, id);
+		if (!shell) return;
+		// At an idle prompt, late terminal query replies (OSC 10/11/12, CPR, DA) from precmd hooks or
+		// replay would be typed into zle/readline. Leave busy shells untouched so interactive TUIs get
+		// them, and let a CPR reply through when the shell itself asked `\x1b[6n` (e.g. PSReadLine).
+		const text =
+			shell.marks && shell.prompted && !shell.busy
+				? data.replace(QUERY_REPLY, (m) => {
+						if (shell.pendingCpr > 0 && CPR_REPLY.test(m)) {
+							shell.pendingCpr--;
+							return m;
+						}
+						return "";
+					})
+				: data;
+		if (text) shell.pty.write(text);
 	}
 
 	resize(id: string, cols: unknown, rows: unknown, windowId = ""): void {

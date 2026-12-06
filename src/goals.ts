@@ -21,24 +21,28 @@ import { errText, type Logger } from "./util.ts";
 export type GoalStatus = "active" | "paused" | "met" | "blocked" | "limit";
 export type GoalVerdict = "met" | "continue" | "blocked";
 
-export interface Goal {
+export interface LoopItem {
 	agent: string;
 	/** The conversation, by its session key. */
 	session: string;
 	/** What the owner wants reached, in their words. */
 	objective: string;
-	status: GoalStatus;
+	status: string;
 	/** The round it is in, or ended in. The first is the owner's own message with the objective. */
 	round: number;
 	/** The round after which it stops by itself. */
 	until: number;
-	/** Rounds in a row that ended "not met" without a single tool call. */
-	idle: number;
 	set: number;
 	/** The task of the round that is waiting, running or being judged. */
 	task?: number;
 	/** What happened last, in pine's words. */
 	note: string;
+}
+
+export interface Goal extends LoopItem {
+	status: GoalStatus;
+	/** Rounds in a row that ended "not met" without a single tool call. */
+	idle: number;
 	/** The judge's one line. For the owner to read; it never goes into a prompt. */
 	reason?: string;
 }
@@ -97,66 +101,144 @@ export function parseJudgement(text: string): { verdict: GoalVerdict; reason?: s
 	return undefined;
 }
 
-type Manager = Pick<AgentManager, "cfg" | "kv" | "tasks" | "bus" | "limiterOf" | "models" | "submit" | "cancel" | "resolveModel" | "modelFor" | "sessionModel" | "callSlot">;
+type LoopManager = Pick<AgentManager, "cfg" | "kv" | "tasks" | "bus" | "submit" | "cancel">;
 
-export class Goals {
-	private m: Manager;
-	private log: Logger;
-	private key: (session: string) => string;
-	/** True while this class submits a first message itself: that one is the goal, not the owner interrupting it. */
-	private starting = false;
-	/** Judge calls under way, by conversation, so that a pause ends the call too. */
-	private judging = new Map<string, AbortController>();
+/**
+ * Shared KV persistence and owner-only conversation lifecycle for goal and swarm loops.
+ * Rule 3: only the owner sets/pauses/resumes/clears a loop, never in a `~u` session, and every
+ * continuation submits `trust: "owner"`, `kind: "notify"` with fixed pine text + owner objective.
+ */
+export abstract class LoopStore<T extends LoopItem, M extends LoopManager> {
+	protected m: M;
+	protected log: Logger;
+	protected key: (session: string) => string;
+	/** True while this class submits a first message itself: that one is the loop, not the owner interrupting it. */
+	protected starting = false;
+	protected abstract readonly kind: "goal" | "swarm";
 
-	constructor(manager: Manager, log: Logger, sessionKey: (session: string) => string) {
+	constructor(manager: M, log: Logger, sessionKey: (session: string) => string) {
 		this.m = manager;
 		this.log = log;
 		this.key = sessionKey;
 	}
+
+	protected id(agent: string, session: string): string {
+		return `${this.kind}:${agent}:${session}`;
+	}
+
+	protected conversation(agent: string, session: string): string {
+		if (!this.m.cfg.agents[agent]) throw new Error(`unknown agent "${agent}"`);
+		if (session.endsWith("~u")) throw new Error(`this conversation holds what came from outside; a ${this.kind} is ${this.kind === "goal" ? "set" : "started"} in a conversation of your own`);
+		const key = this.key(session);
+		if (key === "new") throw new Error(`a ${this.kind} needs a conversation that stays: give it a name`);
+		return key;
+	}
+
+	/** The loop of a conversation, if it has one. */
+	get(agent: string, session: string): T | undefined {
+		if (session.endsWith("~u")) return undefined;
+		return this.m.kv.get<T>(this.id(agent, this.key(session))) ?? undefined;
+	}
+
+	/** Every loop currently kept across agents, newest first. */
+	list(): T[] {
+		const out: T[] = [];
+		for (const [, item] of this.m.kv.entries<T>(`${this.kind}:`)) {
+			if (item && this.m.cfg.agents[item.agent]) out.push(item);
+		}
+		return out.sort((x, y) => y.set - x.set);
+	}
+
+	protected save(item: T, event: string): T {
+		this.m.kv.set(this.id(item.agent, item.session), item);
+		this.tell(item, event);
+		return item;
+	}
+
+	protected logSuffix(_item: T): string {
+		return "";
+	}
+
+	/** For whoever shows the conversation: where it stands and what just happened. */
+	protected tell(item: T, event: string): void {
+		this.log.info(`${this.kind} of ${item.agent}/${item.session}: ${item.note}${this.logSuffix(item)}`);
+		this.m.bus.publish(`agent/${item.agent}/${this.kind}`, { ...item, event }, { source: "pine" });
+	}
+
+	protected submitFirst(agent: string, key: string, prompt: string, shown: string): Task {
+		this.starting = true;
+		try {
+			return this.m.submit({ agent, session: key, kind: "prompt", trust: "owner", priority: 10, prompt, shown });
+		} finally {
+			this.starting = false;
+		}
+	}
+
+	protected submitNext(item: T, prompt: string): Task {
+		return this.m.submit({ agent: item.agent, session: item.session, kind: "notify", trust: "owner", priority: 10, label: `${this.kind}: round ${item.round} of ${item.until}`, prompt });
+	}
+
+	/** The conversation is reset or removed: its loop goes with it. */
+	drop(agent: string, session: string): void {
+		if (!session.endsWith("~u")) this.end(agent, this.key(session));
+	}
+
+	/** The conversation has another name now. */
+	rename(agent: string, from: string, to: string): void {
+		const item = this.m.kv.get<T>(this.id(agent, from));
+		if (!item) return;
+		this.m.kv.set(this.id(agent, from), null);
+		this.m.kv.set(this.id(agent, to), { ...item, session: to });
+	}
+
+	/** After a start of the daemon: a loop that was active waits for the owner's word. */
+	restore(): void {
+		for (const [, item] of this.m.kv.entries<T>(`${this.kind}:`)) {
+			if (item?.status === "active") this.halt(item, "paused", `paused: pine was restarted. /${this.kind} resume goes on`);
+		}
+	}
+
+	protected end(agent: string, key: string): T | undefined {
+		const item = this.m.kv.get<T>(this.id(agent, key)) ?? undefined;
+		if (!item) return undefined;
+		this.m.kv.set(this.id(agent, key), null);
+		this.unqueue(item);
+		return item;
+	}
+
+	/** A round that has not started does not start. Returns whether there was one. */
+	protected unqueue(item: T): boolean {
+		if (item.task === undefined || this.m.tasks.get(item.task)?.status !== "pending") return false;
+		return this.m.cancel(item.task);
+	}
+
+	protected clearedFields(): Partial<T> {
+		return { task: undefined } as Partial<T>;
+	}
+
+	protected halt(item: T, status: T["status"], note: string, extra?: Partial<T>): T {
+		// Stored first: cancelling the waiting round reports its end back here, and must find it stopped.
+		const stopped = { ...item, status, note, ...extra } as T;
+		this.m.kv.set(this.id(item.agent, item.session), stopped);
+		if (this.unqueue(item)) stopped.round = Math.max(0, stopped.round - 1);
+		return this.save({ ...stopped, ...this.clearedFields() }, status);
+	}
+}
+
+type Manager = LoopManager & Pick<AgentManager, "limiterOf" | "models" | "resolveModel" | "modelFor" | "sessionModel" | "callSlot">;
+
+export class Goals extends LoopStore<Goal, Manager> {
+	protected readonly kind = "goal" as const;
+	/** Judge calls under way, by conversation, so that a pause ends the call too. */
+	private judging = new Map<string, AbortController>();
 
 	/** Whether a goal of one of the agent's conversations is being judged right now. */
 	judgingFor(agent: string): boolean {
 		return [...this.judging.keys()].some((id) => id.startsWith(`goal:${agent}:`));
 	}
 
-	private id(agent: string, session: string): string {
-		return `goal:${agent}:${session}`;
-	}
-
-	private conversation(agent: string, session: string): string {
-		if (!this.m.cfg.agents[agent]) throw new Error(`unknown agent "${agent}"`);
-		if (session.endsWith("~u")) throw new Error("this conversation holds what came from outside; a goal is set in a conversation of your own");
-		const key = this.key(session);
-		if (key === "new") throw new Error("a goal needs a conversation that stays: give it a name");
-		return key;
-	}
-
-	/** The goal of a conversation, if it has one. */
-	get(agent: string, session: string): Goal | undefined {
-		if (session.endsWith("~u")) return undefined;
-		return this.m.kv.get<Goal>(this.id(agent, this.key(session))) ?? undefined;
-	}
-
-	/** Every goal currently kept across agents, newest first. */
-	list(): Goal[] {
-		const out: Goal[] = [];
-		for (const key of this.m.kv.keys("goal:")) {
-			const goal = this.m.kv.get<Goal>(key);
-			if (goal && this.m.cfg.agents[goal.agent]) out.push(goal);
-		}
-		return out.sort((x, y) => y.set - x.set);
-	}
-
-	private save(goal: Goal, event: string): Goal {
-		this.m.kv.set(this.id(goal.agent, goal.session), goal);
-		this.tell(goal, event);
-		return goal;
-	}
-
-	/** For whoever shows the conversation: what the goal is now and what just happened. */
-	private tell(goal: Goal, event: string): void {
-		this.log.info(`goal of ${goal.agent}/${goal.session}: ${goal.note}${goal.reason ? ` (${goal.reason})` : ""}`);
-		this.m.bus.publish(`agent/${goal.agent}/goal`, { ...goal, event }, { source: "pine" });
+	protected override logSuffix(goal: Goal): string {
+		return goal.reason ? ` (${goal.reason})` : "";
 	}
 
 	private rounds(): number {
@@ -171,13 +253,7 @@ export class Goals {
 		if (objective.length > 2000) throw new Error("a goal is a few sentences (at most 2000 characters): put the details into a file and name the file in the goal");
 		// The first round is the objective itself, as a message of the owner's: it is theirs, typed
 		// by them and entered through the control API, like any message they send.
-		let task: Task;
-		this.starting = true;
-		try {
-			task = this.m.submit({ agent, session: key, kind: "prompt", trust: "owner", priority: 10, prompt: startPrompt(objective), shown: objective });
-		} finally {
-			this.starting = false;
-		}
+		const task = this.submitFirst(agent, key, startPrompt(objective), objective);
 		// A goal that was there is replaced, once the new one has its first round.
 		this.end(agent, key);
 		const until = this.rounds();
@@ -211,57 +287,26 @@ export class Goals {
 		return Boolean(goal);
 	}
 
-	/** The conversation is reset or removed: its goal goes with it. */
-	drop(agent: string, session: string): void {
-		if (!session.endsWith("~u")) this.end(agent, this.key(session));
-	}
-
 	/** The conversation has another name now. */
-	rename(agent: string, from: string, to: string): void {
-		let goal = this.m.kv.get<Goal>(this.id(agent, from));
+	override rename(agent: string, from: string, to: string): void {
+		const goal = this.m.kv.get<Goal>(this.id(agent, from));
 		if (!goal) return;
 		// The judge was asked under the old name, and its answer would find no goal there.
-		if (goal.status === "active" && this.judging.has(this.id(agent, from))) goal = this.halt(goal, "paused", "paused: the conversation was renamed while the goal was being checked. /goal resume goes on");
-		this.m.kv.set(this.id(agent, from), null);
-		this.m.kv.set(this.id(agent, to), { ...goal, session: to });
+		if (goal.status === "active" && this.judging.has(this.id(agent, from))) this.halt(goal, "paused", "paused: the conversation was renamed while the goal was being checked. /goal resume goes on");
+		super.rename(agent, from, to);
 	}
 
-	private end(agent: string, key: string): Goal | undefined {
-		const goal = this.m.kv.get<Goal>(this.id(agent, key)) ?? undefined;
-		if (!goal) return undefined;
-		this.m.kv.set(this.id(agent, key), null);
-		this.unqueue(goal);
-		return goal;
-	}
-
-	/** A round that has not started does not start. Returns whether there was one. */
-	private unqueue(goal: Goal): boolean {
+	protected override unqueue(goal: Goal): boolean {
 		this.judging.get(this.id(goal.agent, goal.session))?.abort();
-		if (goal.task === undefined || this.m.tasks.get(goal.task)?.status !== "pending") return false;
-		return this.m.cancel(goal.task);
+		return super.unqueue(goal);
 	}
 
-	private halt(goal: Goal, status: GoalStatus, note: string, reason?: string): Goal {
-		// Stored first: cancelling the waiting round reports its end back here, and must find the goal stopped.
-		const stopped: Goal = { ...goal, status, note, reason };
-		this.m.kv.set(this.id(goal.agent, goal.session), stopped);
-		if (this.unqueue(goal)) stopped.round = Math.max(0, stopped.round - 1);
-		return this.save({ ...stopped, task: undefined }, status);
+	private stop(goal: Goal, status: GoalStatus, note: string, reason?: string): Goal {
+		return this.halt(goal, status, note, { reason });
 	}
 
-	/**
-	 * The task that calls the agent again.
-	 *
-	 * Trust "owner": like a schedule, it acts at the owner's wish, and its text is the owner's own
-	 * objective inside a fixed frame of pine's. Nothing the agent wrote, read or was told by a tool
-	 * is in it, so nothing from outside gains the owner's voice by being repeated here.
-	 *
-	 * Kind "notify": it is pine speaking in the same conversation, like the "[pine: ...]" notices
-	 * after add_mcp_server. It is not "prompt": the owner did not type it now, so it does not
-	 * count as the owner interrupting their own goal.
-	 */
 	private next(goal: Goal): Task {
-		return this.m.submit({ agent: goal.agent, session: goal.session, kind: "notify", trust: "owner", priority: 10, label: `goal: round ${goal.round} of ${goal.until}`, prompt: continuePrompt(goal.objective) });
+		return this.submitNext(goal, continuePrompt(goal.objective));
 	}
 
 	/**
@@ -294,20 +339,8 @@ export class Goals {
 		if (task.id !== goal.task) return;
 		if (task.status !== "done") return void this.halt(goal, "paused", `paused: round ${goal.round} failed (${String(task.error ?? task.status).slice(0, 200)}). /goal resume tries again`);
 		// The agent asked its owner with `question`: it waits for their answer, which no judge can give.
-		if (task.meta.asked?.length) return void this.halt(goal, "blocked", `stopped after ${goal.round} round${goal.round === 1 ? "" : "s"}: ${goal.agent} asked you something. Answer it, then /goal resume`, task.meta.asked.map((a) => a.question).join(" / ").slice(0, 400));
+		if (task.meta.asked?.length) return void this.stop(goal, "blocked", `stopped after ${goal.round} round${goal.round === 1 ? "" : "s"}: ${goal.agent} asked you something. Answer it, then /goal resume`, task.meta.asked.map((a) => a.question).join(" / ").slice(0, 400));
 		void this.judge(goal, task).catch((e) => this.log.warn(`goal of ${goal.agent}/${goal.session}: could not go on`, errText(e)));
-	}
-
-	/**
-	 * After a start of the daemon. A goal that was being worked on waits for the owner's word: its
-	 * round was interrupted, or the judge was, or the round had not started yet (then it does not
-	 * start now). Work that goes on by itself should not begin because a machine came back up.
-	 */
-	restore(): void {
-		for (const key of this.m.kv.keys("goal:")) {
-			const goal = this.m.kv.get<Goal>(key);
-			if (goal?.status === "active") this.halt(goal, "paused", "paused: pine was restarted. /goal resume goes on");
-		}
 	}
 
 	private async judge(goal: Goal, task: Task): Promise<void> {
@@ -318,19 +351,19 @@ export class Goals {
 		const now = this.m.kv.get<Goal>(id);
 		if (!now || now.status !== "active" || now.task !== task.id) return;
 		const rounds = `${now.round} round${now.round === 1 ? "" : "s"}`;
-		if (!said) return void this.halt(now, "paused", "paused: the check whether it is met gave no verdict, and that is not a reason to go on. /goal resume goes on");
-		if (said.verdict === "met") return void this.halt(now, "met", `met after ${rounds}`, said.reason);
-		if (said.verdict === "blocked") return void this.halt(now, "blocked", `stopped after ${rounds}: ${now.agent} needs something from you. Answer it, then /goal resume`, said.reason);
+		if (!said) return void this.stop(now, "paused", "paused: the check whether it is met gave no verdict, and that is not a reason to go on. /goal resume goes on");
+		if (said.verdict === "met") return void this.stop(now, "met", `met after ${rounds}`, said.reason);
+		if (said.verdict === "blocked") return void this.stop(now, "blocked", `stopped after ${rounds}: ${now.agent} needs something from you. Answer it, then /goal resume`, said.reason);
 		const idle = tools ? 0 : now.idle + 1;
 		const most = this.m.cfg.limits.goalIdleRounds;
-		if (most > 0 && idle >= most) return void this.halt({ ...now, idle }, "paused", `paused: ${idle} rounds in a row without a single tool call, ${now.agent} is going in circles. /goal resume goes on`, said.reason);
-		if (now.round >= now.until) return void this.halt(now, "limit", `not met after ${rounds}, which is the limit (limits.goalRounds). /goal resume gives it ${this.rounds()} more`, said.reason);
+		if (most > 0 && idle >= most) return void this.stop({ ...now, idle }, "paused", `paused: ${idle} rounds in a row without a single tool call, ${now.agent} is going in circles. /goal resume goes on`, said.reason);
+		if (now.round >= now.until) return void this.stop(now, "limit", `not met after ${rounds}, which is the limit (limits.goalRounds). /goal resume gives it ${this.rounds()} more`, said.reason);
 		const round = now.round + 1;
 		let next: Task;
 		try {
 			next = this.next({ ...now, round });
 		} catch (e) {
-			return void this.halt(now, "paused", `paused: the next round could not be started (${errText(e)}). /goal resume tries again`, said.reason);
+			return void this.stop(now, "paused", `paused: the next round could not be started (${errText(e)}). /goal resume tries again`, said.reason);
 		}
 		this.save({ ...now, round, idle, task: next.id, reason: said.reason, note: `not met yet: round ${round} of ${now.until} starts` }, "continue");
 	}

@@ -153,7 +153,7 @@ test("delegation loops and over-deep chains are refused with a message the model
 	assert.ok(/delegation depth limit \(2\)/.test(deep.text), deep.text);
 
 	const no = await h.pine.agents.run({ agent: "b", prompt: mockMsg([{ tools: [{ name: "delegate", args: { agent: "main", task: "x" } }] }]), ...owner });
-	assert.ok(/cannot delegate to "main"/.test(no.text), no.text);
+	assert.ok(/cannot delegate to "main"/.test(no.text) && !no.text.includes('"*"'), no.text);
 	await h.close();
 });
 
@@ -164,7 +164,7 @@ test("by default every agent hands work to every other but the main one; naming 
 	});
 	const to = (agent: string) => ({ name: "delegate", args: { agent, task: `hello ${agent}` } });
 	const fromB = await h.pine.agents.run({ agent: "b", prompt: mockMsg([{ tools: [to("main"), to("a")] }]), ...owner });
-	assert.match(fromB.text, /cannot delegate to "main"\. Available: a, c/);
+	assert.match(fromB.text, /cannot delegate to "main"\. Available: a, c \("\*" leaves out the main agent "main"; to allow it, ask your owner to add "main" to your delegates\)/);
 	assert.ok(fromB.text.includes("[a] ECHO"), fromB.text);
 	const fromA = await h.pine.agents.run({ agent: "a", prompt: mockMsg([{ tools: [to("main")] }]), ...owner });
 	assert.ok(fromA.text.includes("[main] ECHO"), "named, the main agent takes work from it");
@@ -175,6 +175,13 @@ test("by default every agent hands work to every other but the main one; naming 
 	h.pine.bus.publish("hook/in", { text: "from outside" }, { source: "http" });
 	await until(() => h.pine.tasks.list({ agent: "b" }).some((t) => t.kind === "event" && t.status === "done"));
 	assert.ok(!h.toolsOffered(h.requestsFor("PERSONA-B").at(-1)).includes("delegate"), "a run from outside hands nothing on unless untrusted.delegates says so");
+	await h.close();
+});
+
+test("a non-main agent with no reachable delegate targets is not offered the delegate tool", async () => {
+	const h = await harness({ pine: { main: "main" }, agents: { main: {}, solo: {} } });
+	await h.pine.agents.run({ agent: "solo", prompt: "hi", ...owner });
+	assert.ok(!h.toolsOffered(h.requestsFor("PERSONA-SOLO").at(-1)).includes("delegate"), "default '*' excludes main, so solo has no targets and gets no delegate tool");
 	await h.close();
 });
 
@@ -346,6 +353,63 @@ test("a steered message can be sent now: the step under way stops, the work read
 	assert.equal(typeof h.pine.tasks.get(steered.id)!.meta.read, "number", "it is noted as read");
 	assert.equal(h.pine.agents.sendNow(steered.id), false, "a message that was read is not sent again");
 	assert.equal(h.pine.tasks.list({ status: "pending" }).length, 0, "it did not become work of its own");
+	await h.close();
+});
+
+test("an unread steered message can be withdrawn: the running work never reads it, while another steered message stays", async () => {
+	const h = await harness({ agents: { main: {} }, pine: { http: { port: 0 } } });
+	let go = false;
+	h.mock.state.scripts.held = [{ tools: [{ name: "ls", args: { path: "." } }], until: () => go }, { text: "first done" }];
+	const first = h.pine.agents.submit({ agent: "main", prompt: "start @@REF:held@@", ...owner });
+	await until(() => h.pine.agents.status().running.length === 1 && h.mock.state.requests.length >= 1, 5000, "the work to be at the model");
+	const a = h.pine.agents.submit({ agent: "main", prompt: "NEVER-READ-A", kind: "prompt", whenBusy: "steer", ...owner });
+	const b = h.pine.agents.submit({ agent: "main", prompt: "STILL-READ-B", kind: "prompt", whenBusy: "steer", ...owner });
+	assert.equal(a.meta.steered, first.id);
+	assert.equal(b.meta.steered, first.id);
+	const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}/tasks/${a.id}/withdraw`, { method: "POST", headers: { authorization: `Bearer ${h.pine.token}`, "content-type": "application/json" }, body: "{}" });
+	assert.equal(res.status, 200);
+	const body = (await res.json()) as any;
+	assert.equal(body.withdrawn, true);
+	assert.equal(body.task, a.id);
+	assert.equal(body.prompt, "NEVER-READ-A");
+	assert.equal(body.steered, first.id);
+	assert.equal(h.pine.tasks.get(a.id), undefined, "the withdrawn message left the task list");
+	assert.equal(h.pine.agents.withdraw(a.id), undefined, "withdrawing twice does nothing");
+	go = true;
+	const r = await h.pine.agents.wait(first.id);
+	assert.equal(r.status, "done", String(r.error));
+	assert.ok(!h.mock.state.requests.some((q: any) => JSON.stringify(q.body.messages).includes("NEVER-READ-A")), "the running task never saw the withdrawn message");
+	assert.ok(h.mock.state.requests.some((q: any) => users(q).includes("STILL-READ-B")), "the other steered message was still read");
+	assert.equal(typeof h.pine.tasks.get(b.id)!.meta.read, "number", "the remaining steered message is marked read");
+	assert.equal(h.pine.agents.withdraw(b.id), undefined, "a message that was read cannot be withdrawn");
+	assert.equal(h.pine.tasks.list({ status: "pending" }).length, 0, "the withdrawn message was not requeued");
+	await h.close();
+});
+
+test("a pending queued message can be withdrawn before it starts", async () => {
+	const h = await harness({ agents: { main: {} }, pine: { http: { port: 0 } } });
+	let go = false;
+	h.mock.state.scripts.held = [{ until: () => go, text: "first done" }];
+	const first = h.pine.agents.submit({ agent: "main", prompt: "start @@REF:held@@", ...owner });
+	await until(() => h.pine.agents.status().running.length === 1 && h.mock.state.requests.length >= 1, 5000, "first task running");
+	const q1 = h.pine.agents.submit({ agent: "main", prompt: "SKIP-Q1", kind: "prompt", whenBusy: "queue", ...owner });
+	const q2 = h.pine.agents.submit({ agent: "main", prompt: "RUN-Q2", kind: "prompt", whenBusy: "queue", ...owner });
+	assert.equal(q1.status, "pending");
+	assert.equal(q2.status, "pending");
+	const waiter = h.pine.agents.wait(q1.id);
+	const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}/tasks/${q1.id}/withdraw`, { method: "POST", headers: { authorization: `Bearer ${h.pine.token}`, "content-type": "application/json" }, body: "{}" });
+	assert.equal(res.status, 200);
+	const body = (await res.json()) as any;
+	assert.equal(body.withdrawn, true);
+	assert.equal(body.prompt, "SKIP-Q1");
+	assert.equal(h.pine.tasks.get(q1.id), undefined);
+	assert.equal((await waiter).status, "cancelled");
+	go = true;
+	await h.pine.agents.wait(first.id);
+	const r2 = await h.pine.agents.wait(q2.id);
+	assert.equal(r2.status, "done");
+	assert.ok(!h.mock.state.requests.some((q: any) => JSON.stringify(q.body.messages).includes("SKIP-Q1")), "the withdrawn queued message never ran");
+	assert.ok(h.mock.state.requests.some((q: any) => users(q).includes("RUN-Q2")), "the remaining queued message still ran");
 	await h.close();
 });
 
@@ -594,6 +658,119 @@ test("each conversation keeps its own model across restarts, sub-agents, branche
 	await h.close();
 });
 
+test("setSessionThinking scopes reasoning to one conversation, survives restart, and leaves agent defaults untouched", async () => {
+	const h = await harness({
+		pine: { defaults: { model: "mock/m" }, http: { port: 0 } },
+		agents: {
+			main: { agent: { description: "front desk", thinking: "off", subagents: { enabled: true } } },
+			helper: { agent: { description: "helper", thinking: "off" } },
+		},
+	});
+	// Enable reasoning_effort on mock/m so we can observe the actual level sent to the model server.
+	const modelsFile = path.join(h.home, "models.json");
+	const json = JSON.parse(fs.readFileSync(modelsFile, "utf8"));
+	json.providers.mock.models[0].reasoning = true;
+	json.providers.mock.models[0].compat = { supportsReasoningEffort: true, thinkingFormat: "openai" };
+	fs.writeFileSync(modelsFile, JSON.stringify(json));
+	await h.pine.agents.reloadModels();
+
+	const effortForPrompt = (needle: string) => {
+		const req = h.mock.state.requests.findLast((r: any) => r.body.messages.some((m: any) => m.role === "user" && JSON.stringify(m.content).includes(needle)));
+		return req?.body.reasoning_effort;
+	};
+	const call = async (method: string, url: string, body?: unknown) => {
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}${url}`, {
+			method,
+			headers: { authorization: `Bearer ${h.pine.token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+			body: body !== undefined ? JSON.stringify(body) : undefined,
+		});
+		return { status: res.status, body: (await res.json()) as any };
+	};
+
+	await h.pine.agents.run({ agent: "main", session: "main", prompt: "think-first-main", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "think-first-s1", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s2", prompt: "think-first-s2", trust: "owner" });
+	assert.equal(effortForPrompt("think-first-main"), undefined);
+	assert.equal(effortForPrompt("think-first-s1"), undefined);
+	assert.equal(effortForPrompt("think-first-s2"), undefined);
+
+	// Switch ONLY s1 via the HTTP API; main, s2 and agent.json stay untouched.
+	const bad = await call("POST", "/agents/main/thinking", { session: "s1", level: "bogus" });
+	assert.equal(bad.status, 400);
+	const switched = await call("POST", "/agents/main/thinking", { session: "s1", level: "high" });
+	assert.equal(switched.status, 200);
+	assert.deepEqual(switched.body, { thinking: "high", override: "high" });
+	assert.equal(JSON.parse(fs.readFileSync(path.join(h.home, "agents", "main", "agent.json"), "utf8")).thinking, "off", "agent.json is not changed by a conversation switch");
+	assert.deepEqual((await call("GET", "/agents/main/thinking?session=s1")).body, { thinking: "high", override: "high" });
+	assert.deepEqual((await call("GET", "/agents/main/thinking?session=s2")).body, { thinking: "off" });
+
+	await h.pine.agents.run({ agent: "main", session: "main", prompt: "think-second-main", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "think-second-s1", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s2", prompt: "think-second-s2", trust: "owner" });
+	assert.equal(effortForPrompt("think-second-main"), undefined, "main stays on off");
+	assert.equal(effortForPrompt("think-second-s1"), "high", "s1 uses its chosen reasoning level");
+	assert.equal(effortForPrompt("think-second-s2"), undefined, "s2 stays on off");
+
+	// Conversations list reports the override only on s1.
+	const convs = h.pine.agents.conversations("main");
+	assert.equal(convs.find((c) => c.session === "s1")?.thinking, "high");
+	assert.equal(convs.find((c) => c.session === "s2")?.thinking, undefined);
+
+	// Survives a restart.
+	await h.restart();
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "think-restart-s1", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s2", prompt: "think-restart-s2", trust: "owner" });
+	assert.equal(effortForPrompt("think-restart-s1"), "high");
+	assert.equal(effortForPrompt("think-restart-s2"), undefined);
+
+	// Untrusted runs stay on the agent's thinking level rather than inheriting an owner override.
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "think-untrusted-s1", trust: "untrusted" });
+	assert.equal(effortForPrompt("think-untrusted-s1"), undefined);
+
+	// Sub-agents inherit their conversation's thinking level unless given an explicit one.
+	const childOf = (marker: string) => h.mock.state.requests.filter((q: any) => users(q)[0]?.includes(marker) && !users(q)[0].includes("<<MOCK"));
+	h.mock.state.scripts.subThinkInherit = [{ text: "child-inherited" }];
+	h.mock.state.scripts.subThinkExplicit = [{ text: "child-explicit" }];
+	await h.pine.agents.run({
+		agent: "main",
+		session: "s1",
+		trust: "owner",
+		prompt: mockMsg([
+			{
+				tools: [
+					{ name: "subagent", args: { tasks: ["think-inherit @@REF:subThinkInherit@@"] } },
+					{ name: "subagent", args: { thinking: "low", tasks: ["think-explicit @@REF:subThinkExplicit@@"] } },
+				],
+			},
+			{ text: "all-done" },
+		]),
+	});
+	assert.deepEqual([...new Set(childOf("think-inherit").map((q: any) => q.body.reasoning_effort))], ["high"]);
+	assert.deepEqual([...new Set(childOf("think-explicit").map((q: any) => q.body.reasoning_effort))], ["low"]);
+
+	// Changing the agent default updates sessions without an override, while s1 keeps its own.
+	await h.pine.agents.setThinking("main", "low");
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "think-default-s1", trust: "owner" });
+	await h.pine.agents.run({ agent: "main", session: "s2", prompt: "think-default-s2", trust: "owner" });
+	assert.equal(effortForPrompt("think-default-s1"), "high", "s1 keeps its per-conversation override");
+	assert.equal(effortForPrompt("think-default-s2"), "low", "s2 follows the agent's new default");
+
+	// Branching, renaming and moving preserve thinking; null resets back to agent default.
+	const branched = await h.pine.agents.branchSession("main", "s1", undefined, "s1-branch");
+	assert.equal(h.pine.agents.sessionThinking("main", branched.session), "high");
+	const renamed = await h.pine.agents.renameSession("main", "s1", "s1-renamed");
+	assert.equal(h.pine.agents.sessionThinking("main", "s1"), undefined);
+	assert.equal(h.pine.agents.sessionThinking("main", renamed.session), "high");
+	const moved = await h.pine.agents.moveSession("main", renamed.session, "helper");
+	assert.equal(h.pine.agents.sessionThinking("helper", moved.session), "high");
+	const cleared = await h.pine.agents.setSessionThinking("main", branched.session, null);
+	assert.deepEqual(cleared, { thinking: "low" });
+	assert.equal(h.pine.agents.sessionThinking("main", branched.session), undefined);
+	await h.pine.agents.run({ agent: "main", session: branched.session, prompt: "think-branch-default", trust: "owner" });
+	assert.equal(effortForPrompt("think-branch-default"), "low");
+	await h.close();
+});
+
 test("what a model server has already read never changes: later requests only add to the end", { skip: process.platform === "win32" && "describes an agent in safe mode, which needs a sandbox Windows does not have (docs/adr/0004-three-systems.md)" }, async () => {
 	const stub = path.resolve(import.meta.dirname, "../baseline/tests/mcp-stdio-server.mjs");
 	const h = await harness({ agents: { main: { agent: { state: { inject: ["house/#"] }, mcp: { notes: { command: process.execPath, args: [stub] } } } } } });
@@ -795,6 +972,82 @@ test("how full the context is, as a turn's own events say it, is what the model 
 			assert.equal(h.pine.tasks.get(task.id)?.meta.stats?.context?.percent, percent, "and the turn's record keeps it");
 		}
 	} finally {
+		await h.close();
+	}
+});
+
+test("live turn events are buffered with monotonic seq, coalesced, redacted, include child work, and clear on finish", async () => {
+	const h = await harness({
+		pine: { http: { port: 0 } },
+		agents: {
+			main: {
+				files: { "alpha.txt": "alpha content\n" },
+			},
+		},
+	});
+	let releaseThink = false;
+	try {
+		const secret = "SECRET-LIVE-TOKEN-99887766";
+		const prevRedact = h.pine.bus.redact;
+		h.pine.bus.redact = <T>(p: T): T => {
+			const clean = prevRedact ? prevRedact(p) : p;
+			return JSON.parse(JSON.stringify(clean).replaceAll(secret, "[redacted]")) as T;
+		};
+		h.mock.state.scripts.livebuf = [
+			{
+				reasoning: `first thought with ${secret} ` + "detail ".repeat(30),
+				tools: [{ name: "read", args: { path: "alpha.txt" } }],
+			},
+			{
+				reasoning: "second thought " + "more ".repeat(30),
+				reasoningUntil: () => releaseThink,
+				text: "ALL-DONE-LIVE",
+			},
+		];
+		const run = h.pine.agents.run({ agent: "main", prompt: "@@REF:livebuf@@", ...owner });
+		await until(
+			() =>
+				h.pine.agents
+					.liveEvents("main", "main")
+					.events.some((e) => e.topic === "agent/main/thinking" && typeof (e.payload as any)?.text === "string" && (e.payload as any).text.includes("second thought")),
+			5000,
+			"second thinking block buffered",
+		);
+		// Control API endpoint serves the same snapshot and status() carries the real started timestamp.
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}/agents/main/live?session=main`, { headers: { authorization: `Bearer ${h.pine.token}` } });
+		assert.equal(res.status, 200);
+		const snap = (await res.json()) as { events: Array<{ seq?: number; topic: string; payload: any }>; running: number[] };
+		assert.equal(snap.running.length, 1);
+		assert.ok(snap.events.length >= 5, `expected buffered turn events, got ${snap.events.length}`);
+		// Every event has strictly increasing seq.
+		for (let i = 1; i < snap.events.length; i++) {
+			assert.ok((snap.events[i].seq ?? 0) > (snap.events[i - 1].seq ?? 0), "seq must increase monotonically");
+		}
+		// Adjacent thinking chunks were coalesced into one event per thinking phase.
+		const thoughtTextEvents = snap.events.filter((e) => e.topic === "agent/main/thinking" && typeof e.payload?.text === "string");
+		assert.equal(thoughtTextEvents.length, 2, "two coalesced thinking text events, not dozens of chunks");
+		assert.ok(!JSON.stringify(snap.events).includes(secret), "secrets must be redacted in live buffer");
+		// Tool start and end were buffered.
+		const tools = snap.events.filter((e) => e.topic === "agent/main/tool");
+		assert.deepEqual(
+			tools.map((e) => [e.payload.tool, e.payload.phase]),
+			[
+				["read", "start"],
+				["read", "end"],
+			],
+		);
+		// status().running includes the real started timestamp.
+		const statusRunning = h.pine.agents.status().running.find((r) => r.task === snap.running[0]);
+		assert.equal(typeof statusRunning?.started, "number");
+
+		releaseThink = true;
+		const done = await run;
+		assert.equal(done.status, "done");
+		assert.equal(done.text, "ALL-DONE-LIVE");
+		// Buffer is completely freed after finish.
+		assert.deepEqual(h.pine.agents.liveEvents("main", "main"), { events: [], running: [] });
+	} finally {
+		releaseThink = true;
 		await h.close();
 	}
 });

@@ -33,7 +33,7 @@ function hljs(): any {
 }
 
 /** highlight.js's answer (text with <span class="hljs-..."> around the pieces) as colored lines. */
-function toLines(html: string): string[] {
+function toLines(html: string, colors: Record<string, string> = COLOR): string[] {
 	const lines: string[] = [];
 	const open: Array<string | undefined> = [];
 	const color = () => open.findLast((x) => x !== undefined);
@@ -41,7 +41,7 @@ function toLines(html: string): string[] {
 	for (const m of html.matchAll(/<span class="([^"]*)">|<\/span>|&(?:amp|lt|gt|quot|#x27|#39);|\n|[^<&\n]+|[<&]/g)) {
 		const piece = m[0];
 		if (m[1] !== undefined) {
-			const now = m[1].split(/\s+/).map((name) => COLOR[name.replace(/^hljs-/, "")]).find(Boolean);
+			const now = m[1].split(/\s+/).map((name) => colors[name.replace(/^hljs-/, "")]).find(Boolean);
 			open.push(now);
 			if (now) line += `\x1b[${now}m`;
 		} else if (piece === "</span>") {
@@ -76,7 +76,9 @@ export function highlightCode(code: string, lang?: string): string[] {
 	const language = languageOf(lang);
 	if (!language) return plain();
 	try {
-		return toLines(hljs().highlight(code, { language, ignoreIllegals: true }).value);
+		// In unified diffs, highlight.js tags @@ hunk headers as `meta`; color them cyan to match the code pane's diffLines().
+		const palette = language === "diff" ? { ...COLOR, meta: "36" } : COLOR;
+		return toLines(hljs().highlight(code, { language, ignoreIllegals: true }).value, palette);
 	} catch {
 		return plain();
 	}

@@ -37,6 +37,7 @@ import {
 import type { TranscriptEntry } from "../types.ts";
 import type { AskedQuestion, CostUse, PineEvent, Task } from "../types.ts";
 import { TOOL_CALLS, type ToolCalls } from "../config.ts";
+import { activeSkillsFor, isSkillInvocation, isSkillSubmenu, searchSkillsForSlash, type SkillEntry, suggestSkills } from "../skill-suggest.ts";
 import { silent } from "../silent.ts";
 import { conversationTitle, errText, expandHome, formatCost, openInSystem, promptTopic, safeName, type Speed, speedOf, speedText, unfolded } from "../util.ts";
 import { Listening, type VoiceTools, voiceTools } from "./voice.ts";
@@ -44,7 +45,7 @@ import type { AgentInfo, Client, Conversation, GoalInfo, GroupList, SwarmInfo } 
 import { CodePane, PANE_VIEWS, type PaneView } from "./code-pane.ts";
 import { redoText, undoText } from "./undo.ts";
 import { isAudioFile, isImageFile, isVideoFile, mimeOf, Picture, picturesAsText, picturesIn, prepare, prepareSound, prepareVideo, Slot, Sound, type SoundPlayer, soundPlayer, stopSounds, stopVideos, Video } from "./picture.ts";
-import { Answer, c, editorTheme, selectTheme, SPINNER } from "./theme.ts";
+import { Answer, c, editorTheme, selectTheme, SPINNER, tilde } from "./theme.ts";
 import { welcome } from "./welcome.ts";
 
 interface Tab {
@@ -57,6 +58,10 @@ interface Tab {
 	folder?: string;
 	/** The model chosen for this conversation alone, if any (otherwise the agent's default). */
 	model?: string;
+	/** The reasoning level chosen for this conversation alone, if any (otherwise the agent's default). */
+	reasoning?: string;
+	/** The mode chosen for this conversation alone, if any (otherwise the agent's default). */
+	mode?: AgentInfo["mode"];
 	/** The worktree it works in, if it has one: its branch and what it was made from. */
 	worktree?: { branch: string; base: string };
 	/** The goal set for this conversation with /goal, as the daemon last reported it. */
@@ -67,7 +72,7 @@ interface Tab {
 	task?: number;
 	baseDepth: number;
 	/** Sub-agents and delegated tasks started from this tab, by task id. */
-	children: Map<number, { agent: string; kind: string; label: string; running: boolean }>;
+	children: Map<number, { agent: string; kind: string; label: string; running: boolean; row: ChildRow; calls: Set<string> }>;
 	doc: Doc;
 	scroll: ScrollView;
 	layout: VStack;
@@ -133,7 +138,6 @@ const SIDE_BY_SIDE = 100;
 
 const RULE = Array.from({ length: 400 }, () => c.gray("│"));
 
-const tilde = (p: string) => (p === os.homedir() ? "~" : p.startsWith(`${os.homedir()}/`) ? `~${p.slice(os.homedir().length)}` : p);
 /** What a tab keeps of a conversation's worktree. */
 const brief = (w: { branch: string; base: string } | null | undefined) => (w ? { branch: w.branch, base: w.base } : undefined);
 /** "--worktree" (or "-w") among a command's words, and the rest. */
@@ -397,24 +401,125 @@ class Button implements Component {
 	}
 }
 
+/** One sub-agent or delegated task in its caller's thread, updating in place as it runs. */
+class ChildRow implements Component {
+	readonly task: number;
+	readonly agent: string;
+	readonly kind: string;
+	readonly label: string;
+	readonly depth: number;
+	readonly startedAt: number;
+	running = true;
+	tools = 0;
+	failed = 0;
+	status: "run" | "done" | "failed" | "cancelled" = "run";
+	how?: string;
+	private readonly open: () => void;
+	private readonly line = new Text("", 1, 0);
+	private last = "";
+
+	constructor(task: number, agent: string, kind: string, label: string, depth: number, open: () => void) {
+		this.task = task;
+		this.agent = agent;
+		this.kind = kind;
+		this.label = label;
+		this.depth = depth;
+		this.startedAt = Date.now();
+		this.open = open;
+	}
+
+	finish(status: "done" | "failed" | "cancelled", how: string, tools?: number): void {
+		this.running = false;
+		this.status = status;
+		this.how = how;
+		if (tools !== undefined) this.tools = tools;
+	}
+
+	private text(): string {
+		const indent = "  ".repeat(Math.max(0, this.depth));
+		const open = c.accent("▸ open");
+		const what = `${childKind(this.kind)} #${this.task}${this.label ? `: ${this.label}` : ""}`;
+		if (this.running) {
+			const secs = Math.max(0, Math.round((Date.now() - this.startedAt) / 1000));
+			const took = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
+			const calls = this.tools ? ` · ${this.tools} tool call${this.tools === 1 ? "" : "s"}` : "";
+			const bad = this.failed ? `${c.gray(" · ")}${c.red(`${this.failed} failed`)}` : "";
+			return `${indent}${c.magenta("↳")} ${c.bold(asText(this.agent))} ${c.gray(`${what} · running · ${took}${calls}`)}${bad} ${open}`;
+		}
+		const mark = this.status === "done" ? c.green("✓") : c.red("✗");
+		return `${indent}${mark} ${c.bold(asText(this.agent))} ${c.gray(`${what} · ${this.how ?? this.status}`)} ${open}`;
+	}
+
+	invalidate(): void {
+		this.last = "";
+		this.line.invalidate();
+	}
+
+	render(width: number): readonly string[] {
+		const next = this.text();
+		if (next !== this.last) {
+			this.last = next;
+			this.line.setText(next);
+		}
+		return this.line.render(width);
+	}
+
+	handleMouse(e: any) {
+		if (e.button !== "left" || (e.type !== "press" && e.type !== "click" && e.type !== "release")) return undefined;
+		if (e.type === "click") this.open();
+		return { handled: true, render: true };
+	}
+}
+
 /**
  * "@" in the input offers the files of the folder the conversation works in, found by a few
  * letters of their name; everything else is the library's own completion (commands and their
  * arguments). The files are the daemon's to list: the UI is only a client.
  */
 class Mentions implements AutocompleteProvider {
-	triggerCharacters = ["@"];
+	triggerCharacters = ["@", ":"];
 	private inner: AutocompleteProvider;
 	private find: (query: string) => Promise<string[]>;
-	constructor(inner: AutocompleteProvider, find: (query: string) => Promise<string[]>) {
+	private skills: () => Promise<SkillEntry[]>;
+	constructor(inner: AutocompleteProvider, find: (query: string) => Promise<string[]>, skills: () => Promise<SkillEntry[]>) {
 		this.inner = inner;
 		this.find = find;
+		this.skills = skills;
 	}
 	/** What was typed after an "@" that begins a word, up to the cursor. */
 	private typed(lines: string[], line: number, col: number): string | undefined {
 		return (lines[line] ?? "").slice(0, col).match(/(?:^|\s)@([^\s@#]*)$/)?.[1];
 	}
+	/** Whether the cursor is inside a `/skill:...` token on the first line. */
+	private skillPrefix(lines: string[], line: number, col: number): string | undefined {
+		if (line !== 0) return undefined;
+		const before = (lines[0] ?? "").slice(0, col);
+		return /^\/skill:([^\s]*)$/i.test(before) ? before : undefined;
+	}
+	/** Whether the cursor is inside a non-empty `/<query>` command search on the first line. */
+	private slashSearch(lines: string[], line: number, col: number): string | undefined {
+		if (line !== 0) return undefined;
+		const before = (lines[0] ?? "").slice(0, col);
+		return /^\/([a-z0-9._-]+)$/i.test(before) ? before : undefined;
+	}
 	async getSuggestions(lines: string[], line: number, col: number, options: { signal: AbortSignal; force?: boolean }) {
+		const skillBefore = this.skillPrefix(lines, line, col);
+		if (skillBefore !== undefined) {
+			const list = await this.skills().catch(() => [] as SkillEntry[]);
+			if (options.signal.aborted) return null;
+			const found = suggestSkills(list, skillBefore);
+			if (!found?.length) return null;
+			return { items: found.map((s) => ({ value: `/${s.value}`, label: s.label, description: s.about })), prefix: skillBefore };
+		}
+		const slashBefore = this.slashSearch(lines, line, col);
+		if (slashBefore !== undefined) {
+			const base = await this.inner.getSuggestions(lines, line, col, options);
+			const list = await this.skills().catch(() => [] as SkillEntry[]);
+			if (options.signal.aborted) return null;
+			const matched = searchSkillsForSlash(list, slashBefore.slice(1)).map((s) => ({ value: `/${s.value}`, label: s.label, description: s.about }));
+			const items = [...(base?.items ?? []), ...matched];
+			return items.length ? { items, prefix: base?.prefix ?? slashBefore } : null;
+		}
 		const typed = this.typed(lines, line, col);
 		if (typed === undefined) return this.inner.getSuggestions(lines, line, col, options);
 		const files = await this.find(typed).catch(() => [] as string[]);
@@ -422,15 +527,30 @@ class Mentions implements AutocompleteProvider {
 		return { items: files.map((f) => ({ value: `@${f}`, label: f.slice(f.lastIndexOf("/") + 1), description: f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : undefined })), prefix: `@${typed}` };
 	}
 	applyCompletion(lines: string[], line: number, col: number, item: AutocompleteItem, prefix: string) {
-		if (!item.value.startsWith("@") || this.typed(lines, line, col) === undefined) return this.inner.applyCompletion(lines, line, col, item, prefix);
 		const text = lines[line] ?? "";
+		if (item.value === "skill:") {
+			const next = [...lines];
+			next[line] = `/skill:${text.slice(col)}`;
+			return { lines: next, cursorLine: line, cursorCol: 7 };
+		}
+		if (item.value.startsWith("/skill:") && (this.skillPrefix(lines, line, col) !== undefined || this.slashSearch(lines, line, col) !== undefined)) {
+			const start = col - prefix.length;
+			const next = [...lines];
+			if (item.value.endsWith(":")) {
+				next[line] = `${text.slice(0, start)}${item.value}${text.slice(col)}`;
+				return { lines: next, cursorLine: line, cursorCol: start + item.value.length };
+			}
+			next[line] = `${text.slice(0, start)}${item.value} ${text.slice(col).replace(/^ /, "")}`;
+			return { lines: next, cursorLine: line, cursorCol: start + item.value.length + 1 };
+		}
+		if (!item.value.startsWith("@") || this.typed(lines, line, col) === undefined) return this.inner.applyCompletion(lines, line, col, item, prefix);
 		const start = col - prefix.length;
 		const next = [...lines];
 		next[line] = `${text.slice(0, start)}${item.value} ${text.slice(col).replace(/^ /, "")}`;
 		return { lines: next, cursorLine: line, cursorCol: start + item.value.length + 1 };
 	}
 	shouldTriggerFileCompletion(lines: string[], line: number, col: number): boolean {
-		return this.typed(lines, line, col) !== undefined || (this.inner.shouldTriggerFileCompletion?.(lines, line, col) ?? false);
+		return this.skillPrefix(lines, line, col) !== undefined || this.typed(lines, line, col) !== undefined || (this.inner.shouldTriggerFileCompletion?.(lines, line, col) ?? false);
 	}
 }
 
@@ -614,6 +734,8 @@ interface WorkPart {
 	tool?: string;
 	/** The call did not work. */
 	failed?: boolean;
+	/** For a sub-agent or delegated task row. */
+	child?: boolean;
 	/** For a thought: the thought, which can be open by itself. */
 	thought?: Thought;
 	/** Words the agent wrote before it went on working: one line of them stands for all while the work is not open. */
@@ -684,10 +806,12 @@ class Work implements Component {
 		for (const p of calls) tools.set(p.tool!, (tools.get(p.tool!) ?? 0) + 1);
 		const sorted = [...tools].sort((a, b) => b[1] - a[1]);
 		const thoughts = this.parts.filter((p) => p.thought).length;
+		const subs = this.parts.filter((p) => p.child).length;
 		const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 		const what = [
 			...(calls.length ? [count(calls.length, "tool call"), ...sorted.slice(0, KINDS).map(([tool, n]) => (n > 1 ? `${tool} ×${n}` : tool))] : []),
 			...(sorted.length > KINDS ? [`+${sorted.length - KINDS} more`] : []),
+			...(subs ? [count(subs, "sub-task")] : []),
 			...(thoughts ? [count(thoughts, "thought")] : []),
 		];
 		if (!this.done) what[0] = `${what[0] ?? "working"} so far`;
@@ -757,7 +881,14 @@ const SCOPE_HELP: Record<string, string> = { local: "only this conversation, unt
 
 const PANE_HELP: Record<string, string> = { changes: "what git says changed in the folder, with the diff of each file", files: "the files of the folder", output: "what the agent's tool calls printed", running: "servers and other programs the agent left running, each with a way to stop it", board: "the conversation's boards: the tasks a job is split into, who has each, what came of it", turn: "what your last message changed in the folder (what /undo would restore)", off: "close the pane" };
 
-const childKind = (kind: string) => (kind === "subagent" ? "sub-agent" : kind === "delegate" ? "delegated task" : kind);
+const childKind = (kind: string) => (kind === "subagent" ? "sub-agent" : kind === "delegate" ? "delegated task" : kind === "thread" ? "conversation" : kind);
+const isConversationTurn = (t: { depth?: number; kind?: string; session?: string }) =>
+	(t.depth ?? 0) === 0 || (t.kind === "thread" && !String(t.session ?? "").startsWith("_t"));
+const threadFrom = (from: { agent: string; session: string; label?: string } | undefined, targetAgent: string): string => {
+	if (!from) return "conversation";
+	const name = from.label || from.session;
+	return from.agent === targetAgent ? `from ${name}` : `from ${from.agent} (${name})`;
+};
 
 /** A list to choose from, opened over the conversation. Type to narrow it down. */
 class Picker implements Component {
@@ -1485,6 +1616,8 @@ export class PineTui {
 	/** Whether to call for attention when something ends or waits while the window is not in front. */
 	private notify = true;
 	private toolCalls: ToolCalls = "standard";
+	private skillsCache: SkillEntry[] = [];
+	private skillsLoaded = false;
 
 	constructor(opts: TuiOptions) {
 		this.opts = opts;
@@ -1498,6 +1631,9 @@ export class PineTui {
 		});
 		this.editor = new Editor(this.tui, editorTheme, { paddingX: 1, autocompleteMaxVisible: 8 });
 		this.editor.onSubmit = (text) => void this.submit(text);
+		this.editor.onChange = (text) => {
+			if (isSkillSubmenu(text) && !this.editor.isShowingAutocomplete()) queueMicrotask(() => (this.editor as any).tryTriggerAutocomplete?.());
+		};
 		this.header = clickable((w) => this.renderHeader(w), () => this.headerHits);
 		this.status = { invalidate: () => {}, render: (w) => this.renderStatus(w) };
 		this.attach = clickable((w) => this.renderAttachments(w), () => this.attachHits);
@@ -1517,13 +1653,22 @@ export class PineTui {
 		});
 		this.defineCommands();
 		this.editor.setAutocompleteProvider(
-			new Mentions(new CombinedAutocompleteProvider(this.commands, process.cwd(), null), async (query) => {
-				const t = this.active;
-				if (t?.kind !== "chat") return [];
-				const files = (await this.client.find(t.agent, t.session, query)).files;
-				for (const f of files) t.files.add(f);
-				return files;
-			}),
+			new Mentions(
+				new CombinedAutocompleteProvider(this.commands, process.cwd(), null),
+				async (query) => {
+					const t = this.active;
+					if (t?.kind !== "chat") return [];
+					const files = (await this.client.find(t.agent, t.session, query)).files;
+					for (const f of files) t.files.add(f);
+					return files;
+				},
+				async () => {
+					const t = this.active;
+					if (t?.kind !== "chat") return [];
+					if (!this.skillsLoaded) await this.refreshSkills();
+					return activeSkillsFor(this.skillsCache, t.agent, t.session);
+				},
+			),
 		);
 		this.tui.addInputListener((data) => (this.onKey(data) ? { consume: true } : undefined));
 		// A menu or question is modal: a click beside it does not reach the tabs and the bar
@@ -1542,8 +1687,16 @@ export class PineTui {
 
 	}
 
+	private async refreshSkills(): Promise<void> {
+		const list = await this.client.skills().catch(() => undefined);
+		if (!list) return;
+		this.skillsCache = list;
+		this.skillsLoaded = true;
+	}
+
 	async start(): Promise<void> {
 		this.agents = await this.client.agents();
+		void this.refreshSkills();
 		if (!this.agents.length) throw new Error("the daemon has no agents");
 		const first = this.agents.find((a) => a.main) ?? this.agents[0];
 		this.unsubscribe = this.client.subscribe(
@@ -1559,7 +1712,7 @@ export class PineTui {
 		);
 		this.tui.start();
 		this.spinner = setInterval(() => {
-			if (!this.tabs.some((t) => t.running.size)) return;
+			if (!this.tabs.some((t) => t.running.size || [...t.children.values()].some((x) => x.running))) return;
 			this.frame++;
 			this.tui.requestRender();
 		}, 120);
@@ -1689,14 +1842,25 @@ export class PineTui {
 		this.saveTabs();
 		void this.refreshPins();
 		const info = this.agents.find((a) => a.id === agent);
-		tab.folder = (await this.client.folder(agent, session).catch(() => undefined))?.folder;
-		tab.model = (await this.client.sessionModel(agent, session).catch(() => undefined))?.override;
-		tab.worktree = brief((await this.client.worktree(agent, session).catch(() => undefined))?.worktree);
-		tab.goal = (await this.client.goal(agent, session).catch(() => undefined))?.goal;
-		tab.swarm = (await this.client.swarm(agent, session).catch(() => undefined))?.swarm;
+		const [folder, model, reasoning, mode, worktree, goal, swarm] = await Promise.all([
+			this.client.folder(agent, session).catch(() => undefined),
+			this.client.sessionModel(agent, session).catch(() => undefined),
+			this.client.sessionThinking(agent, session).catch(() => undefined),
+			this.client.sessionMode(agent, session).catch(() => undefined),
+			this.client.worktree(agent, session).catch(() => undefined),
+			this.client.goal(agent, session).catch(() => undefined),
+			this.client.swarm(agent, session).catch(() => undefined),
+		]);
+		if (tab.folder === undefined) tab.folder = folder?.folder;
+		if (tab.model === undefined) tab.model = model?.override;
+		if (tab.reasoning === undefined) tab.reasoning = reasoning?.override;
+		if (tab.mode === undefined) tab.mode = mode?.override;
+		tab.worktree = brief(worktree?.worktree);
+		tab.goal = goal?.goal;
+		tab.swarm = swarm?.swarm;
 		this.say(tab, c.gray(`${c.bold(agent)}${info?.description ? ` · ${info.description}` : ""}\nsession ${session} · model ${this.modelOf(tab) ?? "?"}${tab.folder ? ` · works in ${tilde(tab.folder)}` : ""}${tab.worktree ? ` (worktree ${tab.worktree.branch} of ${tab.worktree.base})` : ""} · type a message, / for commands, or click the bar below`));
 		try {
-			const history = (await this.client.history(agent, session)).filter((t) => t.depth === 0).reverse();
+			const history = (await this.client.history(agent, session)).filter((t) => isConversationTurn(t)).reverse();
 			// The main agent's main conversation begins with pine's welcome while nothing was said in it: in a terminal it
 			// would stand between the line above and what was said, every time. pine's home is where the main agent's
 			// folder lies (agents/main/workspace).
@@ -1735,7 +1899,7 @@ export class PineTui {
 		tab.baseDepth = task.depth;
 		tab.roots.add(id);
 		this.activate(tab);
-		const who = task.kind === "subagent" ? `sub-agent of ${task.agent}` : task.kind === "delegate" ? `${task.agent}, on a task from ${task.meta.chain?.at(-1) ?? "another agent"}` : task.agent;
+		const who = task.kind === "subagent" ? `sub-agent of ${task.agent}` : task.kind === "delegate" ? `${task.agent}, on a task from ${task.meta.chain?.at(-1) ?? "another agent"}` : task.kind === "thread" ? `${task.agent} (${task.session}), ${threadFrom(task.meta.from, task.agent)}` : task.agent;
 		const live = task.status === "running" || task.status === "pending";
 		this.say(tab, c.gray(`${c.bold(who)} · task #${id}${task.parent !== undefined ? ` · started by task #${task.parent}` : ""} · ${task.status}\nsession ${task.session} · this tab shows the work and takes no messages${live ? " · esc stops this task" : ""}`));
 		if (entries.length) for (const e of entries) this.renderEntry(tab, e);
@@ -2239,7 +2403,7 @@ export class PineTui {
 		tab.awaiting = [];
 		tab.thinking = false;
 		this.endWork(tab);
-		const history = (await this.client.history(tab.agent, tab.session).catch(() => [] as Task[])).filter((t) => t.depth === 0).reverse();
+		const history = (await this.client.history(tab.agent, tab.session).catch(() => [] as Task[])).filter((t) => isConversationTurn(t)).reverse();
 		if (history.length) this.say(tab, c.gray(`── earlier in this session (${history.length}) ──`));
 		tab.asks = undefined;
 		this.renderHistory(tab, history);
@@ -2316,7 +2480,7 @@ export class PineTui {
 		if (t.kind === "event" && t.meta?.label) this.eventLine(tab, t.meta.label, t.prompt);
 		else if (isGoalRound(t.kind, t.meta?.label)) this.say(tab, c.gray(`↻ ${t.meta.label}`));
 		else if (t.kind === "notify") this.pineLine(tab, t.meta?.label, t.meta?.body);
-		else this.user(tab, ownerWords(t.prompt, t.meta), t.kind === "prompt" ? undefined : t.kind);
+		else this.user(tab, ownerWords(t.prompt, t.meta), t.kind === "prompt" ? undefined : t.kind === "thread" ? threadFrom(t.meta?.from, t.agent) : t.kind);
 		(t.meta?.images ?? []).forEach((_, i) => this.picture(tab, `attached picture ${i + 1}`, () => this.client.taskImage(t.id, i)));
 		// It was read by work that was already running; the answer is that work's.
 		if (t.meta?.steered !== undefined) return;
@@ -2502,14 +2666,13 @@ export class PineTui {
 		}
 		if (matchesKey(data, "escape") && this.active.running.size) return void this.stopRunning(this.active), true;
 		// Between two rounds of a goal nothing runs, but the next round is about to start: esc holds it back.
-		if (matchesKey(data, "escape") && this.active.goal?.status === "active") return void this.goal("pause").catch((e) => this.flash(errText(e))), true;
-		if (matchesKey(data, "escape") && this.active.swarm?.status === "active") return void this.swarm("pause").catch((e) => this.flash(errText(e))), true;
+		if (matchesKey(data, "escape") && this.active.goal?.status === "active") return void this.loopCmd("goal", "pause").catch((e) => this.flash(errText(e))), true;
+		if (matchesKey(data, "escape") && this.active.swarm?.status === "active") return void this.loopCmd("swarm", "pause").catch((e) => this.flash(errText(e))), true;
 		if (matchesKey(data, "tab") && empty) return this.cycle(1), true;
 		// As in Claude Code and opencode: shift+tab steps through the modes.
 		if (matchesKey(data, "shift+tab") && empty && this.active.kind === "chat") {
-			const info = this.agents.find((a) => a.id === this.active.agent);
 			const order = ["auto", "plan", "safe", "manual", "bypass"];
-			return void this.setMode(this.active, order[(order.indexOf(info?.mode ?? "auto") + 1) % order.length]).catch((e) => this.flash(errText(e))), true;
+			return void this.setMode(this.active, order[(order.indexOf(this.modeOf(this.active)) + 1) % order.length]).catch((e) => this.flash(errText(e))), true;
 		}
 		if (matchesKey(data, "ctrl+t")) return void this.run("new"), true;
 		if (matchesKey(data, "ctrl+g")) return this.showCode(!this.codeOpen), true;
@@ -2538,7 +2701,12 @@ export class PineTui {
 		if (!typed) return;
 		this.editor.addToHistory(typed);
 		this.editor.setText("");
-		if (typed.startsWith("/")) return this.run(typed.slice(1));
+		if (isSkillSubmenu(typed)) {
+			this.editor.setText(typed);
+			queueMicrotask(() => (this.editor as any).tryTriggerAutocomplete?.());
+			return;
+		}
+		if (typed.startsWith("/") && !isSkillInvocation(typed)) return this.run(typed.slice(1));
 		const tab = this.active;
 		if (tab.kind !== "chat") return this.flash(tab.kind === "task" ? "this tab shows one task's work and takes no messages; write in the conversation tab" : "this tab only shows events; switch to a conversation tab to write");
 		// The owner's message answers what was asked, whatever it says: after it nothing is open.
@@ -2706,33 +2874,55 @@ export class PineTui {
 		return t.model ?? this.agents.find((a) => a.id === t.agent)?.model;
 	}
 
+	private thinkingOf(t: Tab): string {
+		return t.reasoning ?? this.agents.find((a) => a.id === t.agent)?.thinking ?? "medium";
+	}
+
+	private modeOf(t: Tab): AgentInfo["mode"] {
+		return t.mode ?? this.agents.find((a) => a.id === t.agent)?.mode ?? "auto";
+	}
+
+	private async pickSetting(
+		title: string,
+		override: string | undefined,
+		def: string | undefined,
+		options: SelectItem[],
+		current: string | undefined,
+		apply: (t: Tab, picked: string) => Promise<void>,
+	): Promise<void> {
+		const t = this.active;
+		if (t.kind !== "chat") return;
+		const items: SelectItem[] = [
+			...(override && def ? [{ value: "default", label: "default", description: `${t.agent}'s default (${def})` }] : []),
+			...options.map((o) => ({
+				...o,
+				description: o.value === def ? (o.description ? `${o.description} (${t.agent}'s default)` : `${t.agent}'s default`) : o.description,
+			})),
+		];
+		const picked = await this.pick(`${title} for ${t.agent} · ${t.session}`, items, current);
+		if (picked) await apply(t, picked);
+	}
+
 	private async pickModel(): Promise<void> {
 		const t = this.active;
 		if (t.kind !== "chat") return;
 		const info = this.agents.find((a) => a.id === t.agent)!;
-		const models = await this.client.models();
-		const items = [
-			...(t.model && info.model ? [{ value: "default", label: "default", description: `${t.agent}'s default (${info.model})` }] : []),
-			...models.map((m) => ({ value: m, label: m, description: m === info.model ? `${t.agent}'s default` : undefined })),
-		];
-		const model = await this.pick(`Model for ${t.agent} · ${t.session}`, items, this.modelOf(t));
-		if (model) await this.run(`model ${model}`);
+		const models = (await this.client.models()).map((m) => ({ value: m, label: m }));
+		await this.pickSetting("Model", t.model, info.model, models, this.modelOf(t), async (_t, model) => this.run(`model ${model}`));
 	}
 
 	private async pickReasoning(): Promise<void> {
 		const t = this.active;
 		if (t.kind !== "chat") return;
 		const info = this.agents.find((a) => a.id === t.agent)!;
-		const level = await this.pick(`Reasoning for ${t.agent}`, REASONING_ITEMS, info.thinking);
-		if (level) await this.run(`reasoning ${level}`);
+		await this.pickSetting("Reasoning", t.reasoning, info.thinking, REASONING_ITEMS, this.thinkingOf(t), async (_t, level) => this.run(`reasoning ${level}`));
 	}
 
 	private async pickMode(): Promise<void> {
 		const t = this.active;
 		if (t.kind !== "chat") return;
 		const info = this.agents.find((a) => a.id === t.agent)!;
-		const mode = await this.pick(`Mode for ${t.agent}`, MODE_ITEMS, info.mode);
-		if (mode) await this.setMode(t, mode);
+		await this.pickSetting("Mode", t.mode, info.mode, MODE_ITEMS, this.modeOf(t), (tab, mode) => this.setMode(tab, mode));
 	}
 
 	private isTainted(t: Tab): boolean {
@@ -2741,8 +2931,9 @@ export class PineTui {
 
 	private async setMode(t: Tab, mode: string): Promise<void> {
 		const info = this.agents.find((a) => a.id === t.agent)!;
-		if (!MODE_ITEMS.some((m) => m.value === mode)) return this.flash("modes: auto, plan, safe, manual, bypass");
-		let anyway: string | undefined;
+		const reset = mode === "default";
+		if (!reset && !MODE_ITEMS.some((m) => m.value === mode)) return this.flash("modes: auto, plan, safe, manual, bypass, or default");
+		let anyway = false;
 		await this.refreshTaints();
 		if (mode === "bypass" && this.isTainted(t) && !this.bypassWhenTainted) {
 			// Bypass normally stops applying once a conversation has read outside content. Make that a choice, not a surprise.
@@ -2752,19 +2943,25 @@ export class PineTui {
 				{ value: "cancel", label: "Cancel" },
 			]);
 			if (!choice || choice === "cancel") return;
-			if (choice === "anyway") anyway = t.session;
+			if (choice === "anyway") anyway = true;
 			else {
-				await this.client.setMode(t.agent, mode);
-				info.mode = "bypass";
-				await this.openTab(t.agent, `s${Date.now().toString(36)}`);
-				return void this.say(this.active, `${c.gray(`${t.agent} is in`)} ${c.bold("bypass")} ${c.gray("mode in this new conversation.")}${c.yellow(" Nothing waits for approval, and the agent's shell and file tools reach your whole account and the network.")}`);
+				const next = `s${Date.now().toString(36)}`;
+				await this.client.setMode(t.agent, mode, next);
+				await this.openTab(t.agent, next);
+				return void this.say(this.active, `${c.gray("this new conversation is in")} ${c.bold("bypass")} ${c.gray("mode.")}${c.yellow(" Nothing waits for approval, and the agent's shell and file tools reach your whole account and the network.")}`);
 			}
 		}
-		await this.client.setMode(t.agent, mode, anyway);
-		info.mode = mode as any;
+		const res = await this.client.setMode(t.agent, reset ? null : mode, t.session, anyway);
+		t.mode = res.override;
 		t.pauseNoted = false;
-		const note = mode === "bypass" ? c.yellow(" Nothing waits for approval now, and the agent's shell and file tools reach your whole account and the network.") : mode === "plan" ? c.gray(" It looks, reads and asks, and changes nothing: ask for what you want, read the plan, then switch the mode back to have it carried out.") : mode === "auto" ? c.gray(" The agent's shell and file tools work without a sandbox: your whole account and the network. What is critical is still checked.") : mode === "safe" ? c.gray(" The agent's shell and file tools work inside a sandbox: the agent's own folders, and what you allow.") : "";
-		this.say(t, `${c.gray(`${t.agent} is now in`)} ${c.bold(mode)} ${c.gray(mode === "bypass" || mode === "plan" ? "mode (until pine restarts)." : "mode. It is saved, and holds after a restart too.")}${note}`);
+		const effective = res.mode;
+		const note = effective === "bypass" ? c.yellow(" Nothing waits for approval now, and the agent's shell and file tools reach your whole account and the network.") : effective === "plan" ? c.gray(" It looks, reads and asks, and changes nothing: ask for what you want, read the plan, then switch the mode back to have it carried out.") : effective === "auto" ? c.gray(" The agent's shell and file tools work without a sandbox: your whole account and the network. What is critical is still checked.") : effective === "safe" ? c.gray(" The agent's shell and file tools work inside a sandbox: the agent's own folders, and what you allow.") : "";
+		this.say(
+			t,
+			res.override
+				? `${c.gray("this conversation is now in")} ${c.bold(effective)} ${c.gray(effective === "bypass" || effective === "plan" ? `mode (until pine restarts; other conversations of ${t.agent} keep their own modes).` : `mode (saved; other conversations of ${t.agent} keep their own modes).`)}${note}`
+				: `${c.gray(`this conversation uses ${t.agent}'s default mode (`)}${c.bold(effective)}${c.gray(") again.")}${note}`,
+		);
 		await this.refreshTaints();
 	}
 
@@ -2829,7 +3026,7 @@ export class PineTui {
 	 * and which tools it called, read from each task's record.
 	 */
 	private async markdownOf(tab: Tab, full: boolean): Promise<string> {
-		const tasks = (await this.client.history(tab.agent, tab.session, 500)).filter((t) => t.depth === 0).reverse();
+		const tasks = (await this.client.history(tab.agent, tab.session, 500)).filter((t) => isConversationTurn(t)).reverse();
 		const out = [`# ${tab.agent} · ${tab.session}`, "", `Exported from pine on ${new Date().toLocaleString("sv-SE")}.`];
 		for (const t of tasks) {
 			if (t.meta?.compact) {
@@ -2872,6 +3069,7 @@ export class PineTui {
 		const chat = (): Tab | undefined => (this.active.kind === "chat" ? this.active : (this.flash("switch to a conversation tab first"), undefined));
 		this.commands = [
 			{ name: "help", description: "Commands and keys", run: () => this.help() },
+			{ name: "skill:", description: "Run a skill by name (/skill:<name> or /skill:<pack>:<name>)", run: () => this.flash("name a skill after /skill:, for example /skill:tdd", 3000) },
 			{
 				name: "new", description: "New conversation with this agent in a new tab; --worktree: in a worktree of this conversation's folder", argumentHint: "[--worktree] [name]",
 				run: async (args) => {
@@ -2997,6 +3195,17 @@ export class PineTui {
 				},
 			},
 			{
+				name: "untaint", description: "Clear this conversation's outside-content mark without resetting it",
+				run: async () => {
+					const t = chat();
+					if (!t) return;
+					const { untainted } = await this.client.untaint(t.agent, t.session);
+					t.pauseNoted = false;
+					await this.refreshTaints();
+					this.say(t, untainted ? c.gray("outside-content mark cleared for this conversation.") : c.gray("this conversation has no outside-content mark."));
+				},
+			},
+			{
 				name: "branch", description: "Go on in a new conversation from one of your messages, or from all of this one; this one stays as it is. --worktree: the new one works in a separate worktree", argumentHint: "[--worktree] [name]",
 				run: async (raw) => {
 					const t = chat();
@@ -3073,23 +3282,13 @@ export class PineTui {
 			},
 			{
 				name: "goal", description: "Keep the agent working until something is reached; /goal alone shows where it stands", argumentHint: "[objective|pause|resume|clear]",
-				getArgumentCompletions: (prefix) =>
-					[
-						{ value: "pause", label: "pause", description: "no further rounds until /goal resume" },
-						{ value: "resume", label: "resume", description: "go on with a goal that stopped" },
-						{ value: "clear", label: "clear", description: "take the goal off this conversation" },
-					].filter((w) => prefix.trim() !== "" && w.value.startsWith(prefix.trim().toLowerCase())),
-				run: (args) => this.goal(args.trim()),
+				getArgumentCompletions: (prefix) => this.loopCompletions("goal", prefix),
+				run: (args) => this.loopCmd("goal", args.trim()),
 			},
 			{
 				name: "swarm", description: "Have the agent lead a job: sub-agents work it through on the board, and the answer is checked; /swarm alone shows where it stands", argumentHint: "[what is to be done|pause|resume|clear]",
-				getArgumentCompletions: (prefix) =>
-					[
-						{ value: "pause", label: "pause", description: "no further rounds until /swarm resume" },
-						{ value: "resume", label: "resume", description: "go on with a swarm that stopped" },
-						{ value: "clear", label: "clear", description: "take the swarm off this conversation; its board stays" },
-					].filter((w) => prefix.trim() !== "" && w.value.startsWith(prefix.trim().toLowerCase())),
-				run: (args) => this.swarm(args.trim()),
+				getArgumentCompletions: (prefix) => this.loopCompletions("swarm", prefix),
+				run: (args) => this.loopCmd("swarm", args.trim()),
 			},
 			{ name: "stop", description: "Stop what the agent is doing (also: esc)", run: () => (this.active.running.size ? this.stopRunning(this.active) : this.flash("nothing is running")) },
 			{
@@ -3119,28 +3318,22 @@ export class PineTui {
 				},
 			},
 			{
-				name: "reasoning", description: "How much this agent's model thinks before it answers", argumentHint: "[off|minimal|low|medium|high|xhigh|max]",
-				getArgumentCompletions: (prefix) => REASONING_ITEMS.filter((x) => x.value.startsWith(prefix.trim())),
+				name: "reasoning", description: "How much this conversation's model thinks before it answers", argumentHint: "[off|minimal|low|medium|high|xhigh|max|default]",
+				getArgumentCompletions: (prefix) => [...REASONING_ITEMS, { value: "default", label: "default", description: "use the agent's default reasoning level" }].filter((x) => x.value.startsWith(prefix.trim())),
 				run: async (args) => {
 					const t = chat();
 					if (!t) return;
+					const info = this.agents.find((a) => a.id === t.agent)!;
 					const level = args.trim();
 					if (!level) return this.pickReasoning();
-					await this.client.setThinking(t.agent, level);
-					this.agents.find((a) => a.id === t.agent)!.thinking = level;
-					this.say(t, c.gray(`${t.agent} now reasons at level ${c.bold(level)} (saved; a model that cannot reason ignores it)`));
+					const res = await this.client.setThinking(t.agent, level === "default" ? null : level, t.session);
+					t.reasoning = res.override;
+					this.say(t, res.override ? c.gray(`this conversation now reasons at level ${c.bold(res.override)} (saved; other conversations of ${t.agent} keep their own levels)`) : c.gray(`this conversation uses ${t.agent}'s default reasoning (${c.bold(res.thinking ?? info.thinking)}) again`));
 				},
 			},
 			{
-				name: "mode", description: "How much this agent may do without asking", argumentHint: "[auto|safe|manual|bypass|plan]",
-				getArgumentCompletions: (prefix) =>
-					[
-						{ value: "auto", label: "auto", description: "no sandbox: shell and files reach your whole account; critical actions are checked" },
-						{ value: "safe", label: "safe", description: "work freely inside the sandbox, ask for the rest" },
-						{ value: "manual", label: "manual", description: "inside the sandbox, and ask before each action" },
-						{ value: "bypass", label: "bypass", description: "no sandbox, and never ask" },
-						{ value: "plan", label: "plan", description: "look and plan only; nothing is changed or sent" },
-					].filter((m) => m.value.startsWith(prefix.trim())),
+				name: "mode", description: "How much this conversation may do without asking", argumentHint: "[auto|safe|manual|bypass|plan|default]",
+				getArgumentCompletions: (prefix) => [...MODE_ITEMS, { value: "default", label: "default", description: "use the agent's default mode" }].filter((m) => m.value.startsWith(prefix.trim())),
 				run: async (args) => {
 					const t = chat();
 					if (!t) return;
@@ -3514,6 +3707,7 @@ export class PineTui {
 		const p = (e.payload ?? {}) as any;
 		const [ns, , kind] = e.topic.split("/");
 		this.logEvent(e);
+		if (e.topic === "pine/skills" || e.topic === "pine/automations") void this.refreshSkills();
 
 		if (ns === "approval") {
 			if (e.topic === "approval/requested") {
@@ -3540,8 +3734,7 @@ export class PineTui {
 		// Something changed on a board: the pane reads it again while it shows the boards.
 		if (e.topic === "pine/board") return void (this.codeOpen && this.code.view === "board" && this.code.touch());
 		if (ns !== "agent") return;
-		if (kind === "goal") return this.goalEvent(p);
-		if (kind === "swarm") return this.swarmEvent(p);
+		if (kind === "goal" || kind === "swarm") return this.loopEvent(kind, p);
 
 		// A tab on one task follows that task and whatever it starts itself.
 		for (const t of this.tabs) {
@@ -3566,55 +3759,61 @@ export class PineTui {
 			return;
 		}
 
-		if (kind === "started" && p.depth === 0) {
+		if (kind === "started" && isConversationTurn(p)) {
 			if (p.kind === "prompt" && !p.compact && typeof p.agent === "string" && typeof p.session === "string") {
 				const titleKey = `${p.agent}:${p.session}`;
 				const topic = promptTopic(typeof p.body === "string" && p.body.trim() ? p.body : String(p.prompt ?? ""));
 				if (topic && !this.names.has(titleKey) && !this.topics.has(titleKey)) this.topics.set(titleKey, topic);
 			}
-			// A top-level task: ours (sent from a tab) or someone else's in a session a tab shows.
-			let tab = this.tabFor(p) ?? this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent && t.session === p.session);
-			if (!tab) {
-				// An event woke the agent in a conversation nobody is looking at: say so where that agent is on screen.
-				const home = p.kind === "event" ? this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent) : undefined;
-				if (home) this.button(home, `${c.yellow("⚡")} ${c.gray(`an event woke ${p.agent} in the conversation`)} ${c.bold(String(p.session))} ${c.accent("▸ open")}`, () => void this.openTab(p.agent, String(p.session)), true);
-				return;
-			}
-			const i = tab.awaiting.findIndex((a) => String(p.prompt ?? "").startsWith(a));
-			if (i >= 0) {
-				tab.awaiting.splice(i, 1);
-				// It waited behind work that esc just stopped: the next esc is not meant for it.
-				if (tab.stopped && tab.stopped.waiting > 0 && Date.now() - tab.stopped.at < STOP_GRACE) {
-					tab.stopped.waiting--;
-					tab.stopped.spared.add(p.task);
+			// A top-level task (or a message sent from another conversation into this one): shown in its own tab.
+			const own = p.depth === 0 ? (this.tabFor(p) ?? this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent && t.session === p.session)) : this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent && t.session === p.session);
+			const caller = (p.depth ?? 0) > 0 ? this.tabFor(p) : undefined;
+			if (!own) {
+				if (p.depth === 0) {
+					// An event woke the agent in a conversation nobody is looking at: say so where that agent is on screen.
+					const home = p.kind === "event" ? this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent) : undefined;
+					if (home) this.button(home, `${c.yellow("⚡")} ${c.gray(`an event woke ${p.agent} in the conversation`)} ${c.bold(String(p.session))} ${c.accent("▸ open")}`, () => void this.openTab(p.agent, String(p.session)), true);
 				}
-			} else if (p.compact) {
-				this.say(tab, c.gray("⟲ shortening the conversation: the earlier part becomes a summary…"));
-			} else if (p.requeued) {
-				// A message that was given to work which ended, or was stopped, before reading it. It is on
-				// screen already and is answered now; an esc pressed for the old work is not meant for it.
-				if (tab.stopped && Date.now() - tab.stopped.at < STOP_GRACE) tab.stopped.spared.add(p.task);
-			} else if (!tab.roots.has(p.task)) {
-				if (p.kind === "event" && p.label) this.eventLine(tab, String(p.label), String(p.prompt ?? ""));
-				// A round of a goal was announced by the goal's own line; its text is the same every round.
-				else if (p.kind === "notify") {
-					if (!isGoalRound(p.kind, p.label)) this.pineLine(tab, p.label, p.body);
-				} else this.user(tab, ownerWords(p.prompt, p), p.kind === "prompt" ? "elsewhere" : p.kind);
-				// What came with it and was not typed here: a photo sent on Telegram, a picture a camera saved.
-				for (let n = 0; n < Number(p.images ?? 0); n++) this.picture(tab, `picture ${n + 1}`, () => this.client.taskImage(p.task, n));
+			} else {
+				const i = own.awaiting.findIndex((a) => String(p.prompt ?? "").startsWith(a));
+				if (i >= 0) {
+					own.awaiting.splice(i, 1);
+					// It waited behind work that esc just stopped: the next esc is not meant for it.
+					if (own.stopped && own.stopped.waiting > 0 && Date.now() - own.stopped.at < STOP_GRACE) {
+						own.stopped.waiting--;
+						own.stopped.spared.add(p.task);
+					}
+				} else if (p.compact) {
+					this.say(own, c.gray("⟲ shortening the conversation: the earlier part becomes a summary…"));
+				} else if (p.requeued) {
+					// A message that was given to work which ended, or was stopped, before reading it. It is on
+					// screen already and is answered now; an esc pressed for the old work is not meant for it.
+					if (own.stopped && Date.now() - own.stopped.at < STOP_GRACE) own.stopped.spared.add(p.task);
+				} else if (!own.roots.has(p.task)) {
+					if (p.kind === "event" && p.label) this.eventLine(own, String(p.label), String(p.prompt ?? ""));
+					// A round of a goal was announced by the goal's own line; its text is the same every round.
+					else if (p.kind === "notify") {
+						if (!isGoalRound(p.kind, p.label)) this.pineLine(own, p.label, p.body);
+					} else this.user(own, ownerWords(p.prompt, p), p.kind === "prompt" ? "elsewhere" : p.kind === "thread" ? threadFrom(p.from, p.agent) : p.kind);
+					// What came with it and was not typed here: a photo sent on Telegram, a picture a camera saved.
+					for (let n = 0; n < Number(p.images ?? 0); n++) this.picture(own, `picture ${n + 1}`, () => this.client.taskImage(p.task, n));
+				}
+				own.roots.add(p.task);
+				own.running.add(p.task);
+				if (own.running.size === 1) {
+					own.startedAt = Date.now();
+					own.toolCalls = 0;
+					own.tokens = { input: 0, output: 0, cached: 0 };
+				}
+				this.tui.requestRender();
 			}
-			tab.roots.add(p.task);
-			tab.running.add(p.task);
-			if (tab.running.size === 1) {
-				tab.startedAt = Date.now();
-				tab.toolCalls = 0;
-				tab.tokens = { input: 0, output: 0, cached: 0 };
-			}
-			this.tui.requestRender();
+			if (caller && caller !== own) this.live(caller, kind, p, p.depth ?? 0);
 			return;
 		}
-		const tab = this.tabFor(p);
-		if (tab) this.live(tab, kind, p, p.depth ?? 0);
+		const own = this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent && t.session === p.session && t.roots.has(p.task));
+		if (own) this.live(own, kind, p, 0);
+		const caller = this.tabFor(p);
+		if (caller && caller !== own) this.live(caller, kind, p, p.depth ?? 0);
 	}
 
 	// ---- goal mode ---------------------------------------------------------------------------------
@@ -3658,22 +3857,26 @@ export class PineTui {
 		else if (p.change === "model" && showing.length) {
 			const res = await this.client.sessionModel(agent, showing[0].session).catch(() => undefined);
 			if (res) for (const t of showing) t.model = res.override;
-		}
+		} else if (p.change === "thinking" && showing.length) {
+			const res = await this.client.sessionThinking(agent, showing[0].session).catch(() => undefined);
+			if (res) for (const t of showing) t.reasoning = res.override;
+		} else if (p.change === "mode" && showing.length) {
+			const res = await this.client.sessionMode(agent, showing[0].session).catch(() => undefined);
+			if (res) for (const t of showing) ((t.mode = res.override), (t.pauseNoted = false));
+			await this.refreshTaints();
+		} else if (p.change === "taint") await this.refreshTaints();
 		this.tui.requestRender();
 	}
 
-	private goalEvent(p: any): void {
-		for (const tab of this.tabs) {
-			if (tab.kind !== "chat" || tab.agent !== p.agent || tab.session !== p.session) continue;
-			tab.goal = p.event === "cleared" ? undefined : (p as GoalInfo);
-			this.say(tab, this.goalLine(p as GoalInfo));
-			if (tab !== this.active) tab.unread = true;
-		}
-		this.tui.requestRender();
+	private loopCompletions(kind: "goal" | "swarm", prefix: string): AutocompleteItem[] {
+		const p = prefix.trim().toLowerCase();
+		if (!p) return [];
+		return [
+			{ value: "pause", label: "pause", description: `no further rounds until /${kind} resume` },
+			{ value: "resume", label: "resume", description: `go on with a ${kind} that stopped` },
+			{ value: "clear", label: "clear", description: kind === "swarm" ? "take the swarm off this conversation; its board stays" : "take the goal off this conversation" },
+		].filter((w) => w.value.startsWith(p));
 	}
-
-	// ---- swarms ------------------------------------------------------------------------------------
-	// Like a goal, the daemon keeps a swarm and decides everything about it (src/swarm.ts).
 
 	/** One line on where a swarm stands; `full` adds the job. */
 	private swarmLine(s: SwarmInfo, full = false): string {
@@ -3681,55 +3884,39 @@ export class PineTui {
 		return `${mark} ${c.bold("swarm")} ${c.gray(s.note)}${full ? `\n${c.gray(`  the job: ${short(oneLine(s.objective), 300)}`)}` : ""}`;
 	}
 
-	private swarmEvent(p: any): void {
+	private loopEvent(kind: "goal" | "swarm", p: any): void {
 		for (const tab of this.tabs) {
 			if (tab.kind !== "chat" || tab.agent !== p.agent || tab.session !== p.session) continue;
-			tab.swarm = p.event === "cleared" ? undefined : (p as SwarmInfo);
-			this.say(tab, this.swarmLine(p as SwarmInfo));
+			if (kind === "goal") {
+				tab.goal = p.event === "cleared" ? undefined : (p as GoalInfo);
+				this.say(tab, this.goalLine(p as GoalInfo));
+			} else {
+				tab.swarm = p.event === "cleared" ? undefined : (p as SwarmInfo);
+				this.say(tab, this.swarmLine(p as SwarmInfo));
+			}
 			if (tab !== this.active) tab.unread = true;
 		}
 		this.tui.requestRender();
 	}
 
-	/** /swarm: show it, start one, or pause, resume or clear it. All of it is the daemon's doing. */
-	private async swarm(arg: string): Promise<void> {
+	/** /goal and /swarm: show it, start one, or pause, resume or clear it. All of it is the daemon's doing. */
+	private async loopCmd(kind: "goal" | "swarm", arg: string): Promise<void> {
 		const t = this.active;
 		if (t.kind !== "chat") return this.flash("switch to a conversation tab first");
 		const word = arg.toLowerCase();
 		if (!arg) {
+			if (kind === "goal") {
+				t.goal = (await this.client.goal(t.agent, t.session)).goal;
+				return void this.say(t, t.goal ? this.goalLine(t.goal, true) : c.gray("this conversation has no goal · /goal <what should be reached> sets one, and the agent works until it is met"));
+			}
 			t.swarm = (await this.client.swarm(t.agent, t.session)).swarm;
 			return void this.say(t, t.swarm ? this.swarmLine(t.swarm, true) : c.gray("this conversation has no swarm · /swarm <what is to be done> starts one: the agent hands the job out to sub-agents on the board, and the result is checked before it tells you it is done"));
 		}
+		const set = (body: { objective: string } | { action: "pause" | "resume" | "clear" }) =>
+			kind === "goal" ? this.client.setGoal(t.agent, t.session, body) : this.client.setSwarm(t.agent, t.session, body);
 		if (word === "pause" || word === "resume" || word === "clear") {
-			const done = await this.client.setSwarm(t.agent, t.session, { action: word });
-			if (word === "clear" && !done.cleared) this.flash("this conversation has no swarm");
-			return;
-		}
-		// The first round is the job itself, sent as a message of yours.
-		this.user(t, arg);
-		t.awaiting.push(arg);
-		t.scroll.scrollToEnd();
-		try {
-			await this.client.setSwarm(t.agent, t.session, { objective: arg });
-		} catch (e) {
-			t.awaiting = t.awaiting.filter((a) => a !== arg);
-			this.say(t, c.red(`✗ no swarm started: ${errText(e)}`));
-		}
-	}
-
-	/** /goal: show it, set it, or pause, resume or clear it. All of it is the daemon's doing. */
-	private async goal(arg: string): Promise<void> {
-		const t = this.active;
-		if (t.kind !== "chat") return this.flash("switch to a conversation tab first");
-		const word = arg.toLowerCase();
-		if (!arg) {
-			t.goal = (await this.client.goal(t.agent, t.session)).goal;
-			return void this.say(t, t.goal ? this.goalLine(t.goal, true) : c.gray("this conversation has no goal · /goal <what should be reached> sets one, and the agent works until it is met"));
-		}
-		if (word === "pause" || word === "resume" || word === "clear") {
-			// What changes is drawn when the daemon reports it.
-			const done = await this.client.setGoal(t.agent, t.session, { action: word });
-			if (word === "clear" && !done.cleared) this.flash("this conversation has no goal");
+			const done = await set({ action: word });
+			if (word === "clear" && !done.cleared) this.flash(`this conversation has no ${kind}`);
 			return;
 		}
 		// The first round is the objective itself, sent as a message of yours.
@@ -3737,20 +3924,19 @@ export class PineTui {
 		t.awaiting.push(arg);
 		t.scroll.scrollToEnd();
 		try {
-			await this.client.setGoal(t.agent, t.session, { objective: arg });
+			await set({ objective: arg });
 		} catch (e) {
 			t.awaiting = t.awaiting.filter((a) => a !== arg);
-			this.say(t, c.red(`✗ no goal set: ${errText(e)}`));
+			this.say(t, c.red(kind === "goal" ? `✗ no goal set: ${errText(e)}` : `✗ no swarm started: ${errText(e)}`));
 		}
 	}
 
 	/** Show one live event of a task in a tab. `depth` is counted from what the tab shows: 0 is its own task. */
 	private live(tab: Tab, kind: string, p: any, depth: number): void {
 		const indent = "  ".repeat(Math.max(0, depth));
-		const open = c.accent("▸ open");
 
 		switch (kind) {
-			case "started":
+			case "started": {
 				if (depth <= 0) {
 					// The agent's next turn: what the last one asked is no longer open.
 					if (tab.asks && tab.asks.task !== p.task) this.closeAsks(tab);
@@ -3758,17 +3944,21 @@ export class PineTui {
 					tab.startedAt = Date.now();
 					break;
 				}
-				tab.children.set(p.task, { agent: p.agent, kind: p.kind, label: short(oneLine(asText(p.label ?? p.prompt ?? "")), 60), running: true });
-				this.did(tab, new Button(new Text(`${indent}${c.magenta("↳")} ${c.bold(asText(p.agent))} ${c.gray(`${childKind(p.kind)} #${p.task}: ${short(oneLine(asText(p.label ?? p.prompt ?? "")), 80)}`)} ${open}`, 1, 0), () => void this.openTask(p.task)));
+				const label = short(oneLine(asText(p.label ?? p.prompt ?? "")), 80);
+				const row = new ChildRow(p.task, asText(p.agent), p.kind, label, depth, () => void this.openTask(p.task));
+				tab.children.set(p.task, { agent: p.agent, kind: p.kind, label: short(label, 60), running: true, row, calls: new Set() });
+				this.did(tab, row, { child: true });
 				break;
+			}
 			case "thinking": {
+				if (depth > 0) break; // a child's thoughts stay with the child, like its prose
 				if (p.phase === "end") {
 					tab.thinking = false;
 					this.endThought(tab, p.task, p.ms);
 					break;
 				}
 				tab.thinking = true;
-				if (depth > 0 || !p.text) break; // a child's thoughts stay with the child, like its prose
+				if (!p.text) break;
 				let thought = tab.thoughts.get(p.task);
 				if (!thought) {
 					this.foldWords(tab, p.task);
@@ -3778,12 +3968,13 @@ export class PineTui {
 				break;
 			}
 			case "todos":
+				if (depth > 0) break;
 				this.showSteps(tab, p.task, Array.isArray(p.items) ? p.items : []);
 				break;
 			case "delta": {
+				if (depth > 0) break; // a child's prose stays with the child (its own tab shows it); its answer reaches the parent as a tool result
 				tab.thinking = false;
 				this.endThought(tab, p.task);
-				if (depth > 0) break; // a child's prose stays with the child (its own tab shows it); its answer reaches the parent as a tool result
 				let block = tab.blocks.get(p.task);
 				if (!block) {
 					block = { md: new Answer(""), text: "" };
@@ -3796,27 +3987,46 @@ export class PineTui {
 				break;
 			}
 			case "message":
+				if (depth > 0) break;
 				this.endThought(tab, p.task);
 				if (tab.blocks.has(p.task)) {
-					if (depth === 0) tab.lastAnswer = tab.blocks.get(p.task)!.text;
+					tab.lastAnswer = tab.blocks.get(p.task)!.text;
 					tab.streamed.set(p.task, tab.blocks.get(p.task)!.text);
 					this.answerPictures(tab, p.agent, tab.blocks.get(p.task)!.text);
 				}
 				this.endBlock(tab, p.task);
-				if (depth === 0) {
-					tab.tokens = { input: p.input ?? 0, output: p.output ?? 0, cached: p.cached ?? 0 };
-					if (p.context?.percent !== undefined) tab.context = p.context.percent;
-					if (p.cost) tab.cost = p.cost;
-					// How fast this call went: beside what the model thought in it, and in the line at the bottom.
-					if (p.speed && (p.speed.read || p.speed.write)) tab.speed = p.speed;
-				}
+				tab.tokens = { input: p.input ?? 0, output: p.output ?? 0, cached: p.cached ?? 0 };
+				if (p.context?.percent !== undefined) tab.context = p.context.percent;
+				if (p.cost) tab.cost = p.cost;
+				// How fast this call went: beside what the model thought in it, and in the line at the bottom.
+				if (p.speed && (p.speed.read || p.speed.write)) tab.speed = p.speed;
 				const ended = tab.thought;
 				if (ended && ended.task === p.task) {
-					if (depth === 0) ended.block.speed = speedText(p.speed);
+					ended.block.speed = speedText(p.speed);
 					tab.thought = undefined;
 				}
 				break;
 			case "tool": {
+				if (depth > 0) {
+					// A child's tool calls stay in its own task tab; here they only count on its row.
+					const child = tab.children.get(p.task);
+					if (child) {
+						const call = String(p.call ?? "");
+						if (p.phase === "start") {
+							if (!call || !child.calls.has(call)) {
+								if (call) child.calls.add(call);
+								child.row.tools++;
+							}
+						} else {
+							if (call && !child.calls.has(call)) {
+								child.calls.add(call);
+								child.row.tools++;
+							}
+							if (!p.ok) child.row.failed++;
+						}
+					}
+					break;
+				}
 				tab.thinking = false;
 				this.endThought(tab, p.task);
 				this.endBlock(tab, p.task);
@@ -3846,17 +4056,27 @@ export class PineTui {
 			}
 			case "done":
 			case "failed": {
+				if (depth > 0) {
+					const child = tab.children.get(p.task);
+					const n = p.stats?.tools?.length ?? child?.row.tools ?? 0;
+					const how = p.status === "done"
+						? `answered (${Math.round((p.stats?.ms ?? 0) / 100) / 10} s${n ? `, ${n} tool call${n === 1 ? "" : "s"}` : ""})`
+						: asText(`${p.status}${p.error && p.error !== p.status ? `: ${p.error}` : ""}`);
+					const status = p.status === "done" ? "done" : p.status === "cancelled" ? "cancelled" : "failed";
+					if (child) {
+						child.running = false;
+						child.row.finish(status, how, n);
+					} else {
+						const row = new ChildRow(p.task, asText(p.agent), p.kind ?? "task", "", depth, () => void this.openTask(p.task));
+						row.finish(status, how, n);
+						this.did(tab, row, { child: true });
+					}
+					if (!tab.running.size && ![...tab.children.values()].some((x) => x.running)) this.endWork(tab);
+					break;
+				}
 				const block = tab.blocks.get(p.task);
 				this.endBlock(tab, p.task);
 				this.endThought(tab, p.task);
-				if (depth > 0) {
-					const child = tab.children.get(p.task);
-					if (child) child.running = false;
-					const n = p.stats?.tools?.length ?? 0;
-					const how = p.status === "done" ? `${childKind(p.kind ?? child?.kind ?? "task")} #${p.task} answered (${Math.round((p.stats?.ms ?? 0) / 100) / 10} s${n ? `, ${n} tool call${n === 1 ? "" : "s"}` : ""})` : asText(`${childKind(p.kind ?? child?.kind ?? "task")} #${p.task} ${p.status}: ${p.error ?? ""}`);
-					this.did(tab, new Button(new Text(`${indent}${p.status === "done" ? c.green("✓") : c.red("✗")} ${c.bold(p.agent)} ${c.gray(how)} ${open}`, 1, 0), () => void this.openTask(p.task)));
-					break;
-				}
 				tab.running.delete(p.task);
 				tab.thinking = false;
 				if (!tab.running.size) this.endWork(tab);
@@ -3966,7 +4186,7 @@ export class PineTui {
 			for (const t of this.tabs) {
 				if (t.kind !== "chat" || t.pauseNoted || !this.bypassPaused(t)) continue;
 				t.pauseNoted = true;
-				this.say(t, c.yellow(`bypass is paused in this conversation: it has read outside content (${this.taints.get(`${t.agent}:${t.session}`)}).\n`) + c.gray("The agent works as in auto mode: it asks before a critical action and before it sends something out. /mode bypass offers a clean conversation or bypass here anyway; /reset starts over."));
+				this.say(t, c.yellow(`bypass is paused in this conversation: it has read outside content (${this.taints.get(`${t.agent}:${t.session}`)}).\n`) + c.gray("The agent works as in auto mode: it asks before a critical action and before it sends something out. /untaint clears the mark; /mode bypass offers a clean conversation or bypass here anyway; /reset starts over."));
 			}
 			this.tui.requestRender();
 		} catch {
@@ -3975,8 +4195,7 @@ export class PineTui {
 	}
 
 	private bypassPaused(t: Tab): boolean {
-		const info = this.agents.find((a) => a.id === t.agent);
-		return info?.mode === "bypass" && this.sessionModes.get(`${t.agent}:${t.session}`) === "auto";
+		return this.modeOf(t) === "bypass" && this.sessionModes.get(`${t.agent}:${t.session}`) === "auto";
 	}
 
 	// ---- chrome ----------------------------------------------------------------------------------
@@ -4053,6 +4272,10 @@ export class PineTui {
 		} else if (t.goal?.status === "active") line = c.gray(`◎ goal · round ${t.goal.round} of ${t.goal.until} · checking whether it is met · esc to pause`);
 		// A swarm between two turns of its lead: pine looks at the board, or has the answer checked.
 		else if (t.swarm?.status === "active") line = c.gray(`◎ swarm · round ${t.swarm.round} of ${t.swarm.until} · ${t.swarm.checking ? "checking the answer" : "looking at the board"} · esc to pause`);
+		else if ([...t.children.values()].some((x) => x.running)) {
+			const helpers = [...t.children.values()].filter((x) => x.running).length;
+			line = `${c.yellow(SPINNER[this.frame % SPINNER.length])} ${c.gray(`${helpers} sub-task${helpers === 1 ? "" : "s"} running`)}`;
+		}
 		// The agent's turn is over, and a command of its goes on: without a word that looks like a hang.
 		else if (t.left?.list.length) {
 			const background = t.left.list.filter((p) => p.background);
@@ -4071,7 +4294,7 @@ export class PineTui {
 		if (t.kind !== "chat") return (this.footerHits = []), [truncateToWidth(c.gray(t.kind === "task" ? ` task #${t.task} of ${t.agent} · read-only · ctrl+w closes this tab` : " live events"), width)];
 		const info = this.agents.find((a) => a.id === t.agent);
 		const taint = this.taints.get(`${t.agent}:${t.session}`);
-		const mode = info?.mode ?? "auto";
+		const mode = this.modeOf(t);
 		const modeText = `${mode}${this.bypassPaused(t) ? " (paused)" : ""}`;
 		const sep = c.gray(" · ");
 		// Each part opens its list on a click: agent, conversation, folder, model, reasoning, and the mode after them.
@@ -4085,7 +4308,7 @@ export class PineTui {
 			.add(sep)
 			.add(c.gray(this.modelOf(t) ?? ""), () => void this.pickModel())
 			.add(sep)
-			.add(c.gray(`reasoning ${info?.thinking ?? "medium"}`), () => void this.pickReasoning());
+			.add(c.gray(`reasoning ${this.thinkingOf(t)}`), () => void this.pickReasoning());
 		const modeShown = mode === "bypass" ? c.red(modeText) : mode === "manual" ? c.cyan(modeText) : mode === "plan" ? c.magenta(modeText) : mode === "safe" ? c.green(modeText) : c.gray(modeText);
 		const figures: string[] = [];
 		// How full the context window is. pi compacts the conversation by itself when it gets close to full.

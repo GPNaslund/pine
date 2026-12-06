@@ -45,6 +45,17 @@ export const METHODS = {
 	openApp: none,
 	/** A file's name and its text, saved by the browser as a download. */
 	saveText: (args: unknown[]) => args.length === 2 && typeof args[0] === "string" && args[0].length <= 1000 && typeof args[1] === "string" && args[1].length <= 64 * 1024 * 1024,
+	/** A raw file or ZIP archive from an allowed daemon download endpoint, saved by the browser as a download. */
+	download: (args: unknown[]) =>
+		args.length >= 2 &&
+		args.length <= 3 &&
+		typeof args[0] === "string" &&
+		args[0].length <= 4096 &&
+		daemonPath(args[0]) &&
+		typeof args[1] === "object" &&
+		args[1] !== null &&
+		!Array.isArray(args[1]) &&
+		(args[2] === undefined || (typeof args[2] === "string" && args[2].length <= 1000)),
 } satisfies Record<string, (args: unknown[]) => boolean>;
 
 export type Method = keyof typeof METHODS;

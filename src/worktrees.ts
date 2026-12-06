@@ -36,6 +36,10 @@ export interface Worktree {
 	kind: "conversation" | "task";
 	/** The last commit of the branch that was squashed into the base. */
 	squashed?: string;
+	/** Ignored directories from `.worktreeinclude` linked read-only into this worktree (relative paths in `repo`). */
+	linked?: string[];
+	/** For `kind: "task"`: the conversation that owns this worktree while it stays open. */
+	owner?: { agent: string; session: string };
 }
 
 /** Where the worktrees of a repository lie, from its top. */
@@ -43,6 +47,21 @@ export const WORKTREES = path.join(".pine", "worktrees");
 const LONG = 300_000;
 const MAX_INCLUDED = 200;
 const MAX_INCLUDED_SIZE = 1_000_000;
+const MAX_LINKED = 20;
+
+/** Parse `git status --porcelain=v1 -z` entries, skipping the original path field of renames and copies. */
+function porcelainEntries(out: string): Array<{ xy: string; file: string }> {
+	const parts = out.split("\0");
+	const entries: Array<{ xy: string; file: string }> = [];
+	for (let i = 0; i < parts.length; i++) {
+		const e = parts[i];
+		if (!/^.. /.test(e)) continue;
+		const xy = e.slice(0, 2);
+		entries.push({ xy, file: e.slice(3) });
+		if (xy[0] === "R" || xy[0] === "C") i++;
+	}
+	return entries;
+}
 
 /** A run of git that has to succeed: its output, or an error with what git said. */
 async function must(cwd: string, args: string[], opts: GitOptions = {}): Promise<string> {
@@ -179,7 +198,7 @@ async function branchExists(cwd: string, branch: string): Promise<boolean> {
  * checked out there (its last commit: what is not committed stays where it is). Locked, so that
  * git does not remove it while its folder is away, and so that it can be told apart as pine's.
  */
-export async function make(o: { folder: string; name: string; kind: Worktree["kind"] }): Promise<Worktree & { copied: string[] }> {
+export async function make(o: { folder: string; name: string; kind: Worktree["kind"]; owner?: { agent: string; session: string } }): Promise<Worktree & { copied: string[] }> {
 	const at = await inspect(o.folder);
 	const dir = await parent(at.repo);
 	const wanted = worktreeName(o.name);
@@ -190,40 +209,114 @@ export async function make(o: { folder: string; name: string; kind: Worktree["ki
 	const knobs = await neutral(at.top);
 	await must(at.top, [...knobs, "worktree", "add", "--quiet", "--lock", "--reason", "pine: a conversation works here", "-b", branch, where, at.head], { write: [at.common, dir], timeoutMs: LONG });
 	const admin = realish((await must(where, ["rev-parse", "--path-format=absolute", "--git-dir"])).trim());
-	const copied = await include(at.top, where);
-	return { repo: at.repo, common: at.common, admin, path: realish(where), branch, base: at.branch ?? at.head, from: at.head, sub: at.sub, made: Date.now(), kind: o.kind, copied };
+	const { copied, linked } = await include(at.top, where, at.common, at.repo);
+	return {
+		repo: at.repo,
+		common: at.common,
+		admin,
+		path: realish(where),
+		branch,
+		base: at.branch ?? at.head,
+		from: at.head,
+		sub: at.sub,
+		made: Date.now(),
+		kind: o.kind,
+		...(linked.length ? { linked } : {}),
+		...(o.owner ? { owner: o.owner } : {}),
+		copied,
+	};
 }
 
 /**
- * The files a repository lists in `.worktreeinclude` (as Claude Code reads it: patterns of
- * .gitignore, and only files git ignores, never one it tracks), copied into a new worktree:
- * `.env` and the like, which a checkout does not bring. Regular files only, and few and small.
- * A link is copied as the link, so nothing it points at is read for the worktree.
+ * The ignored files and directories a repository lists in `.worktreeinclude` (in `.gitignore`
+ * patterns, and only entries git ignores, never tracked ones):
+ * - Regular files (`.env`, etc.): copied into the new worktree (at most `MAX_INCLUDED` of `MAX_INCLUDED_SIZE`).
+ * - Ignored directories (`node_modules/`, etc.): linked into the new worktree (at most `MAX_LINKED`) and
+ *   opened read-only in the worktree's sandbox (`gitRights`), so tests and builds work without copying
+ *   gigabytes or letting a worktree mutate the main checkout's dependencies.
+ * Neither follows symlinks outside the repository.
  */
-async function include(from: string, to: string): Promise<string[]> {
+async function include(from: string, to: string, common: string, repo: string): Promise<{ copied: string[]; linked: string[] }> {
 	const list = path.join(from, ".worktreeinclude");
 	try {
-		if (!fs.lstatSync(list).isFile()) return [];
+		if (!fs.lstatSync(list).isFile()) return { copied: [], linked: [] };
 	} catch {
-		return [];
+		return { copied: [], linked: [] };
 	}
-	const wanted = (await git(from, ["ls-files", "-z", "--others", "--ignored", `--exclude-from=${list}`], { maxBytes: 500_000 })).out.split("\0").filter(Boolean);
-	if (!wanted.length) return [];
-	const ignored = new Set((await git(from, ["check-ignore", "-z", "--stdin"], { stdin: wanted.join("\0") })).out.split("\0").filter(Boolean));
-	const files = wanted
-		.filter((f) => ignored.has(f) && !f.split("/").includes(".git") && !f.startsWith(".pine/"))
+	const wanted = (await git(from, ["ls-files", "-z", "--others", "--ignored", "--directory", `--exclude-from=${list}`], { maxBytes: 500_000 })).out.split("\0").filter(Boolean);
+	if (!wanted.length) return { copied: [], linked: [] };
+	const rawFiles: string[] = [];
+	const rawDirs: string[] = [];
+	for (const entry of wanted) {
+		if (!entry.endsWith("/")) rawFiles.push(entry);
+		// Only a directory matched as a whole by `.worktreeinclude` (not an ancestor git descended through).
+		else if (!wanted.some((other) => other !== entry && other.startsWith(entry))) rawDirs.push(entry);
+	}
+	const candidates = [...rawFiles, ...rawDirs];
+	if (!candidates.length) return { copied: [], linked: [] };
+	const ignored = new Set((await git(from, ["check-ignore", "-z", "--stdin"], { stdin: candidates.join("\0") })).out.split("\0").filter(Boolean));
+	const safeRel = (p: string) => {
+		const segs = p.split("/");
+		return !segs.includes(".git") && !segs.includes("..") && !p.startsWith(".pine/");
+	};
+	const files = rawFiles
+		.filter((f) => ignored.has(f) && safeRel(f))
 		.filter((f) => {
 			try {
 				const s = fs.lstatSync(path.join(from, f));
-				return s.isFile() && s.size <= MAX_INCLUDED_SIZE;
+				return !s.isSymbolicLink() && s.isFile() && s.size <= MAX_INCLUDED_SIZE;
 			} catch {
 				return false;
 			}
 		})
 		.slice(0, MAX_INCLUDED);
-	if (!files.length) return [];
-	const r = await shell('set -e; s=$1; d=$2; shift 2; for f; do mkdir -p "$d/$(dirname "$f")"; cp -P "$s/$f" "$d/$f"; done', [from, to, ...files], [to]);
-	return r.code === 0 ? files : [];
+	let copied: string[] = [];
+	if (files.length) {
+		const r = await shell('set -e; s=$1; d=$2; shift 2; for f; do mkdir -p "$d/$(dirname "$f")"; cp -P "$s/$f" "$d/$f"; done', [from, to, ...files], [to]);
+		if (r.code === 0) copied = files;
+	}
+	const realRepo = realish(repo);
+	const links: Array<{ src: string; rel: string; repoRel: string }> = [];
+	for (const entry of rawDirs) {
+		if (links.length >= MAX_LINKED) break;
+		const rel = entry.slice(0, -1);
+		if (!(ignored.has(entry) || ignored.has(rel)) || !safeRel(rel)) continue;
+		const pick = (base: string): string | undefined => {
+			try {
+				const full = path.join(base, rel);
+				const s = fs.lstatSync(full);
+				if (s.isSymbolicLink() || !s.isDirectory()) return undefined;
+				const resolved = realish(full);
+				return isInside(realRepo, resolved) ? resolved : undefined;
+			} catch {
+				return undefined;
+			}
+		};
+		const src = pick(from) ?? (from !== repo ? pick(repo) : undefined);
+		if (!src) continue;
+		links.push({ src, rel, repoRel: path.relative(realRepo, src) });
+	}
+	const linked: string[] = [];
+	if (links.length) {
+		const args = links.flatMap((l) => [l.src, l.rel]);
+		const r = await shell('set -e; t=$1; shift; while [ $# -ge 2 ]; do src=$1; rel=$2; shift 2; if [ ! -e "$t/$rel" ] && [ ! -L "$t/$rel" ]; then mkdir -p "$t/$(dirname "$rel")"; ln -s "$src" "$t/$rel"; fi; done', [to, ...args], [to]);
+		if (r.code === 0) {
+			const rels = links.map((l) => l.rel);
+			// A `.gitignore` pattern with a trailing slash (`node_modules/`) matches directories, not symlinks.
+			// Exclude any linked path git would otherwise show as an untracked symlink in the worktree.
+			const alreadyIgnored = new Set((await git(to, ["check-ignore", "-z", "--stdin"], { stdin: rels.join("\0") })).out.split("\0").filter(Boolean));
+			const needExclude = rels.filter((rel) => !alreadyIgnored.has(rel));
+			if (needExclude.length) {
+				await shell(
+					'set -e; ex="$1/info/exclude"; shift; mkdir -p "$(dirname "$ex")"; touch "$ex"; for p; do grep -qxF "/$p" "$ex" || { [ ! -s "$ex" ] || [ "$(tail -c 1 "$ex" | wc -l)" -gt 0 ] || printf "\\n" >> "$ex"; printf "/%s\\n" "$p" >> "$ex"; }; done',
+					[common, ...needExclude],
+					[common],
+				);
+			}
+			for (const l of links) if (!linked.includes(l.repoRel)) linked.push(l.repoRel);
+		}
+	}
+	return { copied, linked };
 }
 
 export interface Status {
@@ -258,7 +351,7 @@ export async function status(w: Worktree): Promise<Status> {
 	const gone = !fs.existsSync(w.path);
 	if (!gone) {
 		const s = await git(w.path, [...(await neutral(w.path)), "status", "--porcelain=v1", "-z", "--untracked-files=all"]);
-		dirty = s.out.split("\0").filter((e) => /^.. /.test(e)).length;
+		dirty = porcelainEntries(s.out).length;
 	}
 	let ahead = 0;
 	let behind = 0;
@@ -366,18 +459,73 @@ export async function remove(w: Worktree, o: { keepBranch?: boolean } = {}): Pro
 	if (!o.keepBranch && (await branchExists(w.repo, w.branch))) await must(w.repo, ["branch", "-D", w.branch], { write: [w.common] });
 }
 
+export interface TaskState {
+	gone?: boolean;
+	head?: string;
+	/** Checked-out branch inside the worktree, or undefined when HEAD is detached. */
+	headBranch?: string;
+	/** Whether HEAD moved from `w.from` or switched off `w.branch`. */
+	moved: boolean;
+	/** Commits on HEAD since `w.from`. */
+	commits: number;
+	/** Files changed across commits since `w.from`. */
+	committedFiles: string[];
+	/** Modified, staged or untracked files currently in the working tree. */
+	dirtyFiles: string[];
+}
+
 /**
- * The end of a task that had a worktree of its own: what it left uncommitted is committed on its
- * branch, the folder goes, and the branch stays if it holds anything. What the task did is then
- * on that branch alone, for the conversation that started it to merge.
+ * Inspect an open task worktree without changing or committing anything: where HEAD stands,
+ * what is committed since it was made, and which files are uncommitted.
+ */
+export async function taskState(w: Worktree): Promise<TaskState> {
+	if (!fs.existsSync(w.path)) return { gone: true, moved: false, commits: 0, committedFiles: [], dirtyFiles: [] };
+	const knobs = await neutral(w.path);
+	const headRes = await git(w.path, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+	const head = headRes.code === 0 ? headRes.out.trim() : "";
+	const sym = await git(w.path, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+	const headBranch = sym.code === 0 && sym.out.trim() ? sym.out.trim() : undefined;
+	const s = await git(w.path, [...knobs, "status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+	const dirtyFiles = porcelainEntries(s.out).map((e) => e.file);
+	const moved = Boolean(head && head !== w.from) || headBranch !== w.branch;
+	const commits = head && head !== w.from ? Number((await git(w.repo, ["rev-list", "--count", `${w.from}..${head}`])).out.trim()) || 0 : 0;
+	const committedFiles = commits ? (await git(w.repo, ["diff", "--name-only", w.from, head])).out.split("\n").filter(Boolean) : [];
+	return { head: head || undefined, headBranch, moved, commits, committedFiles, dirtyFiles };
+}
+
+/**
+ * Fold a worktree away: what it left uncommitted is committed on its branch (never auto-staging
+ * untracked symlinks), the folder goes, and the branch stays if it holds anything. Used when
+ * folding an abandoned worktree or cleaning up a legacy task worktree left behind by a stopped pine.
  */
 export async function finish(w: Worktree, label: string): Promise<{ branch?: string; commits: number; files: string[] }> {
 	if (fs.existsSync(w.path)) {
 		const knobs = await neutral(w.path);
 		const s = await git(w.path, [...knobs, "status", "--porcelain=v1", "-z", "--untracked-files=all"]);
-		if (s.out.split("\0").some((e) => /^.. /.test(e))) {
-			await must(w.path, [...knobs, "add", "-A"], { write: [w.path, w.common], timeoutMs: LONG });
+		const entries = porcelainEntries(s.out);
+		const hasTracked = entries.some((e) => e.xy !== "??");
+		// Never auto-stage untracked symlinks (such as a manual `ln -s .../node_modules` symlink).
+		const untracked = entries
+			.filter((e) => e.xy === "??")
+			.map((e) => e.file)
+			.filter((file) => {
+				try {
+					return !fs.lstatSync(path.join(w.path, file)).isSymbolicLink();
+				} catch {
+					return false;
+				}
+			});
+		if (hasTracked) await must(w.path, [...knobs, "add", "-u"], { write: [w.path, w.common], timeoutMs: LONG });
+		if (untracked.length) await must(w.path, [...knobs, "add", "--pathspec-from-file=-", "--pathspec-file-nul"], { write: [w.path, w.common], stdin: untracked.join("\0"), timeoutMs: LONG });
+		if ((await git(w.path, [...knobs, "diff", "--cached", "--quiet"])).code !== 0) {
 			await must(w.path, [...knobs, "commit", "--quiet", "--no-verify", "--no-gpg-sign", "-m", `pine: what a sub-task did\n\n${label}`], { write: [w.path, w.common], env: await author(w.path), timeoutMs: LONG });
+		}
+		// If HEAD was detached (e.g. a PR checkout), record it on the worktree's branch so folding loses nothing.
+		const headRes = await git(w.path, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+		const head = headRes.code === 0 ? headRes.out.trim() : "";
+		const sym = await git(w.path, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+		if (head && (sym.code !== 0 || sym.out.trim() !== w.branch)) {
+			await must(w.repo, ["update-ref", "-m", "pine: fold detached worktree", `refs/heads/${w.branch}`, head], { write: [w.common] });
 		}
 	}
 	const tip = (await git(w.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${w.branch}^{commit}`])).out.trim();
@@ -447,9 +595,12 @@ export async function sweepBranches(repo: string): Promise<string[]> {
  * read a configuration of the agent's.
  */
 export function gitRights(w: Worktree): { read: string[]; write: string[]; fixed: string[] } {
+	const realRepo = realish(w.repo);
+	const linked = (w.linked ?? []).map((rel) => path.join(w.repo, rel)).filter((p) => isInside(realRepo, realish(p)));
 	return {
 		// The whole worktree is the run's, also where its folder is a part of it (git works from the top).
-		read: [w.common, w.path],
+		// Any ignored directories linked from `.worktreeinclude` are readable only, never writable.
+		read: [w.common, w.path, ...linked],
 		write: [w.path, path.join(w.common, "objects"), w.admin, path.join(w.common, "refs", "heads", "pine"), path.join(w.common, "logs", "refs", "heads", "pine")],
 		fixed: [path.join(w.path, ".git"), ...["commondir", "gitdir", "config.worktree", "locked"].map((f) => path.join(w.admin, f))],
 	};

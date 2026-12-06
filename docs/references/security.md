@@ -62,11 +62,15 @@ held to the caller's mode where that is stricter ([agents.md](agents.md), "Handi
 agent").
 
 **Bypass is paused after outside content**, since bypass plus a hostile page is your whole account.
-The conversation works as in `auto` until it is reset. The terminal UI shows "bypass (paused)", and
-the agent is told. To keep bypass, answer "bypass in this one anyway" when you choose bypass in
-such a conversation (until a reset or a mode change), or set
-`"security": { "bypassWhenTainted": true }` (named by `pine check`). Calls there then pass
-the guards on instruction files and git settings without asking.
+The conversation works as in `auto` until the outside-content mark is cleared or the conversation is
+reset. The terminal UI shows "bypass (paused)", and the agent is told. To clear the outside-content
+mark without resetting, run `/untaint` (or "Trust thread" in the Pine app). To keep bypass on a
+marked conversation, answer "bypass in this one anyway" when you choose bypass there (until a reset,
+`/untaint`, or a mode change), or set `"security": { "bypassWhenTainted": true }` (named by
+`pine check`). When bypass is active (including with bypass-anyway or `bypassWhenTainted`), calls
+pass the guards on instruction files and git settings without asking, and routine setup/admin tools
+run without confirmation modals (secret inputs, host extensions/source types, and `remove_agent`
+still confirm; extensions and `add_source_type` remain refused when tainted).
 
 ### Plan mode
 
@@ -74,8 +78,8 @@ Only calls that look run. The rest is refused without a question:
 
 | In plan mode | Examples |
 |---|---|
-| Runs | `read`, `grep`, `find`, `ls`; shell commands that only read (`ls`, `cat`, `git status`, `git diff`); web search and page reading; read-only MCP tools; `manual`, `state_get`, `sources`, `schedules`, `mcp_servers`, `skills`; `question`, `todo`; the conversation's own board (`board_read`, and `board_post`, `board_claim`, `board_done`, `board_answer` without a board's name); `stop_program`; looking at an app (after your yes) |
-| Refused | `write`, `edit`, every other shell command (a redirect such as `> file` and every command in the background included), `download`, `send`, `publish_event`, `state_set`, board tools with a board's name, `board_remove`, `delegate`, `subagent`, `request_access`, the setup tools (`add_...`, `remove_...`, `subscribe`), MCP tools not declared read-only (opening a page in the browser, a `commands` server's tools), acting in an app |
+| Runs | `read`, `grep`, `find`, `ls`; shell commands that only read (`ls`, `cat`, `git status`, `git diff`); web search and page reading; read-only MCP tools; `manual`, `state_get`, `sources`, `schedules`, `mcp_servers`, `skills`, `conversations`, `read_conversation`; `question`, `todo`; the conversation's own board (`board_read`, and `board_post`, `board_claim`, `board_done`, `board_answer` without a board's name); `stop_program`; looking at an app (after your yes) |
+| Refused | `write`, `edit`, every other shell command (a redirect such as `> file` and every command in the background included), `download`, `send`, `publish_event`, `state_set`, board tools with a board's name, `board_remove`, `delegate`, `ask_conversation`, `subagent`, `request_access`, the setup tools (`add_...`, `remove_...`, `subscribe`), MCP tools not declared read-only (opening a page in the browser, a `commands` server's tools), acting in an app |
 
 The agent answers with a plan and is told when you switch plan mode off. A run started from outside
 is held to it too. Plan mode is no security boundary: a shell command counts as looking by its
@@ -160,7 +164,9 @@ approval named `request_access`:
 | A command writes `~` or `$HOME` for your home | `~` there is the agent's private home (`sandbox/<id>/`). You are asked for your path, and the agent is told to write it out |
 | A command is refused something it did not name (a script opens a file, a program wants the network) | macOS: pine reads the system's reports of the refusal, asks you, and adds what was refused and your answer to the output, so the agent can run it again after a yes |
 
-A yes holds for the conversation and its sub-agents until a reset or a restart, and so does a no.
+A yes holds for the conversation and its sub-agents until a reset or a restart. A no holds only
+for the current turn: the agent stops asking for it until you send another message, when pine can
+ask again.
 The agent can also call `request_access` itself. pine's home, pine's code and other agents'
 workspaces are never asked about: no answer opens them. What a program looks for by itself (dot
 files, `Library`) is asked about only when the command names it, the network only after a command
@@ -188,7 +194,7 @@ repository's hooks stay closed inside a skill folder also after a yes.
 | Answer or case | What happens |
 |---|---|
 | Yes | It may change all of them until the conversation is reset, also after a restart. Undoing the message that brought the outside content in takes the yes back |
-| No | Every later change is refused unasked, until a reset or a restart. Without an answer the next change asks again |
+| No | Further changes in the same turn are refused unasked; a later message from you can ask again. Without an answer the next change asks again |
 | A shell command that names the file (`echo ... \| tee -a MEMORY.md`) | The same question first. One that writes it without naming it is refused, and the agent is told to use the write or edit tool |
 | A sub-agent | Goes by the conversation's answer. Without a yes it is not allowed to change `MEMORY.md` or its instructions |
 | A task handed to another agent | That agent asks about its own files, once for that task |
@@ -290,12 +296,16 @@ What follows:
 
 #### Worktrees
 
-A conversation in a worktree ([coding.md](coding.md), "A worktree for a conversation") writes its
-worktree and, in the shared git folder, only the objects, its index and HEAD, and branches under
-`pine/`. The repository's configuration and hooks, your branches, the main checkout and other
-worktrees stay closed, by pine's record and never a file in the worktree. Still shared: it could
-damage the objects and move any branch under `pine/`. pine's own git calls for it run with hooks
-off and the repository's filters and merge drivers replaced.
+A conversation (or sub-agent/delegated task) in a worktree ([coding.md](coding.md), "A worktree
+for a conversation") writes its worktree and, in the shared git folder, only the objects, its index
+and HEAD, and branches under `pine/`. Ignored directories linked from `.worktreeinclude` (such as
+`node_modules/`) are opened read-only in the worktree's sandbox (`gitRights`), never writable, and
+must be real directories inside the repository. The repository's configuration and hooks, your
+branches, the main checkout and other worktrees stay closed, by pine's record and never a file in
+the worktree. Still shared: it could damage the objects and move any branch under `pine/`. pine's
+own git calls for it run with hooks off and the repository's filters and merge drivers replaced.
+`remove_worktree` can only remove open sub-task worktrees owned by the calling conversation, never
+a conversation's own worktree.
 
 #### On Linux
 
@@ -364,7 +374,8 @@ Pine app, which list several waiting at once together, to allow or deny with one
 ([tui.md](tui.md#several-at-once)), with buttons in Telegram, one message for each (an agent's own
 bot shows only its approvals), or through
 `pine approvals`, `pine approve <id>` and `pine deny <id>`. No answer within
-`security.approvalTimeout` means no. An agent's question (`question`) is no approval and holds
+`security.approvalTimeout` means no; answering one approval refreshes the timeout window for any
+remaining sibling approvals of the same turn/agent waiting behind it. An agent's question (`question`) is no approval and holds
 nothing: the agent asks and its turn goes on or ends. You answer it with your next message in that
 conversation, when you like, or not at all.
 
@@ -375,10 +386,12 @@ rights"), until a reset or a restart. It is not offered for what you set to ask 
 `approve` list, `"approve": "always"`). A yes from before the conversation read outside content is
 asked again.
 
-`security.taint` sets how long the mark lasts: `session` (default) until a reset (`/reset`,
-`pine reset`), since the text is still in the context; `run` until the task ends (weaker); `off`
-never. Runs started from outside stay restricted either way. Taking back the message that brought
-the outside content in clears the mark ([coding.md](coding.md), "Taking a message back"). A branch
+`security.taint` sets how long the mark lasts: `session` (default) until you clear it with `/untaint`
+("Trust thread" in the Pine app, `POST /agents/<id>/untaint`) or reset (`/reset`, `pine reset`),
+since the text is still in the context; `run` until the task ends (weaker); `off` never. Only you
+can clear the mark (no agent tool exists for it), and runs started from outside (`~u`) stay
+restricted either way. Taking back the message that brought the outside content in clears the mark
+([coding.md](coding.md), "Taking a message back"). A branch
 ([agents.md](agents.md#branching-a-conversation)) starts with the mark at that point, without what
 you allowed the original.
 

@@ -34,6 +34,7 @@ test("manual: search finds stable landmark chapters, supports reading, paginatio
 		["telegram pairing code", /^source-types#telegram$/],
 		["bashTimeoutSec", /^configuration#/],
 		["sandbox safe manual auto bypass", /^security($|#)/],
+		["clear taint untaint outside content", /^(security|tui)($|#)/],
 		["event source subscribe", /^sources($|#)/],
 		["schedule cron route", /^events($|#)/],
 		["mcp server oauth", /^mcp($|#)/],
@@ -41,6 +42,11 @@ test("manual: search finds stable landmark chapters, supports reading, paginatio
 		["acp claude code gemini", /^acp($|#)/],
 		["opencode model", /^acp($|#)/],
 		["delegate subagent", /^agents($|#)/],
+		["talk to another thread", /^agents#talking-to-another-conversation$/],
+		["ask another conversation", /^agents#talking-to-another-conversation$/],
+		["re-enter subagent worktree", /^coding($|#)/],
+		["node_modules worktreeinclude", /^coding($|#)/],
+		["remove_worktree", /^(coding|setup)($|#)/],
 		["desktop app", /^desktop($|#)/],
 	];
 	const missed = landmarks.filter(([q, want]) => !top(q).some((id) => want.test(id))).map(([q]) => `${q} → ${top(q).join(", ")}`);

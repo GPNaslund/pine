@@ -1198,7 +1198,7 @@ interface Theme {
 	warn: string;
 	bad: string;
 }
-const DARK: Theme = { text: "#e4f0fb", muted: "#a6accd", faint: "#767c9d", warn: "#fffac2", bad: "#d0679d" };
+const DARK: Theme = { text: "#d4e0ec", muted: "#9ca2c2", faint: "#707695", warn: "#fffac2", bad: "#d0679d" };
 const LIGHT: Theme = { text: "#1f2328", muted: "#59636e", faint: "#818b98", warn: "#9a6700", bad: "#cf222e" };
 /** A color, thinned: what lies under it shows through. */
 const veil = (hex: string, alpha: number) => `rgba(${rgb(hex).join(", ")}, ${alpha})`;

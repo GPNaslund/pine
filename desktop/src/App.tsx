@@ -1,31 +1,27 @@
 // The window: the list of agents and conversations at the side, the tabs along the top, one
 // conversation in the middle with its panel, and whatever lies over them for a moment (a list
 // to pick from, a question, the palette).
-import { AppWindowIcon, ArrowUpIcon, AudioLinesIcon, BookOpenIcon, CodeXmlIcon, DownloadIcon, HourglassIcon, RotateCwIcon, CheckIcon, RadarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronsUpDownIcon, LaptopIcon, ServerIcon, ExternalLinkIcon, FolderIcon, FolderTreeIcon, ListIcon, MenuIcon, MessageSquareIcon, PlusIcon, SettingsIcon, StarIcon, TerminalSquareIcon, TriangleAlertIcon, UnplugIcon, XIcon } from "lucide-react";
+import { AppWindowIcon, ArrowUpIcon, AudioLinesIcon, BookOpenIcon, CodeXmlIcon, DownloadIcon, HourglassIcon, RotateCwIcon, RadarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronsUpDownIcon, LaptopIcon, ServerIcon, ExternalLinkIcon, FolderIcon, FolderTreeIcon, ListIcon, MenuIcon, MessageSquareIcon, PlusIcon, SettingsIcon, StarIcon, TerminalSquareIcon, TriangleAlertIcon, UnplugIcon, XIcon } from "lucide-react";
 import { useMediaQuery } from "usehooks-ts";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup } from "@/components/ui/field";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { type Layout, usePanelRef } from "react-resizable-panels";
-import { type CSSProperties, Component, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Component, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
-import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
-import { type AgentInfo, api, type Conversation as Conv, type Notice } from "./api.ts";
+import { api, type Notice } from "./api.ts";
 import { bridge } from "./bridge.ts";
 import { CodePanel } from "./CodePanel.tsx";
 import { COMMANDS } from "./commands.ts";
 import { TabMenu, type TabMenuAction } from "@/components/tab-menu";
-import { contextMenu } from "@/components/page-menu";
-import { Conversation } from "./Conversation.tsx";
+import { Conversation, ConversationSkeleton } from "./Conversation.tsx";
 import { Events } from "./Events.tsx";
-import { type Beside, isPlain, PANE, paneOf, ROOM, store, type Tab, type UpdatePhase, useModel, useSignal } from "./model.ts";
+import { type Beside, isPlain, PANE, paneOf, ROOM, store, type UpdatePhase, useModel, useSignal } from "./model.ts";
 import * as dock from "./dock.ts";
 import { ViewAside } from "./View.tsx";
 import { Breakable, MachineList, NewAgent, Settings, ThingDialog } from "./Settings.tsx";
@@ -37,9 +33,8 @@ import { Palette } from "./Palette.tsx";
 import { PairConfirm } from "./Pairing.tsx";
 import { PickDialog } from "./PickDialog.tsx";
 import { PublishDialog } from "./PublishDialog.tsx";
-import { ago, newApp, shortcut, tilde, until } from "./text.ts";
-import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
-import { LISTBOX, onPick } from "./lists.tsx";
+import { newApp, shortcut, tilde, until } from "./text.ts";
+import { onPick } from "./lists.tsx";
 import { Logo } from "@/components/logo";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -53,7 +48,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
-import { Sidebar as SidebarRoot, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
+import { Sidebar as SidebarRoot, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Pulse } from "@/components/pulse";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -273,6 +268,11 @@ export function Sidebar() {
 	const sideScroll = useRef<HTMLDivElement>(null);
 	const sideRestored = useRef(false);
 	useEffect(() => {
+		// Skip while connecting skeletons are shown so we do not save scroll position 0 over the restored offset.
+		if (!s.opened) {
+			sideRestored.current = false;
+			return;
+		}
 		const root = sideScroll.current;
 		const view = root?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
 		if (!view) return;
@@ -473,6 +473,7 @@ function MachineButton() {
 	// A paired computer by its name, never its id.
 	const reached = state.host && s.nameOf(state.host);
 	const fine = state.status === "ready" && s.connected;
+	const joining = state.status === "ready" && !s.connected && !s.opened && Boolean(reached);
 	const place = state.host ? (isPaired(state.host) ? (on ?? s.nameOf(state.host)) : s.nameOf(state.host)) : s.local ? `This ${computerWord(s.platform)}` : undefined;
 	const text =
 		state.status !== "ready"
@@ -481,9 +482,11 @@ function MachineButton() {
 					? `cannot reach ${reached}`
 					: `connecting to ${reached}`
 				: "starting"
-			: !s.connected
-				? "pine is not responding"
-				: `pine${state.version ? ` ${state.version}` : ""} · ${on ?? (state.started ? "started here" : "attached")}`;
+			: joining
+				? `connecting to ${reached}`
+				: !s.connected
+					? "pine is not responding"
+					: `pine${state.version ? ` ${state.version}` : ""} · ${on ?? (state.started ? "started here" : "attached")}`;
 	const about =
 		state.status === "ready"
 			? `${state.home} · ${
@@ -508,7 +511,7 @@ function MachineButton() {
 		>
 			<DropdownMenuTrigger render={<SidebarMenuButton data-slot="service-status" data-origin={state.status !== "ready" ? undefined : state.host && !localHome ? "remote" : state.started ? "started" : "attached"} title={[text, about].filter(Boolean).join("\n")} aria-label={`The pine this app uses: ${text}. Switch to another`} className="@container/machine" />}>
 				{/* The dot stands in the place of the icons in the rows above it: its middle under theirs, and what is written beside it under their names. */}
-				<span className="grid size-4 flex-none place-items-center"><span className={cn(DOT, state.status === "error" ? "bg-destructive" : state.status !== "ready" ? "bg-warn" : s.connected ? "bg-primary" : "bg-destructive")} /></span>
+				<span className="grid size-4 flex-none place-items-center"><span className={cn(DOT, state.status === "error" ? "bg-destructive" : state.status !== "ready" || joining ? "bg-warn" : s.connected ? "bg-primary" : "bg-destructive")} /></span>
 				<span className="min-w-0 flex-1 truncate">
 					{fine ? (
 						<>
@@ -529,6 +532,44 @@ function MachineButton() {
 				<ChevronsUpDownIcon className="text-faint" />
 			</DropdownMenuTrigger>
 			<MachineMenuContent side="top" align="start" close={() => setOpen(false)} />
+		</DropdownMenu>
+	);
+}
+
+/**
+ * Compact connection indicator for narrow/collapsed windows where the sidebar footer is not visible:
+ * names the machine being reached and opens the same machine menu to switch or disconnect.
+ */
+function ConnectingPill() {
+	const s = useModel(store);
+	const [open, setOpen] = useState(false);
+	const host = s.service.host;
+	if (!s.connecting || !host) return null;
+	const label = `connecting to ${s.nameOf(host)}`;
+	return (
+		<DropdownMenu
+			open={open}
+			onOpenChange={(next) => {
+				setOpen(next);
+				if (next) void s.refreshLocalDaemons();
+			}}
+		>
+			<DropdownMenuTrigger
+				render={
+					<Button
+						variant="ghost"
+						size="xs"
+						data-slot="connecting-status"
+						aria-label={`${label}. Switch machine`}
+						className="min-w-0 shrink gap-1.5 text-muted-foreground"
+					/>
+				}
+			>
+				<span className={cn(DOT, "bg-warn")} />
+				<span className="truncate">{label}</span>
+				<ChevronsUpDownIcon data-icon="inline-end" className="text-faint" />
+			</DropdownMenuTrigger>
+			<MachineMenuContent side="bottom" align="start" close={() => setOpen(false)} />
 		</DropdownMenu>
 	);
 }
@@ -717,6 +758,7 @@ function DockTab({ item, row, index, end }: { item: string; row: string[]; index
 function WindowControls() {
 	const s = useModel(store);
 	const trigger = useRef<HTMLButtonElement>(null);
+	const waiting = s.waitingForDaemon;
 	return (
 		<DropdownMenu>
 			<HoverTooltip>
@@ -739,12 +781,12 @@ function WindowControls() {
 							<DropdownMenuShortcut>{shortcut("⇧⌘O")}</DropdownMenuShortcut>
 						</DropdownMenuItem>
 					) : null}
-					<DropdownMenuItem data-window-menu="events" onClick={() => void s.openEvents()}>
+					<DropdownMenuItem data-window-menu="events" disabled={waiting} onClick={() => void s.openEvents()}>
 						<AudioLinesIcon />
 						Events
 						<DropdownMenuShortcut>{shortcut("⇧⌘L")}</DropdownMenuShortcut>
 					</DropdownMenuItem>
-					<DropdownMenuItem data-window-menu="files" onClick={() => s.openFiles()}>
+					<DropdownMenuItem data-window-menu="files" disabled={waiting} onClick={() => s.openFiles()}>
 						<FolderTreeIcon />
 						Files
 					</DropdownMenuItem>
@@ -756,7 +798,7 @@ function WindowControls() {
 						Settings
 						<DropdownMenuShortcut>{shortcut("⌘,")}</DropdownMenuShortcut>
 					</DropdownMenuItem>
-					<DropdownMenuItem data-window-menu="manual" onClick={() => s.openManual()}>
+					<DropdownMenuItem data-window-menu="manual" disabled={waiting} onClick={() => s.openManual()}>
 						<BookOpenIcon />
 						Manual
 					</DropdownMenuItem>
@@ -784,11 +826,11 @@ function WindowControls() {
 	);
 }
 
-function NewConversationButton({ group }: { group?: string }) {
+function NewConversationButton({ group, disabled }: { group?: string; disabled?: boolean }) {
 	const s = store;
 	const with_ = s.agentInFront();
 	const say = with_ ? `New conversation with ${with_}` : "New conversation: choose an agent";
-	return <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground" onClick={() => (group && s.focusGroup(group), void s.newConversation())} aria-label={say} />}><PlusIcon /></TooltipTrigger><TooltipContent side="bottom">{say}<Kbd>{shortcut("⌘T")}</Kbd></TooltipContent></HoverTooltip>;
+	return <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" disabled={disabled} className="shrink-0 text-muted-foreground" onClick={() => (group && s.focusGroup(group), void s.newConversation())} aria-label={say} />}><PlusIcon /></TooltipTrigger><TooltipContent side="bottom">{say}<Kbd>{shortcut("⌘T")}</Kbd></TooltipContent></HoverTooltip>;
 }
 
 /** A tab's name as text, for the tab list's search: what its face shows. */
@@ -895,11 +937,12 @@ function GroupBar({ g, sides, column }: { g: dock.Group; sides: dock.Sides; colu
 			className={cn("flex flex-none items-center gap-1 text-sm", sides.top ? "h-11" : "h-9", lead && "pl-window-buttons", tail && s.platform !== "darwin" && "pr-window-controls")}
 		>
 			{lead ? <HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="shrink-0" aria-label="Show the sidebar" />} /><TooltipContent side="bottom">Show the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip> : null}
+			{lead && s.connecting ? <ConnectingPill /> : null}
 			<TabRow items={items} group={g.id} front={g.front} />
 			{talks || !items.length ? (
 				<div className="flex shrink-0 items-center">
 					{talks && items.length > 1 ? <TabListButton items={items} front={g.front} /> : null}
-					<NewConversationButton group={g.id} />
+					<NewConversationButton group={g.id} disabled={s.loadingWorkspace} />
 				</div>
 			) : null}
 			{/* Only the open drag-space carries `-webkit-app-region: drag` (not the header around TabRow): scrolled-off
@@ -928,10 +971,11 @@ export function TitleBar() {
 	return (
 		<header className={cn("flex h-11 flex-none items-center gap-1 text-sm", s.platform === "darwin" ? "pr-1.5" : "pr-window-controls", !column && "pl-window-buttons")}>
 			{column ? null : <HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className="shrink-0" aria-label="Show the sidebar" />} /><TooltipContent side="bottom">Show the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>}
+			{!column && s.connecting ? <ConnectingPill /> : null}
 			<TabRow items={s.ordered.map((t) => t.item)} front={s.active?.item} />
 			<div className="flex shrink-0 items-center">
 				{s.ordered.length > 1 ? <TabListButton items={s.ordered.map((t) => t.item)} front={s.active?.item} /> : null}
-				<NewConversationButton />
+				<NewConversationButton disabled={s.loadingWorkspace} />
 			</div>
 			<span data-slot="drag-space" className={cn("h-full flex-1 [-webkit-app-region:drag]", s.local ? "min-w-10 sm:min-w-16" : "min-w-0")} />
 			<WindowControls />
@@ -1179,7 +1223,7 @@ function DockArea({ column }: { column: boolean }) {
 								// into view focuses its input by itself, which would take the window from the tab just moved.
 								onPointerDownCapture={() => s.focus !== g.id && s.focusGroup(g.id)}
 							>
-								{item ? <Body item={item} /> : <NoTab />}
+								{item ? <Body item={item} /> : s.loadingWorkspace ? <PaneFrame><ConversationSkeleton /></PaneFrame> : <NoTab />}
 							</div>
 						);
 					})}
@@ -1250,12 +1294,15 @@ function Asking() {
 	const s = useModel(store);
 	// A sign-in's choice is in none of these: its card is above the composer of its conversation.
 	const reqs = s.together();
+	const queue = s.waitingQueue();
 	// A list stays a list while it is open, down to its last row.
 	const list = useRef(false);
 	if (reqs.length > 1) list.current = true;
 	else if (!reqs.length || !isPlain(reqs[0])) list.current = false;
 	if (!reqs.length) return null;
-	return list.current ? <ApprovalsDialog reqs={reqs} /> : <ApprovalDialog key={reqs[0].id} req={reqs[0]} />;
+	if (list.current) return <ApprovalsDialog reqs={reqs} more={Math.max(0, queue.length - reqs.length)} />;
+	const pos = queue.findIndex((r) => r.id === reqs[0].id);
+	return <ApprovalDialog key={reqs[0].id} req={reqs[0]} position={pos >= 0 ? pos + 1 : 1} total={queue.length} />;
 }
 
 function Help({ close }: { close: () => void }) {
@@ -1329,26 +1376,9 @@ function UpdateAsk() {
 	const u = s.updatePhase;
 	const close = () => ((s.updateAsk = false), s.touch());
 	if (!u) return null;
-	if (u.phase === "link") {
-		return (
-			<Dialog open onOpenChange={(open) => open || close()}>
-				<DialogContent showCloseButton={false} className="sm:max-w-lg" data-dialog="update" data-update={u.phase} data-version={u.version}>
-					<DialogHeader>
-						<DialogTitle>Pine {u.version} is available</DialogTitle>
-						{u.reason ? <DialogDescription className="select-text">{u.reason}</DialogDescription> : null}
-						<DialogDescription className="select-text">This is Pine {u.mine}. The new app is {newApp().what} on the release page on GitHub: {newApp().how}. Your pine home, with your agents, conversations and settings, stays as it is.</DialogDescription>
-					</DialogHeader>
-					<p className="cursor-auto font-mono text-xs text-faint select-text">{u.url}</p>
-					<DialogFooter>
-						<Button variant="outline" data-action="close" onClick={close}>Not now</Button>
-						<Button data-action="release-page" onClick={() => (void bridge.open(u.url), close())}><ExternalLinkIcon data-icon="inline-start" />Open the release page</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
-		);
-	}
-	const title = { waiting: `Pine ${u.version} is ready`, ready: `Pine ${u.version} is ready`, downloading: `Downloading Pine ${u.version}` }[u.phase];
+	const title = { link: `Pine ${u.version} is available`, waiting: `Pine ${u.version} is ready`, ready: `Pine ${u.version} is ready`, downloading: `Downloading Pine ${u.version}` }[u.phase];
 	const text = {
+		link: `This is Pine ${u.mine}. The new app is ${newApp().what} on the release page on GitHub: ${newApp().how}.`,
 		waiting: `This is Pine ${u.mine}. Pine will restart to update once no conversation is working. Cancel the wait to keep working on this version. The update stays ready for the next restart or quit.`,
 		ready: `This is Pine ${u.mine}. When you restart to update, Pine quits, replaces this app with the new one and reopens, along with the pine it started. You can also quit whenever you like, and the update is installed then.`,
 		downloading: `This is Pine ${u.mine}. The new app is downloading in the background. "Restart to update" appears at the bottom of the sidebar when it is ready.`,
@@ -1358,10 +1388,13 @@ function UpdateAsk() {
 			<DialogContent showCloseButton={false} className="sm:max-w-lg" data-dialog="update" data-update={u.phase} data-version={u.version}>
 				<DialogHeader>
 					<DialogTitle>{title}</DialogTitle>
+					{u.phase === "link" && u.reason ? <DialogDescription className="select-text">{u.reason}</DialogDescription> : null}
 					<DialogDescription className="select-text">{text} Your pine home, with your agents, conversations and settings, stays as it is.</DialogDescription>
 				</DialogHeader>
+				{u.phase === "link" ? <p className="cursor-auto font-mono text-xs text-faint select-text">{u.url}</p> : null}
 				<DialogFooter>
-					<Button variant="outline" data-action="close" onClick={close}>{u.phase === "ready" ? "Not now" : "Close"}</Button>
+					<Button variant="outline" data-action="close" onClick={close}>{u.phase === "link" || u.phase === "ready" ? "Not now" : "Close"}</Button>
+					{u.phase === "link" ? <Button data-action="release-page" onClick={() => (void bridge.open(u.url), close())}><ExternalLinkIcon data-icon="inline-start" />Open the release page</Button> : null}
 					{u.phase === "ready" ? <Button data-action="restart" onClick={() => void s.restartToUpdate()}><RotateCwIcon data-icon="inline-start" />Restart to update</Button> : null}
 					{u.phase === "waiting" ? <Button variant="outline" data-action="cancel-wait" onClick={() => s.cancelUpdateWait()}><XIcon data-icon="inline-start" />Cancel the wait</Button> : null}
 				</DialogFooter>
@@ -1425,8 +1458,9 @@ function StartNotice({ notice }: { notice: Notice }) {
 
 const SIDE_KEY = "pine.sidebar.width";
 const SIDE_WIDTH = 280;
-// Room for the Mac's window buttons, a drag handle beside them, and the collapse button.
-const SIDE_MIN = 180;
+// Room for the Mac's window buttons and top bar, and the toolbar's agent picker (overlapping avatars + chevron) beside its action buttons.
+export const SIDE_MIN = 240;
+const SIDE_MAX = 460;
 
 const PANEL_WIDTH_KEYS = { "sidebar-panel": "sidebar" } as const;
 
@@ -1456,6 +1490,7 @@ export function App() {
 		return () => (window.removeEventListener("dragover", stop), window.removeEventListener("drop", stop));
 	}, []);
 	const ready = s.service.status === "ready" && s.agents.length > 0 && s.opened;
+	const showWorkspace = ready || s.connecting;
 	const tab = s.active;
 	const tabLabel = !ready || !tab ? undefined : tab.kind === "events" ? "Events" : tab.kind === "settings" ? "Settings" : tab.kind === "manual" ? "Manual" : tab.kind === "files" ? "Files" : tab.kind === "task" ? `${tab.agent} #${tab.task}` : !s.hasTitle(tab.agent, tab.session) ? tab.agent : `${tab.agent} · ${s.titleKnown(tab.agent, tab.session) ? s.titleOf(tab.agent, tab.session) : tab.session}`;
 	const envLabel = s.remote ?? (isLocalHome(s.service.host) ? (s.service.status === "ready" ? s.service.label : s.nameOf(s.service.host!)) : undefined);
@@ -1474,7 +1509,7 @@ export function App() {
 	// When a backdrop material is active it uses --sidebar (frosted glass); otherwise solid --muted.
 	return (
 		<div className={cn("flex h-full text-sm", s.translucent ? "bg-sidebar" : "bg-muted")}>
-			{!ready ? (
+			{!showWorkspace ? (
 				<Gate />
 			) : (
 				// The stock provider follows the model: its own ⌘B, where the page gets the key before the menu, toggles the same
@@ -1485,7 +1520,7 @@ export function App() {
 					<ResizablePanelGroup orientation="horizontal" onLayoutChanged={(layout, meta) => meta.isUserInteraction && keepWidth(layout, "sidebar-panel", SIDE_KEY)}>
 						{column ? (
 							<>
-								<ResizablePanel id="sidebar-panel" className="flex" panelRef={side} defaultSize={store.widthOf("sidebar") ?? (Number(localStorage.getItem(SIDE_KEY)) || SIDE_WIDTH)} minSize={SIDE_MIN} maxSize={460} groupResizeBehavior="preserve-pixel-size">
+								<ResizablePanel id="sidebar-panel" className="flex" panelRef={side} defaultSize={Math.min(SIDE_MAX, Math.max(SIDE_MIN, store.widthOf("sidebar") ?? (Number(localStorage.getItem(SIDE_KEY)) || SIDE_WIDTH)))} minSize={SIDE_MIN} maxSize={SIDE_MAX} groupResizeBehavior="preserve-pixel-size">
 									<Sidebar />
 								</ResizablePanel>
 								<ResizableHandle className="bg-transparent" disableDoubleClick onDoubleClick={() => (side.current?.resize(SIDE_WIDTH), store.setPanelWidth("sidebar", SIDE_WIDTH), typeof bridge.windowLayout !== "function" && localStorage.setItem(SIDE_KEY, String(SIDE_WIDTH)))} title="Drag to resize the sidebar" />
@@ -1498,7 +1533,7 @@ export function App() {
 								<div className="flex min-w-0 flex-1 flex-col">
 									<TitleBar />
 									<div data-slot="room" className={cn("flex min-h-0 flex-1 pr-1.5 pb-1.5", !column && "pl-1.5")}>
-										{tab ? <Body item={tab.item} /> : <NoTab />}
+										{tab ? <Body item={tab.item} /> : s.loadingWorkspace ? <PaneFrame><ConversationSkeleton /></PaneFrame> : <NoTab />}
 										{s.shown("code") ? <Body item={PANE.code} /> : null}
 										{s.shown("view") ? <ViewAside /> : null}
 									</div>

@@ -219,8 +219,14 @@ export function resolveTheme(raw: unknown, fallbackName: string): ResolvedTheme 
 	const bad = solid(read("editorError.foreground", "errorForeground")) ?? ansi("Red") ?? ([194, 65, 58, 1] as Rgba);
 	const info = ansi("Blue") ?? solid(read("textLink.foreground")) ?? ([42, 111, 192, 1] as Rgba);
 	const plan = ansi("Magenta") ?? ([124, 79, 208, 1] as Rgba);
-	const add = solid(read("gitDecoration.addedResourceForeground")) ?? ansi("Green") ?? brand;
-	const del = solid(read("gitDecoration.deletedResourceForeground")) ?? ansi("Red") ?? bad;
+	// Diff roles: prefer the theme's git/ANSI/diff colors that actually carry color and read on the page
+	// (some themes set gitDecoration.* to plain foreground, muted grey, or dim red).
+	const diffColor = (cands: Array<Rgba | undefined>, fallback: Rgba): Rgba => {
+		const valid = cands.filter((c): c is Rgba => Boolean(c));
+		return valid.find((c) => chroma(c) >= 0.07 && contrast(c, bg) >= (dark ? 3 : 2.6)) ?? valid.find((c) => chroma(c) >= 0.07) ?? valid[0] ?? fallback;
+	};
+	const add = diffColor([solid(read("gitDecoration.addedResourceForeground")), ansi("Green"), tokenColor("markup.inserted"), solid(read("editorGutter.addedBackground"))], brand);
+	const del = diffColor([solid(read("gitDecoration.deletedResourceForeground")), ansi("Red"), solid(read("editorGutter.deletedBackground")), tokenColor("markup.deleted")], bad);
 
 	// The surfaces: the page, cards a touch towards the text, and what lies below (the side bar) darker.
 	const surface = dark ? mix(text, bg, 0.025) : mix([255, 255, 255, 1], bg, 0.6);
@@ -281,7 +287,7 @@ export function resolveTheme(raw: unknown, fallbackName: string): ResolvedTheme 
 		heading: ["keyword"],
 		emphasis: [],
 		link: ["string"],
-		inserted: ["string"],
+		inserted: [],
 		deleted: [],
 		punctuation: [],
 	};

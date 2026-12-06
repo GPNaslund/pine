@@ -95,6 +95,11 @@ export interface Roots {
 	 * folder, which is closed otherwise. Filled in by the session, since subscriptions come and go.
 	 */
 	sources: string[];
+	/**
+	 * Read-only folders inside an ACP program's home that this conversation may read (e.g. Antigravity's
+	 * spilled large tool outputs under `.system_generated`). Filled in dynamically by the session.
+	 */
+	acpRead?: string[];
 }
 
 /**
@@ -199,6 +204,9 @@ export function checkPath(roots: Roots, kind: "read" | "write", given: string, c
 	const fromSource = roots.sources.some((s) => isInside(s, p));
 	if (fromSource && kind === "read") return undefined;
 	if (roots.secrets.some((s) => isInside(s, p))) return fromSource ? `${target} is a file an event source received. You can read it, not change it: copy it into your workspace (${roots.workspace}) and work on the copy` : `${target} is not accessible to agents`;
+	// Spilled tool outputs of the conversation's ACP session (e.g. Antigravity's .system_generated): read-only, never written.
+	const fromAcp = (roots.acpRead ?? []).some((s) => isInside(s, p));
+	if (fromAcp) return kind === "read" ? undefined : `${target} is an ACP session output folder. You can read it, not change it: copy it into your workspace (${roots.workspace}) and work on the copy`;
 	if (isOpen(variant)) {
 		// Said as what it is: a model that reads "pine's own configuration" does not think of the tools that are for this.
 		if (roots.others.some((o) => isInside(o, p))) return `${target} is in another agent's workspace, which is closed to you. ${BETWEEN_AGENTS} What that agent is told is read with the agents tool (id) and changed with update_agent (instructions, soul), by the main agent`;
@@ -255,7 +263,7 @@ export function outsidePath(roots: Roots, kind: "read" | "write", given: string,
  */
 export function shellRefuses(roots: Roots, kind: "read" | "write", p: string): boolean {
 	if (kind === "write") return !roots.write.some((r) => isInside(r, p));
-	return isInside(realish(os.homedir()), p) && ![...roots.read, ...roots.sources].some((r) => isInside(r, p));
+	return isInside(realish(os.homedir()), p) && ![...roots.read, ...roots.sources, ...(roots.acpRead ?? [])].some((r) => isInside(r, p));
 }
 
 /**
@@ -445,10 +453,17 @@ export function sandboxProfile(_cfg: PineConfig, agent: AgentConfig, roots: Root
 		// What no run writes, in any variant (`Roots.fixed`): a worktree's pointers to its git folder,
 		// and the worktrees of other conversations that lie in the folder.
 		...(roots.fixed?.length || roots.folder ? [`(deny file-write* ${subpaths(roots.fixed ?? [])}${roots.folder ? ` (regex #"^${rx(roots.folder)}/(.*/)?\\.pine/worktrees(/|$)")` : ""}${said})`] : []),
-		// What its event sources received: read, and nothing more. The folders on the way there can be
-		// seen to exist, which a program that resolves a path needs, and not listed.
-		...(roots.sources.length ? [`(allow file-read* ${subpaths(roots.sources)})`] : []),
-		...[...new Set(roots.sources.flatMap((s) => above(roots.home, s)))].map((d) => `(allow file-read-metadata (literal ${q(d)}))`),
+		// What its event sources received and read-only ACP session output folders: read, and nothing more.
+		// The folders on the way there can be seen to exist, which a program that resolves a path needs, and not listed.
+		...(() => {
+			const ro = [...roots.sources, ...(roots.acpRead ?? [])];
+			return ro.length
+				? [
+						`(allow file-read* ${subpaths(ro)})`,
+						...[...new Set(ro.flatMap((s) => above(roots.home, s)))].map((d) => `(allow file-read-metadata (literal ${q(d)}))`),
+					]
+				: [];
+		})(),
 	];
 	if (restricted) lines.push(...frozen());
 	if (agent.sandbox.network || network) {
@@ -642,6 +657,7 @@ export function sandboxArgv(cfg: PineConfig, agent: AgentConfig, roots: Roots, v
 			// A mount cannot say "at any depth": the worktrees at the top of the folder, which is where pine makes them.
 			fixed: [...(roots.fixed ?? []), ...(roots.folder ? [path.join(roots.folder, ".pine", "worktrees")] : [])].filter(present),
 			sources: roots.sources.filter(present),
+			acpRead: (roots.acpRead ?? []).filter(present),
 			network: net,
 			variant: v,
 			frozen: v === "restricted" ? protectedNow(protectedOf(roots)) : undefined,
@@ -849,7 +865,7 @@ export class Approvals {
 	private bus: Bus;
 	private log: Logger;
 	private timeoutMs: number;
-	private open = new Map<string, { req: ApprovalRequest; resolve: (r: ApprovalDecision) => void; timer: NodeJS.Timeout }>();
+	private open = new Map<string, { req: ApprovalRequest; resolve: (r: ApprovalDecision) => void; timer: NodeJS.Timeout; refresh: () => void }>();
 
 	constructor(bus: Bus, log: Logger, timeoutMs: number) {
 		this.bus = bus;
@@ -874,9 +890,22 @@ export class Approvals {
 				this.bus.publish("approval/decided", { id: req.id, allow, by, agent: req.agent, tool: req.tool, always: remembered || undefined, remember: remembered ? req.remember : undefined }, { source: "approvals" });
 				resolve({ allow, by, always: remembered, values: allow ? values : undefined });
 			};
-			const timer = setTimeout(() => finish(false, "timeout"), this.timeoutMs);
-			timer.unref?.();
-			this.open.set(req.id, { req, resolve: ({ allow, by, always, values }) => finish(allow, by, always, values), timer });
+			const arm = () => {
+				const timer = setTimeout(() => finish(false, "timeout"), this.timeoutMs);
+				timer.unref?.();
+				return timer;
+			};
+			const entry = {
+				req,
+				resolve: ({ allow, by, always, values }: ApprovalDecision) => finish(allow, by, always, values),
+				timer: arm(),
+				refresh: () => {
+					clearTimeout(entry.timer);
+					req.expires = Date.now() + this.timeoutMs;
+					entry.timer = arm();
+				},
+			};
+			this.open.set(req.id, entry);
 			signal?.addEventListener("abort", () => finish(false, "aborted"), { once: true });
 			this.log.info(`approval ${req.id} requested: ${req.agent} wants ${req.tool} (${req.why})`);
 			this.bus.publish("approval/requested", req, { source: "approvals" });
@@ -894,7 +923,15 @@ export class Approvals {
 		if (!entry) return false;
 		if (allow && this.missing(id, values).length) return false;
 		const wanted = new Set((entry.req.inputs ?? []).map((i) => i.name));
+		const req = entry.req;
 		entry.resolve({ allow, by, always, values: values ? Object.fromEntries(Object.entries(values).filter(([k]) => wanted.has(k)).map(([k, v]) => [k, String(v).trim()])) : undefined });
+		// Answering one request gives the owner a fresh window for sibling requests queued behind it
+		// (for instance while filling in a secret-input modal).
+		if (by !== "timeout" && by !== "aborted" && by !== "shutdown") {
+			for (const other of this.open.values()) {
+				if (req.root !== undefined ? other.req.root === req.root : other.req.agent === req.agent) other.refresh();
+			}
+		}
 		return true;
 	}
 
@@ -903,7 +940,7 @@ export class Approvals {
 	}
 
 	denyAll(by: string): void {
-		for (const id of [...this.open.keys()]) this.decide(id, false, by);
+		for (const entry of [...this.open.values()]) entry.resolve({ allow: false, by });
 	}
 }
 

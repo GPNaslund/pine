@@ -37,8 +37,10 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 | `POST /agents` `{ id, instructions, description?, color?, model?, tools? }`, `POST /agents/<id>/update` `{ color?, scroll?, instructions?, soul?, tooling?, model?, thinking?, mode?, tools?, delegates?, network?, read?, write?, forget?, listen?, subagentWait? }`, `POST /agents/<id>/id` `{ agent, to }`, `POST /agents/<id>/erase` `{ agent, keepFiles? }` | Create, change, rename (409 while it works) or remove an agent with everything it has, as `pine agent add`, `update`, `rename`, `remove`. `id` and `erase` repeat the id in `agent` |
 | `GET /agents/<id>/model?session=` | The conversation's effective model (`model`), its per-conversation override (`override`, if set), and `modelProblem` if it cannot answer |
 | `POST /agents/<id>/model` `{ model, session? }` | With `session`: sets that conversation's model (`null` goes back to the agent's default), leaving other conversations unchanged. Without `session`: sets and saves the agent's default model |
-| `POST /agents/<id>/thinking` `{ level }` | Sets and saves its reasoning level |
-| `POST /agents/<id>/mode` `{ mode, session?, anyway? }` | Sets its mode; `anyway: true` with a `session` keeps bypass there after outside content |
+| `GET /agents/<id>/thinking?session=` | The conversation's effective reasoning level (`thinking`) and its per-conversation override (`override`, if set) |
+| `POST /agents/<id>/thinking` `{ level, session? }` | With `session`: sets that conversation's reasoning level (`null` goes back to the agent's default), leaving other conversations unchanged. Without `session`: sets and saves the agent's default reasoning level |
+| `GET /agents/<id>/mode?session=` | The conversation's effective mode (`mode`), its per-conversation override (`override`, if set), and underlying security level (`level`) |
+| `POST /agents/<id>/mode` `{ mode, session?, anyway? }` | With `session`: sets that conversation's mode (`null` goes back to the agent's default; `auto`/`safe`/`manual` persist across restarts, `bypass`/`plan` hold until restart; `anyway: true` keeps bypass there after outside content), leaving other conversations unchanged. Without `session`: sets the agent's default mode |
 | `GET /agents/<id>/todos?session=` | The agent's list of steps in that conversation |
 | `GET /agents/<id>/quota?session=` | How much of the usage windows of that conversation's provider is used (`{ quota: { provider, plan?, windows: [{ label, used, resetsAt? }], binding, at } }`), for a Claude or ChatGPT sign-in; `{}` for any other provider. Asks the provider at most once a minute |
 
@@ -46,7 +48,7 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 
 | Request | Purpose |
 |---|---|
-| `GET /agents/<id>/sessions` | Each conversation's key (`session`) and, when it differs, its `name` as given; messages, last use, pin, tab, folder, `model` (if overridden for that conversation), removal date, `branch` (`from`, `at`), `worktree`, `group` |
+| `GET /agents/<id>/sessions` | Each conversation's key (`session`) and, when it differs, its `name` as given; messages, last use, pin, tab, folder, `model` / `thinking` / `mode` (if overridden for that conversation), removal date, `branch` (`from`, `at`), `worktree`, `group` |
 | `POST /agents/<id>/pin` `{ session, pinned? }` | Pins (keeps) a conversation; `pinned: false` unpins |
 | `POST /agents/<id>/rename` `{ session, to }` | Renames a conversation to any text, also while it works. Answers its key (`session`) and `name` |
 | `POST /agents/<id>/remove` `{ session }` | Removes one for good; not `main`, not while it works. A pin, a rename and a removal are told to every UI that is running, so that their tabs follow |
@@ -58,6 +60,7 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 | `POST /agents/<id>/branch` `{ session, at?, to?, worktree? }` | Branches after your message `at` (a task number; default all) into `to`. Answers `session`, `tasks`, `outside`, `worktree`. Not while it works ([agents.md](agents.md#branching-a-conversation)) |
 | `POST /agents/<id>/compact` `{ session? }` | Summarises the earlier part; queued like a message, answers the task id |
 | `POST /agents/<id>/reset` `{ session? }` | Starts over; the conversation's own subscriptions end |
+| `POST /agents/<id>/untaint` `{ session? }` | Clears the conversation's outside-content mark without resetting history (`{ untainted }`); 400 for `~u` runs started by outside content |
 | `POST /agents/<id>/undo` `{ session?, to? }`, `POST /agents/<id>/redo` `{ session? }` | Takes back your last message with its file changes (with `to`, that message of yours and every later one), or brings one back ([coding.md](coding.md)) |
 | `GET /agents/<id>/goal?session=`, `POST /agents/<id>/goal` `{ session, objective }` or `{ session, action }` | Goal mode: `{ goal }` with `objective`, `status` (`active`, `paused`, `met`, `blocked`, `limit`), round, note, the judge's reason. `objective` starts one; `action`: `pause`, `resume`, `clear`. Events on `agent/<id>/goal` ([agents.md](agents.md), "Goal mode") |
 | `GET /agents/<id>/swarm?session=`, `POST /agents/<id>/swarm` `{ session, objective }` or `{ session, action }` | A swarm: `{ swarm }` with `objective`, `status` (`active`, `waiting`, `done`, `paused`, `limit`), round, `checking`, note. `objective` starts one; `action` as for goals. Events on `agent/<id>/swarm` ([boards.md](boards.md), "A swarm") |
@@ -70,6 +73,7 @@ errors are `{ "error": "..." }`. `session` names a conversation and defaults to 
 |---|---|
 | `POST /agents/<id>/prompt` `{ prompt, session?, wait?, attachments?, whenBusy?, mentions?, quotes?, via?, cancelOnDisconnect? }` | Gives a task and waits for the result unless `wait: false` |
 | `POST /tasks/<id>/now` | Stops the step under way so the work reads your steered message now; answers `{ sent }` |
+| `POST /tasks/<id>/withdraw` | Withdraws an unread steered message or a pending queued message of yours before the agent sees it; answers `{ withdrawn, task?, prompt?, quotes?, body?, steered? }` |
 | `POST /tasks/<id>/cancel` | Cancels a task |
 | `GET /tasks?agent=&session=&status=&limit=`, `GET /tasks/<id>` | Tasks. Kind `notify` is pine's note to the agent, never your message (`meta.label`, `meta.body`). `meta.asked`: the questions that turn asked you, in call order (`question`, `header?`, `options?` `{ label, description? }`, `multiSelect?`) |
 | `GET /tasks/<id>/transcript` | A task's steps with the start of each tool result; `?full=1` for whole results (up to 200,000 characters) |
@@ -106,7 +110,7 @@ password) needs `values: { <name>: "..." }`. An agent's `question` is no approva
 | `POST /agents/<id>/worktree/merge` `{ session, how?, message? }` | Merges into the base (`how`: `merge`, `squash`); a conflict answers 409 with `conflicts` and changes nothing |
 | `POST /agents/<id>/worktree/update` `{ session }` | Brings in the base's new commits, or answers `conflicts` and changes nothing |
 | `POST /agents/<id>/worktree/remove` `{ session, keepBranch? }` | Discards the worktree and, unless `keepBranch`, its branch |
-| `GET /worktrees` | All of pine's worktrees; `orphan` marks one no conversation holds, with `left` (when its conversation was removed) |
+| `GET /worktrees` | All of pine's worktrees (`kind`: `"conversation"` or `"task"` for owned ones); `orphan` marks one no conversation holds, with `left` (when its conversation was removed) |
 | `POST /worktrees/remove` | A worktree no conversation holds: `{ "path", "how": "fold" \| "discard" }`. Fold commits what is open on its branch and removes the folder; discard removes folder and branch |
 | `GET /storage` | What pine's home holds: `total`, `pine` (database, log, media, snapshots, sources), `agents` (conversations, runs, workspace, trash, scratch, caches, home, and the `cleanup` that holds for each), `orphans` ([cleanup.md](cleanup.md)) |
 | `GET /storage/trash` | Every file and folder waiting in pine's trash (`~/.pine/trash/<agent>/...`), newest first: `{ items, total, root }` ([cleanup.md](cleanup.md)) |

@@ -51,11 +51,13 @@ works in the same subfolder of the worktree.
 |---|---|
 | `/worktree [name]` | Moves the conversation into a new worktree. In one already: merge, squash, update, ask the agent to commit, discard. The bottom bar shows `⎇ pine/<name>`, and the code pane how far it is ahead and behind |
 | `/new --worktree [name]`, `/branch --worktree [name]`, `pine <folder> --worktree [name]` | A new conversation, or a branch of this one ([agents.md](agents.md#branching-a-conversation)), in a worktree |
-| `.worktreeinclude` | A file at the top of the repository in `.gitignore` patterns (as Claude Code reads it). The ignored files it names (`.env`) are copied into a new worktree: no tracked files or links, at most 200 files of 1 MB |
-| `worktree` of `subagent` and `delegate` | `true`: each sub-agent (or delegated agent) works in its own worktree. pine commits its changes on a branch (`pine/<conversation>-sub`, `-sub-2`, ...), removes its folder, and names the branch to `git merge` |
+| `.worktreeinclude` | A file at the top of the repository in `.gitignore` patterns (as Claude Code reads it). Ignored regular files it names (`.env`) are copied into a new worktree (no tracked files or links, at most 200 files of 1 MB). Ignored directories matched as a whole (`node_modules/`, `.venv/`) are symlinked into the worktree (at most 20) and opened read-only in the worktree's sandbox so builds and tests work without copying gigabytes or mutating the main checkout |
+| `worktree` of `subagent` and `delegate` | `true`: a fresh worktree per task (`pine/<conversation>-sub`, `-sub-2`, ...). `"<name>"` (or a list `["pr-198", "pr-199", ...]` on `subagent`, one per task): creates named worktrees (`.pine/worktrees/<name>`, branch `pine/<name>`) or re-enters existing open sub-task worktrees of this conversation. Works with `pool`, `note`, `check`, `verify`, and `stages` (`check` inspects the same worktree as the task it checks). Worktrees with changes or a moved `HEAD` stay open with no auto-commit so you can inspect them, send follow-up sub-agents back into them, or merge their branches; untouched newly-created ones are removed automatically. Use `worktree` when parallel tasks write files or need different git states (such as reviewing and testing PRs simultaneously); omit it for plain read-only checks on the current checkout |
+| `remove_worktree` | Lists or removes open sub-task worktrees owned by this conversation (`name` to remove, `keepBranch: true` to keep the branch; omit `name` to list them). Never touches a conversation's own worktree |
 
 The Pine app has the same ([desktop.md](desktop.md)). Only you make, merge, update and discard
-worktrees; no agent has a tool for them.
+a conversation's own worktree; agents can only create, re-enter and remove their own conversation's
+sub-task worktrees (`worktree` on `subagent`/`delegate`, and `remove_worktree`).
 
 ### Merging, updating, discarding
 
@@ -82,7 +84,9 @@ you removed.
 
 - Merging and updating run git with hooks, filters and merge drivers off: Git LFS files arrive as
   pointers, a file with its own merge driver counts as a conflict, and commits are not signed.
-- `node_modules` is not copied. The agent installs packages when it needs them.
+- `node_modules` and other ignored dependency directories are not copied. Add `node_modules/` to
+  `.worktreeinclude` to symlink them read-only into new worktrees automatically, or let the agent
+  install packages when it needs separate ones.
 - Tools that read the repository without git (test runners, file watchers) may see
   `.pine/worktrees`. Exclude `.pine` there.
 - A repository without a commit, or whose git folder is not a `.git` folder at its top, gets none.
