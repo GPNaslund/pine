@@ -329,3 +329,60 @@ test("pictures: GET /media/path returns the resolved file on disk for images, vi
 		assert.equal((await ask(bad)).status, 404, `refused: ${bad}`);
 	}
 });
+
+test("pictures: relative paths in a folder conversation fall back to the agent workspace without escaping either root", async (t) => {
+	const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pine-pic-folder-")));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+	const folder = path.join(root, "repo");
+	const outside = path.join(root, "outside");
+	fs.mkdirSync(folder);
+	fs.mkdirSync(outside);
+	const outsidePng = png(4, 4);
+	const folderOnlyPng = png(8, 8);
+	const workspaceOnlyPng = png(12, 12);
+	const folderSharedPng = png(16, 16);
+	const workspaceSharedPng = png(20, 20);
+	fs.writeFileSync(path.join(outside, "secret.png"), outsidePng);
+	fs.writeFileSync(path.join(folder, "in-folder.png"), folderOnlyPng);
+	fs.writeFileSync(path.join(folder, "both.png"), folderSharedPng);
+	fs.symlinkSync(path.join(outside, "secret.png"), path.join(folder, "escape-folder.png"));
+
+	const h = await harness({ pine: { main: "main", http: { port: 0 } }, agents: { main: {} } });
+	t.after(() => h.close());
+	const ws = h.workspace("main");
+	fs.mkdirSync(path.join(ws, "mockups"), { recursive: true });
+	fs.writeFileSync(path.join(ws, "mockups", "in-workspace.png"), workspaceOnlyPng);
+	fs.writeFileSync(path.join(ws, "both.png"), workspaceSharedPng);
+	fs.symlinkSync(path.join(outside, "secret.png"), path.join(ws, "escape-ws.png"));
+
+	await h.pine.agents.setFolder("main", "work", folder);
+	const client = new Client(`http://127.0.0.1:${h.pine.http!.port}`, h.pine.token);
+
+	const fromFolder = await client.workspaceImage("main", "in-folder.png", "work");
+	assert.ok(fromFolder && fromFolder.bytes.equals(folderOnlyPng), "serves relative path in conversation folder");
+
+	const fromWorkspace = await client.workspaceImage("main", "mockups/in-workspace.png", "work");
+	assert.ok(fromWorkspace && fromWorkspace.bytes.equals(workspaceOnlyPng), "falls back to workspace when absent from folder");
+
+	const prefersFolder = await client.workspaceImage("main", "both.png", "work");
+	assert.ok(prefersFolder && prefersFolder.bytes.equals(folderSharedPng), "prefers conversation folder when both contain the path");
+
+	const absWorkspace = await client.workspaceImage("main", path.join(ws, "mockups", "in-workspace.png"), "work");
+	assert.ok(absWorkspace && absWorkspace.bytes.equals(workspaceOnlyPng), "serves absolute path in workspace");
+
+	const absFolder = await client.workspaceImage("main", path.join(folder, "in-folder.png"), "work");
+	assert.ok(absFolder && absFolder.bytes.equals(folderOnlyPng), "serves absolute path in folder");
+
+	// `/media/path` uses the same fallback so "Show in Finder" works for workspace pictures too.
+	const base = `http://127.0.0.1:${h.pine.http!.port}`;
+	const mediaRes = await fetch(`${base}/media/path?target=${encodeURIComponent("/agents/main/image?path=mockups/in-workspace.png&session=work")}`, {
+		headers: { authorization: `Bearer ${h.pine.token}` },
+	});
+	assert.equal(mediaRes.status, 200);
+	assert.equal(((await mediaRes.json()) as { path: string }).path, fs.realpathSync(path.join(ws, "mockups", "in-workspace.png")));
+
+	// Symlink escapes and traversal from either root remain refused.
+	for (const bad of ["../outside/secret.png", "escape-folder.png", "escape-ws.png", path.join(outside, "secret.png")]) {
+		assert.equal(await client.workspaceImage("main", bad, "work"), undefined, `refused: ${bad}`);
+	}
+});

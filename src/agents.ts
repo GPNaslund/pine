@@ -1862,11 +1862,28 @@ export class AgentManager {
 		const agent = this.cfg.agents[agentId];
 		if (!agent || !file || file.includes("\0")) return undefined;
 		const workspace = realish(agent.workspace);
-		// In a conversation with a folder, a path is meant from that folder, and files of both can be shown.
-		const folder = session ? this.folderOf(agentId, session) : undefined;
-		const target = realish(path.isAbsolute(file) ? file : path.join(folder ?? workspace, file));
-		if (!isInside(workspace, target) && !(folder && isInside(folder, target))) return undefined;
-		return target;
+		// In a conversation with a folder, a relative path is tried there first, then in the workspace
+		// (where prompts tell agents to put pictures); absolute and `~/` paths work in either.
+		const rawFolder = session ? this.folderOf(agentId, session) : undefined;
+		const folder = rawFolder ? realish(rawFolder) : undefined;
+		const allowed = (target: string) => isInside(workspace, target) || Boolean(folder && isInside(folder, target));
+		const expanded = /^~(?:\/|\\)/.test(file) ? path.join(os.homedir(), file.slice(2)) : file;
+		if (path.isAbsolute(expanded)) {
+			const target = realish(expanded);
+			return allowed(target) ? target : undefined;
+		}
+		if (folder) {
+			const inFolder = realish(path.join(folder, expanded));
+			if (allowed(inFolder)) {
+				try {
+					if (fs.statSync(inFolder).isFile()) return inFolder;
+				} catch {
+					// Not in the conversation's folder: fall back to the agent's workspace.
+				}
+			}
+		}
+		const inWorkspace = realish(path.join(workspace, expanded));
+		return allowed(inWorkspace) ? inWorkspace : undefined;
 	}
 
 	/**
