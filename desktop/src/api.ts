@@ -848,7 +848,7 @@ export interface OpenConversation {
 	folder: { folder?: string; repo?: boolean; workspace: string };
 	model: { model?: string; override?: string; modelProblem?: string };
 	thinking?: { thinking: string; override?: string };
-	mode?: { mode: Mode; override?: Mode; level: Level };
+	mode?: { mode: AgentInfo["mode"]; override?: AgentInfo["mode"]; level: string };
 	worktree: WorktreeInfo | null;
 	goal?: GoalInfo;
 	swarm?: SwarmInfo;
@@ -977,7 +977,6 @@ export const api = {
 	events: (topic?: string, limit = 200) => get<PineEvent[]>(`/events${qs({ topic, limit })}`),
 	emit: (topic: string, payload: unknown) => post<{ id: number }>("/events", { topic, payload }),
 	state: (pattern = "#") => get<Array<{ key: string; value: unknown; ts?: number; source?: string }>>(`/state?key=${e(pattern)}`),
-	setState: (key: string, value: unknown) => post<{ ok: boolean }>("/state", { key, value }),
 
 	// the folder a conversation works in
 	changes: (agent: string, session: string) => get<{ root: string; repo: boolean; branch?: string; /** The repository's top folder: `files` are paths from there. */ top?: string; worktree?: { branch: string; base: string; ahead: number; behind: number; dirty: number; merged: boolean }; files: Change[]; more: boolean }>(`${a(agent)}/view/changes${s(session)}`),

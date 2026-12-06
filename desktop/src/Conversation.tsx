@@ -19,7 +19,6 @@ import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import { Printed } from "@/components/printed";
-import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
@@ -35,7 +34,6 @@ import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress
 import { ScrollContent } from "@/components/scroll-content";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
-import { Toggle } from "@/components/ui/toggle";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { SwirlMarker } from "@/components/swirl-marker";
 import { QuoteChip } from "@/components/quote-chip";
@@ -50,7 +48,8 @@ import { bridge } from "./bridge.ts";
 import { Composer } from "./Composer.tsx";
 import { SHOW_IN } from "./FileActions.tsx";
 import { WelcomeLetter } from "./WelcomeLetter.tsx";
-import { Markdown, MEDIA } from "./markdown.tsx";
+import { ImageLightbox, Markdown, MEDIA } from "./markdown.tsx";
+import { useTick } from "./use-load.ts";
 import { runs, workShown } from "./work-runs.ts";
 import { type Bookmark, isPick, type Item, type OwnerImage, type Part, type QuoteSource, quoteId, type SentQuote, type Steer, store, type Tab, type Tone, useModel, useSignal } from "./model.ts";
 import { SetupCard, SetupScript } from "./setup/engine.tsx";
@@ -157,20 +156,11 @@ function Call({ tool, subject, status, ms, depth = 0, output, error, images }: {
 			<TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
 			<TraceCollapsibleContent className="flex flex-col gap-2">
 				{output || error ? <Printed sm text={(error ?? output)!} failed={Boolean(error)} /> : null}
-				{(images ?? []).map((id) => {
-					const url = media.tool(id);
-					return (
-						<div className={MEDIA.box.image} key={id}>
-							<Dialog>
-								<DialogTrigger nativeButton={false} aria-label="Enlarge the picture" render={<img className={MEDIA.image} src={url} alt="" onContextMenu={onMediaContextMenu("image", url)} />} />
-								<DialogContent showCloseButton={false} className="flex max-h-11/12 w-auto max-w-11/12 flex-col items-center sm:max-w-11/12">
-									<DialogTitle className="sr-only">Enlarged picture</DialogTitle>
-									<DialogClose nativeButton={false} aria-label="Close the picture" render={<img src={url} alt="" className="min-h-0 max-w-full rounded-md object-contain" onContextMenu={onMediaContextMenu("image", url)} />} />
-								</DialogContent>
-							</Dialog>
-						</div>
-					);
-				})}
+				{(images ?? []).map((id) => (
+					<div className={MEDIA.box.image} key={id}>
+						<ImageLightbox src={media.tool(id)} ariaLabel="Enlarge the picture" />
+					</div>
+				))}
 			</TraceCollapsibleContent>
 		</TraceCollapsible>
 	);
@@ -182,12 +172,7 @@ function Call({ tool, subject, status, ms, depth = 0, output, error, images }: {
  */
 function Child({ part }: { part: Extract<Part, { p: "child" }> }) {
 	const running = part.status === "run";
-	const [, tick] = useState(0);
-	useEffect(() => {
-		if (!running || !part.startedAt) return;
-		const t = window.setInterval(() => tick((n) => n + 1), 1000);
-		return () => window.clearInterval(t);
-	}, [running, part.startedAt]);
+	useTick(1000, running && Boolean(part.startedAt));
 	const meta = running
 		? [
 				"running",
@@ -298,13 +283,7 @@ function Work({ item }: { item: Extract<Item, { t: "work" }> }) {
 function Picture({ url, name, align = "start" }: { url: string; name: string; align?: "start" | "end" }) {
 	return (
 		<div className={cn(MEDIA.box.image, "min-w-0 max-w-full", align === "end" && "flex flex-col items-end")}>
-			<Dialog>
-				<DialogTrigger nativeButton={false} render={<img className={MEDIA.image} src={url} alt={name} draggable={false} onContextMenu={onMediaContextMenu("image", url)} />} />
-				<DialogContent showCloseButton={false} className="flex max-h-11/12 w-auto max-w-11/12 flex-col items-center sm:max-w-11/12">
-					<DialogTitle className="sr-only">Enlarged picture</DialogTitle>
-					<DialogClose nativeButton={false} aria-label="Close the picture" render={<img src={url} alt="" className="min-h-0 max-w-full rounded-md object-contain" onContextMenu={onMediaContextMenu("image", url)} />} />
-				</DialogContent>
-			</Dialog>
+			<ImageLightbox src={url} alt={name} draggable={false} />
 			{name ? <div className={cn(MEDIA.cap, "max-w-full truncate", align === "end" && "text-right")}>{name}</div> : null}
 		</div>
 	);
@@ -387,29 +366,6 @@ export function OwnerTurn({ text, from, files, images, menu, skeleton, footer, a
 	);
 }
 
-/** Shared 60-second clock for relative timestamps ("just now"): one timer app-wide, active only while subscribed. */
-let minuteTick = 0;
-let minuteTimer: number | undefined;
-const minuteListeners = new Set<() => void>();
-const subscribeMinute = (fn: () => void) => {
-	minuteListeners.add(fn);
-	if (minuteTimer === undefined && typeof window !== "undefined") {
-		minuteTimer = window.setInterval(() => {
-			minuteTick++;
-			for (const l of minuteListeners) l();
-		}, 60_000);
-	}
-	return () => {
-		minuteListeners.delete(fn);
-		if (minuteListeners.size === 0 && minuteTimer !== undefined) {
-			window.clearInterval(minuteTimer);
-			minuteTimer = undefined;
-		}
-	};
-};
-const noopMinuteSubscribe = () => () => {};
-const getMinuteTick = () => minuteTick;
-
 /**
  * Under a message of the owner's that the daemon can take back: when it was sent, going back to before it (it and
  * everything after it are taken back, and it returns to the message box), and copying it. `last`: the owner's last
@@ -417,7 +373,7 @@ const getMinuteTick = () => minuteTick;
  */
 export function OwnerActions({ at, text, last, onRewind, onBranch }: { at?: number; text?: string; last?: boolean; onRewind: () => void; onBranch?: () => void }) {
 	// How long ago, said again each minute: "just now" must not stay so (shares one timer across all messages).
-	useSyncExternalStore(at ? subscribeMinute : noopMinuteSubscribe, getMinuteTick);
+	useTick(60_000, Boolean(at));
 	const [copied, setCopied] = useState(false);
 	// "Copied" stands for two seconds, as stock's copy button does.
 	useEffect(() => {
@@ -458,6 +414,26 @@ export function OwnerActions({ at, text, last, onRewind, onBranch }: { at?: numb
 	);
 }
 
+/** Edit / cancel icon buttons for a waiting (steered or queued) message. */
+function WaitingActions({ tab, task, editLabel, editTip, cancelLabel, cancelTip }: { tab: Tab; task: number; editLabel: string; editTip: string; cancelLabel: string; cancelTip: string }) {
+	return (
+		<span className="flex">
+			<HoverTooltip>
+				<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="edit-waiting" aria-label={editLabel} onClick={() => void store.withdrawWaiting(tab, task, true)} />}>
+					<PencilIcon />
+				</TooltipTrigger>
+				<TooltipContent>{editTip}</TooltipContent>
+			</HoverTooltip>
+			<HoverTooltip>
+				<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="cancel-waiting" aria-label={cancelLabel} onClick={() => void store.withdrawWaiting(tab, task, false)} />}>
+					<XIcon />
+				</TooltipTrigger>
+				<TooltipContent>{cancelTip}</TooltipContent>
+			</HoverTooltip>
+		</span>
+	);
+}
+
 /**
  * Under a message that was given to running work: whether that work has read it. Until it has, it
  * can be sent now (stopping the step under way), pulled back into the input box to edit, or cancelled.
@@ -475,20 +451,7 @@ function SteerLine({ tab, steer }: { tab: Tab; steer: Steer }) {
 					<TooltipTrigger render={<Button variant="outline" size="xs" data-action="send-now" onClick={() => void store.sendNow(tab, steer)} />}>Send now</TooltipTrigger>
 					<TooltipContent>Interrupts the agent, hands it this message, and lets it continue</TooltipContent>
 				</HoverTooltip>
-				<span className="flex">
-					<HoverTooltip>
-						<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="edit-waiting" aria-label="Edit message" onClick={() => void store.withdrawWaiting(tab, steer.task, true)} />}>
-							<PencilIcon />
-						</TooltipTrigger>
-						<TooltipContent>Edit: pulls this message back into the input box before the agent reads it</TooltipContent>
-					</HoverTooltip>
-					<HoverTooltip>
-						<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="cancel-waiting" aria-label="Cancel message" onClick={() => void store.withdrawWaiting(tab, steer.task, false)} />}>
-							<XIcon />
-						</TooltipTrigger>
-						<TooltipContent>Cancel: removes this message before the agent reads it</TooltipContent>
-					</HoverTooltip>
-				</span>
+				<WaitingActions tab={tab} task={steer.task} editLabel="Edit message" editTip="Edit: pulls this message back into the input box before the agent reads it" cancelLabel="Cancel message" cancelTip="Cancel: removes this message before the agent reads it" />
 			</span>
 		</span>
 	);
@@ -500,20 +463,7 @@ function QueuedLine({ tab, task, editable }: { tab: Tab; task: number; editable:
 	return (
 		<span data-slot="queued" className="flex flex-wrap items-center justify-end gap-1">
 			<span className="font-normal">queued, after the current work</span>
-			<span className="flex">
-				<HoverTooltip>
-					<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="edit-waiting" aria-label="Edit queued message" onClick={() => void store.withdrawWaiting(tab, task, true)} />}>
-						<PencilIcon />
-					</TooltipTrigger>
-					<TooltipContent>Edit: pulls this message back into the input box before it starts</TooltipContent>
-				</HoverTooltip>
-				<HoverTooltip>
-					<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="cancel-waiting" aria-label="Cancel queued message" onClick={() => void store.withdrawWaiting(tab, task, false)} />}>
-						<XIcon />
-					</TooltipTrigger>
-					<TooltipContent>Cancel: removes this queued message before it starts</TooltipContent>
-				</HoverTooltip>
-			</span>
+			<WaitingActions tab={tab} task={task} editLabel="Edit queued message" editTip="Edit: pulls this message back into the input box before it starts" cancelLabel="Cancel queued message" cancelTip="Cancel: removes this queued message before it starts" />
 		</span>
 	);
 }
@@ -1174,12 +1124,7 @@ function FindBar({ root, close, initial }: { root: () => HTMLElement | null; clo
 
 /** The line above the input: what is going on right now, and the way to stop it. */
 function StatusLine({ tab }: { tab: Tab }) {
-	const [, tick] = useState(0);
-	useEffect(() => {
-		if (!tab.busy) return;
-		const t = window.setInterval(() => tick((n) => n + 1), 1000);
-		return () => window.clearInterval(t);
-	}, [tab.busy]);
+	useTick(1000, tab.busy);
 	// What this conversation was asked. A question of another conversation this tab holds (that one has no
 	// tab of its own) is said as waiting there, and never answered from here.
 	const waiting = [...tab.approvals.values()].filter((a) => !isPick(a.req) || store.ownAsk(tab, a.req));

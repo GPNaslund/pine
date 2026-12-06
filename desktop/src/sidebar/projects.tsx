@@ -24,6 +24,10 @@ import { LensSection } from "./section.tsx";
  */
 function ProjectAdd({ name, onNew, onWorktree }: { name: string; onNew: (agent: string) => void; onWorktree: (agent: string) => void }) {
 	const one = oneAgent();
+	const items = [
+		{ action: "new-conversation", icon: MessageSquarePlusIcon, label: "New conversation", run: onNew },
+		{ action: "new-worktree", icon: GitBranchPlusIcon, label: "As worktree", run: onWorktree },
+	];
 	return (
 		<DropdownMenu>
 			<HoverTooltip>
@@ -34,42 +38,25 @@ function ProjectAdd({ name, onNew, onWorktree }: { name: string; onNew: (agent: 
 			</HoverTooltip>
 			<DropdownMenuContent align="end" className="w-fit min-w-44">
 				<DropdownMenuGroup>
-					{one ? (
-						<>
-							<DropdownMenuItem data-project-action="new-conversation" data-agent={one.id} onClick={() => onNew(one.id)}>
-								<MessageSquarePlusIcon />
-								New conversation
+					{items.map(({ action, icon: Icon, label, run }) =>
+						one ? (
+							<DropdownMenuItem key={action} data-project-action={action} data-agent={one.id} onClick={() => run(one.id)}>
+								<Icon />
+								{label}
 							</DropdownMenuItem>
-							<DropdownMenuItem data-project-action="new-worktree" data-agent={one.id} onClick={() => onWorktree(one.id)}>
-								<GitBranchPlusIcon />
-								As worktree
-							</DropdownMenuItem>
-						</>
-					) : (
-						<>
-							<DropdownMenuSub>
-								<DropdownMenuSubTrigger data-project-action="new-conversation">
-									<MessageSquarePlusIcon />
-									New conversation
+						) : (
+							<DropdownMenuSub key={action}>
+								<DropdownMenuSubTrigger data-project-action={action}>
+									<Icon />
+									{label}
 								</DropdownMenuSubTrigger>
 								<DropdownMenuSubContent className="w-fit min-w-44">
 									<DropdownMenuGroup>
-										<AgentItems onPick={(agent) => agent && onNew(agent)} />
+										<AgentItems onPick={(agent) => agent && run(agent)} />
 									</DropdownMenuGroup>
 								</DropdownMenuSubContent>
 							</DropdownMenuSub>
-							<DropdownMenuSub>
-								<DropdownMenuSubTrigger data-project-action="new-worktree">
-									<GitBranchPlusIcon />
-									As worktree
-								</DropdownMenuSubTrigger>
-								<DropdownMenuSubContent className="w-fit min-w-44">
-									<DropdownMenuGroup>
-										<AgentItems onPick={(agent) => agent && onWorktree(agent)} />
-									</DropdownMenuGroup>
-								</DropdownMenuSubContent>
-							</DropdownMenuSub>
-						</>
+						),
 					)}
 				</DropdownMenuGroup>
 			</DropdownMenuContent>

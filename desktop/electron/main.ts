@@ -669,6 +669,8 @@ function pruneStreams(): void {
 	refreshBadges();
 }
 
+const lastSyncedTabs = new Map<string, string>();
+
 /** Writes the deduplicated union of chat tabs open across all windows on `host` to that daemon's `/ui/tabs`. */
 async function syncDaemonTabs(host: string | undefined, preferred: ManagedWindow): Promise<void> {
 	const viewers = windowsForHost(host).filter((w) => w.service);
@@ -686,7 +688,15 @@ async function syncDaemonTabs(host: string | undefined, preferred: ManagedWindow
 	}
 	const frontTab = preferred.layout?.tabs[preferred.layout.active];
 	const active = frontTab ? Math.max(0, union.findIndex((t) => t.agent === frontTab.agent && t.session === frontTab.session)) : 0;
-	await callDaemon(s, "POST", "/ui/tabs", { tabs: union, active, code: preferred.layout?.code === true }).catch(() => {});
+	const payload = { tabs: union, active, code: preferred.layout?.code === true };
+	const daemonKey = `${s.base}\0${s.token}`;
+	const serialized = JSON.stringify(payload);
+	if (lastSyncedTabs.get(daemonKey) === serialized) return;
+	try {
+		await callDaemon(s, "POST", "/ui/tabs", payload);
+		if (lastSyncedTabs.size >= 32 && !lastSyncedTabs.has(daemonKey)) lastSyncedTabs.clear();
+		lastSyncedTabs.set(daemonKey, serialized);
+	} catch {}
 }
 
 /** Recomputes OS Dock/taskbar badges from what waits for the owner (approvals, open questions) across all connected environments. */

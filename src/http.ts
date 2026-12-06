@@ -233,16 +233,15 @@ export class HttpServer {
 					res.end(`${text}\n`);
 				};
 				if (req.headers.origin !== undefined) return plain(403, "pine: refused");
-				const chunks: Buffer[] = [];
-				let size = 0;
-				for await (const c of req) {
-					size += (c as Buffer).length;
-					if (size > 8192) return plain(413, "pine: not opened: that is too long for a web address.");
-					chunks.push(c as Buffer);
+				let text: string;
+				try {
+					text = (await this.raw(req, 8192)).toString("utf8");
+				} catch {
+					return plain(413, "pine: not opened: that is too long for a web address.");
 				}
 				const gone = new AbortController();
 				res.once("close", () => res.writableEnded || gone.abort());
-				const r = await this.manager.openFromSandbox(parts[1], Buffer.concat(chunks).toString("utf8"), gone.signal);
+				const r = await this.manager.openFromSandbox(parts[1], text, gone.signal);
 				return plain(r.status, r.text);
 			}
 
@@ -274,21 +273,15 @@ export class HttpServer {
 				if (url.pathname === "/acp/available") return send(200, await acpAvailable(this.cfg.home, q.get("any") === "1"));
 				if (url.pathname === "/mcp") return send(200, listServers(this.cfg));
 				if (url.pathname === "/sources") return send(200, this.sources?.list() ?? []);
-				if (parts[0] === "agents" && parts[2] === "sources" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					// (For one conversation with `session`: what that conversation is subscribed to on its own is said too.)
-					return send(200, this.sources?.available(parts[1], q.get("session") ?? "main") ?? []);
-				}
-				if (parts[0] === "agents" && parts[2] === "sessions" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, this.manager.conversations(parts[1]));
-				}
-				// An agent's groups of conversations, empty ones too, and how its list is sorted.
-				if (parts[0] === "agents" && parts[2] === "groups" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, this.manager.groupList(parts[1]));
-				}
 				if (url.pathname === "/ui/tabs") return send(200, this.manager.uiTabs());
+				if (url.pathname === "/boards") return send(200, this.manager.boardList());
+				if (url.pathname === "/work") return send(200, this.manager.workList());
+				if (url.pathname === "/worktrees") return send(200, await this.manager.listWorktrees());
+				if (url.pathname === "/git/status") return send(200, await this.manager.gitStatus(q.get("fresh") === "1"));
+				if (parts[0] === "boards" && parts.length === 2) {
+					const found = this.manager.boardView(Number(parts[1]));
+					return found ? send(200, found) : send(404, { error: "no such board" });
+				}
 				if (parts[0] === "tasks" && parts[2] === "transcript" && parts.length === 3) {
 					const t = this.manager.transcript(Number(parts[1]), q.get("full") === "1");
 					return t ? send(200, t) : send(404, { error: "no such task" });
@@ -300,109 +293,60 @@ export class HttpServer {
 				}
 				if (parts[0] === "media" && parts[1] === "tool" && parts.length === 3) return sendPicture(this.manager.toolImage(parts[2]));
 				if (parts[0] === "tasks" && parts[2] === "images" && parts.length === 4) return sendPicture(this.manager.taskImage(Number(parts[1]), Number(parts[3])));
-				if (parts[0] === "agents" && parts[2] === "image" && parts.length === 3) return sendPicture(this.manager.workspaceImage(parts[1], q.get("path") ?? "", q.get("session") ?? undefined));
-				// Everything a UI needs to open a conversation besides its history, in one round-trip.
-				if (parts[0] === "agents" && parts[2] === "open" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, await this.manager.openConversation(parts[1], q.get("session") ?? "main"));
-				}
-				// The folder a conversation works in, and what a UI shows of it: files, and what git says changed.
-				if (parts[0] === "agents" && parts[2] === "folder" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					const folder = this.manager.folderOf(parts[1], q.get("session") ?? "main");
-					return send(200, { folder, ...(folder && inRepo(folder) ? { repo: true } : {}), workspace: this.cfg.agents[parts[1]].workspace });
-				}
-				// The model, reasoning level and mode a conversation runs on, and whether each was overridden for that conversation alone.
-				if (parts[0] === "agents" && parts[2] === "model" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, await this.manager.sessionModelInfo(parts[1], q.get("session") ?? "main"));
-				}
-				if (parts[0] === "agents" && parts[2] === "thinking" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, this.manager.sessionThinkingInfo(parts[1], q.get("session") ?? "main"));
-				}
-				if (parts[0] === "agents" && parts[2] === "mode" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, this.manager.sessionModeInfo(parts[1], q.get("session") ?? "main"));
-				}
-				// The browser of a conversation, for a UI that shows it itself: where it is, and the page as a picture.
-				if (parts[0] === "agents" && parts[2] === "browser" && (parts.length === 3 || (parts[3] === "frame" && parts.length === 4))) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+				if (parts[0] === "agents" && parts.length >= 3) {
+					const agentId = parts[1];
+					const sub = parts[2];
 					const session = q.get("session") ?? "main";
-					if (parts.length === 3) return send(200, await this.manager.browserState(parts[1], session));
-					const bytes = await this.manager.browserFrame(parts[1], session);
-					return sendPicture(bytes ? { mime: "image/jpeg", bytes } : undefined);
-				}
-				// What a conversation's commands left running, for a UI to show and to stop.
-				if (parts[0] === "agents" && parts[2] === "programs" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, this.manager.programsOf(parts[1], q.get("session") ?? "main"));
-				}
-				// How much of the usage windows of a conversation's provider is used (src/quota.ts): {} where there are none.
-				if (parts[0] === "agents" && parts[2] === "quota" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					const quota = await this.manager.quotaOf(parts[1], q.get("session") ?? "main");
-					return send(200, quota ? { quota } : {});
-				}
-				if (parts[0] === "agents" && parts[2] === "todos" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, this.manager.todosOf(parts[1], q.get("session") ?? "main"));
-				}
-				if (parts[0] === "agents" && parts[2] === "live" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, this.manager.liveEvents(parts[1], q.get("session") ?? "main"));
-				}
-				// Boards (src/boards.ts): all of them, one with everything on it, and those a conversation can use.
-				if (url.pathname === "/boards") return send(200, this.manager.boardList());
-				if (url.pathname === "/work") return send(200, this.manager.workList());
-				if (parts[0] === "boards" && parts.length === 2) {
-					const found = this.manager.boardView(Number(parts[1]));
-					return found ? send(200, found) : send(404, { error: "no such board" });
-				}
-				if (parts[0] === "agents" && parts[2] === "boards" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, this.manager.boardsFor(parts[1], q.get("session") ?? "main"));
-				}
-				// The goal the owner set for a conversation, and where it stands.
-				if (parts[0] === "agents" && parts[2] === "goal" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, { goal: this.manager.goals.get(parts[1], q.get("session") ?? "main") });
-				}
-				// The swarm the owner started in a conversation, and where it stands.
-				if (parts[0] === "agents" && parts[2] === "swarm" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, { swarm: this.manager.swarms.get(parts[1], q.get("session") ?? "main") });
-				}
-				// A conversation's worktree and where it stands against its base; and every worktree of pine's.
-				if (parts[0] === "agents" && parts[2] === "worktree" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, { worktree: (await this.manager.worktreeStatus(parts[1], q.get("session") ?? "main")) ?? null });
-				}
-				if (url.pathname === "/worktrees") return send(200, await this.manager.listWorktrees());
-				if (url.pathname === "/git/status") return send(200, await this.manager.gitStatus(q.get("fresh") === "1"));
-				if (parts[0] === "agents" && parts[2] === "bookmarks" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, this.manager.bookmarksOf(parts[1], q.get("session") ?? "main"));
-				}
-				if (parts[0] === "agents" && parts[2] === "folders" && parts.length === 3) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					return send(200, this.manager.folders(parts[1], q.get("in") || undefined));
-				}
-				// What the owner's last message in a conversation changed in its folder (src/undo.ts).
-				if (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "turn" || parts[3] === "turndiff") && parts.length === 4) {
-					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-					const session = q.get("session") ?? "main";
-					const found = parts[3] === "turn" ? await this.manager.lastTurn(parts[1], session) : await this.manager.lastTurnDiff(parts[1], session, q.get("path") ?? "");
-					if (!found) throw new HttpError(404, "nothing there");
-					return send(200, found);
-				}
-				if (parts[0] === "agents" && parts[2] === "view" && parts.length === 4) {
-					const root = this.manager.viewRoot(parts[1], q.get("session") ?? "main");
-					if (!root) throw new HttpError(404, "no such agent");
-					const rel = q.get("path") ?? "";
-					const found = parts[3] === "find" ? { files: await findFiles(root, (q.get("q") ?? "").slice(0, 200)) } : parts[3] === "grep" ? { files: await grepFiles(root, (q.get("q") ?? "").slice(0, 200)) } : parts[3] === "changes" ? { root, ...(await changes(root)), worktree: await this.worktreeLine(parts[1], q.get("session") ?? "main") } : parts[3] === "diff" ? await diffOf(root, rel) : parts[3] === "tree" ? listDir(root, rel) : parts[3] === "file" ? readText(root, rel, q.has("max") ? Math.max(1, Math.min(MAX_EDIT, Math.floor(num("max") || 0))) : undefined) : undefined;
-					if (!found) throw new HttpError(404, "nothing there");
-					return send(200, found);
+					if (sub === "image" && parts.length === 3) return sendPicture(this.manager.workspaceImage(agentId, q.get("path") ?? "", q.get("session") ?? undefined));
+					const needAgent = () => {
+						if (!this.cfg.agents[agentId]) throw new HttpError(404, "no such agent");
+						return agentId;
+					};
+					if (parts.length === 3) {
+						if (sub === "sources") return send(200, this.sources?.available(needAgent(), session) ?? []);
+						if (sub === "sessions") return send(200, this.manager.conversations(needAgent()));
+						if (sub === "groups") return send(200, this.manager.groupList(needAgent()));
+						if (sub === "open") return send(200, await this.manager.openConversation(needAgent(), session));
+						if (sub === "folder") {
+							const folder = this.manager.folderOf(needAgent(), session);
+							return send(200, { folder, ...(folder && inRepo(folder) ? { repo: true } : {}), workspace: this.cfg.agents[agentId].workspace });
+						}
+						if (sub === "model") return send(200, await this.manager.sessionModelInfo(needAgent(), session));
+						if (sub === "thinking") return send(200, this.manager.sessionThinkingInfo(needAgent(), session));
+						if (sub === "mode") return send(200, this.manager.sessionModeInfo(needAgent(), session));
+						if (sub === "browser") return send(200, await this.manager.browserState(needAgent(), session));
+						if (sub === "programs") return send(200, this.manager.programsOf(needAgent(), session));
+						if (sub === "quota") {
+							const quota = await this.manager.quotaOf(needAgent(), session);
+							return send(200, quota ? { quota } : {});
+						}
+						if (sub === "todos") return send(200, this.manager.todosOf(needAgent(), session));
+						if (sub === "live") return send(200, this.manager.liveEvents(needAgent(), session));
+						if (sub === "boards") return send(200, this.manager.boardsFor(needAgent(), session));
+						if (sub === "goal") return send(200, { goal: this.manager.goals.get(needAgent(), session) });
+						if (sub === "swarm") return send(200, { swarm: this.manager.swarms.get(needAgent(), session) });
+						if (sub === "worktree") return send(200, { worktree: (await this.manager.worktreeStatus(needAgent(), session)) ?? null });
+						if (sub === "bookmarks") return send(200, this.manager.bookmarksOf(needAgent(), session));
+						if (sub === "folders") return send(200, this.manager.folders(needAgent(), q.get("in") || undefined));
+					} else if (parts.length === 4) {
+						if (sub === "browser" && parts[3] === "frame") {
+							const bytes = await this.manager.browserFrame(needAgent(), session);
+							return sendPicture(bytes ? { mime: "image/jpeg", bytes } : undefined);
+						}
+						if (sub === "view" && (parts[3] === "turn" || parts[3] === "turndiff")) {
+							const found = parts[3] === "turn" ? await this.manager.lastTurn(needAgent(), session) : await this.manager.lastTurnDiff(needAgent(), session, q.get("path") ?? "");
+							if (!found) throw new HttpError(404, "nothing there");
+							return send(200, found);
+						}
+						if (sub === "view") {
+							const root = this.manager.viewRoot(agentId, session);
+							if (!root) throw new HttpError(404, "no such agent");
+							const rel = q.get("path") ?? "";
+							const found = parts[3] === "find" ? { files: await findFiles(root, (q.get("q") ?? "").slice(0, 200)) } : parts[3] === "grep" ? { files: await grepFiles(root, (q.get("q") ?? "").slice(0, 200)) } : parts[3] === "changes" ? { root, ...(await changes(root)), worktree: await this.worktreeLine(agentId, session) } : parts[3] === "diff" ? await diffOf(root, rel) : parts[3] === "tree" ? listDir(root, rel) : parts[3] === "file" ? readText(root, rel, q.has("max") ? Math.max(1, Math.min(MAX_EDIT, Math.floor(num("max") || 0))) : undefined) : undefined;
+							if (!found) throw new HttpError(404, "nothing there");
+							return send(200, found);
+						}
+					}
 				}
 				// pine's home for the owner's file browser: a folder, a file. What holds a secret is listed, never shown.
 				if (parts[0] === "home" && parts[1] === "media" && parts.length === 2) return sendPicture(this.manager.homeMedia(q.get("path") ?? ""));
@@ -492,12 +436,7 @@ export class HttpServer {
 					return send(200, { ok: true });
 				}
 				const after = async () => {
-					// What runs of it was started before the sign-in: it is asked again, anew.
-					await this.manager.acp.drop(id);
-					await this.manager.reloadModels();
-					const probe = await this.manager.acp.probe(id).catch(() => undefined);
-					await this.manager.reloadModels();
-					if (probe && !probe.signIn) await settleModel(this.cfg, this.manager, this.log, `acp-${id}`);
+					await this.reloadAcp(id, () => undefined);
 				};
 				return send(200, this.acpSignIns.start(this.cfg, id, after, typeof body.method === "string" ? body.method : undefined));
 			}
@@ -518,11 +457,7 @@ export class HttpServer {
 					const entry = url.pathname === "/acp/add" ? await acpInstall(this.cfg, id, { any: body.any === true, scripts: body.scripts === true, progress }) : readAcp(this.cfg.home).harnesses[id];
 					if (!entry) throw new Error(`no ACP program "${id}" is installed`);
 					progress({ step: "ask" });
-					await this.manager.acp.drop(id);
-					await this.manager.reloadModels();
-					const probe = await this.manager.acp.probe(id).catch((e) => ({ models: [], auth: [], signIn: errText(e) }));
-					await this.manager.reloadModels();
-					const chosen = !probe.signIn ? await settleModel(this.cfg, this.manager, this.log, `acp-${id}`) : undefined;
+					const { probe, chosen } = await this.reloadAcp(id, (e) => ({ models: [], auth: [], signIn: errText(e) }));
 					return send(200, { name: entry.name, version: entry.version, ...probe, login: `pine acp login ${id}`, ...(chosen ? { chosen } : {}) });
 				} catch (e) {
 					throw new HttpError(400, errText(e));
@@ -593,9 +528,10 @@ export class HttpServer {
 					throw e;
 				}
 			}
+			const overrideVal = (v: unknown) => (v === null || v === "" ? null : typeof v === "string" ? v : undefined);
 			if (parts[0] === "agents" && parts[2] === "mode" && parts.length === 3) {
 				if (typeof body.session === "string" && body.session) {
-					const mode = body.mode === null || body.mode === "" ? null : typeof body.mode === "string" ? body.mode : undefined;
+					const mode = overrideVal(body.mode);
 					if (mode === undefined) throw new HttpError(400, "mode required");
 					return send(200, this.manager.setSessionMode(parts[1], body.session, mode as any, body.anyway === true));
 				}
@@ -605,7 +541,7 @@ export class HttpServer {
 			if (parts[0] === "agents" && parts[2] === "compact" && parts.length === 3) return send(202, { task: this.manager.compact(parts[1], typeof body.session === "string" ? body.session : "main").id });
 			if (parts[0] === "agents" && parts[2] === "thinking" && parts.length === 3) {
 				if (typeof body.session === "string" && body.session) {
-					const level = body.level === null || body.level === "" ? null : typeof body.level === "string" ? body.level : undefined;
+					const level = overrideVal(body.level);
 					if (level === undefined) throw new HttpError(400, "level required");
 					return send(200, this.manager.setSessionThinking(parts[1], body.session, level));
 				}
@@ -614,7 +550,7 @@ export class HttpServer {
 			}
 			if (parts[0] === "agents" && parts[2] === "model" && parts.length === 3) {
 				if (typeof body.session === "string" && body.session) {
-					const model = body.model === null || body.model === "" ? null : typeof body.model === "string" ? body.model : undefined;
+					const model = overrideVal(body.model);
 					if (model === undefined) throw new HttpError(400, "model required");
 					return send(200, await this.manager.setSessionModel(parts[1], body.session, model));
 				}
@@ -725,34 +661,19 @@ export class HttpServer {
 					throw new HttpError(409, errText(e));
 				}
 			}
-			// A swarm. Like a goal it is the owner's to start, pause, resume and clear: no tool reaches it.
-			if (parts[0] === "agents" && parts[2] === "swarm" && parts.length === 3) {
+			// Goal mode & swarms: the owner's to start, pause, resume and clear; no tool reaches them.
+			if (parts[0] === "agents" && (parts[2] === "swarm" || parts[2] === "goal") && parts.length === 3) {
 				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+				const kind = parts[2];
 				const session = String(body.session ?? "main");
-				const swarms = this.manager.swarms;
+				const store = kind === "swarm" ? this.manager.swarms : this.manager.goals;
 				try {
-					if (body.action === "pause") return send(200, { swarm: swarms.pause(parts[1], session) });
-					if (body.action === "resume") return send(200, { swarm: swarms.resume(parts[1], session) });
-					if (body.action === "clear") return send(200, { cleared: swarms.clear(parts[1], session) });
-					if (body.action !== undefined) throw new Error("action is pause, resume or clear; to start a swarm send objective");
-					if (typeof body.objective !== "string") throw new Error("objective required: what is to be done");
-					return send(200, { swarm: swarms.set(parts[1], session, body.objective) });
-				} catch (e) {
-					throw new HttpError(400, errText(e));
-				}
-			}
-			// Goal mode. This is the only way to a goal, and it is the owner's, like the folder of a conversation: no tool reaches it.
-			if (parts[0] === "agents" && parts[2] === "goal" && parts.length === 3) {
-				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
-				const session = String(body.session ?? "main");
-				const goals = this.manager.goals;
-				try {
-					if (body.action === "pause") return send(200, { goal: goals.pause(parts[1], session) });
-					if (body.action === "resume") return send(200, { goal: goals.resume(parts[1], session) });
-					if (body.action === "clear") return send(200, { cleared: goals.clear(parts[1], session) });
-					if (body.action !== undefined) throw new Error("action is pause, resume or clear; to set a goal send objective");
-					if (typeof body.objective !== "string") throw new Error("objective required: what should be reached");
-					return send(200, { goal: goals.set(parts[1], session, body.objective) });
+					if (body.action === "pause") return send(200, { [kind]: store.pause(parts[1], session) });
+					if (body.action === "resume") return send(200, { [kind]: store.resume(parts[1], session) });
+					if (body.action === "clear") return send(200, { cleared: store.clear(parts[1], session) });
+					if (body.action !== undefined) throw new Error(kind === "swarm" ? "action is pause, resume or clear; to start a swarm send objective" : "action is pause, resume or clear; to set a goal send objective");
+					if (typeof body.objective !== "string") throw new Error(kind === "swarm" ? "objective required: what is to be done" : "objective required: what should be reached");
+					return send(200, { [kind]: store.set(parts[1], session, body.objective) });
 				} catch (e) {
 					throw new HttpError(400, errText(e));
 				}
@@ -875,7 +796,15 @@ export class HttpServer {
 		}
 	}
 
-	/** DNS rebinding and cross-site requests: only accept a loopback (or configured) Host, never an Origin. */
+	private async reloadAcp<T>(id: string, onError: (e: unknown) => T) {
+		await this.manager.acp.drop(id);
+		await this.manager.reloadModels();
+		const probe = await this.manager.acp.probe(id).catch(onError);
+		await this.manager.reloadModels();
+		const chosen = probe && !(probe as { signIn?: string }).signIn ? await settleModel(this.cfg, this.manager, this.log, `acp-${id}`) : undefined;
+		return { probe, chosen };
+	}
+
 	/** What the code pane says of a conversation's worktree beside its changes: its branch, and how far it is from its base. */
 	private async worktreeLine(agent: string, session: string): Promise<{ branch: string; base: string; ahead: number; behind: number; dirty: number; merged: boolean } | undefined> {
 		const w = await this.manager.worktreeStatus(agent, session).catch(() => undefined);

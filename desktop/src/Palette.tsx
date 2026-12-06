@@ -9,7 +9,7 @@ import { SHOW_IN } from "./FileActions.tsx";
 import { computerWord, isLocalHome, localHomeOf } from "./machines.ts";
 import { useNamedLine } from "./lists.tsx";
 import { store, useModel } from "./model.ts";
-import { ago, baseName, fuzzy, plural, shortcut, tilde } from "./text.ts";
+import { ago, fuzzy, plural, shortcut, tilde } from "./text.ts";
 import { offersAccess, useSettingsIndex } from "./Settings.tsx";
 import { goTo } from "./things.ts";
 import { LABELS, NAV_GROUPS, search } from "./settings-index.ts";

@@ -413,21 +413,22 @@ export class OwnerApi {
 
 	/** A POST request. Undefined: not one of these. `long` is called by a request that takes as long as a person does. */
 	async post(parts: string[], body: any, long: () => void = () => {}): Promise<unknown | undefined> {
-		const at = parts.join("/");
-		const mine = ["settings", "storage/tidy", "storage/clear", "storage/review", "storage/trash/restore", "storage/trash/delete", "storage/trash/empty", "worktrees/remove", "shared", "home/write", "skills", "skills/remove", "skills/folder", "skills/folder/remove", "extensions", "extensions/propose", "extensions/remove", "extensions/update", "schedules", "schedules/remove", "routes", "routes/remove", "decisions", "decisions/remove", "decisions/typesafe", "decisions/typesafe/remove", "sources", "sources/propose", "sources/remove", "models/servers", "models/servers/remove", "models/servers/limit", "models/model", "models/model/set", "models/model/remove", "models/login", "models/logout", "mcp/login", "search/key", "search/key/remove"].includes(at) || (parts[0] === "models" && parts[1] === "login" && parts.length === 3) || (parts[0] === "agents" && parts[2] === "view" && (parts[3] === "write" || parts[3] === "files") && parts.length === 4);
-		if (!mine) return undefined;
 		try {
-			return await this.change(at, parts, body ?? {}, long);
+			return await this.change(parts.join("/"), parts, body ?? {}, long);
 		} catch (e) {
 			// What a checker says is wrong is the caller's to correct.
 			throw e instanceof Refusal ? e : new Refusal(400, errText(e));
 		}
 	}
 
-	private async change(at: string, parts: string[], body: any, long: () => void): Promise<unknown> {
+	private async change(at: string, parts: string[], body: any, long: () => void): Promise<unknown | undefined> {
 		const cfg = this.cfg;
 		const manager = this.manager;
 		const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : undefined);
+		const conflict = <T>(p: Promise<T>): Promise<T> =>
+			p.catch((e) => {
+				throw new Refusal(409, errText(e));
+			});
 
 		if (at === "settings") {
 			const key = String(body.key ?? "");
@@ -455,63 +456,39 @@ export class OwnerApi {
 			const agent = this.agent(body.agent);
 			if (!["caches", "scratch", "trash"].includes(body.what)) throw new Refusal(400, 'what: "caches", "scratch" (the temp folder) or "trash"');
 			long();
-			try {
-				return { freed: await manager.clearStorage(agent.id, body.what) };
-			} catch (e) {
-				throw new Refusal(409, errText(e));
-			}
+			return { freed: await conflict(manager.clearStorage(agent.id, body.what)) };
 		}
 		// Put one trashed item back into its agent's workspace at its original path.
 		if (at === "storage/trash/restore") {
 			const agent = this.agent(body.agent);
 			if (typeof body.path !== "string" || !body.path) throw new Refusal(400, "path required: the item inside the agent's trash folder");
 			long();
-			try {
-				return await manager.restoreTrash(agent.id, body.path);
-			} catch (e) {
-				throw new Refusal(409, errText(e));
-			}
+			return conflict(manager.restoreTrash(agent.id, body.path));
 		}
 		// Permanently delete one item from pine's trash.
 		if (at === "storage/trash/delete") {
 			if (typeof body.agent !== "string" || !body.agent || typeof body.path !== "string" || !body.path) throw new Refusal(400, "agent and path required");
 			long();
-			try {
-				return await manager.deleteTrash(body.agent, body.path);
-			} catch (e) {
-				throw new Refusal(409, errText(e));
-			}
+			return conflict(manager.deleteTrash(body.agent, body.path));
 		}
 		// Permanently empty pine's trash (all agents, or one agent if given).
 		if (at === "storage/trash/empty") {
 			const agent = str(body.agent);
 			long();
-			try {
-				return await manager.emptyTrash(agent);
-			} catch (e) {
-				throw new Refusal(409, errText(e));
-			}
+			return conflict(manager.emptyTrash(agent));
 		}
 		// A worktree no conversation works in any more: folded (its work committed on its branch, the folder gone) or discarded.
 		if (at === "worktrees/remove") {
 			if (typeof body.path !== "string" || !["fold", "discard"].includes(body.how)) throw new Refusal(400, 'path and how required: the worktree\'s folder, and "fold" or "discard"');
 			long();
-			try {
-				return await manager.removeOrphan(body.path, body.how);
-			} catch (e) {
-				throw new Refusal(409, errText(e));
-			}
+			return conflict(manager.removeOrphan(body.path, body.how));
 		}
 
 		// A file of pine's home, changed in the app's file browser: only what `homeEdit` lists as the owner's to change by hand.
 		if (at === "home/write") {
 			if (typeof body.path !== "string" || typeof body.text !== "string") throw new Refusal(400, "path and text required: the file, from the top of pine's home, and what it is to hold");
 			if (Buffer.byteLength(body.text, "utf8") > MAX_EDIT) throw new Refusal(413, `that is too much for one file here (at most ${MAX_EDIT} bytes)`);
-			try {
-				return await homeWrite(homePlaces(cfg), body.path, body.text);
-			} catch (e) {
-				throw new Refusal(409, errText(e));
-			}
+			return conflict(homeWrite(homePlaces(cfg), body.path, body.text));
 		}
 		if (at === "shared") {
 			// One of a fixed list of names, never a path.
@@ -702,13 +679,7 @@ export class OwnerApi {
 		// Decision models: the owner's own hand, with the checks of add_decision_model, remove_decision_model and sign_in.
 		if (at === "decisions") {
 			const input = { name: String(body.name ?? ""), server: body.server ? String(body.server) : undefined, url: body.url ? String(body.url) : undefined, model: body.model ? String(body.model) : undefined, local: body.local === true };
-			const checked = (() => {
-				try {
-					return checkDecision(cfg, input);
-				} catch (e) {
-					throw new Refusal(400, errText(e));
-				}
-			})();
+			const checked = checkDecision(cfg, input);
 			if (checked.needsKey) throw new Refusal(409, "pine is not signed in to TypeSafe: sign in first, with a key from console.typesafe.ai", { signIn: "typesafe" });
 			const key = input.url && typeof body.key === "string" && body.key.trim() ? body.key.trim() : undefined;
 			if (key) manager.sources?.keepOut([key]);
@@ -727,11 +698,7 @@ export class OwnerApi {
 			const key = String(body.key ?? "").trim();
 			if (!key) throw new Refusal(400, "the key is empty");
 			manager.sources?.keepOut([key]);
-			try {
-				await signInTypesafe(cfg, key);
-			} catch (e) {
-				throw new Refusal(409, errText(e));
-			}
+			await conflict(signInTypesafe(cfg, key));
 			return { signedIn: true };
 		}
 		// A web search engine's key (src/search.ts): the same functions as the main agent's sign_in and sign_out.
@@ -743,11 +710,7 @@ export class OwnerApi {
 				const key = String(body.key ?? "").trim();
 				if (!key) throw new Refusal(400, "the key is empty");
 				manager.sources?.keepOut([key]);
-				try {
-					await signInSearch(cfg, engine, key);
-				} catch (e) {
-					throw new Refusal(409, errText(e));
-				}
+				await conflict(signInSearch(cfg, engine, key));
 			}
 			await manager.refreshSessions();
 			return searchState(cfg);
@@ -788,12 +751,7 @@ export class OwnerApi {
 			// How many runs a model takes at a time: a number, or nothing for pine's own limit.
 			// (By its server's name and "model", the id the server gives it.)
 			const known = [...new Set([...listModelServers(cfg.home).flatMap((x) => x.models.map((m) => `${x.name}/${m.id}`)), ...(await manager.availableModels())])];
-			let checked: ReturnType<typeof checkModelLimit>;
-			try {
-				checked = checkModelLimit(known, body.name, body.model, body.limit);
-			} catch (e) {
-				throw new Refusal(400, errText(e));
-			}
+			const checked = checkModelLimit(known, body.name, body.model, body.limit);
 			applyModelLimit(cfg, checked);
 			return { name: checked.name, model: checked.model, ...(checked.limit !== undefined ? { limit: checked.limit } : {}), runs: cfg.limits.maxConcurrentRuns };
 		}
@@ -873,16 +831,12 @@ export class OwnerApi {
 			const base = realish(root);
 			for (const own of [realish(cfg.home), realish(PINE_ROOT)]) if (base === own || isInside(base, own)) throw new Refusal(403, "pine's own files are not changed through a conversation's folder");
 			if (isInside(realish(PINE_ROOT), base)) throw new Refusal(403, "pine's own code is not changed through a conversation's folder");
-			try {
-				if (parts[3] === "write") return await writeText(root, body.path as string, body.text as string);
-				// In the agent's workspace its own files stay where they are; they are edited, not deleted, moved or renamed.
-				const own = base === realish(cfg.agents[parts[1]].workspace) ? WORKSPACE_FILES : [];
-				return await changeFiles(root, body as unknown as FileChange, own);
-			} catch (e) {
-				throw new Refusal(409, errText(e));
-			}
+			if (parts[3] === "write") return conflict(writeText(root, body.path as string, body.text as string));
+			// In the agent's workspace its own files stay where they are; they are edited, not deleted, moved or renamed.
+			const own = base === realish(cfg.agents[parts[1]].workspace) ? WORKSPACE_FILES : [];
+			return conflict(changeFiles(root, body as unknown as FileChange, own));
 		}
-		throw new Refusal(404, "not found");
+		return undefined;
 	}
 }
 

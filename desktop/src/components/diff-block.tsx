@@ -1,4 +1,5 @@
 import { FileCodeIcon } from "lucide-react";
+import { memo, useMemo } from "react";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockLine, CodeBlockTitle } from "@/components/ui/code-block";
 import { parseDiffLines } from "@/lib/diff-lines";
 import { cn } from "@/lib/utils";
@@ -9,8 +10,8 @@ import { cn } from "@/lib/utils";
  * `index.css`; with a header (`language` or `file`), the copy button sits in the header as in
  * `AnswerCode`, and without one it floats on hover/focus as in `Printed`.
  */
-export function DiffBlock({ text, language, file, className, contentClassName }: { text: string; language?: string; file?: string; className?: string; contentClassName?: string }) {
-	const lines = parseDiffLines(text);
+export const DiffBlock = memo(function DiffBlock({ text, language, file, className, contentClassName }: { text: string; language?: string; file?: string; className?: string; contentClassName?: string }) {
+	const lines = useMemo(() => parseDiffLines(text), [text]);
 	const headed = Boolean(file || language);
 	return (
 		<CodeBlock data-diff="" data-language={language || undefined} className={cn("select-text", className)}>
@@ -44,4 +45,4 @@ export function DiffBlock({ text, language, file, className, contentClassName }:
 			</CodeBlockContent>
 		</CodeBlock>
 	);
-}
+});

@@ -45,7 +45,7 @@ import type { AgentInfo, Client, Conversation, GoalInfo, GroupList, SwarmInfo } 
 import { CodePane, PANE_VIEWS, type PaneView } from "./code-pane.ts";
 import { redoText, undoText } from "./undo.ts";
 import { isAudioFile, isImageFile, isVideoFile, mimeOf, Picture, picturesAsText, picturesIn, prepare, prepareSound, prepareVideo, Slot, Sound, type SoundPlayer, soundPlayer, stopSounds, stopVideos, Video } from "./picture.ts";
-import { Answer, c, editorTheme, selectTheme, SPINNER } from "./theme.ts";
+import { Answer, c, editorTheme, selectTheme, SPINNER, tilde } from "./theme.ts";
 import { welcome } from "./welcome.ts";
 
 interface Tab {
@@ -138,7 +138,6 @@ const SIDE_BY_SIDE = 100;
 
 const RULE = Array.from({ length: 400 }, () => c.gray("│"));
 
-const tilde = (p: string) => (p === os.homedir() ? "~" : p.startsWith(`${os.homedir()}/`) ? `~${p.slice(os.homedir().length)}` : p);
 /** What a tab keeps of a conversation's worktree. */
 const brief = (w: { branch: string; base: string } | null | undefined) => (w ? { branch: w.branch, base: w.base } : undefined);
 /** "--worktree" (or "-w") among a command's words, and the rest. */
@@ -2667,8 +2666,8 @@ export class PineTui {
 		}
 		if (matchesKey(data, "escape") && this.active.running.size) return void this.stopRunning(this.active), true;
 		// Between two rounds of a goal nothing runs, but the next round is about to start: esc holds it back.
-		if (matchesKey(data, "escape") && this.active.goal?.status === "active") return void this.goal("pause").catch((e) => this.flash(errText(e))), true;
-		if (matchesKey(data, "escape") && this.active.swarm?.status === "active") return void this.swarm("pause").catch((e) => this.flash(errText(e))), true;
+		if (matchesKey(data, "escape") && this.active.goal?.status === "active") return void this.loopCmd("goal", "pause").catch((e) => this.flash(errText(e))), true;
+		if (matchesKey(data, "escape") && this.active.swarm?.status === "active") return void this.loopCmd("swarm", "pause").catch((e) => this.flash(errText(e))), true;
 		if (matchesKey(data, "tab") && empty) return this.cycle(1), true;
 		// As in Claude Code and opencode: shift+tab steps through the modes.
 		if (matchesKey(data, "shift+tab") && empty && this.active.kind === "chat") {
@@ -2883,41 +2882,47 @@ export class PineTui {
 		return t.mode ?? this.agents.find((a) => a.id === t.agent)?.mode ?? "auto";
 	}
 
+	private async pickSetting(
+		title: string,
+		override: string | undefined,
+		def: string | undefined,
+		options: SelectItem[],
+		current: string | undefined,
+		apply: (t: Tab, picked: string) => Promise<void>,
+	): Promise<void> {
+		const t = this.active;
+		if (t.kind !== "chat") return;
+		const items: SelectItem[] = [
+			...(override && def ? [{ value: "default", label: "default", description: `${t.agent}'s default (${def})` }] : []),
+			...options.map((o) => ({
+				...o,
+				description: o.value === def ? (o.description ? `${o.description} (${t.agent}'s default)` : `${t.agent}'s default`) : o.description,
+			})),
+		];
+		const picked = await this.pick(`${title} for ${t.agent} · ${t.session}`, items, current);
+		if (picked) await apply(t, picked);
+	}
+
 	private async pickModel(): Promise<void> {
 		const t = this.active;
 		if (t.kind !== "chat") return;
 		const info = this.agents.find((a) => a.id === t.agent)!;
-		const models = await this.client.models();
-		const items = [
-			...(t.model && info.model ? [{ value: "default", label: "default", description: `${t.agent}'s default (${info.model})` }] : []),
-			...models.map((m) => ({ value: m, label: m, description: m === info.model ? `${t.agent}'s default` : undefined })),
-		];
-		const model = await this.pick(`Model for ${t.agent} · ${t.session}`, items, this.modelOf(t));
-		if (model) await this.run(`model ${model}`);
+		const models = (await this.client.models()).map((m) => ({ value: m, label: m }));
+		await this.pickSetting("Model", t.model, info.model, models, this.modelOf(t), async (_t, model) => this.run(`model ${model}`));
 	}
 
 	private async pickReasoning(): Promise<void> {
 		const t = this.active;
 		if (t.kind !== "chat") return;
 		const info = this.agents.find((a) => a.id === t.agent)!;
-		const items = [
-			...(t.reasoning ? [{ value: "default", label: "default", description: `${t.agent}'s default (${info.thinking})` }] : []),
-			...REASONING_ITEMS.map((r) => ({ ...r, description: r.value === info.thinking ? `${r.description} (${t.agent}'s default)` : r.description })),
-		];
-		const level = await this.pick(`Reasoning for ${t.agent} · ${t.session}`, items, this.thinkingOf(t));
-		if (level) await this.run(`reasoning ${level}`);
+		await this.pickSetting("Reasoning", t.reasoning, info.thinking, REASONING_ITEMS, this.thinkingOf(t), async (_t, level) => this.run(`reasoning ${level}`));
 	}
 
 	private async pickMode(): Promise<void> {
 		const t = this.active;
 		if (t.kind !== "chat") return;
 		const info = this.agents.find((a) => a.id === t.agent)!;
-		const items = [
-			...(t.mode ? [{ value: "default", label: "default", description: `${t.agent}'s default (${info.mode})` }] : []),
-			...MODE_ITEMS.map((m) => ({ ...m, description: m.value === info.mode ? `${m.description} (${t.agent}'s default)` : m.description })),
-		];
-		const mode = await this.pick(`Mode for ${t.agent} · ${t.session}`, items, this.modeOf(t));
-		if (mode) await this.setMode(t, mode);
+		await this.pickSetting("Mode", t.mode, info.mode, MODE_ITEMS, this.modeOf(t), (tab, mode) => this.setMode(tab, mode));
 	}
 
 	private isTainted(t: Tab): boolean {
@@ -3277,23 +3282,13 @@ export class PineTui {
 			},
 			{
 				name: "goal", description: "Keep the agent working until something is reached; /goal alone shows where it stands", argumentHint: "[objective|pause|resume|clear]",
-				getArgumentCompletions: (prefix) =>
-					[
-						{ value: "pause", label: "pause", description: "no further rounds until /goal resume" },
-						{ value: "resume", label: "resume", description: "go on with a goal that stopped" },
-						{ value: "clear", label: "clear", description: "take the goal off this conversation" },
-					].filter((w) => prefix.trim() !== "" && w.value.startsWith(prefix.trim().toLowerCase())),
-				run: (args) => this.goal(args.trim()),
+				getArgumentCompletions: (prefix) => this.loopCompletions("goal", prefix),
+				run: (args) => this.loopCmd("goal", args.trim()),
 			},
 			{
 				name: "swarm", description: "Have the agent lead a job: sub-agents work it through on the board, and the answer is checked; /swarm alone shows where it stands", argumentHint: "[what is to be done|pause|resume|clear]",
-				getArgumentCompletions: (prefix) =>
-					[
-						{ value: "pause", label: "pause", description: "no further rounds until /swarm resume" },
-						{ value: "resume", label: "resume", description: "go on with a swarm that stopped" },
-						{ value: "clear", label: "clear", description: "take the swarm off this conversation; its board stays" },
-					].filter((w) => prefix.trim() !== "" && w.value.startsWith(prefix.trim().toLowerCase())),
-				run: (args) => this.swarm(args.trim()),
+				getArgumentCompletions: (prefix) => this.loopCompletions("swarm", prefix),
+				run: (args) => this.loopCmd("swarm", args.trim()),
 			},
 			{ name: "stop", description: "Stop what the agent is doing (also: esc)", run: () => (this.active.running.size ? this.stopRunning(this.active) : this.flash("nothing is running")) },
 			{
@@ -3338,15 +3333,7 @@ export class PineTui {
 			},
 			{
 				name: "mode", description: "How much this conversation may do without asking", argumentHint: "[auto|safe|manual|bypass|plan|default]",
-				getArgumentCompletions: (prefix) =>
-					[
-						{ value: "auto", label: "auto", description: "no sandbox: shell and files reach your whole account; critical actions are checked" },
-						{ value: "safe", label: "safe", description: "work freely inside the sandbox, ask for the rest" },
-						{ value: "manual", label: "manual", description: "inside the sandbox, and ask before each action" },
-						{ value: "bypass", label: "bypass", description: "no sandbox, and never ask" },
-						{ value: "plan", label: "plan", description: "look and plan only; nothing is changed or sent" },
-						{ value: "default", label: "default", description: "use the agent's default mode" },
-					].filter((m) => m.value.startsWith(prefix.trim())),
+				getArgumentCompletions: (prefix) => [...MODE_ITEMS, { value: "default", label: "default", description: "use the agent's default mode" }].filter((m) => m.value.startsWith(prefix.trim())),
 				run: async (args) => {
 					const t = chat();
 					if (!t) return;
@@ -3747,8 +3734,7 @@ export class PineTui {
 		// Something changed on a board: the pane reads it again while it shows the boards.
 		if (e.topic === "pine/board") return void (this.codeOpen && this.code.view === "board" && this.code.touch());
 		if (ns !== "agent") return;
-		if (kind === "goal") return this.goalEvent(p);
-		if (kind === "swarm") return this.swarmEvent(p);
+		if (kind === "goal" || kind === "swarm") return this.loopEvent(kind, p);
 
 		// A tab on one task follows that task and whatever it starts itself.
 		for (const t of this.tabs) {
@@ -3882,18 +3868,15 @@ export class PineTui {
 		this.tui.requestRender();
 	}
 
-	private goalEvent(p: any): void {
-		for (const tab of this.tabs) {
-			if (tab.kind !== "chat" || tab.agent !== p.agent || tab.session !== p.session) continue;
-			tab.goal = p.event === "cleared" ? undefined : (p as GoalInfo);
-			this.say(tab, this.goalLine(p as GoalInfo));
-			if (tab !== this.active) tab.unread = true;
-		}
-		this.tui.requestRender();
+	private loopCompletions(kind: "goal" | "swarm", prefix: string): AutocompleteItem[] {
+		const p = prefix.trim().toLowerCase();
+		if (!p) return [];
+		return [
+			{ value: "pause", label: "pause", description: `no further rounds until /${kind} resume` },
+			{ value: "resume", label: "resume", description: `go on with a ${kind} that stopped` },
+			{ value: "clear", label: "clear", description: kind === "swarm" ? "take the swarm off this conversation; its board stays" : "take the goal off this conversation" },
+		].filter((w) => w.value.startsWith(p));
 	}
-
-	// ---- swarms ------------------------------------------------------------------------------------
-	// Like a goal, the daemon keeps a swarm and decides everything about it (src/swarm.ts).
 
 	/** One line on where a swarm stands; `full` adds the job. */
 	private swarmLine(s: SwarmInfo, full = false): string {
@@ -3901,55 +3884,39 @@ export class PineTui {
 		return `${mark} ${c.bold("swarm")} ${c.gray(s.note)}${full ? `\n${c.gray(`  the job: ${short(oneLine(s.objective), 300)}`)}` : ""}`;
 	}
 
-	private swarmEvent(p: any): void {
+	private loopEvent(kind: "goal" | "swarm", p: any): void {
 		for (const tab of this.tabs) {
 			if (tab.kind !== "chat" || tab.agent !== p.agent || tab.session !== p.session) continue;
-			tab.swarm = p.event === "cleared" ? undefined : (p as SwarmInfo);
-			this.say(tab, this.swarmLine(p as SwarmInfo));
+			if (kind === "goal") {
+				tab.goal = p.event === "cleared" ? undefined : (p as GoalInfo);
+				this.say(tab, this.goalLine(p as GoalInfo));
+			} else {
+				tab.swarm = p.event === "cleared" ? undefined : (p as SwarmInfo);
+				this.say(tab, this.swarmLine(p as SwarmInfo));
+			}
 			if (tab !== this.active) tab.unread = true;
 		}
 		this.tui.requestRender();
 	}
 
-	/** /swarm: show it, start one, or pause, resume or clear it. All of it is the daemon's doing. */
-	private async swarm(arg: string): Promise<void> {
+	/** /goal and /swarm: show it, start one, or pause, resume or clear it. All of it is the daemon's doing. */
+	private async loopCmd(kind: "goal" | "swarm", arg: string): Promise<void> {
 		const t = this.active;
 		if (t.kind !== "chat") return this.flash("switch to a conversation tab first");
 		const word = arg.toLowerCase();
 		if (!arg) {
+			if (kind === "goal") {
+				t.goal = (await this.client.goal(t.agent, t.session)).goal;
+				return void this.say(t, t.goal ? this.goalLine(t.goal, true) : c.gray("this conversation has no goal · /goal <what should be reached> sets one, and the agent works until it is met"));
+			}
 			t.swarm = (await this.client.swarm(t.agent, t.session)).swarm;
 			return void this.say(t, t.swarm ? this.swarmLine(t.swarm, true) : c.gray("this conversation has no swarm · /swarm <what is to be done> starts one: the agent hands the job out to sub-agents on the board, and the result is checked before it tells you it is done"));
 		}
+		const set = (body: { objective: string } | { action: "pause" | "resume" | "clear" }) =>
+			kind === "goal" ? this.client.setGoal(t.agent, t.session, body) : this.client.setSwarm(t.agent, t.session, body);
 		if (word === "pause" || word === "resume" || word === "clear") {
-			const done = await this.client.setSwarm(t.agent, t.session, { action: word });
-			if (word === "clear" && !done.cleared) this.flash("this conversation has no swarm");
-			return;
-		}
-		// The first round is the job itself, sent as a message of yours.
-		this.user(t, arg);
-		t.awaiting.push(arg);
-		t.scroll.scrollToEnd();
-		try {
-			await this.client.setSwarm(t.agent, t.session, { objective: arg });
-		} catch (e) {
-			t.awaiting = t.awaiting.filter((a) => a !== arg);
-			this.say(t, c.red(`✗ no swarm started: ${errText(e)}`));
-		}
-	}
-
-	/** /goal: show it, set it, or pause, resume or clear it. All of it is the daemon's doing. */
-	private async goal(arg: string): Promise<void> {
-		const t = this.active;
-		if (t.kind !== "chat") return this.flash("switch to a conversation tab first");
-		const word = arg.toLowerCase();
-		if (!arg) {
-			t.goal = (await this.client.goal(t.agent, t.session)).goal;
-			return void this.say(t, t.goal ? this.goalLine(t.goal, true) : c.gray("this conversation has no goal · /goal <what should be reached> sets one, and the agent works until it is met"));
-		}
-		if (word === "pause" || word === "resume" || word === "clear") {
-			// What changes is drawn when the daemon reports it.
-			const done = await this.client.setGoal(t.agent, t.session, { action: word });
-			if (word === "clear" && !done.cleared) this.flash("this conversation has no goal");
+			const done = await set({ action: word });
+			if (word === "clear" && !done.cleared) this.flash(`this conversation has no ${kind}`);
 			return;
 		}
 		// The first round is the objective itself, sent as a message of yours.
@@ -3957,10 +3924,10 @@ export class PineTui {
 		t.awaiting.push(arg);
 		t.scroll.scrollToEnd();
 		try {
-			await this.client.setGoal(t.agent, t.session, { objective: arg });
+			await set({ objective: arg });
 		} catch (e) {
 			t.awaiting = t.awaiting.filter((a) => a !== arg);
-			this.say(t, c.red(`✗ no goal set: ${errText(e)}`));
+			this.say(t, c.red(kind === "goal" ? `✗ no goal set: ${errText(e)}` : `✗ no swarm started: ${errText(e)}`));
 		}
 	}
 

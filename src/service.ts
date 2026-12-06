@@ -20,8 +20,9 @@ export interface Service {
 	stop(): Promise<void>;
 }
 
+let _version: string | undefined;
 /** The version of the pine this process runs. */
-export const pineVersion = (): string => String(JSON.parse(fs.readFileSync(path.join(PINE_ROOT, "package.json"), "utf8")).version);
+export const pineVersion = (): string => (_version ??= String(JSON.parse(fs.readFileSync(path.join(PINE_ROOT, "package.json"), "utf8")).version));
 
 const reachable = async (url: string, headers?: Record<string, string>) => {
 	try {

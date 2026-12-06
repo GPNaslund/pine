@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isInside } from "./security.ts";
 
 // The agent sandbox on Linux, built with bubblewrap (bwrap).
 //
@@ -50,7 +51,6 @@ export interface Jail {
 	fixed?: string[];
 }
 
-const isInside = (root: string, p: string) => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 const exists = (p: string) => {
 	try {
 		fs.lstatSync(p);

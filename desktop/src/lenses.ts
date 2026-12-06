@@ -194,8 +194,6 @@ export function activityFirst(agents: string[], standing: (agent: string) => Sta
 
 export const projectKey = (folder: string) => `project:${folder}`;
 
-export const worktreeKey = (path: string) => `worktree:${path}`;
-
 export interface Entry {
 	agent: string;
 	c: Conversation;
@@ -225,16 +223,20 @@ export const DAY_LABEL: Record<Day, string> = {
 	never: "Not used yet",
 };
 
-export function dayOf(ts: number, now: number): Day {
+function dayOfStart(ts: number, start: number): Day {
 	// A conversation nothing was said in yet (an agent's own one, before its first message) has no day.
 	if (ts <= 0) return "never";
-	const midnight = new Date(now);
-	midnight.setHours(0, 0, 0, 0);
-	const start = midnight.getTime();
 	if (ts >= start) return "today";
 	if (ts >= start - DAY_MS) return "yesterday";
 	if (ts >= start - 6 * DAY_MS) return "week";
 	return "earlier";
+}
+
+export function dayOf(ts: number, now: number): Day {
+	if (ts <= 0) return "never";
+	const midnight = new Date(now);
+	midnight.setHours(0, 0, 0, 0);
+	return dayOfStart(ts, midnight.getTime());
 }
 
 /**
@@ -259,7 +261,14 @@ export interface EntrySection {
 /** By time: each day, from today back, in the order given in each (the newest first without one). Empty days are left out. (What is pinned is above every grouping: `Store.pinnedEntries`.) */
 export function timeSections(entries: Entry[], now: number, order: EntryOrder = newestFirst): EntrySection[] {
 	const sorted = [...entries].sort(order);
-	return DAYS.map((day) => ({ key: day, label: DAY_LABEL[day], entries: sorted.filter((e) => dayOf(e.c.last, now) === day) })).filter((s) => s.entries.length > 0);
+	const midnight = new Date(now);
+	midnight.setHours(0, 0, 0, 0);
+	const start = midnight.getTime();
+	const buckets: Record<Day, Entry[]> = { today: [], yesterday: [], week: [], earlier: [], never: [] };
+	for (const e of sorted) buckets[dayOfStart(e.c.last, start)].push(e);
+	const out: EntrySection[] = [];
+	for (const day of DAYS) if (buckets[day].length) out.push({ key: day, label: DAY_LABEL[day], entries: buckets[day] });
+	return out;
 }
 
 /** One list in the order given (the newest first without one), without a label; nothing when there is nothing. */
@@ -277,14 +286,20 @@ export interface Threaded {
 function threaded(rows: Conversation[]): Threaded[] {
 	const names = new Set(rows.map((c) => c.session));
 	const kids = new Map<string, Conversation[]>();
-	for (const c of rows) if (c.branch && names.has(c.branch.from) && c.branch.from !== c.session) kids.set(c.branch.from, [...(kids.get(c.branch.from) ?? []), c]);
+	for (const c of rows) {
+		if (!c.branch || !names.has(c.branch.from) || c.branch.from === c.session) continue;
+		let list = kids.get(c.branch.from);
+		if (!list) kids.set(c.branch.from, (list = []));
+		list.push(c);
+	}
 	const out: Threaded[] = [];
 	const seen = new Set<string>();
 	const put = (c: Conversation, depth: number) => {
 		if (seen.has(c.session)) return;
 		seen.add(c.session);
 		out.push({ c, depth });
-		for (const k of [...(kids.get(c.session) ?? [])].sort((x, y) => y.last - x.last)) put(k, depth + 1);
+		const children = kids.get(c.session);
+		if (children) for (const k of [...children].sort((x, y) => y.last - x.last)) put(k, depth + 1);
 	};
 	for (const c of rows) if (!(c.branch && names.has(c.branch.from))) put(c, 0);
 	for (const c of rows) put(c, 0);
@@ -308,16 +323,29 @@ export interface AgentBody {
  */
 export function agentBody(rows: Conversation[], grouping: GroupList, titleOf: (session: string) => string, keep?: (c: Conversation) => boolean, sort: Sort = { by: grouping.order === "name" ? "name" : "last", up: grouping.order === "name" }): AgentBody {
 	const names = grouping.groups.map((g) => g.name);
-	const kept = keep ? rows.filter(keep) : rows;
-	const groupOf = (c: Conversation) => (c.group && names.includes(c.group) ? c.group : undefined);
+	const nameSet = new Set(names);
+	const byGroup = new Map<string, Conversation[]>();
+	const latestByGroup = new Map<string, number>();
+	for (const name of names) {
+		byGroup.set(name, []);
+		latestByGroup.set(name, -1);
+	}
+	const looseRows: Conversation[] = [];
+	for (const c of rows) {
+		if (keep && !keep(c)) continue;
+		if (c.group && nameSet.has(c.group)) {
+			byGroup.get(c.group)!.push(c);
+			if (c.last > (latestByGroup.get(c.group) ?? -1)) latestByGroup.set(c.group, c.last);
+		} else {
+			looseRows.push(c);
+		}
+	}
 	const inOrder = compareBy<Conversation>(sort, (c) => c.last, (c) => titleOf(c.session));
 	// In every list what is pinned first, then the order.
 	const ordered = (cs: Conversation[]) => [...cs].sort((x, y) => Number(y.pinned) - Number(x.pinned) || inOrder(x, y));
-	const members = (name: string) => kept.filter((c) => groupOf(c) === name);
-	const latest = (name: string) => Math.max(-1, ...members(name).map((c) => c.last));
-	const order = [...names].sort(compareBy<string>(sort, latest, (name) => name));
-	const groups = order.map((name) => ({ name, rows: threaded(ordered(members(name))) })).filter((g) => !keep || g.rows.length);
-	const loose = threaded(ordered(kept.filter((c) => !groupOf(c))));
+	const order = [...names].sort(compareBy<string>(sort, (name) => latestByGroup.get(name) ?? -1, (name) => name));
+	const groups = order.map((name) => ({ name, rows: threaded(ordered(byGroup.get(name)!)) })).filter((g) => !keep || g.rows.length);
+	const loose = threaded(ordered(looseRows));
 	return { head: [], groups, rest: loose };
 }
 
@@ -376,20 +404,25 @@ export function projectEntries(project: Project): Entry[] {
 }
 
 export function projects(entries: Entry[]): Project[] {
-	const folderOf = (e: Entry) => e.c.worktree?.repo ?? e.c.folder;
-	const folders = [...new Set(entries.flatMap((e) => folderOf(e) ?? []))];
-	return folders
-		.map((folder) => {
-			const members = entries.filter((e) => folderOf(e) === folder);
-			return {
-				folder,
-				entries: [...members].sort(newestFirst),
-				worktrees: worktreeGroups(members),
-				count: members.length,
-				last: newest(members),
-			};
-		})
-		.sort((x, y) => y.last - x.last);
+	const byFolder = new Map<string, Entry[]>();
+	for (const e of entries) {
+		const folder = e.c.worktree?.repo ?? e.c.folder;
+		if (!folder) continue;
+		let list = byFolder.get(folder);
+		if (!list) byFolder.set(folder, (list = []));
+		list.push(e);
+	}
+	const out: Project[] = [];
+	for (const [folder, members] of byFolder) {
+		out.push({
+			folder,
+			entries: [...members].sort(newestFirst),
+			worktrees: worktreeGroups(members),
+			count: members.length,
+			last: newest(members),
+		});
+	}
+	return out.sort((x, y) => y.last - x.last);
 }
 
 /** Pinned first, the order kept otherwise. */

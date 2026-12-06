@@ -69,6 +69,15 @@ export function isSkillSubmenu(text: string): boolean {
 	return /^\/skill:(?:[^\s]*:)?$/i.test(text.trim());
 }
 
+const skillLeaf = (s: SkillEntry): SkillSuggestion => {
+	const target = s.fromExtension ? `skill:${s.fromExtension}:${s.name}` : `skill:${s.name}`;
+	return {
+		value: target,
+		label: `/${target}${s.argumentHint ? ` ${s.argumentHint}` : ""}`,
+		about: s.description,
+	};
+};
+
 /**
  * Compute `/skill:` suggestions for the text before the cursor.
  * Returns `undefined` when the cursor is not in a `/skill:` token.
@@ -92,14 +101,6 @@ export function suggestSkills(skills: SkillEntry[], before: string): SkillSugges
 	const packs = [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([ext, list]) => [ext, [...list].sort((a, b) => a.name.localeCompare(b.name))] as const);
 	plain.sort((a, b) => a.name.localeCompare(b.name));
 
-	const leaf = (s: SkillEntry): SkillSuggestion => {
-		const target = s.fromExtension ? `skill:${s.fromExtension}:${s.name}` : `skill:${s.name}`;
-		return {
-			value: target,
-			label: `/${target}${s.argumentHint ? ` ${s.argumentHint}` : ""}`,
-			about: s.description,
-		};
-	};
 	const packItem = (ext: string, list: readonly SkillEntry[]): SkillSuggestion => ({
 		value: `skill:${ext}:`,
 		label: `/skill:${ext}:`,
@@ -115,24 +116,24 @@ export function suggestSkills(skills: SkillEntry[], before: string): SkillSugges
 		const exact = packs.filter(([ext]) => ext.toLowerCase() === extQ);
 		const matchedPacks = exact.length ? exact : packs.filter(([ext]) => ext.toLowerCase().startsWith(extQ));
 		const inPacks = matchedPacks.flatMap(([, list]) => list);
-		if (!skillQ) return inPacks.map(leaf);
+		if (!skillQ) return inPacks.map(skillLeaf);
 		const prefix = inPacks.filter((s) => s.name.toLowerCase().startsWith(skillQ));
 		const contains = inPacks.filter((s) => !s.name.toLowerCase().startsWith(skillQ) && s.name.toLowerCase().includes(skillQ));
-		return [...prefix, ...contains].map(leaf);
+		return [...prefix, ...contains].map(skillLeaf);
 	}
 
 	// Level 1: `/skill:` or `/skill:<query>`
 	const q = rest.toLowerCase();
-	if (!q) return [...packs.map(([ext, list]) => packItem(ext, list)), ...plain.map(leaf)];
+	if (!q) return [...packs.map(([ext, list]) => packItem(ext, list)), ...plain.map(skillLeaf)];
 
 	const packSkills = packs.flatMap(([, list]) => list);
 	const ordered: SkillSuggestion[] = [
 		...packs.filter(([ext]) => ext.toLowerCase().startsWith(q)).map(([ext, list]) => packItem(ext, list)),
-		...plain.filter((s) => s.name.toLowerCase().startsWith(q)).map(leaf),
-		...packSkills.filter((s) => s.name.toLowerCase().startsWith(q)).map(leaf),
+		...plain.filter((s) => s.name.toLowerCase().startsWith(q)).map(skillLeaf),
+		...packSkills.filter((s) => s.name.toLowerCase().startsWith(q)).map(skillLeaf),
 		...packs.filter(([ext]) => !ext.toLowerCase().startsWith(q) && ext.toLowerCase().includes(q)).map(([ext, list]) => packItem(ext, list)),
-		...plain.filter((s) => !s.name.toLowerCase().startsWith(q) && s.name.toLowerCase().includes(q)).map(leaf),
-		...packSkills.filter((s) => !s.name.toLowerCase().startsWith(q) && s.name.toLowerCase().includes(q)).map(leaf),
+		...plain.filter((s) => !s.name.toLowerCase().startsWith(q) && s.name.toLowerCase().includes(q)).map(skillLeaf),
+		...packSkills.filter((s) => !s.name.toLowerCase().startsWith(q) && s.name.toLowerCase().includes(q)).map(skillLeaf),
 	];
 	const seen = new Set<string>();
 	return ordered.filter((item) => (seen.has(item.value) ? false : (seen.add(item.value), true)));
@@ -146,17 +147,9 @@ export function suggestSkills(skills: SkillEntry[], before: string): SkillSugges
 export function searchSkillsForSlash(skills: SkillEntry[], query: string): SkillSuggestion[] {
 	const q = query.trim().toLowerCase();
 	if (!q) return [];
-	const leaf = (s: SkillEntry): SkillSuggestion => {
-		const target = s.fromExtension ? `skill:${s.fromExtension}:${s.name}` : `skill:${s.name}`;
-		return {
-			value: target,
-			label: `/${target}${s.argumentHint ? ` ${s.argumentHint}` : ""}`,
-			about: s.description,
-		};
-	};
 	const sorted = [...skills].sort((a, b) => a.name.localeCompare(b.name) || (a.fromExtension ?? "").localeCompare(b.fromExtension ?? ""));
 	const prefix = sorted.filter((s) => s.name.toLowerCase().startsWith(q));
 	const contains = sorted.filter((s) => !s.name.toLowerCase().startsWith(q) && (s.name.toLowerCase().includes(q) || (s.fromExtension ?? "").toLowerCase().includes(q)));
 	const seen = new Set<string>();
-	return [...prefix, ...contains].map(leaf).filter((item) => (seen.has(item.value) ? false : (seen.add(item.value), true)));
+	return [...prefix, ...contains].map(skillLeaf).filter((item) => (seen.has(item.value) ? false : (seen.add(item.value), true)));
 }

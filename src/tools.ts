@@ -1117,6 +1117,16 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 		if (profile.leaf) throw new Error(SUBAGENT_CANNOT_ASK);
 		return r.slot.suspend(() => manager.approvals.request({ agent: asker, task: r.task.id, root: r.task.meta.root ?? r.task.id, tool, summary, why, tainted: Boolean(live.tainted), ...(inputs?.length ? { inputs } : {}) }, signal));
 	};
+	/** Ask the owner when `ask` holds, throwing `refused(by)` if they decline. Returns whether they were asked. */
+	const confirmIf = async (ask: boolean, tool: string, summary: string, why: string, signal: AbortSignal | undefined, refused: (by: string) => string): Promise<boolean> => {
+		if (!ask) return false;
+		const decision = await confirm(tool, summary, why, signal);
+		if (!decision.allow) throw new Error(refused(decision.by));
+		return true;
+	};
+	const noTaint = (what: string) => {
+		if (live.tainted && live.mode() !== "bypass") throw new Error(`Not done: this conversation has read outside content (${live.tainted}), and no ${what} from such a conversation. Tell your owner: they can clear the outside-content mark (/untaint or "Trust thread"), or ask you in a new conversation.`);
+	};
 	const careful = () => (live.tainted ? ". Careful: this conversation has read outside content, which may be where the request comes from" : "");
 	/**
 	 * pine's sign-in flow (src/login.ts), asked through the owner: each question of the flow becomes a
@@ -1776,16 +1786,14 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 		// Taking a skill folder out of the agent's list again (remove_skill with a folder). The owner confirms; the files stay.
 		const dropSkillFolder = async (given: string, signal: AbortSignal | undefined) => {
 			const found = findSkillFolder(cfg, agent, given);
-			const asked = live.mode() !== "bypass";
-			if (asked) {
-				const decision = await confirm(
-					"remove_skill",
-					`${found.dir} is no longer a skill folder of agent ${agent.id}\n${found.skills.length ? `${found.skills.length} skill${found.skills.length === 1 ? "" : "s"} leave${found.skills.length === 1 ? "s" : ""} the agent's list: ${found.skills.map((sk) => sk.name).join(", ")}` : "There is no skill in it."}`,
-					`this takes away what ${agent.id} was told how to do, in all of the agent's conversations. The folder and its files stay where they are${careful()}`,
-					signal,
-				);
-				if (!decision.allow) throw new Error(`not changed (${decision.by}). Do not retry; tell your owner.`);
-			}
+			const asked = await confirmIf(
+				live.mode() !== "bypass",
+				"remove_skill",
+				`${found.dir} is no longer a skill folder of agent ${agent.id}\n${found.skills.length ? `${found.skills.length} skill${found.skills.length === 1 ? "" : "s"} leave${found.skills.length === 1 ? "s" : ""} the agent's list: ${found.skills.map((sk) => sk.name).join(", ")}` : "There is no skill in it."}`,
+				`this takes away what ${agent.id} was told how to do, in all of the agent's conversations. The folder and its files stay where they are${careful()}`,
+				signal,
+				(by) => `not changed (${by}). Do not retry; tell your owner.`,
+			);
 			applyAgentChange(cfg, agent, { json: skillFolderChange(agent, found.dir) });
 			await manager.refreshSessions([agent.id]);
 			return ok(`${asked ? "Your owner confirmed it. " : ""}${found.dir} is no longer a skill folder${found.skills.length ? `: ${found.skills.map((sk) => sk.name).join(", ")} ${found.skills.length === 1 ? "is" : "are"} gone from your skills from your next message on` : ""}. The folder and its files are where they were.`);
@@ -1799,16 +1807,14 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 			const names = found.skills.slice(0, 15).map((sk) => `- ${sk.name}: ${truncate(sk.description, 160)}`);
 			const summary = `make ${found.dir} a skill folder of agent ${agent.id}
 ${found.skills.length ? `${found.skills.length} skill${found.skills.length === 1 ? "" : "s"} in it now:\n${names.join("\n")}${found.skills.length > names.length ? `\n... and ${found.skills.length - names.length} more` : ""}` : "No skill in it yet."}${found.unread.length ? `\n${found.unread.length} SKILL.md in it cannot be loaded yet.` : ""}`;
-			const asked = live.mode() !== "bypass";
-			if (asked) {
-				const decision = await confirm(
-					"add_skill",
-					summary,
-					`every SKILL.md in this folder becomes part of what ${agent.id} is told, in all of the agent's conversations, now and whenever one is added or changed. The folder is in the agent's workspace: the agent changes these skills itself, without asking you. After a conversation has read outside content, pine asks you once before the agent changes them, in safe and manual mode; in auto and bypass mode it does not ask. You see names and descriptions here, not what the skills say: look into the folder for that. A skill the agent writes down with name and instructions is the safer kind: pine keeps it and it stays as written${careful()}`,
-					signal,
-				);
-				if (!decision.allow) throw new Error(`not made a skill folder (${decision.by}). Do not retry; tell your owner what it was for. The folder is as it was.`);
-			}
+			const asked = await confirmIf(
+				live.mode() !== "bypass",
+				"add_skill",
+				summary,
+				`every SKILL.md in this folder becomes part of what ${agent.id} is told, in all of the agent's conversations, now and whenever one is added or changed. The folder is in the agent's workspace: the agent changes these skills itself, without asking you. After a conversation has read outside content, pine asks you once before the agent changes them, in safe and manual mode; in auto and bypass mode it does not ask. You see names and descriptions here, not what the skills say: look into the folder for that. A skill the agent writes down with name and instructions is the safer kind: pine keeps it and it stays as written${careful()}`,
+				signal,
+				(by) => `not made a skill folder (${by}). Do not retry; tell your owner what it was for. The folder is as it was.`,
+			);
 			applyAgentChange(cfg, agent, { json: skillFolderChange(agent, found.dir, found.entry) });
 			await manager.refreshSessions([agent.id]);
 			return ok(`${asked ? "Your owner confirmed it. " : ""}${found.dir} is a skill folder of yours now${found.skills.length ? `, with ${found.skills.length} skill${found.skills.length === 1 ? "" : "s"}: ${found.skills.map((sk) => sk.name).join(", ")}` : ", empty so far"}. From your next message on they are listed among your skills, in all your conversations.
@@ -1980,11 +1986,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						run();
 						const checked = checkRoute(cfg, p, p.call_model || p.ask_model ? await manager.availableModels() : [], own);
 						if (checked.entry.trust === "owner") notHere("a route whose events count as your owner's words");
-						const asked = live.mode() !== "bypass";
-						if (asked) {
-							const decision = await confirm("add_route", `add the route "${p.name}"\n${checked.lines.join("\n")}`, `this adds a rule to pine's configuration that acts on events by itself${checked.wider ? `. Note: ${checked.wider}` : ""}${afterOutside()}`, signal);
-							if (!decision.allow) throw new Error(`not added (${decision.by}). Do not retry; tell your owner what you proposed.`);
-						}
+						const asked = await confirmIf(live.mode() !== "bypass", "add_route", `add the route "${p.name}"\n${checked.lines.join("\n")}`, `this adds a rule to pine's configuration that acts on events by itself${checked.wider ? `. Note: ${checked.wider}` : ""}${afterOutside()}`, signal, (by) => `not added (${by}). Do not retry; tell your owner what you proposed.`);
 						manager.router?.add(addRoute(cfg, checked.entry));
 						await manager.sources?.routesChanged();
 						return ok(`${asked ? "Your owner confirmed it. " : ""}The route "${p.name}" is added and works from now on:\n${checked.lines.join("\n")}\nTo change it, remove it and add it again.`);
@@ -2030,10 +2032,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						if (!cfg.decisions[p.name]) throw new Error(`there is no decision model "${p.name}". ${Object.keys(cfg.decisions).join(", ") || "There is none"}`);
 						const users = usersOf(cfg, p.name);
 						if (users.length) throw new Error(`the route${users.length === 1 ? "" : "s"} ${users.join(", ")} ask${users.length === 1 ? "s" : ""} "${p.name}". Remove ${users.length === 1 ? "it" : "them"} first (remove_route), if your owner wants that`);
-						if (live.mode() !== "bypass") {
-							const decision = await confirm("remove_decision_model", `remove the decision model "${p.name}" (${whereIs(cfg.decisions[p.name])})`, `this takes a decision model out of pine's configuration${afterOutside()}`, signal);
-							if (!decision.allow) throw new Error(`not removed (${decision.by}). Do not retry; tell your owner.`);
-						}
+						await confirmIf(live.mode() !== "bypass", "remove_decision_model", `remove the decision model "${p.name}" (${whereIs(cfg.decisions[p.name])})`, `this takes a decision model out of pine's configuration${afterOutside()}`, signal, (by) => `not removed (${by}). Do not retry; tell your owner.`);
 						removeDecision(cfg, p.name);
 						return ok(`Removed the decision model "${p.name}".`);
 					},
@@ -2049,10 +2048,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						const mine = own ? cfg.routes.filter((x) => x.of === own) : cfg.routes;
 						const found = mine.find((x) => x.name === p.name);
 						if (!found) throw new Error(`there is no route called "${p.name}". ${mine.length ? `Routes: ${mine.map((x) => x.name).join(", ")}` : "There are no routes"}. What an agent is subscribed to ends with unsubscribe, and a schedule with remove_schedule.`);
-						if (live.mode() !== "bypass") {
-							const decision = await confirm("remove_route", `remove the route "${found.name}"\n${routesText({ ...cfg, routes: [found] })}`, `this takes a rule out of pine's configuration${afterOutside()}`, signal);
-							if (!decision.allow) throw new Error(`not removed (${decision.by}). Do not retry; tell your owner.`);
-						}
+						await confirmIf(live.mode() !== "bypass", "remove_route", `remove the route "${found.name}"\n${routesText({ ...cfg, routes: [found] })}`, `this takes a rule out of pine's configuration${afterOutside()}`, signal, (by) => `not removed (${by}). Do not retry; tell your owner.`);
 						dropRoute(cfg, found.name);
 						manager.router?.remove(found.name);
 						await manager.sources?.routesChanged();
@@ -2193,11 +2189,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						const spec = { id: p.id, instructions: p.instructions, model: p.model, tools: wanted, color: p.color };
 						const checked = checkNewAgent(cfg, spec);
 						const summary = `create the agent "${p.id}": ${checked.purpose}\nModel: ${p.model ?? `${cfg.defaults.model ?? "none yet"} (the default)`} · tools: ${checked.tools.join(", ")}${checked.color ? ` · color: ${checked.color}` : ""}\nInstructions:\n${truncate(p.instructions.trim(), 1200)}`;
-						const asked = live.mode() !== "bypass";
-						if (asked) {
-							const decision = await confirm("create_agent", summary, `this adds an agent to pine: a separate folder under agents/${p.id}, working inside a separate sandbox like all other agent${careful()}`, signal);
-							if (!decision.allow) throw new Error(`not created (${decision.by}). Do not retry; tell your owner what you proposed.`);
-						}
+						const asked = await confirmIf(live.mode() !== "bypass", "create_agent", summary, `this adds an agent to pine: a separate folder under agents/${p.id}, working inside a separate sandbox like all other agent${careful()}`, signal, (by) => `not created (${by}). Do not retry; tell your owner what you proposed.`);
 						const made = createAgent(cfg, spec);
 						manager.sources?.agentsChanged();
 						manager.schedules?.agentsChanged();
@@ -2225,11 +2217,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						await manager.ensureModelsFresh();
 						checkServerName(p.name, manager.models.getProviders().map((x: any) => x.id));
 						const themselves = `pine model add ${p.name} ${baseUrl}`;
-						const asked = live.mode() !== "bypass";
-						if (asked) {
-							const decision = await confirm("add_model_server", `add the model server "${p.name}" at ${baseUrl}\nAn agent that runs on one of the server's models sends whole conversations there: what you write, the files the agent reads, the results of the agent's tools.`, "this adds a place that whole conversations can be sent to", signal);
-							if (!decision.allow) throw new Error(`not added (${decision.by}). Do not retry; tell your owner they can add it themselves with: ${themselves}`);
-						}
+						const asked = await confirmIf(live.mode() !== "bypass", "add_model_server", `add the model server "${p.name}" at ${baseUrl}\nAn agent that runs on one of the server's models sends whole conversations there: what you write, the files the agent reads, the results of the agent's tools.`, "this adds a place that whole conversations can be sent to", signal, (by) => `not added (${by}). Do not retry; tell your owner they can add it themselves with: ${themselves}`);
 						let look = await lookAt(baseUrl);
 						let key: string | undefined;
 						if (look.locked) {
@@ -2256,10 +2244,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						// What stands in the way is said before the owner is asked anything.
 						const users = modelServerUsers(cfg, p.name);
 						if (users.length) throw new Error(`"${p.name}" is in use by ${users.join(", ")}. Your owner gives ${users.length === 1 ? "it" : "them"} another model first (/model in the terminal UI).`);
-						if (live.mode() !== "bypass") {
-							const decision = await confirm("remove_model_server", `remove the model server "${p.name}"\nNothing uses it. The server's entry and the key pine keeps for it are deleted.`, `this takes a model server out of pine's configuration${careful()}`, signal);
-							if (!decision.allow) throw new Error(`not removed (${decision.by}). Do not retry; tell your owner they can remove it themselves with: pine model remove ${p.name}`);
-						}
+						await confirmIf(live.mode() !== "bypass", "remove_model_server", `remove the model server "${p.name}"\nNothing uses it. The server's entry and the key pine keeps for it are deleted.`, `this takes a model server out of pine's configuration${careful()}`, signal, (by) => `not removed (${by}). Do not retry; tell your owner they can remove it themselves with: pine model remove ${p.name}`);
 						removeModelServer(cfg, p.name);
 						await manager.reloadModels();
 						return ok(`Removed the model server "${p.name}".`);
@@ -2280,13 +2265,9 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 					}),
 					execute: async (_id, p, signal) => {
 						run();
-						if (live.tainted && live.mode() !== "bypass") throw new Error(`Not done: this conversation has read outside content (${live.tainted}), and no model is added from such a conversation. Tell your owner: they can clear the outside-content mark (/untaint or "Trust thread"), or ask you in a new conversation.`);
+						noTaint("model is added");
 						const plan = await planModelAdd(cfg, manager, p.model, p.context, p.like);
-						const asked = live.mode() !== "bypass";
-						if (asked) {
-							const decision = await confirm("add_model", plan.lines.join("\n"), "an agent that runs on it sends its whole conversation to that server", signal);
-							if (!decision.allow) throw new Error(`not added (${decision.by}). Do not retry; tell your owner.`);
-						}
+						const asked = await confirmIf(live.mode() !== "bypass", "add_model", plan.lines.join("\n"), "an agent that runs on it sends its whole conversation to that server", signal, (by) => `not added (${by}). Do not retry; tell your owner.`);
 						await plan.apply();
 						return ok(`${asked ? "Your owner confirmed it. " : ""}Added ${plan.ref}. Nothing uses it yet: your owner chooses it with /model ${plan.ref}, or you give it to an agent with update_agent (model) or to all with set_setting (defaults.model).`);
 					},
@@ -2305,13 +2286,9 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 					}),
 					execute: async (_id, p, signal) => {
 						run();
-						if (live.tainted && live.mode() !== "bypass") throw new Error(`Not done: this conversation has read outside content (${live.tainted}), and no model is changed from such a conversation. Tell your owner: they can clear the outside-content mark (/untaint or "Trust thread"), or ask you in a new conversation.`);
+						noTaint("model is changed");
 						const plan = await planModelChange(cfg, manager, p.model, { context: p.context, maxTokens: p.max_output, images: p.pictures, reasoning: p.reasoning, runs: p.runs });
-						const asked = live.mode() !== "bypass";
-						if (asked) {
-							const decision = await confirm("configure_model", plan.lines.join("\n"), "this changes what pine sends a model, for every agent that runs on it", signal);
-							if (!decision.allow) throw new Error(`not changed (${decision.by}). Do not retry; tell your owner.`);
-						}
+						const asked = await confirmIf(live.mode() !== "bypass", "configure_model", plan.lines.join("\n"), "this changes what pine sends a model, for every agent that runs on it", signal, (by) => `not changed (${by}). Do not retry; tell your owner.`);
 						await plan.apply();
 						return ok(`${asked ? "Your owner confirmed it. " : ""}${plan.lines.slice(1).join("; ")}. It holds from the next turn of every conversation on ${plan.ref}.`);
 					},
@@ -2324,11 +2301,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 					execute: async (_id, p, signal) => {
 						run();
 						const plan = planModelRemove(cfg, manager, p.model);
-						const asked = live.mode() !== "bypass";
-						if (asked) {
-							const decision = await confirm("remove_model", plan.lines.join("\n"), `this takes a model out of pine's configuration${careful()}`, signal);
-							if (!decision.allow) throw new Error(`not removed (${decision.by}). Do not retry; tell your owner.`);
-						}
+						const asked = await confirmIf(live.mode() !== "bypass", "remove_model", plan.lines.join("\n"), `this takes a model out of pine's configuration${careful()}`, signal, (by) => `not removed (${by}). Do not retry; tell your owner.`);
 						await plan.apply();
 						return ok(`${asked ? "Your owner confirmed it. " : ""}Removed ${plan.ref}. add_model brings it back while it is served.`);
 					},
@@ -2516,11 +2489,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						if (!target) throw new Error(`there is no agent "${p.id}". Agents: ${Object.keys(cfg.agents).join(", ")}`);
 						const change: AgentChange = { color: p.color, initials: p.initials, scroll: p.scroll, instructions: p.instructions, soul: p.soul, tooling: p.tooling, model: p.model, thinking: p.thinking, mode: p.mode, tools: listOf(p.tools), delegates: listOf(p.delegates), network: p.network, read: p.read, write: p.write, forget: p.forget, listen: p.listen === undefined ? undefined : p.listen.trim().toLowerCase() === "none" ? [] : listOf(p.listen), subagentWait: p.subagentWait };
 						const checked = checkAgentChange(cfg, target, change, p.model && p.model !== "default" ? await manager.availableModels() : []);
-						const asked = live.mode() !== "bypass";
-						if (asked) {
-							const decision = await confirm("update_agent", `change the agent "${target.id}"\n${checked.lines.join("\n")}`, `this changes an agent in pine's configuration${checked.warnings.length ? `. Note: ${checked.warnings.join("; ")}` : ""}`, signal);
-							if (!decision.allow) throw new Error(`not changed (${decision.by}). Do not retry; tell your owner what you proposed.`);
-						}
+						const asked = await confirmIf(live.mode() !== "bypass", "update_agent", `change the agent "${target.id}"\n${checked.lines.join("\n")}`, `this changes an agent in pine's configuration${checked.warnings.length ? `. Note: ${checked.warnings.join("; ")}` : ""}`, signal, (by) => `not changed (${by}). Do not retry; tell your owner what you proposed.`);
 						applyAgentChange(cfg, target, checked);
 						await manager.refreshSessions(change.delegates ? undefined : [target.id]);
 						return ok(`${asked ? "Your owner confirmed it. " : ""}Changed for ${target.id}:\n${checked.lines.join("\n")}\nThe change applies from ${target.id === agent.id ? "your" : "the agent's"} next message on.`);
@@ -2547,11 +2516,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						const has = manager.holdings(target.id);
 						if (has.working) throw new Error(`${target.id} is working; rename it when it is done`);
 						const named = [...cfg.routes.filter((x) => x.agent === target.id).map((x) => `the route ${x.name}`), ...namedBy(cfg, target.id).delegators.map((a) => `${a}'s list of whom it hands work to`)];
-						const asked = live.mode() !== "bypass";
-						if (asked) {
-							const decision = await confirm("rename_agent", `rename the agent "${target.id}" to "${to}"\nIts folder, conversations, sources, schedules and skills move with it${named.length ? `, and these follow: ${named.join("; ")}` : ""}.`, "this gives an agent another id everywhere in pine", signal);
-							if (!decision.allow) throw new Error(`not renamed (${decision.by}). Do not retry; tell your owner what you proposed.`);
-						}
+						const asked = await confirmIf(live.mode() !== "bypass", "rename_agent", `rename the agent "${target.id}" to "${to}"\nIts folder, conversations, sources, schedules and skills move with it${named.length ? `, and these follow: ${named.join("; ")}` : ""}.`, "this gives an agent another id everywhere in pine", signal, (by) => `not renamed (${by}). Do not retry; tell your owner what you proposed.`);
 						const done = await manager.renameAgent(target.id, to);
 						return ok(`${asked ? "Your owner confirmed it. " : ""}The agent ${target.id} is called ${to} now, and everything that named it follows.${done.addresses.length ? ` Tell your owner the webhook address${done.addresses.length === 1 ? " is" : "es are"} now ${done.addresses.join(", ")}, for whoever calls ${done.addresses.length === 1 ? "it" : "them"}.` : ""}${done.problem ? ` WARNING, tell your owner: the configuration does not load now (${done.problem}).` : ""} The agent's instructions are as they were: if they name it by the old id, change them with update_agent.`);
 					},
@@ -2763,11 +2728,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						const checked = checkSetting(cfg, String(p.key), p.value, setting?.kind === "model" ? await manager.availableModels() : []);
 						const now = checked.setting.now(cfg);
 						if (checked.value !== undefined && checked.text === now) return ok(`${checked.key} is ${now} already. Nothing changed.`);
-						const asked = live.mode() !== "bypass";
-						if (asked) {
-							const decision = await confirm("set_setting", `set ${checked.key} to ${checked.text} (now: ${now})\n${checked.setting.title}. ${checked.setting.about}`, `this changes pine's configuration, for all agents${checked.wider ? `. Note: ${checked.wider}` : ""}`, signal);
-							if (!decision.allow) throw new Error(`not changed (${decision.by}). Do not retry; tell your owner what you proposed.`);
-						}
+						const asked = await confirmIf(live.mode() !== "bypass", "set_setting", `set ${checked.key} to ${checked.text} (now: ${now})\n${checked.setting.title}. ${checked.setting.about}`, `this changes pine's configuration, for all agents${checked.wider ? `. Note: ${checked.wider}` : ""}`, signal, (by) => `not changed (${by}). Do not retry; tell your owner what you proposed.`);
 						applySetting(cfg, checked);
 						if (checked.setting.live) await manager.refreshSessions();
 						manager.settingChanged(checked.key);
@@ -3040,11 +3001,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 								]
 							: [];
 						const state = found ? [messages(found.tasks), `last used ${ago(found.last)}`, ...(found.pinned ? ["pinned"] : []), ...(found.open ? ["open in a tab"] : [])].join(" · ") : "nothing said in it yet";
-						const asked = live.mode() !== "bypass";
-						if (asked) {
-							const decision = await confirm("remove_conversation", `remove the conversation "${key}" of ${a.id} for good\n${state}\nWhat was said in it is deleted and cannot be brought back.${with_.length ? `\nWith it go: ${with_.join(", ")}.` : ""}`, "this deletes a conversation", signal);
-							if (!decision.allow) throw new Error(`not removed (${decision.by}). Do not retry; tell your owner.`);
-						}
+						const asked = await confirmIf(live.mode() !== "bypass", "remove_conversation", `remove the conversation "${key}" of ${a.id} for good\n${state}\nWhat was said in it is deleted and cannot be brought back.${with_.length ? `\nWith it go: ${with_.join(", ")}.` : ""}`, "this deletes a conversation", signal, (by) => `not removed (${by}). Do not retry; tell your owner.`);
 						const gone = await manager.removeSession(a.id, key);
 						const went = [...(gone.sources.length ? [`event source${gone.sources.length === 1 ? "" : "s"} ${gone.sources.join(", ")}`] : gone.unsubscribed.length ? [`subscription${gone.unsubscribed.length === 1 ? "" : "s"} to ${gone.unsubscribed.join(", ")}`] : []), ...(gone.servers.length ? [`MCP server${gone.servers.length === 1 ? "" : "s"} ${gone.servers.join(", ")}`] : [])];
 						return ok(`${asked ? "Your owner confirmed it. " : ""}The conversation "${key}" ${of(a)} is removed${went.length ? `, with ${went.join(" and ")}` : ""}.`);
@@ -3067,10 +3024,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						notHere("renaming a group");
 						const a = whose(p.agent);
 						const was = groupCalled(a, p.name);
-						if (live.mode() === "manual") {
-							const decision = await confirm("rename_group", `rename the group "${was}" of ${a.id} to "${String(p.to ?? "").trim()}"`, "manual mode: actions wait for your go-ahead", signal);
-							if (!decision.allow) throw new Error(`not renamed (${decision.by}). Do not retry; tell your owner what you proposed.`);
-						}
+						await confirmIf(live.mode() === "manual", "rename_group", `rename the group "${was}" of ${a.id} to "${String(p.to ?? "").trim()}"`, "manual mode: actions wait for your go-ahead", signal, (by) => `not renamed (${by}). Do not retry; tell your owner what you proposed.`);
 						const r = manager.renameGroup(a.id, was, String(p.to ?? ""));
 						return ok(r.group === was ? `The group is called "${was}" already.` : `The group "${was}" ${of(a)} is now called "${r.group}"; the conversations are in it as before.`);
 					},
@@ -3101,11 +3055,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						});
 						const what = members.length ? ` and ${members.length === 1 ? "the conversation" : `the ${members.length} conversations`} in it for good:\n${lines.join("\n")}\nWhat was said in ${members.length === 1 ? "it" : "them"} is deleted and cannot be brought back.` : ": there is no conversation in it to remove";
 						const summary = `remove the group "${name}" of ${a.id}${what}`;
-						const asked = live.mode() !== "bypass";
-						if (asked) {
-							const decision = await confirm("remove_group", summary, members.length ? "this deletes conversations" : "this removes a group", signal);
-							if (!decision.allow) throw new Error(`not removed (${decision.by}). Do not retry; tell your owner.`);
-						}
+						const asked = await confirmIf(live.mode() !== "bypass", "remove_group", summary, members.length ? "this deletes conversations" : "this removes a group", signal, (by) => `not removed (${by}). Do not retry; tell your owner.`);
 						const gone = await manager.removeGroup(a.id, name);
 						return ok(`${asked ? "Your owner confirmed it. " : ""}The group "${name}" ${of(a)} is removed${gone.removed.length ? `, with the conversation${gone.removed.length === 1 ? "" : "s"} ${gone.removed.join(", ")}` : ""}.`);
 					},

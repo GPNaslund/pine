@@ -1,12 +1,10 @@
-import os from "node:os";
 import type { UndoResult } from "../undo.ts";
-import { c } from "./theme.ts";
+import { c, tilde } from "./theme.ts";
 
 // What the conversation says after /undo and /redo: which message, which files, and what the
 // command could not take back. Said every time, because an undo that is believed to have undone
 // more than it did is worse than none.
 
-const tilde = (p: string) => (p === os.homedir() ? "~" : p.startsWith(`${os.homedir()}/`) ? `~${p.slice(os.homedir().length)}` : p);
 const plain = (s: string) => s.replace(/[\x00-\x1f\x7f]/g, " ");
 const quoted = (s: string) => {
 	const line = plain(s).replace(/\s+/g, " ").trim();

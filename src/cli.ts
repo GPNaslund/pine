@@ -658,12 +658,8 @@ async function main(): Promise<void> {
 		return runTui(cfg, { folder, worktree: typeof flags.worktree === "string" ? flags.worktree : flags.worktree === true ? true : undefined });
 	}
 
-	if ((cmd === "login" || cmd === "logout") && (rest[0] === "brave" || rest[0] === "keenable")) {
-		// A key for web search (src/search.ts), not a model provider.
+	if ((cmd === "login" || cmd === "logout") && (rest[0] === "brave" || rest[0] === "keenable" || rest[0] === "typesafe")) {
 		const { readSecret } = await import("./login.ts");
-		const { SEARCH, signInSearch, signOutSearch } = await import("./search.ts");
-		const engine = rest[0];
-		const s = SEARCH[engine];
 		const daemon = async (pathname: string, body: unknown) => {
 			try {
 				const api = client(cfg);
@@ -675,41 +671,28 @@ async function main(): Promise<void> {
 				return false;
 			}
 		};
+		if (rest[0] === "typesafe") {
+			const { signInTypesafe, signOutTypesafe, TYPESAFE } = await import("./decisions.ts");
+			if (cmd === "login") {
+				const key = (await readSecret(`TypeSafe API key (from ${TYPESAFE.console})`)).trim();
+				if (!(await daemon("/decisions/typesafe", { key }))) await signInTypesafe(cfg, key);
+				out("Signed in to TypeSafe. Add Jev as a decision model in Settings > Models, or ask the main agent.");
+			} else {
+				if (!(await daemon("/decisions/typesafe/remove", {}))) signOutTypesafe(cfg);
+				out("Signed out of TypeSafe.");
+			}
+			return;
+		}
+		const { SEARCH, signInSearch, signOutSearch } = await import("./search.ts");
+		const engine = rest[0];
+		const s = SEARCH[engine];
 		if (cmd === "login") {
 			const key = (await readSecret(`${s.name} API key (from ${s.console})`)).trim();
-			// A running daemon takes it at once; without one it is written here and read at the next start.
 			if (!(await daemon("/search/key", { engine, key }))) await signInSearch(cfg, engine, key);
 			out(`Web search can use ${s.name} now, for all agents.`);
 		} else {
 			if (!(await daemon("/search/key/remove", { engine }))) signOutSearch(cfg, engine);
 			out(`pine's ${s.name} key is gone; web search goes on without it.`);
-		}
-		return;
-	}
-
-	if ((cmd === "login" || cmd === "logout") && rest[0] === "typesafe") {
-		// TypeSafe is no model provider of pi's: its key is for decision models (src/decisions.ts).
-		const { readSecret } = await import("./login.ts");
-		const { signInTypesafe, signOutTypesafe, TYPESAFE } = await import("./decisions.ts");
-		const daemon = async (pathname: string, body: unknown) => {
-			try {
-				const api = client(cfg);
-				if (!(await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(800) })).ok) return false;
-				await api.post(pathname, body);
-				return true;
-			} catch (e) {
-				if (e instanceof Error && !/fetch failed|ECONNREFUSED|aborted|timeout/i.test(e.message)) throw e;
-				return false;
-			}
-		};
-		if (cmd === "login") {
-			const key = (await readSecret(`TypeSafe API key (from ${TYPESAFE.console})`)).trim();
-			// A running daemon takes it at once; without one it is written here and read at the next start.
-			if (!(await daemon("/decisions/typesafe", { key }))) await signInTypesafe(cfg, key);
-			out("Signed in to TypeSafe. Add Jev as a decision model in Settings > Models, or ask the main agent.");
-		} else {
-			if (!(await daemon("/decisions/typesafe/remove", {}))) signOutTypesafe(cfg);
-			out("Signed out of TypeSafe.");
 		}
 		return;
 	}

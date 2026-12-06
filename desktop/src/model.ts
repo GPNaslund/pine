@@ -2681,11 +2681,6 @@ export class Store extends Model {
 		return folder;
 	}
 
-	async openWorktree(agent: string, session: string): Promise<void> {
-		const [read] = await Promise.all([this.attempt(() => api.worktree(agent, session)), this.openTab(agent, session)]);
-		if (read && this.active?.kind === "chat" && this.active.agent === agent && this.active.session === session) await this.worktreeMenu(this.active, read);
-	}
-
 	/**
 	 * What an agent's conversations (all of them, or those named) call for, the weightiest first: one waits for the
 	 * owner (`!`), one is at work, one's last run failed, one has something new. The one rule for a row, a group, the
@@ -3208,7 +3203,7 @@ export class Store extends Model {
 		tab.unread = false;
 		// The side bar follows the tab in front, unless the side bar itself brought it there (its row is where the owner is)
 		// or closing/removing a tab had to fall back outside the current agent scope.
-		if (tab.kind === "chat" && this.opened && !this.fromSidebar && options?.reveal !== false) this.revealConversation(tab.agent, tab.session);
+		if (tab.kind === "chat" && this.opened && !this.fromSidebar && options?.reveal !== false) this.revealConversation(tab.agent, tab.session, true);
 		if (tab.kind === "chat") ((this.chatLast = tab), this.ended.delete(`${tab.agent}:${tab.session}`));
 		this.placeNoModelNotice(tab);
 		this.place(tab);
@@ -3487,7 +3482,7 @@ export class Store extends Model {
 	 * its worktree, its day). The filters stay as they are: they are the owner's narrowing, and the menu's button says
 	 * that one is on. The list then scrolls to the row, if none of it is in sight (`revealed`).
 	 */
-	revealConversation(agent: string, session: string): void {
+	revealConversation(agent: string, session: string, silent = false): void {
 		if (this.scope.length && !this.scope.includes(agent)) {
 			this.scope = this.scope.length === 1 ? [agent] : [...this.scope, agent];
 			this.keepSideView();
@@ -3508,7 +3503,7 @@ export class Store extends Model {
 			this.keepSidebar();
 		}
 		this.revealed = { agent, session, n: (this.revealed?.n ?? 0) + 1 };
-		this.touch();
+		if (!silent) this.touch();
 	}
 
 	/** The last save of the tabs, so that what needs the daemon to know a tab (a group for a new conversation) can wait for it. */
@@ -4398,14 +4393,32 @@ export class Store extends Model {
 		return { tab: next, reveal: true };
 	}
 
+	private removeFromDock(tabs: Tab[]): { holder: ReturnType<typeof dock.groupHolding>; wasActive: boolean } {
+		const wasActive = Boolean(this.active && tabs.includes(this.active));
+		const holder = wasActive && this.active ? dock.groupHolding(this.dock, this.active.item) : undefined;
+		this.tabs = this.tabs.filter((t) => !tabs.includes(t));
+		this.recentTabs = this.recentTabs.filter((t) => this.tabs.includes(t));
+		for (const tab of tabs) this.dock = dock.remove(this.dock, tab.item);
+		return { holder, wasActive };
+	}
+
+	private restoreAfterClose(holder: ReturnType<typeof dock.groupHolding>, wasActive: boolean, front?: Tab, updateBadge = false): void {
+		if (front && this.tabs.includes(front) && this.active !== front) this.activate(front);
+		else if (wasActive) {
+			const { tab: next, reveal } = this.nextAfterClose(holder);
+			if (next) this.activate(next, { reveal });
+			else ((this.active = undefined), this.saveTabs(), this.touch(), this.badge());
+		} else {
+			this.saveTabs();
+			this.touch();
+			if (updateBadge) this.badge();
+		}
+	}
+
 	private shut(tabs: Tab[], front?: Tab, options?: { detach?: boolean }): void {
 		if (!tabs.length) return;
 		const detach = options?.detach === true;
-		const before = this.tabs;
-		const holder = this.active && tabs.includes(this.active) ? dock.groupHolding(this.dock, this.active.item) : undefined;
-		this.tabs = before.filter((t) => !tabs.includes(t));
-		this.recentTabs = this.recentTabs.filter((t) => this.tabs.includes(t));
-		for (const tab of tabs) this.dock = dock.remove(this.dock, tab.item);
+		const { holder, wasActive } = this.removeFromDock(tabs);
 		for (const tab of tabs) {
 			if (tab.kind !== "chat") continue;
 			if (!detach) {
@@ -4421,15 +4434,7 @@ export class Store extends Model {
 				}
 			}
 		}
-		if (front && this.tabs.includes(front) && this.active !== front) this.activate(front);
-		else if (this.active && tabs.includes(this.active)) {
-			const { tab: next, reveal } = this.nextAfterClose(holder);
-			if (next) this.activate(next, { reveal });
-			else ((this.active = undefined), this.saveTabs(), this.touch(), this.badge());
-		} else {
-			this.saveTabs();
-			this.touch();
-		}
+		this.restoreAfterClose(holder, wasActive, front);
 		// What a closed tab was asked stays open in the daemon: it goes to the tab it would have gone to had this one not been there.
 		// A tab that went to another window takes it along: that window shows it.
 		for (const tab of tabs) {
@@ -4777,29 +4782,7 @@ export class Store extends Model {
 		if (list.length === 1) {
 			const [{ agent, session, w }] = list;
 			const open = this.tabs.find((t) => t.kind === "chat" && t.agent === agent && t.session === session);
-			if (chosen === "merge" || chosen === "squash") {
-				const r = await this.attempt(() => api.mergeWorktree(agent, session, chosen));
-				if (r) this.flash(`${plural(r.commits, "commit")} of ${w.branch} ${r.how === "squash" ? "squashed into" : "merged into"} ${w.base}${r.how === "ff" ? " (a fast-forward)" : ""}.`, "good");
-			} else if (chosen === "update") {
-				const r = await this.attempt(() => api.updateWorktree(agent, session));
-				if (r) this.flash("conflicts" in r ? `${w.base} and the worktree both changed ${r.conflicts.join(", ")}, so nothing was merged. Ask the agent to merge ${w.base} and resolve the conflicts.` : `The worktree now has the ${plural(r.merged, "new commit")} from ${w.base}.`, "conflicts" in r ? "bad" : "good");
-			} else if (chosen === "commit") {
-				if (open) await this.submit(open, WORKTREE_COMMIT_PROMPT, "queue", true);
-				else if (await this.attempt(() => api.prompt(agent, WORKTREE_COMMIT_PROMPT, session, undefined, "queue", undefined, undefined, !this.remote))) this.flash(`Asked ${this.titleOf(agent, session)} to commit.`, "muted", 4000);
-			} else {
-				if (chosen === "discard" && !worktreeSafeToDiscard(w)) {
-					const sure = await this.pick({ title: `Delete ${w.branch} and everything in it?`, items: [{ value: "yes", label: "Delete it", about: `${plural(w.ahead, "commit")} not merged${w.dirty ? `, ${plural(w.dirty, "changed file")}` : ""}. This cannot be undone.`, tone: "bad" }, { value: "no", label: "Cancel" }] });
-					if (sure !== "yes") return;
-				}
-				const r = await this.attempt(() => api.discardWorktree(agent, session, chosen === "keep"));
-				if (r) {
-					const text = `The worktree is removed${chosen === "keep" ? `, but the branch ${w.branch} is kept` : ""}. This conversation works in ${r.folder ? tilde(r.folder) : "the agent's workspace"} again.`;
-					if (open) open.note(text);
-					else this.flash(text, "muted", 4000);
-					this.clearSelection();
-				}
-			}
-			await this.followWorktree(agent, session);
+			if (await this.runWorktreeAction(agent, session, w, chosen, open)) this.clearSelection();
 			this.prefetchSelectedWorktrees();
 			return;
 		}
@@ -5017,6 +5000,15 @@ export class Store extends Model {
 	async refreshTaints(): Promise<void> {
 		try {
 			const s = await api.status();
+			const snap = () => JSON.stringify({
+				bypassWhenTainted: this.bypassWhenTainted,
+				taints: [...this.taints],
+				sessionModes: [...this.sessionModes],
+				busy: [...this.busy].map(([k, v]) => [k, [...v], this.busySince.get(k)]),
+				subtasks: [...this.subtasks],
+				modes: this.agents.map((a) => [a.id, a.mode]),
+			});
+			const before = snap();
 			this.taints.clear();
 			this.sessionModes.clear();
 			this.bypassWhenTainted = s.bypassWhenTainted === true;
@@ -5055,11 +5047,15 @@ export class Store extends Model {
 			this.installWhenDone();
 			for (const x of s.sessions) {
 				const open = this.tabs.find((t) => t.kind === "chat" && t.agent === x.agent && t.session === x.session);
-				if (open && x.context?.percent !== undefined) open.context = x.context.percent;
-				if (open && x.context?.tokens !== undefined) open.contextTokens = x.context.tokens;
-				if (open && x.context?.window) open.contextWindow = x.context.window;
-				if (open && x.cost) open.cost = { ...open.cost, ...x.cost };
-				if (open) open.quota = x.quota;
+				if (open) {
+					const prevMeta = JSON.stringify([open.context, open.contextTokens, open.contextWindow, open.cost, open.quota]);
+					if (x.context?.percent !== undefined) open.context = x.context.percent;
+					if (x.context?.tokens !== undefined) open.contextTokens = x.context.tokens;
+					if (x.context?.window) open.contextWindow = x.context.window;
+					if (x.cost) open.cost = { ...open.cost, ...x.cost };
+					open.quota = x.quota;
+					if (JSON.stringify([open.context, open.contextTokens, open.contextWindow, open.cost, open.quota]) !== prevMeta) open.touch();
+				}
 				if (x.tainted) this.taints.set(`${x.agent}:${x.session}`, x.tainted);
 				this.sessionModes.set(`${x.agent}:${x.session}`, x.mode);
 			}
@@ -5079,7 +5075,7 @@ export class Store extends Model {
 				t.note(`Bypass is paused in this conversation because it has read outside content (${this.taints.get(`${t.agent}:${t.session}`)}).`, "warn", { lines: [{ text: "The agent asks again before critical actions and before sending anything out. Trust the thread (/untaint), choose bypass again to move to a clean conversation or bypass here anyway, or reset to start over." }] });
 				t.touch();
 			}
-			this.touch();
+			if (snap() !== before) this.touch();
 		} catch {
 			// the bar keeps what it showed
 		}
@@ -5126,7 +5122,7 @@ export class Store extends Model {
 		const changed = !t.programsRead || list.length !== t.programs.length || list.some((p, i) => p.id !== t.programs[i]?.id);
 		t.programs = list;
 		t.programsRead = true;
-		if (changed || list.length) t.touch();
+		if (changed || (list.length > 0 && this.shown("code") && this.codeView === "running")) t.touch();
 	}
 
 	// ---- what the owner does in a conversation -----------------------------------------------------
@@ -5659,26 +5655,13 @@ export class Store extends Model {
 			if (!newer) this.touch();
 			return;
 		}
-		const holder = this.active && showing.includes(this.active) ? dock.groupHolding(this.dock, this.active.item) : undefined;
-		this.tabs = this.tabs.filter((t) => !showing.includes(t));
-		this.recentTabs = this.recentTabs.filter((t) => this.tabs.includes(t));
-		for (const tab of showing) {
-			this.dock = dock.remove(this.dock, tab.item);
-			tab.approvals.clear();
-		}
+		const { holder, wasActive } = this.removeFromDock(showing);
+		for (const tab of showing) tab.approvals.clear();
 		if (!newer) {
 			this.envDrafts().delete(key);
 			void bridge.termClose(key).catch(() => {});
 		}
-		if (this.active && showing.includes(this.active)) {
-			const { tab: next, reveal } = this.nextAfterClose(holder);
-			if (next) this.activate(next, { reveal });
-			else ((this.active = undefined), this.saveTabs(), this.touch(), this.badge());
-		} else {
-			this.saveTabs();
-			this.touch();
-			this.badge();
-		}
+		this.restoreAfterClose(holder, wasActive, undefined, true);
 	}
 
 	async copyText(text: string, said: string): Promise<boolean> {

@@ -1,9 +1,33 @@
-import type { ComponentProps } from "react";
-import { useMediaQuery } from "usehooks-ts";
+import { type ComponentProps, useSyncExternalStore } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
 
 /** A primary pointer that can hover: a mouse or a trackpad, not a finger. */
 export const CAN_HOVER = "(hover: hover)";
+
+// One shared matchMedia listener for the whole app instead of one per mounted HoverTooltip.
+let hoverMql: MediaQueryList | null | undefined;
+const hoverListeners = new Set<() => void>();
+const onHoverChange = () => {
+	for (const fn of hoverListeners) fn();
+};
+function mql(): MediaQueryList | null {
+	if (hoverMql === undefined) {
+		hoverMql = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(CAN_HOVER) : null;
+	}
+	return hoverMql;
+}
+function subscribeHover(cb: () => void): () => void {
+	const q = mql();
+	if (!q) return () => {};
+	if (hoverListeners.size === 0) q.addEventListener("change", onHoverChange);
+	hoverListeners.add(cb);
+	return () => {
+		hoverListeners.delete(cb);
+		if (hoverListeners.size === 0) q.removeEventListener("change", onHoverChange);
+	};
+}
+const getHover = () => mql()?.matches ?? false;
+const getServerHover = () => false;
 
 /**
  * The stock tooltip, on a device whose primary pointer hovers and nowhere else. Base UI opens a
@@ -13,6 +37,6 @@ export const CAN_HOVER = "(hover: hover)";
  * button's label, and gets no tooltip.
  */
 export function HoverTooltip({ disabled, ...props }: ComponentProps<typeof Tooltip>) {
-	const hover = useMediaQuery(CAN_HOVER);
+	const hover = useSyncExternalStore(subscribeHover, getHover, getServerHover);
 	return <Tooltip disabled={disabled || !hover} {...props} />;
 }

@@ -8,7 +8,8 @@ import { Fragment, useEffect, useId, useState } from "react";
 import { useInterval } from "usehooks-ts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { ConfirmButton } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -177,19 +178,16 @@ export function BrowserAccessView({ state, now, platform, actions }: { state: Ac
 										<ItemDescription className="line-clamp-none">{deviceLine(d, now)}</ItemDescription>
 									</ItemContent>
 									<ItemActions>
-										<AlertDialog>
-											<AlertDialogTrigger render={<Button variant="ghost" size="sm" data-action="remove" />}>Remove</AlertDialogTrigger>
-											<AlertDialogContent>
-												<AlertDialogHeader>
-													<AlertDialogTitle className="wrap-anywhere">Remove {d.name}?</AlertDialogTitle>
-													<AlertDialogDescription>This disconnects the device right away. You'll need to pair it again before it can reconnect.</AlertDialogDescription>
-												</AlertDialogHeader>
-												<AlertDialogFooter>
-													<AlertDialogCancel>Cancel</AlertDialogCancel>
-													<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" data-action="confirm" />} onClick={() => actions.remove(d.id)}>Remove</AlertDialogPrimitive.Close>
-												</AlertDialogFooter>
-											</AlertDialogContent>
-										</AlertDialog>
+										<ConfirmButton
+											label="Remove"
+											action="remove"
+											title={`Remove ${d.name}?`}
+											titleClassName="wrap-anywhere"
+											description="This disconnects the device right away. You'll need to pair it again before it can reconnect."
+											confirmLabel="Remove"
+											confirmAction="confirm"
+											onConfirm={() => actions.remove(d.id)}
+										/>
 									</ItemActions>
 								</Item>
 							</Fragment>

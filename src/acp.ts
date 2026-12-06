@@ -22,6 +22,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { pineVersion } from "./service.ts";
 import { type AssistantMessage, type AssistantMessageEventStream, createAssistantMessageEventStream, getCurrentTools, type Message, type Model, type SimpleStreamOptions, type Tool, type TranscriptContext } from "@earendil-works/pi-ai";
 import type { AgentConfig, PineConfig } from "./config.ts";
 import { realish, type Roots, SANDBOX_BIN, sandboxArgv, sandboxKind } from "./security.ts";
@@ -117,8 +118,6 @@ export function modelsOf(entry: AcpEntry): Array<{ id: string; name: string }> {
 }
 
 // --- JSON-RPC over a line each -------------------------------------------------------------
-
-type Handler = (params: any) => Promise<unknown> | unknown;
 
 /** JSON-RPC 2.0, one message a line, both ways: what ACP is on stdio. */
 export class Rpc {
@@ -1590,17 +1589,6 @@ export function patienceOf(entry: AcpEntry | undefined): number {
 	return Math.max(0.05, waits > 60 ? waits - 30 : waits * 0.8);
 }
 
-let version: string | undefined;
-function pineVersion(): string {
-	if (version) return version;
-	try {
-		version = String(JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "..", "package.json"), "utf8")).version);
-	} catch {
-		version = "0";
-	}
-	return version;
-}
-
 /** The environment of a program: a short list of the owner's, its home as HOME, the registry's fixed values. */
 export function harnessEnv(own: string, entry: AcpEntry): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {};
@@ -1682,5 +1670,3 @@ export function transcript(msgs: Message[]): string {
 	}
 	return out.join("\n\n");
 }
-
-export const _test = { printOf, transcript, systemText };

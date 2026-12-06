@@ -576,25 +576,6 @@ export function onBranchEntries(lines: string[]): any[] {
 	return entries.filter((e) => e && kept.has(e.id));
 }
 
-/**
- * The lines of a session file that are the conversation as it stands: the entries on the way
- * from the newest one to the first. In a file in which nothing was taken back that is all of them.
- */
-export function onBranch(lines: string[]): string[] {
-	const entries = lines.map((line) => {
-		try {
-			const e = JSON.parse(line);
-			return e && typeof e.id === "string" && e.type !== "session" ? e : undefined;
-		} catch {
-			return undefined;
-		}
-	});
-	const byId = new Map<string, any>(entries.filter(Boolean).map((e) => [e.id, e]));
-	const kept = new Set<string>();
-	for (let at = entries.findLast(Boolean); at && !kept.has(at.id); at = at.parentId ? byId.get(at.parentId) : undefined) kept.add(at.id);
-	return lines.filter((_, i) => !entries[i] || kept.has(entries[i].id));
-}
-
 /** The newest session file of a conversation, as pi would continue it. */
 export function sessionFile(dir: string): string | undefined {
 	try {
@@ -666,4 +647,4 @@ export function forward(file: string | undefined, leaf: string | null | undefine
 	return true;
 }
 
-const textOf = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((x: any) => x?.type === "text").map((x: any) => x.text).join("\n") : "");
+export const textOf = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((x: any) => x?.type === "text").map((x: any) => x.text).join("\n") : "");

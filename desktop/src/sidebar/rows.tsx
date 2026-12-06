@@ -1,6 +1,6 @@
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
 import { EllipsisIcon, GitBranchIcon, type LucideIcon, MessageSquareIcon, StarIcon } from "lucide-react";
-import { type CSSProperties, memo, type ReactNode, useSyncExternalStore } from "react";
+import { type CSSProperties, memo, type ReactNode } from "react";
 import { cn } from "cn";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
@@ -18,6 +18,7 @@ import { LISTBOX, onPick } from "../lists.tsx";
 import { type ActiveSubtask, type LoadedWorktree, store } from "../model.ts";
 import { childKind, macKeys, shortAgo, shortElapsed, until } from "../text.ts";
 import { parseWorktreeAction, worktreeMenuEntries } from "../worktree-actions.ts";
+import { useTick } from "../use-load.ts";
 import { endDrag, startDrag } from "./drag.ts";
 import { GitCounts, gitTitle, hasGitCounts } from "./git.tsx";
 
@@ -208,10 +209,6 @@ export async function conversationPicked(agent: string, c: Conv, picked: string 
 		const sure = await s.pick({ title: `Remove the conversation ${s.titleOf(agent, c.session)} with ${agent}?`, items: [{ value: "yes", label: "Remove permanently", about: "This deletes the messages, the permissions you gave the agent here, the conversation's subscriptions, and anything set up only for this conversation.", tone: "bad" }, { value: "no", label: "Cancel" }] });
 		if (sure === "yes") await s.removeConversation(agent, c.session);
 	}
-	if (picked === "reset") {
-		await s.openTab(agent, c.session);
-		if (s.active) await s.reset(s.active);
-	}
 }
 
 /** A title that is not known yet (what was said is not loaded): a bar of a title's size in its place. */
@@ -288,32 +285,9 @@ export function ConversationRow(props: ConversationRowProps) {
 	return <Row {...props} />;
 }
 
-/** Shared 1-second clock for working conversation rows: a single interval runs only while at least one row is working. */
-let secondTick = 0;
-let secondTimer: number | undefined;
-const secondListeners = new Set<() => void>();
-const subscribeSecond = (fn: () => void) => {
-	secondListeners.add(fn);
-	if (secondTimer === undefined && typeof window !== "undefined") {
-		secondTimer = window.setInterval(() => {
-			secondTick++;
-			for (const l of secondListeners) l();
-		}, 1000);
-	}
-	return () => {
-		secondListeners.delete(fn);
-		if (secondListeners.size === 0 && secondTimer !== undefined) {
-			window.clearInterval(secondTimer);
-			secondTimer = undefined;
-		}
-	};
-};
-const noopSubscribe = () => () => {};
-const getSecondTick = () => secondTick;
-
 /** Live elapsed timer for a running turn: shares one app-wide 1s interval only while active. */
 function useElapsed(started: number | undefined): string | undefined {
-	useSyncExternalStore(started !== undefined ? subscribeSecond : noopSubscribe, getSecondTick);
+	useTick(1000, started !== undefined);
 	return started === undefined ? undefined : shortElapsed(started, Date.now());
 }
 

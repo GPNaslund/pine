@@ -2,8 +2,7 @@
 // (~/.pine/trash/<agent>/...), put any item back into its workspace, delete one permanently, or
 // empty all trash at once. Files are read through the control API's home viewer (always read-only).
 import { ChevronLeftIcon, ChevronRightIcon, ExternalLinkIcon, FolderIcon, LockIcon, Trash2Icon, Undo2Icon } from "lucide-react";
-import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -19,7 +18,7 @@ import { downloadFromView } from "./FileActions.tsx";
 import { sizeText } from "./cleanup-fields.ts";
 import { store } from "./model.ts";
 import { Section } from "./settings-parts.tsx";
-import { ago, tilde } from "./text.ts";
+import { ago, baseName, plural, tilde } from "./text.ts";
 import { useLoad } from "./use-load.ts";
 
 function expiryText(expires?: number): string {
@@ -28,11 +27,6 @@ function expiryText(expires?: number): string {
 	if (left <= 0) return "deletes at next tidy";
 	const days = Math.ceil(left / 86_400_000);
 	return days <= 1 ? "deletes within 1 day" : `deletes in ${days} days`;
-}
-
-function baseName(p: string): string {
-	const i = p.lastIndexOf("/");
-	return i >= 0 ? p.slice(i + 1) : p;
 }
 
 /** Browses a trashed folder inside pine's home, letting the owner open any file inside in `FileView`. */
@@ -326,46 +320,27 @@ export function TrashSection({ data, error, onChanged }: { data?: TrashList; err
 				</div>
 			)}
 
-			<AlertDialog open={Boolean(deleting)} onOpenChange={(now) => now || setDeleting(undefined)}>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>Delete {deleting?.original} permanently?</AlertDialogTitle>
-						<AlertDialogDescription>
-							This permanently removes it from pine's trash for {deleting?.agent}. It can't be undone.
-						</AlertDialogDescription>
-					</AlertDialogHeader>
-					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogPrimitive.Close
-							render={<AlertDialogAction variant="destructive" />}
-							onClick={() => deleting && void removeOne(deleting)}
-						>
-							Delete
-						</AlertDialogPrimitive.Close>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
+			<ConfirmDialog
+				open={Boolean(deleting)}
+				onOpenChange={(now) => now || setDeleting(undefined)}
+				title={`Delete ${deleting?.original} permanently?`}
+				description={`This permanently removes it from pine's trash for ${deleting?.agent}. It can't be undone.`}
+				confirmLabel="Delete"
+				onConfirm={() => deleting && removeOne(deleting)}
+			/>
 
-			<AlertDialog open={emptying} onOpenChange={setEmptying}>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>
-							{activeFilter === "all" ? "Delete everything in pine's trash?" : `Delete all trashed files for ${activeFilter}?`}
-						</AlertDialogTitle>
-						<AlertDialogDescription>
-							{activeFilter === "all"
-								? `This permanently deletes ${items.length} ${items.length === 1 ? "item" : "items"} (${sizeText(data?.total ?? 0)}) across ${agents.length === 1 ? "1 agent" : `${agents.length} agents`}. It can't be undone.`
-								: `This permanently deletes ${visible.length} ${visible.length === 1 ? "item" : "items"} (${sizeText(visible.reduce((n, i) => n + i.bytes, 0))}) for ${activeFilter}. It can't be undone.`}
-						</AlertDialogDescription>
-					</AlertDialogHeader>
-					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void emptyAll()}>
-							Delete all
-						</AlertDialogPrimitive.Close>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
+			<ConfirmDialog
+				open={emptying}
+				onOpenChange={setEmptying}
+				title={activeFilter === "all" ? "Delete everything in pine's trash?" : `Delete all trashed files for ${activeFilter}?`}
+				description={
+					activeFilter === "all"
+						? `This permanently deletes ${plural(items.length, "item")} (${sizeText(data?.total ?? 0)}) across ${plural(agents.length, "agent")}. It can't be undone.`
+						: `This permanently deletes ${plural(visible.length, "item")} (${sizeText(visible.reduce((n, i) => n + i.bytes, 0))}) for ${activeFilter}. It can't be undone.`
+				}
+				confirmLabel="Delete all"
+				onConfirm={() => emptyAll()}
+			/>
 		</Section>
 	);
 }

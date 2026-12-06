@@ -4,7 +4,7 @@
 // touches a file itself.
 
 import { useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from "react";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { contextMenu, type MenuEntry } from "@/components/page-menu";
 import { suggestedDownloadName } from "../electron/daemon.ts";
 import { api, type FileChange } from "./api.ts";
@@ -281,23 +281,21 @@ export function useFileActions(host: FileHost) {
 	// What of the selection is kept from the deletion: said in the dialog, and once more after it.
 	const skipped = deleting ? selected.filter(own) : [];
 	const dialog = (
-		<AlertDialog open={Boolean(deleting)} onOpenChange={(now) => now || setDeleting(undefined)}>
-			<AlertDialogContent>
-				<AlertDialogHeader>
-					<AlertDialogTitle>Delete {names.length === 1 ? names[0] : plural(names.length, "item")}?</AlertDialogTitle>
-					<AlertDialogDescription>
-						{names.length > 1 ? `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}. ` : ""}
-						{deleting?.some(isDir) ? "Deleting a folder deletes everything in it. " : ""}
-						{names.length > 1 ? "They are" : "It is"} deleted permanently, not moved to the trash.
-						{skipped.length ? ` ${skipped.join(", ")} ${skipped.length === 1 ? "is" : "are"} kept. The agent's own files can be edited but not deleted.` : ""}
-					</AlertDialogDescription>
-				</AlertDialogHeader>
-				<AlertDialogFooter>
-					<AlertDialogCancel>Cancel</AlertDialogCancel>
-					<AlertDialogAction variant="destructive" onClick={() => deleting && void remove(deleting)}>Delete</AlertDialogAction>
-				</AlertDialogFooter>
-			</AlertDialogContent>
-		</AlertDialog>
+		<ConfirmDialog
+			open={Boolean(deleting)}
+			onOpenChange={(now) => now || setDeleting(undefined)}
+			title={`Delete ${names.length === 1 ? names[0] : plural(names.length, "item")}?`}
+			description={
+				<>
+					{names.length > 1 ? `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}. ` : ""}
+					{deleting?.some(isDir) ? "Deleting a folder deletes everything in it. " : ""}
+					{names.length > 1 ? "They are" : "It is"} deleted permanently, not moved to the trash.
+					{skipped.length ? ` ${skipped.join(", ")} ${skipped.length === 1 ? "is" : "are"} kept. The agent's own files can be edited but not deleted.` : ""}
+				</>
+			}
+			confirmLabel="Delete"
+			onConfirm={() => deleting && remove(deleting)}
+		/>
 	);
 
 	/** Whether a row is cut and waits to be pasted: drawn faded, as editors draw it. */

@@ -1,5 +1,6 @@
-import { type LucideIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, type LucideIcon, PlusIcon } from "lucide-react";
 import { cloneElement, type ReactElement, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SidebarMenuButton } from "@/components/ui/sidebar";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -77,6 +78,22 @@ export function AddMenu({ label, children }: { label: string; children: ReactNod
 				<TooltipContent side="bottom">{label}</TooltipContent>
 			</HoverTooltip>
 			<DropdownMenuContent align="end" className="w-fit min-w-56">
+				<DropdownMenuGroup>{children}</DropdownMenuGroup>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
+/** Empty-state dropdown button that offers the same lens creation items. */
+export function AddButton({ action, label, children }: { action: string; label: string; children: ReactNode }) {
+	return (
+		<DropdownMenu>
+			<DropdownMenuTrigger render={<Button size="sm" data-empty-action={action} />}>
+				<PlusIcon data-icon="inline-start" />
+				{label}
+				<ChevronDownIcon data-icon="inline-end" />
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="center" className="w-fit min-w-56">
 				<DropdownMenuGroup>{children}</DropdownMenuGroup>
 			</DropdownMenuContent>
 		</DropdownMenu>

@@ -374,6 +374,7 @@ export interface Entry {
 export function listDir(root: string, rel: string): { entries: Entry[]; more: boolean } | undefined {
 	const dir = inside(root, rel);
 	if (!dir) return undefined;
+	const base = realish(root);
 	let names: fs.Dirent[];
 	try {
 		names = fs.readdirSync(dir, { withFileTypes: true });
@@ -387,7 +388,8 @@ export function listDir(root: string, rel: string): { entries: Entry[]; more: bo
 		try {
 			const stat = fs.statSync(full);
 			// A link that leads out of the folder is not shown as part of it.
-			if (!inside(root, path.relative(realish(root), full))) continue;
+			const target = realish(full);
+			if (target !== base && !isInside(base, target)) continue;
 			entries.push({ name: d.name, dir: stat.isDirectory(), size: stat.isDirectory() ? 0 : stat.size });
 		} catch {
 			// a broken link

@@ -43,8 +43,7 @@ import { Printed } from "@/components/printed";
 import { ScrollContent } from "@/components/scroll-content";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { ConfirmButton, ConfirmDialog } from "@/components/confirm-dialog";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -216,20 +215,7 @@ function OnlyIn({ session }: { session?: string }) {
 
 /** Remove, on a row or in a dialog's footer: asks first. */
 function RemoveButton({ what, onRemove, size = "sm", className }: { what: string; onRemove: () => unknown; size?: "sm" | "default"; className?: string }) {
-	return (
-		<AlertDialog>
-			<AlertDialogTrigger render={<Button variant="ghost" size={size} className={className} data-action="remove" />}>Remove</AlertDialogTrigger>
-			<AlertDialogContent>
-				<AlertDialogHeader>
-					<AlertDialogTitle>Remove {what}?</AlertDialogTitle>
-				</AlertDialogHeader>
-				<AlertDialogFooter>
-					<AlertDialogCancel>Cancel</AlertDialogCancel>
-					<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void onRemove()}>Remove</AlertDialogPrimitive.Close>
-				</AlertDialogFooter>
-			</AlertDialogContent>
-		</AlertDialog>
-	);
+	return <ConfirmButton label="Remove" size={size} className={className} action="remove" title={`Remove ${what}?`} confirmLabel="Remove" onConfirm={onRemove} />;
 }
 
 /** On a page for all agents: the agents that have their own of what the page lists, each a way to its page. */
@@ -1574,30 +1560,22 @@ function StoragePage() {
 					)}
 				</PageTabPanel>
 			</PageTabs>
-			<AlertDialog open={Boolean(clearing)} onOpenChange={(now) => now || setClearing(undefined)}>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>Clear {clearing?.what.label.toLowerCase()} for {clearing?.agent}?</AlertDialogTitle>
-						<AlertDialogDescription>{clearing?.what.about}</AlertDialogDescription>
-					</AlertDialogHeader>
-					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void clear()}>Clear</AlertDialogPrimitive.Close>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
-			<AlertDialog open={Boolean(discarding)} onOpenChange={(now) => now || setDiscarding(undefined)}>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>Discard {discarding?.branch}?</AlertDialogTitle>
-						<AlertDialogDescription>This deletes the folder and its git branch, including any unmerged work. You can't undo this.</AlertDialogDescription>
-					</AlertDialogHeader>
-					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => discarding && void settle(discarding, "discard")}>Discard</AlertDialogPrimitive.Close>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
+			<ConfirmDialog
+				open={Boolean(clearing)}
+				onOpenChange={(now) => now || setClearing(undefined)}
+				title={`Clear ${clearing?.what.label.toLowerCase()} for ${clearing?.agent}?`}
+				description={clearing?.what.about}
+				confirmLabel="Clear"
+				onConfirm={clear}
+			/>
+			<ConfirmDialog
+				open={Boolean(discarding)}
+				onOpenChange={(now) => now || setDiscarding(undefined)}
+				title={`Discard ${discarding?.branch}?`}
+				description="This deletes the folder and its git branch, including any unmerged work. You can't undo this."
+				confirmLabel="Discard"
+				onConfirm={() => discarding && settle(discarding, "discard")}
+			/>
 		</Page>
 	);
 }
@@ -1692,18 +1670,7 @@ function ProviderRow({ p, reload }: { p: Provider; reload: () => void }) {
 			description={about}
 			actions={<>
 				{p.signedIn ? (
-					<AlertDialog>
-						<AlertDialogTrigger render={<Button variant="ghost" size="sm" data-action="sign-out" />}>Sign out</AlertDialogTrigger>
-						<AlertDialogContent>
-							<AlertDialogHeader>
-								<AlertDialogTitle>Sign out of {name}?</AlertDialogTitle>
-							</AlertDialogHeader>
-							<AlertDialogFooter>
-								<AlertDialogCancel>Cancel</AlertDialogCancel>
-								<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void store.attempt(() => api.logout(p.id)).then((r) => r && reload())}>Sign out</AlertDialogPrimitive.Close>
-							</AlertDialogFooter>
-						</AlertDialogContent>
-					</AlertDialog>
+					<ConfirmButton label="Sign out" action="sign-out" title={`Sign out of ${name}?`} confirmLabel="Sign out" onConfirm={() => store.attempt(() => api.logout(p.id)).then((r) => r && reload())} />
 				) : null}
 				{!p.signedIn && p.oauth ? (
 					<Dialog onOpenChange={(open) => open || reload()}>
@@ -1806,18 +1773,12 @@ function ModelServerCard({ server: x, inUse, fallback, reload }: { server: Model
 				title={x.name}
 				description={<span className="font-mono">{x.baseUrl}</span>}
 				actions={
-					<AlertDialog>
-						<AlertDialogTrigger render={<Button variant="ghost" size="sm" />}>Remove</AlertDialogTrigger>
-						<AlertDialogContent>
-							<AlertDialogHeader>
-								<AlertDialogTitle>Remove the model server {x.name}?</AlertDialogTitle>
-							</AlertDialogHeader>
-							<AlertDialogFooter>
-								<AlertDialogCancel>Cancel</AlertDialogCancel>
-								<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void store.attempt(() => api.removeModelServer(x.name)).then((r) => r && (store.flash(`Removed ${x.name}.`), reload()))}>Remove</AlertDialogPrimitive.Close>
-							</AlertDialogFooter>
-						</AlertDialogContent>
-					</AlertDialog>
+					<ConfirmButton
+						label="Remove"
+						title={`Remove the model server ${x.name}?`}
+						confirmLabel="Remove"
+						onConfirm={() => store.attempt(() => api.removeModelServer(x.name)).then((r) => r && (store.flash(`Removed ${x.name}.`), reload()))}
+					/>
 				}
 			>
 				{inUse.length ? <ItemDescription>Used by {inUse.join(", ")}.</ItemDescription> : null}
@@ -2007,19 +1968,15 @@ function AcpProgramRow({ p, acp }: { p: AcpProgram; acp: AcpPrograms }) {
 				<Button variant="outline" size="sm" data-action="ask-again" disabled={Boolean(acp.busy)} onClick={() => void acp.refresh(p.id)}>
 					{busy === "refresh" ? <><Spinner data-icon="inline-start" />Asking</> : "Ask for models again"}
 				</Button>
-				<AlertDialog>
-					<AlertDialogTrigger render={<Button variant="ghost" size="sm" data-action="remove" disabled={inUse || Boolean(acp.busy)} />}>{busy === "remove" ? <><Spinner data-icon="inline-start" />Removing</> : "Remove"}</AlertDialogTrigger>
-					<AlertDialogContent>
-						<AlertDialogHeader>
-							<AlertDialogTitle>Remove {p.name}?</AlertDialogTitle>
-							<AlertDialogDescription>This removes the program and signs you out of it inside Pine. You can always install it again later.</AlertDialogDescription>
-						</AlertDialogHeader>
-						<AlertDialogFooter>
-							<AlertDialogCancel>Cancel</AlertDialogCancel>
-							<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void acp.remove(p.id)}>Remove</AlertDialogPrimitive.Close>
-						</AlertDialogFooter>
-					</AlertDialogContent>
-				</AlertDialog>
+				<ConfirmButton
+					label={busy === "remove" ? <><Spinner data-icon="inline-start" />Removing</> : "Remove"}
+					action="remove"
+					disabled={inUse || Boolean(acp.busy)}
+					title={`Remove ${p.name}?`}
+					description="This removes the program and signs you out of it inside Pine. You can always install it again later."
+					confirmLabel="Remove"
+					onConfirm={() => acp.remove(p.id)}
+				/>
 			</>}
 		>
 			{answer ? <AcpAnswerNote answer={answer} acp={acp} id={p.id} /> : null}
@@ -2273,19 +2230,14 @@ function DecisionModels({ servers }: { servers: string[] }) {
 									</>}
 								description={`${d.where}${d.routes.length ? ` · used by ${d.routes.join(", ")}` : ""}`}
 								actions={
-									<AlertDialog>
-										<AlertDialogTrigger render={<Button variant="ghost" size="sm" aria-label={`Remove the decision model ${d.name}`} />}>Remove</AlertDialogTrigger>
-										<AlertDialogContent>
-											<AlertDialogHeader>
-												<AlertDialogTitle>Remove the decision model {d.name}?</AlertDialogTitle>
-												{d.routes.length ? <AlertDialogDescription>{`Still used by ${d.routes.length === 1 ? "route" : "routes"} ${d.routes.join(", ")}. Remove ${d.routes.length === 1 ? "it" : "them"} under Events first.`}</AlertDialogDescription> : null}
-											</AlertDialogHeader>
-											<AlertDialogFooter>
-												<AlertDialogCancel>Cancel</AlertDialogCancel>
-												{d.routes.length ? null : <AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void store.attempt(() => api.removeDecision(d.name)).then((r) => r && list.reload())}>Remove</AlertDialogPrimitive.Close>}
-											</AlertDialogFooter>
-										</AlertDialogContent>
-									</AlertDialog>
+									<ConfirmButton
+										label="Remove"
+										ariaLabel={`Remove the decision model ${d.name}`}
+										title={`Remove the decision model ${d.name}?`}
+										description={d.routes.length ? `Still used by ${d.routes.length === 1 ? "route" : "routes"} ${d.routes.join(", ")}. Remove ${d.routes.length === 1 ? "it" : "them"} under Events first.` : undefined}
+										confirmLabel="Remove"
+										onConfirm={d.routes.length ? undefined : () => store.attempt(() => api.removeDecision(d.name)).then((r) => r && list.reload())}
+									/>
 								}
 							/>
 						</Fragment>
@@ -2316,31 +2268,36 @@ function TypesafeRow({ decisions, reload }: { decisions: Decisions; reload: () =
 			description={signedIn ? 'You\'re signed in. Click "Add a decision model" and pick TypeSafe to add Jev.' : "Offers the fast Jev decision model. Add an API key from your TypeSafe account to use it."}
 			actions={<>
 				{signedIn ? (
-					<AlertDialog>
-						<AlertDialogTrigger render={<Button variant="ghost" size="sm" data-action="sign-out" />}>Sign out</AlertDialogTrigger>
-						<AlertDialogContent>
-							<AlertDialogHeader>
-								<AlertDialogTitle>Sign out of TypeSafe?</AlertDialogTitle>
-								<AlertDialogDescription>Your TypeSafe decision models will stop working until you sign in again.</AlertDialogDescription>
-							</AlertDialogHeader>
-							<AlertDialogFooter>
-								<AlertDialogCancel>Cancel</AlertDialogCancel>
-								<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void store.attempt(() => api.typesafeSignOut()).then((r) => r && reload())}>Sign out</AlertDialogPrimitive.Close>
-							</AlertDialogFooter>
-						</AlertDialogContent>
-					</AlertDialog>
+					<ConfirmButton
+						label="Sign out"
+						action="sign-out"
+						title="Sign out of TypeSafe?"
+						description="Your TypeSafe decision models will stop working until you sign in again."
+						confirmLabel="Sign out"
+						onConfirm={() => store.attempt(() => api.typesafeSignOut()).then((r) => r && reload())}
+					/>
 				) : null}
 				<Dialog onOpenChange={(open) => open || reload()}>
 					<DialogTrigger render={<Button variant="outline" size="sm" />}>{signedIn ? "New API key" : "API key"}</DialogTrigger>
-					<DialogContent showCloseButton={false} className="sm:max-w-xl"><TypesafeKey console={decisions.typesafe.console} /></DialogContent>
+					<DialogContent showCloseButton={false} className="sm:max-w-xl">
+						<ApiKeyDialog
+							title="Sign in to TypeSafe"
+							description="Paste an API key from your TypeSafe account. Pine checks that it works and saves it in its .env file, where no agent can read it."
+							doneText='Signed in! Click "Add a decision model" and pick TypeSafe to add Jev.'
+							submitLabel="Sign in"
+							busyLabel="Asking TypeSafe…"
+							console={decisions.typesafe.console}
+							onSave={(key) => api.typesafeSignIn(key)}
+						/>
+					</DialogContent>
 				</Dialog>
 			</>}
 		/>
 	);
 }
 
-/** The content of a stock Dialog: a key for TypeSafe, checked with TypeSafe before it is kept. */
-function TypesafeKey({ console: where }: { console: string }) {
+/** Shared Dialog body for verifying and saving an API key into pine's .env file (TypeSafe, web search engines). */
+function ApiKeyDialog({ title, description, doneText, submitLabel, busyLabel, console: where, onSave }: { title: string; description: string; doneText: string; submitLabel: string; busyLabel: string; console: string; onSave: (key: string) => Promise<unknown> }) {
 	const [key, setKey] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [refused, setRefused] = useState("");
@@ -2349,7 +2306,7 @@ function TypesafeKey({ console: where }: { console: string }) {
 	const save = async () => {
 		setBusy(true);
 		try {
-			await api.typesafeSignIn(key.trim());
+			await onSave(key.trim());
 			setDone(true);
 		} catch (e) {
 			setRefused(errText(e));
@@ -2359,19 +2316,19 @@ function TypesafeKey({ console: where }: { console: string }) {
 	return (
 		<>
 			<DialogHeader>
-				<DialogTitle>Sign in to TypeSafe</DialogTitle>
-				<DialogDescription>Paste an API key from your TypeSafe account. Pine checks that it works and saves it in its .env file, where no agent can read it.</DialogDescription>
+				<DialogTitle>{title}</DialogTitle>
+				<DialogDescription>{description}</DialogDescription>
 			</DialogHeader>
 			<FieldGroup>
 				<Field data-invalid={refused ? true : undefined}>
 					<FieldLabel htmlFor={`${field}-key`}>API key</FieldLabel>
 					<Input id={`${field}-key`} autoFocus className="font-mono" type="password" autoComplete="off" aria-invalid={refused ? true : undefined} value={key} disabled={done} onChange={(e) => (setKey(e.target.value), setRefused(""))} onKeyDown={(e) => e.key === "Enter" && key.trim() && !busy && void save()} />
-					<FieldDescription>{done ? 'Signed in! Click "Add a decision model" and pick TypeSafe to add Jev.' : refused || <>Get one at <Button variant="link" className="h-auto p-0" onClick={() => void bridge.open(where)}>{where.replace(/^https:\/\//, "")}</Button>.</>}</FieldDescription>
+					<FieldDescription>{done ? doneText : refused || <>Get one at <Button variant="link" className="h-auto p-0" onClick={() => void bridge.open(where)}>{where.replace(/^https:\/\//, "")}</Button>.</>}</FieldDescription>
 				</Field>
 			</FieldGroup>
 			<DialogFooter>
 				<DialogClose render={<Button variant={done ? "default" : "outline"} />}>{done ? "Done" : "Cancel"}</DialogClose>
-				{done ? null : <Button disabled={!key.trim() || busy} onClick={() => void save()}>{busy ? <><Pulse label="Checking" data-icon="inline-start" />Asking TypeSafe…</> : "Sign in"}</Button>}
+				{done ? null : <Button disabled={!key.trim() || busy} onClick={() => void save()}>{busy ? <><Pulse label="Checking" data-icon="inline-start" />{busyLabel}</> : submitLabel}</Button>}
 			</DialogFooter>
 		</>
 	);
@@ -2536,7 +2493,7 @@ function McpList({ agent }: { agent?: string }) {
 	const compactEmpty = Boolean(agent && list && !list.length && !out);
 	return (
 		<Section
-			title={agent ? "MCP servers" : "MCP servers"}
+			title="MCP servers"
 			data-find={agent ? "agent-mcp" : "mcp-servers"}
 			about={agent ? `Extra tool servers (MCP) that only ${agent} can use.` : "Extra tool servers (MCP) that every agent can use."}
 			flush
@@ -2639,64 +2596,31 @@ function SearchKeyRow({ engine: k, state, reload }: { engine: (typeof SEARCH_KEY
 			description={set ? k.with : k.without}
 			actions={<>
 				{set ? (
-					<AlertDialog>
-						<AlertDialogTrigger render={<Button variant="ghost" size="sm" data-action="remove-key" />}>Remove key</AlertDialogTrigger>
-						<AlertDialogContent>
-							<AlertDialogHeader>
-								<AlertDialogTitle>Remove pine's {k.name} key?</AlertDialogTitle>
-								<AlertDialogDescription>Agents will keep searching with the free engines that don't need an API key.</AlertDialogDescription>
-							</AlertDialogHeader>
-							<AlertDialogFooter>
-								<AlertDialogCancel>Cancel</AlertDialogCancel>
-								<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void store.attempt(() => api.searchKeyRemove(k.engine)).then((r) => r && reload())}>Remove key</AlertDialogPrimitive.Close>
-							</AlertDialogFooter>
-						</AlertDialogContent>
-					</AlertDialog>
+					<ConfirmButton
+						label="Remove key"
+						action="remove-key"
+						title={`Remove pine's ${k.name} key?`}
+						description="Agents will keep searching with the free engines that don't need an API key."
+						confirmLabel="Remove key"
+						onConfirm={() => store.attempt(() => api.searchKeyRemove(k.engine)).then((r) => r && reload())}
+					/>
 				) : null}
 				<Dialog onOpenChange={(open) => open || reload()}>
 					<DialogTrigger render={<Button variant="outline" size="sm" data-action="api-key" />}>{set ? "New API key" : "API key"}</DialogTrigger>
-					<DialogContent showCloseButton={false} className="sm:max-w-xl"><SearchKey engine={k.engine} name={k.name} console={state.keys[k.engine].console} /></DialogContent>
+					<DialogContent showCloseButton={false} className="sm:max-w-xl">
+						<ApiKeyDialog
+							title={`${k.name} API key`}
+							description={`Pine tests your key with one quick search and saves it in Pine's .env file, where no agent can read it. Agents can start searching with ${k.name} on their next message.`}
+							doneText={`Saved! Agents can search with ${k.name} now.`}
+							submitLabel="Save key"
+							busyLabel={`Asking ${k.name}…`}
+							console={state.keys[k.engine].console}
+							onSave={(key) => api.searchKey(k.engine, key)}
+						/>
+					</DialogContent>
 				</Dialog>
 			</>}
 		/>
-	);
-}
-
-/** The content of a stock Dialog: a key for a search engine, tried with one search before it is kept. */
-function SearchKey({ engine, name, console: where }: { engine: "brave" | "keenable"; name: string; console: string }) {
-	const [key, setKey] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [refused, setRefused] = useState("");
-	const [done, setDone] = useState(false);
-	const field = useId();
-	const save = async () => {
-		setBusy(true);
-		try {
-			await api.searchKey(engine, key.trim());
-			setDone(true);
-		} catch (e) {
-			setRefused(errText(e));
-		}
-		setBusy(false);
-	};
-	return (
-		<>
-			<DialogHeader>
-				<DialogTitle>{name} API key</DialogTitle>
-				<DialogDescription>Pine tests your key with one quick search and saves it in Pine's .env file, where no agent can read it. Agents can start searching with {name} on their next message.</DialogDescription>
-			</DialogHeader>
-			<FieldGroup>
-				<Field data-invalid={refused ? true : undefined}>
-					<FieldLabel htmlFor={`${field}-key`}>API key</FieldLabel>
-					<Input id={`${field}-key`} autoFocus className="font-mono" type="password" autoComplete="off" aria-invalid={refused ? true : undefined} value={key} disabled={done} onChange={(e) => (setKey(e.target.value), setRefused(""))} onKeyDown={(e) => e.key === "Enter" && key.trim() && !busy && void save()} />
-					<FieldDescription>{done ? `Saved! Agents can search with ${name} now.` : refused || <>Get one at <Button variant="link" className="h-auto p-0" onClick={() => void bridge.open(where)}>{where.replace(/^https:\/\//, "")}</Button>.</>}</FieldDescription>
-				</Field>
-			</FieldGroup>
-			<DialogFooter>
-				<DialogClose render={<Button variant={done ? "default" : "outline"} />}>{done ? "Done" : "Cancel"}</DialogClose>
-				{done ? null : <Button disabled={!key.trim() || busy} onClick={() => void save()}>{busy ? <><Pulse label="Checking" data-icon="inline-start" />Asking {name}…</> : "Save key"}</Button>}
-			</DialogFooter>
-		</>
 	);
 }
 
@@ -4302,24 +4226,17 @@ export function MachineList() {
 				.catch(() => setDistros([]));
 		}
 	}, [s, s.local]);
-	const addLocalHome = async (dir: string) => {
+	const addSpec = async (spec: string) => {
 		setError(undefined);
 		try {
-			s.prefs = await bridge.addHost(`local:${dir}`);
+			s.prefs = await bridge.addHost(spec);
 			s.touch();
 		} catch (e) {
 			setError(errText(e));
 		}
 	};
-	const addWsl = async (d: string) => {
-		setError(undefined);
-		try {
-			s.prefs = await bridge.addHost(`wsl:${d}`);
-			s.touch();
-		} catch (e) {
-			setError(errText(e));
-		}
-	};
+	const addLocalHome = (dir: string) => addSpec(`local:${dir}`);
+	const addWsl = (d: string) => addSpec(`wsl:${d}`);
 	const install = async (d: string) => {
 		setError(undefined);
 		setInstalling(d);
@@ -4518,22 +4435,14 @@ export function MachineList() {
 				</Section>
 			) : null}
 			{forgetting ? (
-				<AlertDialog open onOpenChange={(open) => open || setForgetting(undefined)}>
-					<AlertDialogContent>
-						<AlertDialogHeader>
-							<AlertDialogTitle>Forget {s.nameOf(forgetting.host)}?</AlertDialogTitle>
-							<AlertDialogDescription>
-								{s.nameOf(forgetting.host)} is currently open in {forgetting.count === 1 ? "another window" : `${forgetting.count} other windows`}. Forgetting it closes {forgetting.count === 1 ? "that window" : "those windows"}, ends the connection, and removes it from your list of environments.
-							</AlertDialogDescription>
-						</AlertDialogHeader>
-						<AlertDialogFooter>
-							<AlertDialogCancel>Cancel</AlertDialogCancel>
-							<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void s.forgetMachine(forgetting.host, { closeWindows: true })}>
-								{forgetting.count === 1 ? "Close the window and forget" : `Close the ${forgetting.count} windows and forget`}
-							</AlertDialogPrimitive.Close>
-						</AlertDialogFooter>
-					</AlertDialogContent>
-				</AlertDialog>
+				<ConfirmDialog
+					open
+					onOpenChange={(open) => open || setForgetting(undefined)}
+					title={`Forget ${s.nameOf(forgetting.host)}?`}
+					description={`${s.nameOf(forgetting.host)} is currently open in ${forgetting.count === 1 ? "another window" : `${forgetting.count} other windows`}. Forgetting it closes ${forgetting.count === 1 ? "that window" : "those windows"}, ends the connection, and removes it from your list of environments.`}
+					confirmLabel={forgetting.count === 1 ? "Close the window and forget" : `Close the ${forgetting.count} windows and forget`}
+					onConfirm={() => s.forgetMachine(forgetting.host, { closeWindows: true })}
+				/>
 			) : null}
 		</>
 	);
@@ -4985,15 +4894,22 @@ export function Settings() {
 		else if (e.key === "Escape" && query) (e.preventDefault(), e.stopPropagation(), setQuery(""));
 	};
 
+	const SUB_TABS: Record<string, Array<[id: string, label: string]>> = {
+		models: [["providers", "Models & providers"], ["acp", "Coding agents"], ["decisions", "Decision models"]],
+		events: [["sources", "Sources"], ["schedules", "Schedules"], ["routes", "Routes"]],
+		storage: [["usage", "Disk usage"], ["trash", "Trash"], ["cleanup", "Cleanup rules"]],
+	};
 	type SubEntry = { id: string; label: string; active: boolean; onClick: () => void };
 	const subEntries = (id: string): SubEntry[] => {
-		if (id === "models") {
-			const cur = SECTION_TABS.get("models", "providers");
-			return [
-				{ id: "providers", label: "Models & providers", active: section === "models" && cur === "providers", onClick: () => (setQuery(""), SECTION_TABS.set("models", "providers"), s.setSettingsPlace("models", undefined)) },
-				{ id: "acp", label: "Coding agents", active: section === "models" && cur === "acp", onClick: () => (setQuery(""), SECTION_TABS.set("models", "acp"), s.setSettingsPlace("models", undefined)) },
-				{ id: "decisions", label: "Decision models", active: section === "models" && cur === "decisions", onClick: () => (setQuery(""), SECTION_TABS.set("models", "decisions"), s.setSettingsPlace("models", undefined)) },
-			];
+		const tabs = SUB_TABS[id];
+		if (tabs) {
+			const cur = SECTION_TABS.get(id, tabs[0][0]);
+			return tabs.map(([tab, label]) => ({
+				id: tab,
+				label,
+				active: section === id && cur === tab,
+				onClick: () => (setQuery(""), SECTION_TABS.set(id, tab), s.setSettingsPlace(id, undefined)),
+			}));
 		}
 		if (id === "agents") {
 			const cur = SECTION_TABS.get("agents", "list");
@@ -5010,22 +4926,6 @@ export function Settings() {
 					active: section === "agents" && !s.settingsAgent && cur === "shared",
 					onClick: () => (setQuery(""), SECTION_TABS.set("agents", "shared"), s.setSettingsPlace("agents", undefined)),
 				},
-			];
-		}
-		if (id === "events") {
-			const cur = SECTION_TABS.get("events", "sources");
-			return [
-				{ id: "sources", label: "Sources", active: section === "events" && cur === "sources", onClick: () => (setQuery(""), SECTION_TABS.set("events", "sources"), s.setSettingsPlace("events", undefined)) },
-				{ id: "schedules", label: "Schedules", active: section === "events" && cur === "schedules", onClick: () => (setQuery(""), SECTION_TABS.set("events", "schedules"), s.setSettingsPlace("events", undefined)) },
-				{ id: "routes", label: "Routes", active: section === "events" && cur === "routes", onClick: () => (setQuery(""), SECTION_TABS.set("events", "routes"), s.setSettingsPlace("events", undefined)) },
-			];
-		}
-		if (id === "storage") {
-			const cur = SECTION_TABS.get("storage", "usage");
-			return [
-				{ id: "usage", label: "Disk usage", active: section === "storage" && cur === "usage", onClick: () => (setQuery(""), SECTION_TABS.set("storage", "usage"), s.setSettingsPlace("storage", undefined)) },
-				{ id: "trash", label: "Trash", active: section === "storage" && cur === "trash", onClick: () => (setQuery(""), SECTION_TABS.set("storage", "trash"), s.setSettingsPlace("storage", undefined)) },
-				{ id: "cleanup", label: "Cleanup rules", active: section === "storage" && cur === "cleanup", onClick: () => (setQuery(""), SECTION_TABS.set("storage", "cleanup"), s.setSettingsPlace("storage", undefined)) },
 			];
 		}
 		return [];

@@ -101,9 +101,13 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 		tab.touchDraft();
 	};
 
+	const findTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useEffect(() => () => clearTimeout(findTimer.current), []);
+
 	const close = () => {
-		setItems([]);
-		setKind(undefined);
+		clearTimeout(findTimer.current);
+		setItems((prev) => (prev.length ? [] : prev));
+		setKind((prev) => (prev !== undefined ? undefined : prev));
 	};
 
 	// On a touch screen a focus nobody asked for raises the on-screen keyboard, which covers half the
@@ -232,13 +236,21 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 				seen.add(value);
 				attached.push({ value, label: a.name, about: "attached" });
 			}
-			const found = await api.find(tab.agent, tab.session, query).catch(() => ({ files: [] as string[] }));
-			// What was typed meanwhile decides whether the answer is still wanted.
-			if (area.current && area.current.value.slice(0, area.current.selectionStart) !== before) return;
-			for (const f of found.files) tab.files.add(f);
-			const files = found.files.filter((f) => !seen.has(f)).map((f) => ({ value: f, label: f }));
-			setKind("file");
-			return setItems([...attached, ...files].slice(0, 12));
+			clearTimeout(findTimer.current);
+			if (attached.length) {
+				setKind("file");
+				setItems(attached.slice(0, 12));
+			}
+			findTimer.current = setTimeout(async () => {
+				const found = await api.find(tab.agent, tab.session, query).catch(() => ({ files: [] as string[] }));
+				// What was typed meanwhile decides whether the answer is still wanted.
+				if (area.current && area.current.value.slice(0, area.current.selectionStart) !== before) return;
+				for (const f of found.files) tab.files.add(f);
+				const files = found.files.filter((f) => !seen.has(f)).map((f) => ({ value: f, label: f }));
+				setKind("file");
+				setItems([...attached, ...files].slice(0, 12));
+			}, 120);
+			return;
 		}
 		close();
 	};

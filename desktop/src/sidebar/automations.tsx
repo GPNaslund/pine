@@ -1,8 +1,7 @@
-import { ChevronDownIcon, ClockIcon, FolderIcon, type LucideIcon, MailIcon, PlusIcon, RadarIcon, RssIcon, SendIcon, WaypointsIcon, ZapIcon } from "lucide-react";
+import { ClockIcon, FolderIcon, type LucideIcon, MailIcon, RadarIcon, RssIcon, SendIcon, WaypointsIcon, ZapIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SidebarGroup, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { contextMenu, type MenuEntry } from "@/components/page-menu";
 import { StatusMark } from "@/components/status-mark";
@@ -12,7 +11,7 @@ import { store, useModel } from "../model.ts";
 import { ago, oneLine, shortAgo, until } from "../text.ts";
 import { changed, goTo, LISTS, openThing, routeSaid, sourcePlace, whenShort } from "../things.ts";
 import { useLoad } from "../use-load.ts";
-import { AddMenu, ForAgent } from "./add-menu.tsx";
+import { AddButton, AddMenu, ForAgent } from "./add-menu.tsx";
 import { ConversationsSkeleton, EntryRows, INDENT, LensEmpty } from "./rows.tsx";
 import { AgentLabel, LensSection } from "./section.tsx";
 
@@ -61,22 +60,7 @@ function AutomationItems() {
 	);
 }
 
-function NewAutomationButton() {
-	return (
-		<DropdownMenu>
-			<DropdownMenuTrigger render={<Button size="sm" data-empty-action="new-automation" />}>
-				<PlusIcon data-icon="inline-start" />
-				New automation
-				<ChevronDownIcon data-icon="inline-end" />
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="center" className="w-fit min-w-56">
-				<DropdownMenuGroup>
-					<AutomationItems />
-				</DropdownMenuGroup>
-			</DropdownMenuContent>
-		</DropdownMenu>
-	);
-}
+const NewAutomationButton = () => <AddButton action="new-automation" label="New automation"><AutomationItems /></AddButton>;
 
 export function AutomationsNew() {
 	return (
@@ -138,27 +122,11 @@ export function AutomationsBody() {
 	const lists = data ?? { sources: [], schedules: [], routes: [] };
 	const { sections, woke } = s.automationSections(lists);
 	const openSource = (x: SourceInfo) => goTo(sourcePlace(x, Boolean(s.agent(x.scope))));
-	const removeSource = async (x: SourceInfo) => {
-		const sure = await s.pick({ title: `Remove the source ${x.name}?`, items: [{ value: "yes", label: "Remove", tone: "bad" }, { value: "no", label: "Cancel" }] });
+	const removeOne = async (kind: string, name: string, run: () => Promise<unknown>) => {
+		const sure = await s.pick({ title: `Remove the ${kind} ${name}?`, items: [{ value: "yes", label: "Remove", tone: "bad" }, { value: "no", label: "Cancel" }] });
 		if (sure !== "yes") return;
-		if (await s.attempt(() => api.removeSource(x.name, x.scope === "global" ? undefined : x.scope))) {
-			s.flash(`Removed the source ${x.name}.`);
-			changed();
-		}
-	};
-	const removeSchedule = async (x: Schedule) => {
-		const sure = await s.pick({ title: `Remove the schedule ${x.name}?`, items: [{ value: "yes", label: "Remove", tone: "bad" }, { value: "no", label: "Cancel" }] });
-		if (sure !== "yes") return;
-		if (await s.attempt(() => api.removeSchedule(x.name, x.scope === "global" ? undefined : x.scope))) {
-			s.flash(`Removed the schedule ${x.name}.`);
-			changed();
-		}
-	};
-	const removeRoute = async (r: Route) => {
-		const sure = await s.pick({ title: `Remove the route ${r.name}?`, items: [{ value: "yes", label: "Remove", tone: "bad" }, { value: "no", label: "Cancel" }] });
-		if (sure !== "yes") return;
-		if (await s.attempt(() => api.removeRoute(r.name))) {
-			s.flash(`Removed the route ${r.name}.`);
+		if (await s.attempt(run)) {
+			s.flash(`Removed the ${kind} ${name}.`);
 			changed();
 		}
 	};
@@ -174,7 +142,7 @@ export function AutomationsBody() {
 			const picked = await contextMenu(items);
 			if (picked === "open") openSource(x);
 			else if (picked === "events") void s.openEvents(`${x.topic}/#`);
-			else if (picked === "remove") await removeSource(x);
+			else if (picked === "remove") await removeOne("source", x.name, () => api.removeSource(x.name, x.scope === "global" ? undefined : x.scope));
 			return;
 		}
 		if (a.kind === "schedule") {
@@ -189,7 +157,7 @@ export function AutomationsBody() {
 			const picked = await contextMenu(items);
 			if (picked === "edit") openThing({ kind: "schedule", schedule: x });
 			else if (picked === "chat") void s.openTab(x.scope, x.session ?? "main");
-			else if (picked === "remove") await removeSchedule(x);
+			else if (picked === "remove") await removeOne("schedule", x.name, () => api.removeSchedule(x.name, x.scope === "global" ? undefined : x.scope));
 			return;
 		}
 		const r = a.route;
@@ -205,7 +173,7 @@ export function AutomationsBody() {
 		if (picked === "edit") openThing({ kind: "route", route: r });
 		else if (picked === "events" && r.on[0]) void s.openEvents(r.on[0]);
 		else if (picked === "chat" && r.agent) void s.openTab(r.agent, r.session ?? "main");
-		else if (picked === "remove") await removeRoute(r);
+		else if (picked === "remove") await removeOne("route", r.name, () => api.removeRoute(r.name));
 	};
 	// Under a title (a kind, an agent) a row stands one step in, under the title's words; in the one list it does not.
 	const row = (a: Automation, inset: number) => {
