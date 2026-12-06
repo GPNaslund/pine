@@ -734,11 +734,20 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 							<TooltipContent>{tab.folder ? `Works in ${tab.folder}` : "Where this conversation works: the agent's workspace or one of your folders"}</TooltipContent>
 						</HoverTooltip>
 						{tainted ? (
-							<div className="flex min-w-0 shrink items-center gap-1" data-mark="tainted">
+							<div className="flex shrink-0 items-center gap-1" data-mark="tainted">
 								<HoverTooltip>
-									<TooltipTrigger render={<Badge variant="secondary" className="min-w-0 shrink" tabIndex={0} />}>
+									<TooltipTrigger
+										render={
+											<Badge
+												variant="secondary"
+												className={untrusted ? "@max-2xl/bar:px-1.5" : "px-1.5"}
+												tabIndex={0}
+												aria-label={`Outside content: ${tainted}`}
+											/>
+										}
+									>
 										<EyeIcon data-icon="inline-start" />
-										<span className="truncate @max-xl/bar:hidden">outside content</span>
+										{untrusted ? <span className="@max-2xl/bar:hidden">outside content</span> : null}
 									</TooltipTrigger>
 									<TooltipContent>This conversation has read outside content ({tainted}), so the agent asks before sending anything out.</TooltipContent>
 								</HoverTooltip>
@@ -749,7 +758,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 												<InputGroupButton
 													size="xs"
 													variant="ghost"
-													className="@max-md/bar:size-6 @max-md/bar:px-0!"
+													className="@max-2xl/bar:size-6 @max-2xl/bar:px-0!"
 													data-action="untaint"
 													aria-label="Trust thread"
 													onClick={() => void store.untaint(tab.agent, tab.session)}
@@ -757,7 +766,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 											}
 										>
 											<ShieldCheckIcon data-icon="inline-start" />
-											<span className="@max-xl/bar:hidden">Trust thread</span>
+											<span className="@max-2xl/bar:hidden">Trust thread</span>
 										</TooltipTrigger>
 										<TooltipContent>Clear the outside-content mark for this conversation (/untaint)</TooltipContent>
 									</HoverTooltip>
