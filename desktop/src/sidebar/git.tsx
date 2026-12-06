@@ -6,22 +6,23 @@ import { count, plural } from "../text.ts";
 
 /**
  * Deterministic `@container/row` shedding order shared by folder chips and worktree rows:
- *   1. diff (`+added −removed`) sheds below 340px when PR/stack is present (232px on plain rows)
- *   2. folder branch+sync w/ PR sheds below 264px row (~280px sidebar) so `[⎇ #PR ●]` never clips
- *   3. folder sync & worktree stack (`index/size`) shed below 232px row (~248px sidebar)
- *   4. PR (`#number` + CI dot) & folder branch label shed below 212px row (~228px sidebar), preventing 1-char truncation
- *   5. worktree sync (`↑↓`)     sheds below 200px row (~216px sidebar)
- *   6. row-git                  sheds below 190px row (~206px sidebar; SIDE_MIN is 180px)
+ *   1. diff (`+added −removed`) & folder branch+sync w/ PR shed below 340px row (~356px sidebar)
+ *   2. folder sync (without PR) sheds below 280px row (~296px sidebar) so branch stays readable
+ *   3. folder branch (without PR) sheds below 240px row (~256px sidebar), preventing 1-char truncation
+ *   4. worktree diff (plain) & stack (`index/size`) shed below 232px row (~248px sidebar)
+ *   5. PR (`#number` + CI dot)  sheds below 212px row (~228px sidebar)
+ *   6. worktree sync (`↑↓`)     sheds below 200px row (~216px sidebar)
+ *   7. row-git                  sheds below 190px row (~206px sidebar; SIDE_MIN is 180px)
  */
 const SHOW_DIFF_LATE = "hidden @[340px]/row:inline-flex";
 const SHOW_DIFF = "hidden @[232px]/row:inline-flex";
-const SHOW_BRANCH_LATE = "hidden @[264px]/row:inline";
-const SHOW_SYNC_LATE = "hidden @[264px]/row:inline-flex";
-const SHOW_FOLDER_SYNC = "hidden @[232px]/row:inline-flex";
+const SHOW_BRANCH_LATE = "hidden @[340px]/row:inline";
+const SHOW_SYNC_LATE = "hidden @[340px]/row:inline-flex";
+const SHOW_FOLDER_SYNC = "hidden @[280px]/row:inline-flex";
 const SHOW_STACK = "hidden @[232px]/row:inline";
 const SHOW_PR = "hidden @[212px]/row:inline-flex";
 const SHOW_SYNC = "hidden @[200px]/row:inline-flex";
-const SHOW_BRANCH = "hidden @[212px]/row:inline";
+const SHOW_BRANCH = "hidden @[240px]/row:inline";
 const SHOW_ROW_GIT = "hidden @[190px]/row:inline-flex";
 
 /** Semantic text color token for a pull request's state. */
@@ -110,8 +111,8 @@ export function FolderGitChip({ git, className }: { git: GitBrief; className?: s
 			variant="secondary"
 			data-slot="project-branch"
 			className={cn(
-				"max-w-[65%] shrink-0 justify-start",
-				hasPr ? "@[264px]/row:min-w-0 @[264px]/row:shrink" : "@[212px]/row:min-w-0 @[212px]/row:shrink",
+				"shrink-0 justify-start",
+				hasPr ? "@[340px]/row:min-w-0 @[340px]/row:max-w-[65%] @[340px]/row:shrink" : "@[240px]/row:min-w-0 @[240px]/row:max-w-[65%] @[240px]/row:shrink",
 				className,
 			)}
 		>
@@ -135,7 +136,7 @@ export function FolderGitChip({ git, className }: { git: GitBrief; className?: s
 			{git.dirty > 0 ? (
 				<span data-slot="git-dirty" className="size-1.5 shrink-0 rounded-full bg-warn" aria-label={plural(git.dirty, "uncommitted change")} />
 			) : collapsedSyncTone ? (
-				<span data-slot="git-sync-dot" className={cn("size-1.5 shrink-0 rounded-full", hasPr ? "@[264px]/row:hidden" : "@[232px]/row:hidden", collapsedSyncTone)} />
+				<span data-slot="git-sync-dot" className={cn("size-1.5 shrink-0 rounded-full", hasPr ? "@[340px]/row:hidden" : "@[280px]/row:hidden", collapsedSyncTone)} />
 			) : null}
 		</Badge>
 	);
