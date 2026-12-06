@@ -102,3 +102,32 @@ test("agent calling design tool automatically opens the Design pane in the UI ov
 	await p.until(() => p.answers().includes("OPENED-BY-AGENT") && !tab.busy, "agent turn finished");
 	await p.until(() => p.store.shown("design") && tab.design.activeFile === "poster.html" && tab.design.preset === "square", "design pane auto-opened from agent tool call");
 });
+
+test("creating a blank flyer in an empty folder creates designs/ and opens it cleanly", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "pine-page-design-blank-"));
+	t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+
+	const tab = p.tab();
+	await p.until(() => tab.loaded, "tab loaded");
+	p.h.pine.agents.setFolder(tab.agent, tab.session, folder);
+	tab.folder = folder;
+
+	assert.equal(fs.existsSync(path.join(folder, "designs")), false);
+
+	const { api } = await p.load<typeof import("../../src/api.ts")>("api.ts");
+	const { blankDesignHtml } = await import("../../../src/design.ts");
+	const html = blankDesignHtml("Untitled Flyer", "flyer-a4");
+
+	// Matches Design.tsx createBlank: create file (and missing parent `designs/`) then write HTML.
+	await api.changeFiles(tab.agent, tab.session, { op: "file", path: "designs/flyer.html" });
+	await api.writeFile(tab.agent, tab.session, "designs/flyer.html", html);
+	await p.store.openDesign(tab, "designs/flyer.html");
+
+	assert.equal(fs.existsSync(path.join(folder, "designs/flyer.html")), true);
+	const bundle = await api.designBundle(tab.agent, tab.session, "designs/flyer.html");
+	assert.match(bundle.html, /794x1123/);
+	assert.equal(tab.design.activeFile, "designs/flyer.html");
+});

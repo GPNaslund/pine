@@ -499,6 +499,14 @@ document.addEventListener(
 			}
 			return;
 		}
+		if (e.code === "Space" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+			const tag = (e.target instanceof Element ? e.target.tagName : "").toLowerCase();
+			if (tag !== "input" && tag !== "textarea" && !(e.target instanceof HTMLElement && e.target.isContentEditable)) {
+				e.preventDefault();
+				tell({ type: "space", held: true });
+				return;
+			}
+		}
 		if (mode === "preview" || !selectedId) return;
 		if (e.key === "Escape") {
 			selectedId = undefined;
@@ -511,6 +519,134 @@ document.addEventListener(
 			e.preventDefault();
 			tell({ type: "context-action", action: "duplicate", nodeId: selectedId });
 		}
+	},
+	true,
+);
+
+document.addEventListener(
+	"keyup",
+	(e) => {
+		if (e.code === "Space") tell({ type: "space", held: false });
+	},
+	true,
+);
+
+window.addEventListener("blur", () => tell({ type: "space", held: false }));
+
+// Forward trackpad two-finger pan, pinch-to-zoom (ctrlKey/metaKey wheel & WebKit gesture events),
+// and middle-mouse drag so canvas navigation works seamlessly when the pointer is over the artboard.
+function canScrollInner(dx: number, dy: number): boolean {
+	const root = document.scrollingElement ?? document.documentElement;
+	if (!root) return false;
+	const canY =
+		(dy > 0 && root.scrollTop + root.clientHeight < root.scrollHeight - 1) ||
+		(dy < 0 && root.scrollTop > 1);
+	const canX =
+		(dx > 0 && root.scrollLeft + root.clientWidth < root.scrollWidth - 1) ||
+		(dx < 0 && root.scrollLeft > 1);
+	return canY || canX;
+}
+
+window.addEventListener(
+	"wheel",
+	(e) => {
+		const zoomGesture = e.ctrlKey || e.metaKey;
+		// In clean preview mode let internally overflowing artboards scroll before panning the canvas.
+		if (!zoomGesture && mode === "preview" && canScrollInner(e.deltaX, e.deltaY)) return;
+		e.preventDefault();
+		tell({
+			type: "wheel",
+			deltaX: e.deltaX,
+			deltaY: e.deltaY,
+			deltaMode: e.deltaMode,
+			ctrlKey: e.ctrlKey,
+			metaKey: e.metaKey,
+			shiftKey: e.shiftKey,
+			clientX: e.clientX,
+			clientY: e.clientY,
+		});
+	},
+	{ passive: false, capture: true },
+);
+
+let lastGestureScale = 1;
+window.addEventListener(
+	"gesturestart",
+	(e) => {
+		e.preventDefault();
+		const ge = e as Event & { scale?: number };
+		lastGestureScale = typeof ge.scale === "number" && ge.scale > 0 ? ge.scale : 1;
+	},
+	{ passive: false, capture: true } as AddEventListenerOptions,
+);
+window.addEventListener(
+	"gesturechange",
+	(e) => {
+		e.preventDefault();
+		const ge = e as Event & { scale?: number; clientX?: number; clientY?: number };
+		const scale = typeof ge.scale === "number" && ge.scale > 0 ? ge.scale : 1;
+		const factor = scale / (lastGestureScale || 1);
+		lastGestureScale = scale;
+		if (Number.isFinite(factor) && factor > 0 && Math.abs(factor - 1) > 1e-4) {
+			tell({
+				type: "pinch",
+				factor,
+				clientX: typeof ge.clientX === "number" ? ge.clientX : window.innerWidth / 2,
+				clientY: typeof ge.clientY === "number" ? ge.clientY : window.innerHeight / 2,
+			});
+		}
+	},
+	{ passive: false, capture: true } as AddEventListenerOptions,
+);
+window.addEventListener(
+	"gestureend",
+	(e) => {
+		e.preventDefault();
+		lastGestureScale = 1;
+	},
+	{ passive: false, capture: true } as AddEventListenerOptions,
+);
+
+let middlePan: { pointerId: number; lastX: number; lastY: number } | undefined;
+window.addEventListener(
+	"pointerdown",
+	(e) => {
+		if (e.button !== 1) return;
+		e.preventDefault();
+		middlePan = { pointerId: e.pointerId, lastX: e.screenX, lastY: e.screenY };
+		try {
+			document.documentElement.setPointerCapture(e.pointerId);
+		} catch {}
+	},
+	true,
+);
+window.addEventListener(
+	"pointermove",
+	(e) => {
+		if (!middlePan || e.pointerId !== middlePan.pointerId) return;
+		const dx = e.screenX - middlePan.lastX;
+		const dy = e.screenY - middlePan.lastY;
+		middlePan.lastX = e.screenX;
+		middlePan.lastY = e.screenY;
+		if (dx || dy) tell({ type: "pan-delta", dx, dy });
+	},
+	true,
+);
+window.addEventListener(
+	"pointerup",
+	(e) => {
+		if (!middlePan || e.pointerId !== middlePan.pointerId) return;
+		try {
+			document.documentElement.releasePointerCapture(e.pointerId);
+		} catch {}
+		middlePan = undefined;
+	},
+	true,
+);
+window.addEventListener(
+	"pointercancel",
+	(e) => {
+		if (middlePan && e.pointerId === middlePan.pointerId) middlePan = undefined;
 	},
 	true,
 );

@@ -201,6 +201,11 @@ function LayerRows({
 	);
 }
 
+const MIN_ZOOM = 0.15;
+const MAX_ZOOM = 4;
+
+const normalizeWheel = (delta: number, deltaMode: number): number => (deltaMode === 1 ? delta * 16 : deltaMode === 2 ? delta * 100 : delta);
+
 export function DesignPanel({ tab }: { tab: Tab }) {
 	useModel(tab);
 	useModel(store);
@@ -208,8 +213,11 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 
 	const sheet = !useMediaQuery(ROOM);
 	const frameRef = useRef<HTMLIFrameElement>(null);
-	const viewportRef = useRef<HTMLDivElement>(null);
-	const [frameReady, setFrameReady] = useState(false);
+	const [canvasEl, setCanvasEl] = useState<HTMLDivElement | null>(null);
+	const canvasRef = useRef<HTMLDivElement | null>(null);
+	canvasRef.current = canvasEl;
+	const [frameBootSeq, setFrameBootSeq] = useState(0);
+	const frameReady = frameBootSeq > 0;
 
 	// Discovered HTML files in the conversation folder + active file content & assets.
 	const [discovered, setDiscovered] = useState<string[]>([]);
@@ -218,11 +226,18 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	const [loadingBundle, setLoadingBundle] = useState(false);
 	const [loadError, setLoadError] = useState<string>();
 
-	// Tool, zoom, inspector, undo/redo, pin popover state.
+	// Tool, camera (pan + zoom), inspector, undo/redo, pin popover state.
 	const [mode, setMode] = useState<ToolMode>("select");
 	const [inspectorOpen, setInspectorOpen] = useState(true);
 	const [inspectorTab, setInspectorTab] = useState<InspectorTab>("style");
 	const [zoom, setZoom] = useState(1);
+	const [pan, setPan] = useState({ x: 24, y: 44 });
+	const zoomRef = useRef(zoom);
+	const panRef = useRef(pan);
+	zoomRef.current = zoom;
+	panRef.current = pan;
+	const [spaceHeld, setSpaceHeld] = useState(false);
+	const [draggingPan, setDraggingPan] = useState(false);
 	const [contentHeight, setContentHeight] = useState(900);
 	const [history, setHistory] = useState<{ past: string[]; future: string[] }>({ past: [], future: [] });
 	const [pendingPin, setPendingPin] = useState<PendingPin>();
@@ -321,9 +336,9 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		return instrumentHtml(bundle.html, { baseFile: bundle.file, assetMap: assetPlaceholders, stripScripts: true });
 	}, [bundle]);
 
-	// Push rendered document to sandboxed iframe whenever frame is ready or bundle changes.
+	// Push rendered document to sandboxed iframe whenever frame boots or bundle changes.
 	useEffect(() => {
-		if (!frameReady || !instrumented || !bundle) return;
+		if (!frameBootSeq || !instrumented || !bundle) return;
 		const win = frameRef.current?.contentWindow;
 		if (!win) return;
 		const pinMarkers = filePins.map((p, i) => ({
@@ -346,7 +361,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			},
 			"*",
 		);
-	}, [frameReady, instrumented, bundle]);
+	}, [frameBootSeq, instrumented, bundle]);
 
 	// Sync mode changes without re-rendering DOM.
 	useEffect(() => {
@@ -430,6 +445,64 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		void commitHtml(next, false);
 	}, [bundle, history.future, commitHtml]);
 
+	// Camera helpers: synced refs + state so 120Hz trackpad gestures never drop deltas between renders.
+	const setCamera = useCallback((nextZoom: number, nextPan: { x: number; y: number }) => {
+		const z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
+		zoomRef.current = z;
+		panRef.current = nextPan;
+		setZoom(z);
+		setPan(nextPan);
+	}, []);
+
+	const panBy = useCallback((dx: number, dy: number) => {
+		const p = panRef.current;
+		const next = { x: p.x + dx, y: p.y + dy };
+		panRef.current = next;
+		setPan(next);
+	}, []);
+
+	const zoomByFactor = useCallback(
+		(factor: number, focal: { x: number; y: number; space: "viewport" | "artboard" }) => {
+			const z = zoomRef.current;
+			const p = panRef.current;
+			const nextZ = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z * factor));
+			if (Math.abs(nextZ - z) < 1e-5) return;
+			const nextPan =
+				focal.space === "artboard"
+					? { x: p.x + focal.x * (z - nextZ), y: p.y + focal.y * (z - nextZ) }
+					: { x: focal.x - (focal.x - p.x) * (nextZ / z), y: focal.y - (focal.y - p.y) * (nextZ / z) };
+			setCamera(nextZ, nextPan);
+		},
+		[setCamera],
+	);
+
+	const zoomToCenter = useCallback(
+		(nextZoom: number) => {
+			const el = canvasRef.current;
+			const z = zoomRef.current;
+			const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
+			if (!el) return setCamera(clamped, panRef.current);
+			zoomByFactor(clamped / z, { x: el.clientWidth / 2, y: el.clientHeight / 2, space: "viewport" });
+		},
+		[setCamera, zoomByFactor],
+	);
+
+	const applyWheel = useCallback(
+		(w: { deltaX: number; deltaY: number; deltaMode: number; ctrlKey: boolean; metaKey: boolean; shiftKey?: boolean; x: number; y: number; space: "viewport" | "artboard" }) => {
+			const dx = normalizeWheel(w.deltaX, w.deltaMode);
+			const dy = normalizeWheel(w.deltaY, w.deltaMode);
+			if (w.ctrlKey || w.metaKey) {
+				const clamped = Math.max(-35, Math.min(35, dy));
+				zoomByFactor(Math.exp(-clamped * 0.01), { x: w.x, y: w.y, space: w.space });
+			} else if (w.shiftKey && dx === 0 && dy !== 0) {
+				panBy(-dy, 0);
+			} else {
+				panBy(-dx, -dy);
+			}
+		},
+		[panBy, zoomByFactor],
+	);
+
 	// Listen for validated messages from our sandboxed artboard iframe (`e.source === frameRef.current.contentWindow`).
 	useEffect(() => {
 		const onMessage = (e: MessageEvent) => {
@@ -437,13 +510,39 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			const m = e.data;
 			if (!m || typeof m !== "object") return;
 			if (m.type === "booted") {
-				setFrameReady(true);
+				setFrameBootSeq((n) => n + 1);
 				return;
 			}
 			if (m.type === "rendered") {
 				if (typeof m.scrollHeight === "number" && m.scrollHeight > 100) {
 					setContentHeight(Math.min(4000, Math.max(400, Math.round(m.scrollHeight))));
 				}
+				return;
+			}
+			if (m.type === "wheel") {
+				applyWheel({
+					deltaX: Number(m.deltaX ?? 0),
+					deltaY: Number(m.deltaY ?? 0),
+					deltaMode: Number(m.deltaMode ?? 0),
+					ctrlKey: Boolean(m.ctrlKey),
+					metaKey: Boolean(m.metaKey),
+					shiftKey: Boolean(m.shiftKey),
+					x: Number(m.clientX ?? 0),
+					y: Number(m.clientY ?? 0),
+					space: "artboard",
+				});
+				return;
+			}
+			if (m.type === "pinch" && typeof m.factor === "number") {
+				zoomByFactor(m.factor, { x: Number(m.clientX ?? 0), y: Number(m.clientY ?? 0), space: "artboard" });
+				return;
+			}
+			if (m.type === "pan-delta") {
+				panBy(Number(m.dx ?? 0), Number(m.dy ?? 0));
+				return;
+			}
+			if (m.type === "space") {
+				setSpaceHeld(Boolean(m.held));
 				return;
 			}
 			if (m.type === "selected") {
@@ -524,29 +623,195 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		};
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
-	}, [applyPatch, parsed, tab]);
+	}, [applyPatch, applyWheel, panBy, parsed, tab, zoomByFactor]);
 
-	// Fit artboard to available canvas room.
+	// Attach non-passive trackpad wheel, WebKit gesture pinch, and drag-to-pan listeners to the canvas.
+	useEffect(() => {
+		if (!canvasEl) return;
+		const onWheel = (e: WheelEvent) => {
+			e.preventDefault();
+			const rect = canvasEl.getBoundingClientRect();
+			applyWheel({
+				deltaX: e.deltaX,
+				deltaY: e.deltaY,
+				deltaMode: e.deltaMode,
+				ctrlKey: e.ctrlKey,
+				metaKey: e.metaKey,
+				shiftKey: e.shiftKey,
+				x: e.clientX - rect.left,
+				y: e.clientY - rect.top,
+				space: "viewport",
+			});
+		};
+		let lastGestureScale = 1;
+		const onGestureStart = (e: Event) => {
+			e.preventDefault();
+			const ge = e as Event & { scale?: number };
+			lastGestureScale = typeof ge.scale === "number" && ge.scale > 0 ? ge.scale : 1;
+		};
+		const onGestureChange = (e: Event) => {
+			e.preventDefault();
+			const ge = e as Event & { scale?: number; clientX?: number; clientY?: number };
+			const scale = typeof ge.scale === "number" && ge.scale > 0 ? ge.scale : 1;
+			const factor = scale / (lastGestureScale || 1);
+			lastGestureScale = scale;
+			if (!Number.isFinite(factor) || factor <= 0 || Math.abs(factor - 1) <= 1e-4) return;
+			const rect = canvasEl.getBoundingClientRect();
+			const x = typeof ge.clientX === "number" ? ge.clientX - rect.left : rect.width / 2;
+			const y = typeof ge.clientY === "number" ? ge.clientY - rect.top : rect.height / 2;
+			zoomByFactor(factor, { x, y, space: "viewport" });
+		};
+		const onGestureEnd = (e: Event) => {
+			e.preventDefault();
+			lastGestureScale = 1;
+		};
+		canvasEl.addEventListener("wheel", onWheel, { passive: false });
+		canvasEl.addEventListener("gesturestart", onGestureStart, { passive: false } as AddEventListenerOptions);
+		canvasEl.addEventListener("gesturechange", onGestureChange, { passive: false } as AddEventListenerOptions);
+		canvasEl.addEventListener("gestureend", onGestureEnd, { passive: false } as AddEventListenerOptions);
+		return () => {
+			canvasEl.removeEventListener("wheel", onWheel);
+			canvasEl.removeEventListener("gesturestart", onGestureStart);
+			canvasEl.removeEventListener("gesturechange", onGestureChange);
+			canvasEl.removeEventListener("gestureend", onGestureEnd);
+		};
+	}, [canvasEl, applyWheel, zoomByFactor]);
+
+	// Hold Space (when not typing in a text input) to drag-pan the canvas with the left button.
+	useEffect(() => {
+		const isEditable = (t: EventTarget | null) => {
+			if (!(t instanceof HTMLElement)) return false;
+			const tag = t.tagName.toLowerCase();
+			return tag === "input" || tag === "textarea" || tag === "select" || t.isContentEditable;
+		};
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.code === "Space" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !isEditable(e.target)) {
+				setSpaceHeld(true);
+			}
+		};
+		const onKeyUp = (e: KeyboardEvent) => {
+			if (e.code === "Space") setSpaceHeld(false);
+		};
+		const onBlur = () => setSpaceHeld(false);
+		window.addEventListener("keydown", onKeyDown);
+		window.addEventListener("keyup", onKeyUp);
+		window.addEventListener("blur", onBlur);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+			window.removeEventListener("keyup", onKeyUp);
+			window.removeEventListener("blur", onBlur);
+		};
+	}, []);
+
+	// Fit & center artboard inside the available canvas viewport.
 	const fitZoom = useCallback(() => {
-		const el = viewportRef.current;
-		if (!el) return setZoom(1);
-		const pad = 48;
-		const availW = Math.max(240, el.clientWidth - pad);
+		const el = canvasRef.current;
+		if (!el || el.clientWidth < 40 || el.clientHeight < 40) return;
+		const padX = 48;
+		const padTop = 44;
+		const padBottom = 32;
+		const availW = Math.max(160, el.clientWidth - padX);
+		const availH = Math.max(160, el.clientHeight - padTop - padBottom);
 		const scaleW = availW / artboardSize.width;
-		setZoom(Math.max(0.25, Math.min(1, Math.round(scaleW * 20) / 20)));
-	}, [artboardSize.width]);
+		const scaleH = availH / artboardSize.height;
+		const raw = artboardSize.fixed ? Math.min(scaleW, scaleH, 1) : Math.min(scaleW, 1);
+		const z = Math.max(MIN_ZOOM, Math.min(1, Math.round(raw * 100) / 100));
+		const x = Math.round((el.clientWidth - artboardSize.width * z) / 2);
+		const y = artboardSize.fixed ? Math.round(padTop + Math.max(0, (availH - artboardSize.height * z) / 2)) : padTop;
+		setCamera(z, { x, y });
+	}, [artboardSize.width, artboardSize.height, artboardSize.fixed, setCamera]);
+
+	// Auto-fit when opening a file or switching presets, without resetting user pan/zoom during edits.
+	const fitKey = bundle ? `${bundle.file}|${preset}|${artboardSize.fixed ? `${artboardSize.width}x${artboardSize.height}` : "flow"}` : undefined;
+	const lastFitKeyRef = useRef<string | undefined>(undefined);
 
 	useEffect(() => {
-		fitZoom();
-	}, [activeFile, preset, fitZoom]);
+		if (!canvasEl || !fitKey || lastFitKeyRef.current === fitKey) return;
+		if (canvasEl.clientWidth >= 40 && canvasEl.clientHeight >= 40) {
+			lastFitKeyRef.current = fitKey;
+			fitZoom();
+			return;
+		}
+		const ro = new ResizeObserver(() => {
+			if (canvasEl.clientWidth >= 40 && canvasEl.clientHeight >= 40 && lastFitKeyRef.current !== fitKey) {
+				lastFitKeyRef.current = fitKey;
+				fitZoom();
+				ro.disconnect();
+			}
+		});
+		ro.observe(canvasEl);
+		return () => ro.disconnect();
+	}, [canvasEl, fitKey, fitZoom]);
+
+	// Pointer drag-to-pan (Space + left-drag, middle-mouse drag, or dragging empty canvas background).
+	const dragPanRef = useRef<{ pointerId: number; lastX: number; lastY: number } | undefined>(undefined);
+	const onCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+		const isMiddle = e.button === 1;
+		const isSpaceDrag = e.button === 0 && spaceHeld;
+		const isBgDrag = e.button === 0 && e.target === e.currentTarget;
+		if (!isMiddle && !isSpaceDrag && !isBgDrag) return;
+		e.preventDefault();
+		dragPanRef.current = { pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY };
+		setDraggingPan(true);
+		try {
+			e.currentTarget.setPointerCapture(e.pointerId);
+		} catch {}
+	};
+	const onCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+		const d = dragPanRef.current;
+		if (!d || d.pointerId !== e.pointerId) return;
+		const dx = e.clientX - d.lastX;
+		const dy = e.clientY - d.lastY;
+		d.lastX = e.clientX;
+		d.lastY = e.clientY;
+		if (dx || dy) panBy(dx, dy);
+	};
+	const endCanvasPan = (e: React.PointerEvent<HTMLDivElement>) => {
+		const d = dragPanRef.current;
+		if (!d || d.pointerId !== e.pointerId) return;
+		dragPanRef.current = undefined;
+		setDraggingPan(false);
+		try {
+			e.currentTarget.releasePointerCapture(e.pointerId);
+		} catch {}
+	};
 
 	// Create a new blank HTML artboard in `designs/`.
 	const createBlank = async (chosenPreset: DesignPreset = preset === "auto" ? "desktop" : preset) => {
+		const base =
+			chosenPreset === "flyer-a4" || chosenPreset === "flyer-letter"
+				? "flyer"
+				: chosenPreset === "slide"
+					? "slide"
+					: chosenPreset === "square" || chosenPreset === "story"
+						? "post"
+						: "design";
+		const title =
+			chosenPreset === "flyer-a4" || chosenPreset === "flyer-letter"
+				? "Untitled Flyer"
+				: chosenPreset === "slide"
+					? "Untitled Slide"
+					: "Untitled Design";
 		const existing = new Set(allFiles);
-		let name = "designs/design.html";
-		for (let i = 2; existing.has(name); i++) name = `designs/design-${i}.html`;
-		const html = blankDesignHtml("Untitled Design", chosenPreset);
+		let name = `designs/${base}.html`;
+		let i = 2;
+		while (existing.has(name)) name = `designs/${base}-${i++}.html`;
+		const html = blankDesignHtml(title, chosenPreset);
 		try {
+			// `writeFile` only writes into folders that already exist, so create the file (and `designs/`)
+			// via `changeFiles` first; if an unlisted file already took that name, bump the number.
+			for (let attempt = 0; attempt < 20; attempt++) {
+				try {
+					await api.changeFiles(tab.agent, tab.session, { op: "file", path: name });
+					break;
+				} catch (e) {
+					if (attempt < 19 && errText(e).includes("already something named")) {
+						name = `designs/${base}-${i++}.html`;
+						continue;
+					}
+					throw e;
+				}
+			}
 			await api.writeFile(tab.agent, tab.session, name, html);
 			tab.codeTick++;
 			await refreshList();
@@ -740,14 +1005,17 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 
 					<ButtonGroup>
 						<HoverTooltip>
-							<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.25, Math.round((z - 0.1) * 20) / 20))} />}><ZoomOutIcon /></TooltipTrigger>
+							<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Zoom out" onClick={() => zoomToCenter(Math.round((zoomRef.current / 1.15) * 100) / 100)} />}><ZoomOutIcon /></TooltipTrigger>
 							<TooltipContent>Zoom out</TooltipContent>
 						</HoverTooltip>
-						<Button variant="ghost" size="xs" className="px-1.5 font-mono text-xs" onClick={fitZoom}>
-							{Math.round(zoom * 100)}%
-						</Button>
 						<HoverTooltip>
-							<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(2, Math.round((z + 0.1) * 20) / 20))} />}><ZoomInIcon /></TooltipTrigger>
+							<TooltipTrigger render={<Button variant="ghost" size="xs" data-slot="design-zoom" className="px-1.5 font-mono text-xs" onClick={fitZoom} />}>
+								{Math.round(zoom * 100)}%
+							</TooltipTrigger>
+							<TooltipContent>Fit to view (two-finger pan & pinch to zoom)</TooltipContent>
+						</HoverTooltip>
+						<HoverTooltip>
+							<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Zoom in" onClick={() => zoomToCenter(Math.round(zoomRef.current * 1.15 * 100) / 100)} />}><ZoomInIcon /></TooltipTrigger>
 							<TooltipContent>Zoom in</TooltipContent>
 						</HoverTooltip>
 					</ButtonGroup>
@@ -836,7 +1104,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			{/* Main split: Canvas + Inspector */}
 			<div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
 				{/* Canvas Area */}
-				<div ref={viewportRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-muted/40">
+				<div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-muted/40">
 					{/* Inline annotation note bar when dropping a pin */}
 					{pendingPin ? (
 						<div className="flex flex-none items-center gap-2 border-b border-line-soft bg-background px-3 py-2">
@@ -917,39 +1185,59 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 							</EmptyContent>
 						</Empty>
 					) : (
-						<ScrollArea className="flex min-h-0 min-w-0 flex-1 flex-col">
-							<ScrollContent className="flex min-h-full min-w-full flex-col items-center p-6">
-								<div className="flex flex-col gap-2">
-									<div className="flex items-center justify-between gap-2 px-0.5 text-xs text-muted-foreground">
-										<span className="truncate font-mono">{meta.label ? `${meta.label} · ${activeFile}` : activeFile}</span>
-										<span className="shrink-0 font-mono">
-											{artboardSize.width}×{artboardSize.height}
-										</span>
-									</div>
-									<div
-										style={{
-											width: `${Math.round(artboardSize.width * zoom)}px`,
-											height: `${Math.round(artboardSize.height * zoom)}px`,
-										}}
-										className="relative overflow-hidden rounded-lg border bg-white shadow-sm"
-									>
-										<iframe
-											ref={frameRef}
-											src="design.html"
-											title={activeFile ?? "Design artboard"}
-											sandbox="allow-scripts"
-											style={{
-												width: `${artboardSize.width}px`,
-												height: `${artboardSize.height}px`,
-												transform: `scale(${zoom})`,
-												transformOrigin: "top left",
-											}}
-											className="block border-0 bg-white"
-										/>
-									</div>
+						<div
+							ref={setCanvasEl}
+							data-slot="design-canvas"
+							onPointerDown={onCanvasPointerDown}
+							onPointerMove={onCanvasPointerMove}
+							onPointerUp={endCanvasPan}
+							onPointerCancel={endCanvasPan}
+							className={cn(
+								"relative min-h-0 min-w-0 flex-1 overflow-hidden select-none touch-none",
+								draggingPan ? "cursor-grabbing" : spaceHeld ? "cursor-grab" : "",
+							)}
+						>
+							<div
+								data-slot="design-stage"
+								style={{
+									transform: `translate3d(${pan.x}px, ${pan.y}px, 0)`,
+									transformOrigin: "0 0",
+								}}
+								className="absolute top-0 left-0 will-change-transform"
+							>
+								<div
+									style={{ width: `${Math.round(artboardSize.width * zoom)}px` }}
+									className="pointer-events-none absolute bottom-full left-0 mb-2 flex items-center justify-between gap-2 px-0.5 text-xs text-muted-foreground"
+								>
+									<span className="truncate font-mono">{meta.label ? `${meta.label} · ${activeFile}` : activeFile}</span>
+									<span className="shrink-0 font-mono">
+										{artboardSize.width}×{artboardSize.height}
+									</span>
 								</div>
-							</ScrollContent>
-						</ScrollArea>
+								<div
+									style={{
+										width: `${Math.round(artboardSize.width * zoom)}px`,
+										height: `${Math.round(artboardSize.height * zoom)}px`,
+									}}
+									className="relative overflow-hidden rounded-lg border bg-white shadow-sm"
+								>
+									<iframe
+										ref={frameRef}
+										src="design.html"
+										title={activeFile ?? "Design artboard"}
+										sandbox="allow-scripts"
+										style={{
+											width: `${artboardSize.width}px`,
+											height: `${artboardSize.height}px`,
+											transform: `scale(${zoom})`,
+											transformOrigin: "top left",
+										}}
+										className="block border-0 bg-white"
+									/>
+									{draggingPan || spaceHeld ? <div className="absolute inset-0 z-10" /> : null}
+								</div>
+							</div>
+						</div>
 					)}
 				</div>
 
