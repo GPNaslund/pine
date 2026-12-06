@@ -46,22 +46,24 @@ Renaming it carries them along.
 
 | An agent wants to | pine asks you |
 |---|---|
-| Add an MCP server | Always, in every mode, with its URL or command, who gets it, and what a command will reach |
-| Add a source that opens something new (a folder outside its workspace, a broker, a port), needs a secret, is trusted as yours, or is for all agents | Yes, with what it will do. Not for a folder inside its workspace |
-| Subscribe the agent from another conversation, or all agents | Yes. Deny it if you meant this conversation only |
-| Add a schedule or a skill for the agent from another conversation, or for all agents | Yes, with the times and task, or the instructions |
-| Remove something of the agent's (from another conversation) or of all agents | Yes |
+| Add an MCP server | Outside `bypass` (and always in every mode when it needs secret inputs), with its URL or command, who gets it, and what a command will reach |
+| Add a source that opens something new (a folder outside its workspace, a broker, a port), needs a secret, is trusted as yours, or is for all agents | Outside `bypass` (and always in every mode when it needs a secret), with what it will do. Not for a folder inside its workspace |
+| Subscribe the agent from another conversation, or all agents | Outside `bypass`. Deny it if you meant this conversation only |
+| Add a schedule or a skill for the agent from another conversation, or for all agents | Outside `bypass`, with the times and task, or the instructions |
+| Remove something of the agent's (from another conversation) or of all agents | Outside `bypass` |
 | Subscribe its own conversation, end its agent's subscription, add or remove what belongs to this conversation (or to itself, from its main conversation) | No |
-| Create an agent, change a setting, a route or an agent, register or remove a source type, add or remove a model server, add, change or remove a model | Always. For a new agent you see its id, purpose, model, tools and instructions |
+| Create, update or rename an agent, change a setting, manage conversations/groups, add or remove a route, decision model, model server or model | Outside `bypass` (and always in every mode for secret inputs such as a model server or decision model key). For a new agent you see its id, purpose, model, tools and instructions |
+| Remove an agent (`remove_agent`), register/remove a source type, or install/update/remove an extension | Always, in every mode, `bypass` included |
 
 When you register a new source type, the dialog flags it as a program and shows its size, imports,
-and file. For a model server, you confirm the address before pine sends any request, then enter its
-key in a second dialog.
+and file. For a model server, outside `bypass` you confirm the address before pine sends any
+request; if the server wants a key, pine always asks you to enter it in a second dialog (in `bypass`
+too).
 
-In manual mode, and after reading outside content, the "No" cases ask too (ending a subscription
-still asks only in manual mode). Plan mode blocks all setup changes. Listing tools (`sources`,
-`schedules`, `mcp_servers`, `skills`, `models`) never ask. See [security.md](security.md), "What
-asks you".
+In manual mode, and after reading outside content (outside active `bypass`), the "No" cases ask too
+(ending a subscription still asks only in manual mode). Plan mode blocks all setup changes. Listing
+tools (`sources`, `schedules`, `mcp_servers`, `skills`, `models`) never ask. See
+[security.md](security.md), "What asks you".
 
 Once a conversation has read outside content (a web page or someone else's message):
 
@@ -69,10 +71,15 @@ Once a conversation has read outside content (a web page or someone else's messa
   `set_setting`, `set_conversation`, `remove_conversation`, `rename_group`, `remove_group`,
   `sign_in`, `sign_out`, `sign_in_mcp_server`, `add_source_type`, `add_extension`,
   `update_extension`, `remove_extension`, `add_model_server`, `add_model`, `configure_model`, and
-  any route with `trust: "owner"`. Start a new conversation or run `/reset` instead.
+  any route with `trust: "owner"`. Clear the outside-content mark with `/untaint` ("Trust thread" in
+  the Pine app), start a new conversation, or run `/reset` instead. When you explicitly keep
+  `bypass` on a marked conversation ("bypass here anyway" or `security.bypassWhenTainted`), routine
+  admin and model tools are unblocked while `add_extension`, `update_extension`, `remove_extension`,
+  `add_source_type`, and sign-in tools stay refused.
 - pine asks before running `add_route`, `remove_route`, `add_decision_model`, or
-  `remove_decision_model`, naming the outside content.
-- pine shows every `add_skill` with its instructions and every `add_schedule` with its task.
+  `remove_decision_model`, naming the outside content (unless `bypass` is kept active).
+- pine shows every `add_skill` with its instructions and every `add_schedule` with its task (unless
+  `bypass` is kept active).
 
 ## The main agent administers pine
 
@@ -173,7 +180,7 @@ Here are the keys `set_setting` accepts (`settings` lists them with current valu
 | `defaults.subagentWait` | Whether agents wait for their sub-agents: `agent` (the agent decides), `always`, `never` (their answers come later as one message); an agent's `subagents.wait` overrides it |
 | `defaults.bashTimeoutSec` | Longest shell command, in seconds (from the next start) |
 | `defaults.taskTimeoutSec` | Longest task, in seconds (from the next start) |
-| `limits.maxConcurrentRuns` | Agents and sub-agents at work at once, all conversations together; 8 (from the next start) |
+| `limits.maxConcurrentRuns` | Agents and sub-agents at work at once, all conversations together; 8 |
 | `limits.maxSubagents` | Sub-agents one conversation runs at once; 4 |
 | `limits.maxPoolTasks` | Largest batch of sub-agent tasks in one pool; 100 |
 | `limits.maxDownloadMb` | Largest download, in megabytes |
@@ -279,20 +286,23 @@ triggered it the agent's full tools; the dialog warns you about this. `reply`, `
 
 ## Conversations and tabs
 
-Ask the main agent things like "which conversations are there?", "what did the books agent say
-about the invoice?", "pin that one", "open it in a tab", "close the tab", or "put the okapi
-conversations into a group Okapi". It handles all of these for any agent, just as you would in the
-list ([tui.md](tui.md)). To open or close a tab for your owner on a conversation, use
-`set_conversation` with `tab`.
+Every agent (in your conversations, not sub-agents or untrusted runs) can list, read and message its
+own conversations and those of agents it may delegate to ([agents.md](agents.md), "Talking to
+another conversation"). The main agent sees every agent and also manages tabs, pins, names and
+groups: ask it things like "which conversations are there?", "what did the books agent say about the
+invoice?", "pin that one", "open it in a tab", "close the tab", or "put the okapi conversations into
+a group Okapi". To open or close a tab for your owner on a conversation, use `set_conversation` with
+`tab`.
 
 | Tool | Does |
 |---|---|
-| `conversations` [`agent`] | Lists conversations with group, pin, tab, activity, messages, last use, removal date and outside-content mark |
+| `conversations` [`agent`] | Lists reachable conversations (every agent for main) with group, pin, tab, activity, folder or worktree, messages, last use, removal date and outside-content mark |
 | `read_conversation` `name` [`agent`] [`last`] [`before`] | Messages and answers, newest last (`last`: 10, at most 30; `before`: further back). Tool calls show only name and subject |
-| `set_conversation` `name` [`agent`] [`pinned`] [`tab`] [`rename`] [`group`] | Pins, opens or closes a tab, renames, or sets a group (made if missing; `""` removes it). A new name with `tab: true` opens a new conversation |
-| `remove_conversation` `name` [`agent`] | Removes a conversation for good, with what was set up for it alone. You confirm every time |
-| `rename_group` `name` `to` [`agent`] | Renames a group. Asks only in manual mode |
-| `remove_group` `name` [`agent`] | Removes a group and its conversations for good. You confirm every time ([agents.md](agents.md), "Groups of conversations") |
+| `ask_conversation` `name` `message` [`agent`] [`wait`] [`files`] | Sends a message to an existing conversation so it runs there with its own history and folder and brings its answer back ([agents.md](agents.md), "Talking to another conversation") |
+| `set_conversation` `name` [`agent`] [`pinned`] [`tab`] [`rename`] [`group`] | Main agent only. Pins, opens or closes a tab, renames, or sets a group (made if missing; `""` removes it). A new name with `tab: true` opens a new conversation |
+| `remove_conversation` `name` [`agent`] | Main agent only. Removes a conversation for good, with what was set up for it alone. You confirm every time |
+| `rename_group` `name` `to` [`agent`] | Main agent only. Renames a group. Asks only in manual mode |
+| `remove_group` `name` [`agent`] | Main agent only. Removes a group and its conversations for good. You confirm every time ([agents.md](agents.md), "Groups of conversations") |
 
 - Renaming a conversation keeps its history, pin, tab, group, and local setup, and grouping a
   conversation brings its branches along. Names accept any text, with spaces and emoji ("Login fix
@@ -302,8 +312,11 @@ list ([tui.md](tui.md)). To open or close a tab for your owner on a conversation
   subscriptions (after asking you) while keeping the conversation.
 - `read_conversation` omits tool results, so it can't bypass another agent's sandbox. Reading a
   conversation with outside content (or one ending in `~u`) marks the reader too.
-- No tool can remove or rename the agent's own conversation or any agent's `main`, set a folder or
-  goal, or put work into a conversation.
+- `ask_conversation` works only on existing conversations (never `~u` sessions), keeps the target's
+  own folder and worktree, prevents circular waits, propagates outside-content taint both ways, and
+  refuses calls from a stricter mode into a wider agent.
+- No tool can remove or rename the agent's own conversation or any agent's `main`, or set a
+  conversation's folder or goal.
 
 ## What an agent has
 
@@ -362,9 +375,11 @@ settings, routes, and conversations are in the sections above.
 | `todo` `items` | The agent's list of steps, sent whole: each `pending`, `in_progress` (one) or `done`, up to 30. The owner sees it; pine reminds the agent after six tool calls without a change, and drops a list with open steps that an answer to the owner's next message left as it was. Not in a run the owner did not start |
 | **Other tools** | |
 | `stop_program` [`id`] | Stops a program the conversation's commands left running or started with `background: true`; without `id`, lists them. Never asks. Only with `bash` ([coding.md](coding.md)) |
+| `remove_worktree` [`name`] [`keepBranch`] | Lists or removes open sub-task worktrees owned by this conversation (made by `subagent` or `delegate` with `worktree`); never removes a conversation's own worktree ([coding.md](coding.md)) |
 | `request_access` [`path`] [`write`] [`network`] `reason` | Asks you for a path outside the workspace (`write: true` to change it) or the network, until reset or restart ([security.md](security.md), "When a call needs something outside: pine asks you") |
 | `delegate` `agent` `task` [`wait`] [`thread`] [`worktree`] [`files`] | Hands a task to another agent; `files` are files of the caller's that go along as copies ([agents.md](agents.md), "Handing work to another agent") |
-| `give_files` `files` | In a task another agent handed on: gives that agent copies of files, in its own workspace. How a picture or a document gets from one agent to another ([agents.md](agents.md), "Files between agents") |
+| `conversations` [`agent`], `read_conversation` `name` [`agent`] [`last`] [`before`], `ask_conversation` `name` `message` [`agent`] [`wait`] [`files`] | Lists reachable conversations, peeks at what was said, or sends a message to an existing conversation so it answers from its own history and folder ([agents.md](agents.md), "Talking to another conversation") |
+| `give_files` `files` | In a task another agent handed on (`delegate` or cross-agent `ask_conversation`): gives that agent copies of files, in its own workspace. How a picture or a document gets from one agent to another ([agents.md](agents.md), "Files between agents") |
 | `subagent` `tasks` [`stages`] [`model`] [`thinking`] [`worktree`] [`pool`] [`ids`] [`note`] [`check`] [`verify`] | Runs copies of the agent side by side ([agents.md](agents.md), "Sub-agents"; [boards.md](boards.md)) |
 | `download` `url` `path` | Fetches a file from the web into the workspace ([mcp.md](mcp.md), "Files and pictures from a remote server") |
 | `boards`, `board_read`, `board_post`, `board_claim`, `board_done`, `board_answer`, `board_remove` | Tasks and notes of a job several agents share ([boards.md](boards.md)) |

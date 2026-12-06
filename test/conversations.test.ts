@@ -75,14 +75,16 @@ test("conversations: main lists, reads without tool output, pins, renames and ma
 	assert.deepEqual(tabs(), ["main:main", "main:scratch"]);
 	assert.equal(asked.length, 0);
 
-	// Only main is offered conversation tools.
+	// Non-main agents get conversations, read_conversation and ask_conversation (scoped to themselves + delegates), not management tools.
 	await h.pine.agents.run({ agent: "main", session: "tools", prompt: "hello", ...owner });
 	const mine = h.toolsOffered(h.mock.state.requests.at(-1));
 	await h.pine.agents.run({ agent: "helper", session: "tools", prompt: "hello", ...owner });
 	const theirs = h.toolsOffered(h.mock.state.requests.at(-1));
-	for (const name of ["conversations", "read_conversation", "set_conversation", "remove_conversation"]) assert.deepEqual([mine.includes(name), theirs.includes(name)], [true, false], name);
+	for (const name of ["conversations", "read_conversation", "ask_conversation"]) assert.deepEqual([mine.includes(name), theirs.includes(name)], [true, true], name);
+	for (const name of ["set_conversation", "remove_conversation", "rename_group", "remove_group"]) assert.deepEqual([mine.includes(name), theirs.includes(name)], [true, false], name);
+	// helper cannot read main's conversations (main is excluded from default delegates).
 	out = await as("helper")(call("read_conversation", { agent: "main", name: "main" }));
-	assert.ok(!out[0].includes("[1]"));
+	assert.match(out[0], /cannot reach main/i);
 	await h.close();
 });
 
@@ -178,8 +180,8 @@ test("conversations: pine_conversations family and pine_list route to the same b
 	await h.pine.agents.run({ agent: "main", session: "tools", prompt: "hello", ...owner });
 	const declared = h.mock.state.requests.at(-1).body.tools.map((x: any) => x.function);
 	const family = declared.find((f: any) => f.name === "pine_conversations");
-	assert.deepEqual(family.parameters.properties.action.enum, ["read_conversation", "set_conversation", "remove_conversation", "rename_group", "remove_group"]);
-	assert.deepEqual(Object.keys(family.parameters.properties).sort(), ["action", "agent", "before", "group", "last", "name", "pinned", "rename", "tab", "to"]);
+	assert.deepEqual(family.parameters.properties.action.enum, ["read_conversation", "ask_conversation", "set_conversation", "remove_conversation", "rename_group", "remove_group"]);
+	assert.deepEqual(Object.keys(family.parameters.properties).sort(), ["action", "agent", "before", "files", "group", "last", "message", "name", "pinned", "rename", "tab", "to", "wait"]);
 	assert.equal(declared.at(-1).name, "pine_conversations");
 	assert.ok(declared.find((f: any) => f.name === "pine_list").parameters.properties.what.items.enum.includes("conversations"));
 
@@ -484,4 +486,149 @@ test("branch: forks history at a message, survives parent removal, preserves tai
 	await h2.restart();
 	assert.ok(h2.pine.agents.outsideMark("main", "s-branch-2"));
 	await h2.close();
+});
+
+test("ask_conversation: same-agent and cross-agent thread messaging keeps folders, hands files, and guards cycles/modes/taint", async (t) => {
+	let yes = false;
+	const asked: any[] = [];
+	const h = await harness({
+		pine: { main: "main" },
+		agents: {
+			main: { agent: { mode: "auto" } },
+			dev: { agent: { mode: "auto", delegates: ["ops"] } },
+			ops: { agent: { mode: "auto", delegates: [] } },
+			safe: { agent: { mode: "safe", delegates: ["dev", "ops"] } },
+		},
+	});
+	t.after(() => h.close());
+	h.pine.bus.subscribe("approval/requested", (e) => {
+		asked.push(e.payload);
+		void h.pine.approvals.decide((e.payload as any).id, yes, "test", false);
+	});
+	const runTools = async (agent: string, session: string, ...tools: Array<{ name: string; args: Record<string, unknown> }>) => {
+		const res = await h.pine.agents.run({ agent, session, prompt: mockMsg([{ tools }]), ...owner });
+		return { res, out: h.toolResults().slice(-tools.length) };
+	};
+
+	// Seed two dev conversations with distinct working folders and one ops conversation.
+	const dirFront = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), ".pine-test-front-")));
+	const dirBack = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), ".pine-test-back-")));
+	t.after(() => {
+		fs.rmSync(dirFront, { recursive: true, force: true });
+		fs.rmSync(dirBack, { recursive: true, force: true });
+	});
+	fs.writeFileSync(path.join(dirFront, "where.txt"), "FRONTEND-DIR\n");
+	fs.writeFileSync(path.join(dirBack, "where.txt"), "BACKEND-DIR\n");
+	await h.pine.agents.setFolder("dev", "frontend", dirFront);
+	await h.pine.agents.setFolder("dev", "backend", dirBack);
+	await h.pine.agents.run({ agent: "dev", session: "frontend", prompt: mockMsg([{ text: "Frontend ready." }]), ...owner });
+	await h.pine.agents.run({ agent: "dev", session: "backend", prompt: mockMsg([{ text: "Backend ready: API uses /v2/users." }]), ...owner });
+	await h.pine.agents.run({ agent: "ops", session: "deploy", prompt: mockMsg([{ text: "Deploy ready." }]), ...owner });
+
+	// Discovery: dev sees its own conversations (with folders) and ops (in delegates), NOT main or safe.
+	let r = await runTools("dev", "frontend", call("conversations"));
+	assert.ok(r.out[0].includes("frontend") && r.out[0].includes("backend") && r.out[0].includes(dirBack) && r.out[0].includes("deploy"));
+	assert.ok(!r.out[0].includes("main:") && !r.out[0].includes("safe:"));
+
+	const script = (name: string, steps: any[], text: string) => {
+		h.mock.state.scripts[name] = steps;
+		return `@@REF:${name}@@ ${text}`;
+	};
+
+	// Same-agent ask_conversation: backend runs in its OWN folder (reads dirBack/where.txt) and answers frontend.
+	const backAsk = script("backAsk", [{ tools: [call("read", { path: "where.txt" })] }, { text: "BACKEND-REPLIED" }], "Check your where.txt.");
+	r = await runTools("dev", "frontend", call("ask_conversation", { name: "backend", message: backAsk }));
+	assert.match(r.out[0], /\[backend\] BACKEND-REPLIED/);
+	assert.ok(h.toolResult(/BACKEND-DIR/), "backend stayed in its own working folder");
+	// Same-agent files param is refused (shared workspace).
+	r = await runTools("dev", "frontend", call("ask_conversation", { name: "backend", message: "hi", files: ["x.txt"] }));
+	assert.match(r.out[0], /share your workspace/i);
+	// Deleting frontend does NOT delete backend's thread task from history.
+	await h.pine.agents.removeSession("dev", "frontend");
+	assert.ok(h.pine.tasks.list({ agent: "dev", session: "backend" }).some((x) => x.kind === "thread"), "backend kept its thread task");
+	await h.pine.agents.run({ agent: "dev", session: "frontend", prompt: mockMsg([{ text: "Frontend recreated." }]), ...owner });
+
+	// Cross-agent ask_conversation with files + give_files: dev:frontend <-> ops:deploy.
+	fs.writeFileSync(path.join(h.workspace("dev"), "spec.txt"), "API-SPEC-42");
+	fs.writeFileSync(path.join(h.workspace("ops"), "plan.txt"), "ROLLOUT-99");
+	const opsAsk = script("opsAsk", [{ tools: [call("give_files", { files: ["plan.txt"] })] }, { text: "OPS-ACK" }], "Review spec and send rollout plan.");
+	r = await runTools("dev", "frontend", call("ask_conversation", { agent: "ops", name: "deploy", message: opsAsk, files: ["spec.txt"] }));
+	assert.match(r.out.at(-1)!, /\[ops\/deploy\] OPS-ACK/);
+	assert.match(r.out.at(-1)!, /plan\.txt/, "returned file path is announced to caller");
+	// ops has delegates: [] so it cannot reach dev, though it still has conversation tools for its own threads.
+	r = await runTools("ops", "deploy", call("ask_conversation", { agent: "dev", name: "backend", message: "hi" }));
+	assert.match(r.out[0], /cannot reach dev/i);
+
+	// Deadlock prevention: frontend asks backend, backend tries to ask_conversation back to frontend -> refused immediately.
+	const bounceBack = script("bounceBack", [
+		{ tools: [call("ask_conversation", { name: "frontend", message: "ping back" })] },
+		{ text: "REPLIED-DIRECTLY" },
+	], "Please ask frontend back.");
+	r = await runTools("dev", "frontend", call("ask_conversation", { name: "backend", message: bounceBack }));
+	assert.match(r.out[0], /\[backend\] REPLIED-DIRECTLY/);
+	assert.ok(h.toolResult(/already waiting on your conversation/i), "circular wait was refused");
+
+	// Validation: self, unknown, ~u refused.
+	await h.pine.agents.run({ agent: "dev", session: "backend", prompt: "outside event", trust: "untrusted" });
+	r = await runTools(
+		"dev",
+		"frontend",
+		call("ask_conversation", { name: "frontend", message: "self" }),
+		call("ask_conversation", { name: "ghost", message: "missing" }),
+		call("ask_conversation", { name: "backend~u", message: "untrusted" }),
+	);
+	assert.match(r.out[0], /conversation you are in/i);
+	assert.match(r.out[1], /no conversation/i);
+	assert.match(r.out[2], /cannot be messaged/i);
+
+	// Stricter-level refusal: safe (safe mode) cannot message dev:backend (auto mode), but CAN read_conversation.
+	await h.pine.agents.run({ agent: "safe", session: "check", prompt: mockMsg([{ text: "safe ready" }]), ...owner });
+	r = await runTools(
+		"safe",
+		"check",
+		call("read_conversation", { agent: "dev", name: "backend" }),
+		call("ask_conversation", { agent: "dev", name: "backend", message: "run something" }),
+	);
+	assert.ok(r.out[0].includes("BACKEND-REPLIED"), "safe agent can still read dev's conversation");
+	assert.match(r.out[1], /wider than your current safe mode/i);
+
+	// wait: false returns immediately and delivers answer asynchronously via notify.
+	const asyncBefore = h.pine.tasks.list({ agent: "dev", session: "frontend" }).length;
+	r = await runTools("dev", "frontend", call("ask_conversation", { name: "backend", message: script("asyncAsk", [{ text: "ASYNC-ANSWER" }], "Do async work."), wait: false }));
+	assert.match(r.out[0], /will arrive as a separate message later/i);
+	await until(() => h.pine.tasks.list({ agent: "dev", session: "frontend" }).some((x) => x.kind === "notify" && x.prompt.includes("ASYNC-ANSWER")), 4000, "async thread answer delivered");
+	assert.ok(h.pine.tasks.list({ agent: "dev", session: "frontend" }).length > asyncBefore);
+
+	// Bidirectional taint & approval gate:
+	// 1) Target tainted -> caller becomes tainted after answer.
+	h.pine.agents.kv.set("taint:ops:deploy", "a web page");
+	r = await runTools("dev", "frontend", call("ask_conversation", { agent: "ops", name: "deploy", message: script("taintedReply", [{ text: "TAINTED-INFO" }], "Status?") }));
+	assert.match(r.out.at(-1)!, /TAINTED-INFO/);
+	assert.ok(h.pine.agents.outsideMark("dev", "frontend"), "caller marked tainted after reading answer from tainted target");
+	// 2) Caller now tainted -> ask_conversation asks owner approval; denial blocks it, approval allows and marks target.
+	asked.length = 0;
+	yes = false;
+	r = await runTools("dev", "frontend", call("ask_conversation", { name: "backend", message: script("deniedAsk", [{ text: "SHOULD-NOT-RUN" }], "Hi?") }));
+	assert.equal(asked.length, 1);
+	assert.equal(asked[0].tool, "ask_conversation");
+	assert.ok(!r.out.at(-1)!.includes("SHOULD-NOT-RUN"));
+	assert.equal(h.pine.agents.outsideMark("dev", "backend"), undefined);
+	yes = true;
+	r = await runTools("dev", "frontend", call("ask_conversation", { name: "backend", message: script("allowedAsk", [{ text: "ALLOWED-NOW" }], "Hi now?") }));
+	assert.match(r.out.at(-1)!, /ALLOWED-NOW/);
+	assert.ok(h.pine.agents.outsideMark("dev", "backend"), "target marked tainted by tainted caller");
+
+	// Plan mode refuses ask_conversation while allowing conversations and read_conversation.
+	h.pine.cfg.agents.ops.mode = "plan";
+	await h.pine.agents.run({ agent: "ops", session: "other", prompt: mockMsg([{ text: "Other ops thread." }]), ...owner });
+	r = await runTools(
+		"ops",
+		"deploy",
+		call("conversations"),
+		call("read_conversation", { name: "other" }),
+		call("ask_conversation", { name: "other", message: "ping" }),
+	);
+	assert.ok(r.out[0].includes("other"));
+	assert.ok(r.out[1].includes("Other ops thread."));
+	assert.match(r.out[2], /plan mode/i);
 });

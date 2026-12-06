@@ -75,7 +75,7 @@ export function Events({ tab }: { tab: Tab }) {
 										<Collapsible open={open === i} onOpenChange={(now) => setOpen(now ? i : undefined)}>
 											<CollapsibleTrigger className="flex w-full items-center gap-3 px-4 py-0.5 text-start whitespace-nowrap outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset data-panel-open:bg-accent">
 												<span className="flex-none text-faint">{new Date(e.ts).toLocaleTimeString("sv-SE")}</span>
-												<Badge variant={e.trust === "owner" ? "default" : "outline"} className="w-14">{e.trust === "owner" ? "owner" : "other"}</Badge>
+												<Badge variant={e.trust === "owner" ? "default" : "secondary"} className="w-14">{e.trust === "owner" ? "owner" : "other"}</Badge>
 												<span className="flex-none font-semibold">{e.topic}</span>
 												<span className="truncate text-muted-foreground">{short(JSON.stringify(e.payload ?? null), 220)}</span>
 											</CollapsibleTrigger>

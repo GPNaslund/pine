@@ -1,6 +1,6 @@
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
 import { EllipsisIcon, GitBranchIcon, type LucideIcon, MessageSquareIcon, StarIcon } from "lucide-react";
-import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import { type CSSProperties, memo, type ReactNode } from "react";
 import { cn } from "cn";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
@@ -12,11 +12,13 @@ import { contextMenu, type MenuEntry } from "@/components/page-menu";
 import { StatusMark } from "@/components/status-mark";
 import type { Conversation as Conv } from "../api.ts";
 import { bridge } from "../bridge.ts";
+import { SHOW_IN } from "../FileActions.tsx";
 import { conversationKey, type Entry } from "../lenses.ts";
 import { LISTBOX, onPick } from "../lists.tsx";
-import { type LoadedWorktree, store } from "../model.ts";
-import { macKeys, shortAgo, shortElapsed, until } from "../text.ts";
+import { type ActiveSubtask, type LoadedWorktree, store } from "../model.ts";
+import { childKind, macKeys, shortAgo, shortElapsed, until } from "../text.ts";
 import { parseWorktreeAction, worktreeMenuEntries } from "../worktree-actions.ts";
+import { useTick } from "../use-load.ts";
 import { endDrag, startDrag } from "./drag.ts";
 import { GitCounts, gitTitle, hasGitCounts } from "./git.tsx";
 
@@ -152,12 +154,20 @@ export async function openSelectedWorktreeMenu(where: { x: number; y: number }):
 
 /** What a conversation's right click offers. */
 export function conversationItems(c: Conv, movable: boolean, agent?: string): MenuEntry[] {
+	const dir = c.worktree?.path ?? c.folder;
+	const branch = c.worktree?.branch ?? (c.folder ? store.folderGit(c.folder)?.branch : undefined);
+	const showIn = SHOW_IN[store.platform] ?? SHOW_IN.darwin;
 	return [
 		{ id: "open", label: "Open" },
 		...(typeof bridge.newWindow === "function" ? [{ id: "open-in-new-window", label: "Open in New Window" }] : []),
 		...(c.tasks ? [{ id: "branch", label: "Branch" }] : []),
 		...(c.tasks && (c.repo || c.worktree) ? [{ id: "branch-worktree", label: "Branch into a Worktree" }] : []),
 		...(c.worktree ? [{ id: "worktree", label: "Worktree…" }] : !c.session.endsWith("~u") && c.folder && c.repo ? [{ id: "make-worktree", label: "Move into a Worktree" }] : []),
+		...(dir || branch ? [{ id: "sep-location", label: "", separator: true }] : []),
+		...(branch ? [{ id: "copy-branch", label: "Copy Branch" }] : []),
+		...(dir ? [{ id: "copy-path", label: "Copy Path" }] : []),
+		...(!store.remote && dir ? [{ id: "reveal", label: showIn }] : []),
+		...(dir || branch ? [{ id: "sep-manage", label: "", separator: true }] : []),
 		{ id: "pin", label: c.pinned ? "Unpin" : "Pin" },
 		{ id: "rename", label: "Rename…" },
 		...(movable && agent ? [{ id: "move", label: "Move to Group", items: groupEntries(agent, c.group) }] : []),
@@ -171,8 +181,13 @@ export function conversationItems(c: Conv, movable: boolean, agent?: string): Me
 /** Does what was picked from a conversation's menu. */
 export async function conversationPicked(agent: string, c: Conv, picked: string | undefined | null): Promise<void> {
 	const s = store;
+	const dir = c.worktree?.path ?? c.folder;
+	const branch = c.worktree?.branch ?? (c.folder ? s.folderGit(c.folder)?.branch : undefined);
 	if (picked === "open") await s.openTab(agent, c.session);
 	if (picked === "open-in-new-window") await s.openConversationInNewWindow(agent, c.session);
+	if (picked === "copy-branch" && branch) await s.copyText(branch, `Copied ${branch}.`);
+	if (picked === "copy-path" && dir) await s.copyText(dir, "Copied the path.");
+	if (picked === "reveal" && dir) void bridge.reveal(dir);
 	if (picked?.startsWith("group:")) await groupPicked(agent, [c.session], picked);
 	if (picked?.startsWith("agent:")) await s.moveToAgent([{ agent, session: c.session }], picked.slice("agent:".length));
 	if (picked === "branch" || picked === "branch-worktree") await s.branch(agent, c.session, undefined, picked === "branch-worktree");
@@ -193,10 +208,6 @@ export async function conversationPicked(agent: string, c: Conv, picked: string 
 	if (picked === "remove") {
 		const sure = await s.pick({ title: `Remove the conversation ${s.titleOf(agent, c.session)} with ${agent}?`, items: [{ value: "yes", label: "Remove permanently", about: "This deletes the messages, the permissions you gave the agent here, the conversation's subscriptions, and anything set up only for this conversation.", tone: "bad" }, { value: "no", label: "Cancel" }] });
 		if (sure === "yes") await s.removeConversation(agent, c.session);
-	}
-	if (picked === "reset") {
-		await s.openTab(agent, c.session);
-		if (s.active) await s.reset(s.active);
 	}
 }
 
@@ -233,31 +244,61 @@ export type ConversationRowProps =
 	| { skeleton?: false; agent: string; c: Conv; depth?: number; inset?: number; wide?: boolean; showAgent?: boolean }
 	| { skeleton: true; agent?: string; c?: Conv; depth?: number; inset?: number; wide?: boolean; showAgent?: boolean };
 
+/** Key for a running sub-task row inside a sidebar Listbox (`#` cannot start an agent id, so it never collides with `conversationKey`). */
+export const subtaskKey = (task: number) => `#task:${task}`;
+
+/** A running sub-task (sub-agent or one-off delegated run) indented directly beneath its parent conversation; disappears when it finishes. */
+export function SubtaskRow({ sub, depth = 0, inset = 0, wide = false }: { sub: ActiveSubtask; depth?: number; inset?: number; wide?: boolean }) {
+	const s = store;
+	const { setOpenMobile } = useSidebar();
+	const on = s.active?.kind === "task" && s.active.task === sub.task;
+	const elapsed = useElapsed(sub.started);
+	const other = sub.agent !== sub.origin.agent;
+	const label = sub.label || `${childKind(sub.kind)} #${sub.task}`;
+	const title = other ? `${sub.agent} · ${label}` : label;
+	const tip = `${sub.agent} · ${childKind(sub.kind)} #${sub.task}${sub.label ? `: ${sub.label}` : ""}`;
+	return (
+		<SidebarMenuItem role="none" data-subtask={sub.task} data-origin-agent={sub.origin.agent} data-origin-session={sub.origin.session}>
+			<SidebarMenuButton
+				size="sm"
+				isActive={on}
+				data-subtask={sub.task}
+				onClick={() => setOpenMobile(false)}
+				className={cn(indent(depth + inset, wide), "pr-14")}
+				render={<ListboxItem value={subtaskKey(sub.task)} label={title} title={tip} />}
+			>
+				<span className={slot(wide && depth + inset === 0)}><StatusMark standing="working" /></span>
+				<span data-slot="row-title" className="min-w-0 flex-1 truncate">{title}</span>
+			</SidebarMenuButton>
+			{elapsed ? (
+				<SidebarMenuBadge>
+					<span data-slot="row-time" className="font-mono whitespace-nowrap text-add tabular-nums">{elapsed}</span>
+				</SidebarMenuBadge>
+			) : null}
+		</SidebarMenuItem>
+	);
+}
+
 /** A conversation's row in the side bar; with `skeleton`, a row of its shape while the conversations load. `inset` is the steps in of a group's rows. */
 export function ConversationRow(props: ConversationRowProps) {
 	if (props.skeleton) return <SidebarMenuItem role="none"><RowSkeleton width={(props.depth ?? 0) % 2 ? "60%" : "75%"} className={INDENT[Math.min((props.depth ?? 0) + (props.inset ?? 0), INDENT.length - 1)]} /></SidebarMenuItem>;
 	return <Row {...props} />;
 }
 
-/** Live elapsed timer for a running turn: ticks once a second only while active. */
+/** Live elapsed timer for a running turn: shares one app-wide 1s interval only while active. */
 function useElapsed(started: number | undefined): string | undefined {
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		if (started === undefined) return;
-		setNow(Date.now());
-		const id = window.setInterval(() => setNow(Date.now()), 1000);
-		return () => window.clearInterval(id);
-	}, [started]);
-	return started === undefined ? undefined : shortElapsed(started, now);
+	useTick(1000, started !== undefined);
+	return started === undefined ? undefined : shortElapsed(started, Date.now());
 }
 
-function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }: { agent: string; c: Conv; depth?: number; inset?: number; wide?: boolean; showAgent?: boolean }) {
+const Row = memo(function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }: { agent: string; c: Conv; depth?: number; inset?: number; wide?: boolean; showAgent?: boolean }) {
 	const s = store;
 	// A conversation is moved with its branches: a branch shown under its original is not moved by itself.
 	const movable = depth === 0 && !c.session.endsWith("~u");
 	const tab = s.tabs.find((t) => t.kind === "chat" && t.agent === agent && t.session === c.session);
 	const { setOpenMobile } = useSidebar();
 	const key = conversationKey(agent, c.session);
+	const title = s.titleOf(agent, c.session);
 	const picked = s.selected.has(key);
 	// The menu of a row among several selected is the selection's. A row that is not selected has its own, and takes the selection's place.
 	const menu = async (where?: { x: number; y: number }) => {
@@ -283,59 +324,64 @@ function Row({ agent, c, depth = 0, inset = 0, wide = false, showAgent = false }
 	const showGit = hasGitCounts(git);
 	const gitSummary = git ? gitTitle(git, "worktree") : "";
 	const pad = time ? (showAgent ? "pr-22 group-has-data-[sidebar=menu-action]/menu-item:pr-22" : "pr-16 group-has-data-[sidebar=menu-action]/menu-item:pr-16") : showAgent ? "pr-8" : undefined;
+	const subs = s.subtasksOf(agent, c.session);
 	return (
-		// The row is the stock menu button drawn as the list's option, so the list keeps its one tab stop and its arrows.
-		<SidebarMenuItem
-			role="none"
-			data-agent={agent}
-			data-session={c.session}
-			data-branch-of={c.branch?.from}
-			data-worktree={c.worktree?.branch}
-			onContextMenu={(e) => (e.preventDefault(), void menu())}
-			onPointerDownCapture={(e) => selects(e) && e.stopPropagation()}
-			onMouseDownCapture={(e) => selects(e) && e.stopPropagation()}
-			onClickCapture={(e) => {
-				if (!selects(e)) return;
-				e.preventDefault();
-				e.stopPropagation();
-				if (e.shiftKey) s.selectTo(agent, c.session, shownOrder(e.currentTarget));
-				else s.toggleSelected(agent, c.session);
-			}}
-			draggable={movable}
-			// A drag takes the row, or the whole selection when the row is part of it.
-			onDragStart={movable ? (e) => startDrag(e, s.dragged(agent, c.session), s.titleOf(agent, c.session)) : undefined}
-			onDragEnd={endDrag}
-		>
-			{/* The badge is drawn over the button, so the button keeps its room (stock pr-8 fits an action or avatar alone; the same selector as stock, so a wider pad takes the place of its pr-8). */}
-			<SidebarMenuButton isActive={on} data-agent={agent} data-session={c.session} data-pinned={c.pinned || undefined} data-picked={picked || undefined} onClick={() => (setOpenMobile(false), s.clearSelection({ agent, session: c.session }))} className={cn(indent(depth + inset, wide), pad, "data-[picked]:bg-select")} render={<ListboxItem value={conversationKey(agent, c.session)} label={s.titleOf(agent, c.session)} title={`${agent} · ${s.titleOf(agent, c.session)} · ${kept}${c.branch ? ` · a branch of ${c.branch.from}` : ""}${c.worktree ? ` · in the worktree ${c.worktree.branch} of ${c.worktree.repo}${gitSummary ? ` (${gitSummary})` : ""}` : c.folder ? ` · works in ${c.folder}` : ""}`} />}>
-				{/* Directly under a wide line, the icon stands in a slot of that line's icon. */}
-				<span className={slot(wide && depth + inset === 0)}>{standing ? <StatusMark standing={standing} /> : c.pinned ? <StarIcon className="text-faint" /> : depth || c.worktree ? <GitBranchIcon className="text-faint" /> : <MessageSquareIcon className="text-faint" />}</span>
-				<span data-slot="row-title" className="min-w-0 flex-1 truncate"><Title agent={agent} session={c.session} /></span>
-				{/* Kept inside the button so every row's git status shares one vertical right edge beside the fixed time column and never collides with the title. */}
-				{showGit && git ? <GitCounts git={git} /> : null}
-			</SidebarMenuButton>
-			{/* The avatar stands last, aligned on the More button's own 20px slot (`right-1` + `pr-0.5` = 6px inset, the same center as a 16px icon inside `SidebarMenuAction`); with the pointer or the keyboard on the row, More takes the last place. */}
-			{time || showAgent ? (
-				<SidebarMenuBadge className={cn("gap-2", showAgent && "pr-0.5")}>
-					{time ? <span data-slot="row-time" className={cn("whitespace-nowrap tabular-nums", elapsed && "font-mono text-add", !showAgent && UNDER_ACTIONS)}>{time}</span> : null}
-					{showAgent ? <AgentAvatar agent={s.agent(agent) ?? { id: agent }} size="xs" className={UNDER_ACTIONS} aria-label={agent} /> : null}
-				</SidebarMenuBadge>
-			) : null}
-			{/* The row's menu as a button: a stop of its own after the row (Tab from the list), shown with the pointer or the keyboard on the row; its keys are not the list's. */}
-			<HoverTooltip>
-				<TooltipTrigger render={<SidebarMenuAction showOnHover data-action="more" aria-haspopup="menu" aria-label={`More for ${s.titleOf(agent, c.session)}`} onKeyDown={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { const at = e.currentTarget.getBoundingClientRect(); void menu({ x: at.left, y: at.bottom }); }} />}><EllipsisIcon /></TooltipTrigger>
-				<TooltipContent>Pin, rename, branch, remove and more</TooltipContent>
-			</HoverTooltip>
-		</SidebarMenuItem>
+		<>
+			{/* The row is the stock menu button drawn as the list's option, so the list keeps its one tab stop and its arrows. */}
+			<SidebarMenuItem
+				role="none"
+				data-agent={agent}
+				data-session={c.session}
+				data-branch-of={c.branch?.from}
+				data-worktree={c.worktree?.branch}
+				onContextMenu={(e) => (e.preventDefault(), void menu())}
+				onPointerDownCapture={(e) => selects(e) && e.stopPropagation()}
+				onMouseDownCapture={(e) => selects(e) && e.stopPropagation()}
+				onClickCapture={(e) => {
+					if (!selects(e)) return;
+					e.preventDefault();
+					e.stopPropagation();
+					if (e.shiftKey) s.selectTo(agent, c.session, shownOrder(e.currentTarget));
+					else s.toggleSelected(agent, c.session);
+				}}
+				draggable={movable}
+				// A drag takes the row, or the whole selection when the row is part of it.
+				onDragStart={movable ? (e) => startDrag(e, s.dragged(agent, c.session), title) : undefined}
+				onDragEnd={endDrag}
+			>
+				{/* The badge is drawn over the button, so the button keeps its room (stock pr-8 fits an action or avatar alone; the same selector as stock, so a wider pad takes the place of its pr-8). */}
+				<SidebarMenuButton isActive={on} data-agent={agent} data-session={c.session} data-pinned={c.pinned || undefined} data-picked={picked || undefined} onClick={() => (setOpenMobile(false), s.clearSelection({ agent, session: c.session }))} className={cn(indent(depth + inset, wide), pad, "data-[picked]:bg-select")} render={<ListboxItem value={conversationKey(agent, c.session)} label={title} title={`${agent} · ${title} · ${kept}${c.branch ? ` · a branch of ${c.branch.from}` : ""}${c.worktree ? ` · in the worktree ${c.worktree.branch} of ${c.worktree.repo}${gitSummary ? ` (${gitSummary})` : ""}` : c.folder ? ` · works in ${c.folder}` : ""}`} />}>
+					{/* Directly under a wide line, the icon stands in a slot of that line's icon. */}
+					<span className={slot(wide && depth + inset === 0)}>{standing ? <StatusMark standing={standing} /> : c.pinned ? <StarIcon className="text-faint" /> : depth || c.worktree ? <GitBranchIcon className="text-faint" /> : <MessageSquareIcon className="text-faint" />}</span>
+					<span data-slot="row-title" className="min-w-0 flex-1 truncate"><Title agent={agent} session={c.session} /></span>
+					{/* Kept inside the button so every row's git status shares one vertical right edge beside the fixed time column and never collides with the title. */}
+					{showGit && git ? <GitCounts git={git} /> : null}
+				</SidebarMenuButton>
+				{/* The avatar stands last, aligned on the More button's own 20px slot (`right-1` + `pr-0.5` = 6px inset, the same center as a 16px icon inside `SidebarMenuAction`); with the pointer or the keyboard on the row, More takes the last place. */}
+				{time || showAgent ? (
+					<SidebarMenuBadge className={cn("gap-2", showAgent && "pr-0.5")}>
+						{time ? <span data-slot="row-time" className={cn("whitespace-nowrap tabular-nums", elapsed && "font-mono text-add", !showAgent && UNDER_ACTIONS)}>{time}</span> : null}
+						{showAgent ? <AgentAvatar agent={s.agent(agent) ?? { id: agent }} size="xs" className={UNDER_ACTIONS} aria-label={agent} /> : null}
+					</SidebarMenuBadge>
+				) : null}
+				{/* The row's menu as a button: a stop of its own after the row (Tab from the list), shown with the pointer or the keyboard on the row; its keys are not the list's. */}
+				<HoverTooltip>
+					<TooltipTrigger render={<SidebarMenuAction showOnHover data-action="more" aria-haspopup="menu" aria-label={`More for ${title}`} onKeyDown={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { const at = e.currentTarget.getBoundingClientRect(); void menu({ x: at.left, y: at.bottom }); }} />}><EllipsisIcon /></TooltipTrigger>
+					<TooltipContent>Pin, rename, branch, remove and more</TooltipContent>
+				</HoverTooltip>
+			</SidebarMenuItem>
+			{subs.map((sub) => <SubtaskRow key={sub.task} sub={sub} depth={depth + 1} inset={inset} wide={wide} />)}
+		</>
 	);
-}
+});
 
-/** What a list of rows has picked (the conversation in front) and does with a pick (opens it): the same for every list. */
+/** What a list of rows has picked (the conversation or running sub-task in front) and does with a pick (opens it): the same for every list. */
 export function rowsPick() {
 	const s = store;
 	return {
-		value: s.active?.kind === "chat" ? conversationKey(s.active.agent, s.active.session) : null,
+		value: s.active?.kind === "chat" ? conversationKey(s.active.agent, s.active.session) : s.active?.kind === "task" && s.active.task !== undefined ? subtaskKey(s.active.task) : null,
 		onValueChange: onPick((key) => {
+			if (key.startsWith("#task:")) return void s.openTask(Number(key.slice(6)));
 			const at = key.indexOf(":");
 			void s.openFromSidebar(key.slice(0, at), key.slice(at + 1));
 		}),

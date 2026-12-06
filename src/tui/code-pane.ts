@@ -1,4 +1,3 @@
-import os from "node:os";
 import path from "node:path";
 import { type Component, ScrollView, truncateToWidth, visibleWidth, VStack, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { TranscriptEntry } from "../types.ts";
@@ -6,7 +5,7 @@ import { errText, programName, since } from "../util.ts";
 import type { BoardItem, BoardView, Client } from "./client.ts";
 import { highlightCode } from "./highlight.ts";
 import { halfBlocks, isImageFile, prepare } from "./picture.ts";
-import { c } from "./theme.ts";
+import { c, tilde } from "./theme.ts";
 
 // The pane beside a conversation: what changed in its folder according to git, the files there,
 // what the agent's tool calls printed, what its commands left running, and its boards: the tasks
@@ -65,7 +64,6 @@ interface State {
 	task?: number;
 }
 
-const tilde = (p: string) => (p === os.homedir() ? "~" : p.startsWith(`${os.homedir()}/`) ? `~${p.slice(os.homedir().length)}` : p);
 const plain = (s: string) => s.replace(/\t/g, "  ").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 const took = (ms?: number) => (ms === undefined ? "" : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);

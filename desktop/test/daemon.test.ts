@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
-import { callDaemon, followEvents, MEDIA, mediaFromDaemon, pageCsp } from "../electron/daemon.ts";
+import { callDaemon, cleanDownloadName, dispositionName, DOWNLOAD, downloadFromDaemon, followEvents, isDownloadPath, MEDIA, mediaFromDaemon, pageCsp, suggestedDownloadName } from "../electron/daemon.ts";
 
 const TOKEN = "secret-token";
 const seen: Array<{ method?: string; url?: string; auth?: string; body: string }> = [];
@@ -21,6 +21,35 @@ before(async () => {
 			if (req.url === "/echo") return void res.writeHead(201, { "content-type": "application/json" }).end(body);
 			if (req.url === "/media/tool/pic") return void res.writeHead(200, { "content-type": "image/png" }).end("PNG");
 			if (req.url === "/media/tool/page") return void res.writeHead(200, { "content-type": "text/html" }).end("<script></script>");
+			if (req.url === "/agents/main/image?path=clip.mp4&session=s1") {
+				const clip = Buffer.from("0123456789");
+				const range = req.headers.range;
+				if (range === "bytes=2-5") {
+					return void res.writeHead(206, { "content-type": "video/mp4", "accept-ranges": "bytes", "content-range": "bytes 2-5/10", "content-length": "4" }).end(clip.subarray(2, 6));
+				}
+				if (range === "bytes=99-") {
+					return void res.writeHead(416, { "content-type": "video/mp4", "accept-ranges": "bytes", "content-range": "bytes */10", "content-length": "0" }).end();
+				}
+				return void res.writeHead(200, { "content-type": "video/mp4", "accept-ranges": "bytes", "content-length": String(clip.length) }).end(clip);
+			}
+			if (req.url === "/agents/legacy/view/download" && req.method === "POST") {
+				return void res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "not found" }));
+			}
+			if (req.url === "/agents/legacy/image?path=reel.mp4&session=s1") {
+				return void res.writeHead(200, { "content-type": "video/mp4" }).end("MP4DATA");
+			}
+			if (req.url === "/agents/legacy/view/file?path=notes.md&session=s1&max=2000000") {
+				return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ text: "hello legacy", size: 12, binary: false, truncated: false }));
+			}
+			if (req.url === "/agents/main/view/download" && req.method === "POST") {
+				const parsed = JSON.parse(body || "{}");
+				if (parsed.fail) return void res.writeHead(413, { "content-type": "application/json" }).end(JSON.stringify({ error: "too large" }));
+				if (parsed.html) return void res.writeHead(200, { "content-type": "text/html" }).end("<b>no</b>");
+				return void res.writeHead(200, { "content-type": "application/zip", "content-disposition": `attachment; filename="bundle.zip"; filename*=UTF-8''${encodeURIComponent("café.zip")}` }).end("PK");
+			}
+			if (req.url === "/home/download" && req.method === "POST") {
+				return void res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="note.txt"' }).end("hi");
+			}
 			if (req.url?.startsWith("/events/stream")) {
 				res.writeHead(200, { "content-type": "text/event-stream" });
 				res.write('data: {"n":1}\n\n: comment\n\ndata: not json\n\n');
@@ -94,4 +123,66 @@ test("the page's CSP loads nothing from the web, and names the media source it i
 	assert.match(dev, /connect-src 'self' ws:\/\/localhost:5173/);
 	assert.doesNotMatch(dev, /pine-media:/);
 	assert.match(pageCsp({ script: ["'nonce-abc'"] }), /script-src 'self' 'nonce-abc';/);
+});
+
+test("download: only allowed download endpoints, binary/zip content types, and safe filenames", async () => {
+	assert.ok(DOWNLOAD.some((r) => r.test("/agents/main/view/download")));
+	assert.ok(isDownloadPath("/agents/main/view/download"));
+	assert.ok(isDownloadPath("/home/download"));
+	for (const bad of ["/agents", "/home/file", "/agents/main/view/download?x=1", "/agents/../home/download", "/home/download\r\nX: 1", "//evil/home/download"]) {
+		assert.equal(isDownloadPath(bad), false, bad);
+		await assert.rejects(downloadFromDaemon(daemon, bad, {}), /not a download endpoint/);
+	}
+
+	const zip = await downloadFromDaemon(daemon, "/agents/main/view/download", { session: "main", paths: ["a", "b"] });
+	assert.equal(zip.filename, "café.zip");
+	assert.equal(zip.contentType, "application/zip");
+	assert.equal(await zip.response.text(), "PK");
+
+	const home = await downloadFromDaemon(daemon, "/home/download", { path: "note.txt" });
+	assert.equal(home.filename, "note.txt");
+	assert.equal(await home.response.text(), "hi");
+
+	await assert.rejects(downloadFromDaemon(daemon, "/agents/main/view/download", { fail: true }), /too large/);
+	await assert.rejects(downloadFromDaemon(daemon, "/agents/main/view/download", { html: true }), /downloadable file/);
+
+	assert.equal(cleanDownloadName("../../etc/passwd"), "passwd");
+	assert.equal(cleanDownloadName(".."), "download");
+	assert.equal(dispositionName('attachment; filename="../evil.bin"'), "evil.bin");
+	assert.equal(suggestedDownloadName(["src/a.ts"], () => false, "/proj"), "a.ts");
+	assert.equal(suggestedDownloadName(["src"], (p) => p === "src", "/proj"), "src.zip");
+	assert.equal(suggestedDownloadName(["src", "src/a.ts"], (p) => p === "src", "/proj"), "src.zip");
+	assert.equal(suggestedDownloadName(["docs/a.md", "docs/b.md"], () => false, "/proj"), "docs.zip");
+	assert.equal(suggestedDownloadName(["src/a.ts", "README.md"], () => false, "/proj"), "proj.zip");
+});
+
+test("mediaFromDaemon forwards Range requests (206, 416, Accept-Ranges, Content-Range, HEAD)", async () => {
+	const part = await mediaFromDaemon(daemon, "GET", "/agents/main/image", "?path=clip.mp4&session=s1", "bytes=2-5");
+	assert.equal(part.status, 206);
+	assert.equal(part.headers.get("accept-ranges"), "bytes");
+	assert.equal(part.headers.get("content-range"), "bytes 2-5/10");
+	assert.equal(part.headers.get("content-length"), "4");
+	assert.equal(await part.text(), "2345");
+
+	const oob = await mediaFromDaemon(daemon, "GET", "/agents/main/image", "?path=clip.mp4&session=s1", "bytes=99-");
+	assert.equal(oob.status, 416);
+	assert.equal(oob.headers.get("content-range"), "bytes */10");
+
+	const head = await mediaFromDaemon(daemon, "HEAD", "/agents/main/image", "?path=clip.mp4&session=s1");
+	assert.equal(head.status, 200);
+	assert.equal(head.headers.get("accept-ranges"), "bytes");
+	assert.equal(head.headers.get("content-length"), "10");
+	assert.equal(await head.text(), "");
+});
+
+test("downloadFromDaemon falls back to media/file endpoints on older daemons and explains multi-select", async () => {
+	const media = await downloadFromDaemon(daemon, "/agents/legacy/view/download", { session: "s1", paths: ["reel.mp4"] });
+	assert.equal(media.filename, "reel.mp4");
+	assert.equal(await media.response.text(), "MP4DATA");
+
+	const text = await downloadFromDaemon(daemon, "/agents/legacy/view/download", { session: "s1", paths: ["notes.md"] });
+	assert.equal(text.filename, "notes.md");
+	assert.equal(await text.response.text(), "hello legacy");
+
+	await assert.rejects(downloadFromDaemon(daemon, "/agents/legacy/view/download", { session: "s1", paths: ["a.txt", "b.txt"] }), /pine update/i);
 });

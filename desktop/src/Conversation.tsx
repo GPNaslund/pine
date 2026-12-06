@@ -3,10 +3,11 @@
 // The parts are shadcn's chat components, composed the way its AI Elements pages show: the thread
 // is Message Scroller, a turn is Message (and Bubble for the owner's), the work of a turn is Trace
 // (Task, Tool, Reasoning, Subagent and Plan), a request is an Item (Confirmation), a note is a Marker.
-import { ArrowUpRightIcon, BookmarkIcon, BrainIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CircleCheckIcon, CircleDotIcon, CircleIcon, ClockIcon, FolderIcon, GitBranchIcon, InfoIcon, ListChecksIcon, type LucideIcon, MessageCircleQuestionIcon, PaperclipIcon, PlayIcon, QuoteIcon, ReplyIcon, SearchIcon, SettingsIcon, SquareIcon, StarIcon, TargetIcon, TriangleAlertIcon, CopyIcon, Undo2Icon, UsersIcon, XIcon, ZapIcon } from "lucide-react";
+import { ArrowUpRightIcon, BookmarkIcon, BrainIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CircleCheckIcon, CircleDotIcon, CircleIcon, ClockIcon, GitBranchIcon, InfoIcon, ListChecksIcon, type LucideIcon, MessageCircleQuestionIcon, PaperclipIcon, PencilIcon, PlayIcon, QuoteIcon, ReplyIcon, SearchIcon, SettingsIcon, SquareIcon, StarIcon, TargetIcon, TriangleAlertIcon, CopyIcon, Undo2Icon, UsersIcon, XIcon, ZapIcon } from "lucide-react";
 import { Fragment, memo, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Sound } from "@/components/sound";
 import { contextMenu } from "@/components/page-menu";
+import { onMediaContextMenu } from "./media-menu.ts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "@/components/ui/attachment";
 import { AgentAvatar } from "@/components/agent-avatar";
@@ -17,8 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
-import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
-import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Printed } from "@/components/printed";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
@@ -34,11 +34,11 @@ import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress
 import { ScrollContent } from "@/components/scroll-content";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
-import { Toggle } from "@/components/ui/toggle";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { SwirlMarker } from "@/components/swirl-marker";
 import { QuoteChip } from "@/components/quote-chip";
 import { BookmarkList } from "@/components/bookmark-list";
+import { LocationMenu } from "@/components/location-menu";
 import { SelectionToolbar, SelectionToolbarButton, useTextSelection } from "@/components/selection-toolbar";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
@@ -46,10 +46,12 @@ import { cn } from "@/lib/utils";
 import { type AgentDetail, api, type AskedQuestion, media, type TranscriptEntry } from "./api.ts";
 import { bridge } from "./bridge.ts";
 import { Composer } from "./Composer.tsx";
+import { SHOW_IN } from "./FileActions.tsx";
 import { WelcomeLetter } from "./WelcomeLetter.tsx";
-import { Markdown, MEDIA } from "./markdown.tsx";
+import { ImageLightbox, Markdown, MEDIA } from "./markdown.tsx";
+import { useTick } from "./use-load.ts";
 import { runs, workShown } from "./work-runs.ts";
-import { type Bookmark, isPick, type Item, type Part, type QuoteSource, quoteId, type SentQuote, type Steer, store, type Tab, type Tone, useModel, useSignal } from "./model.ts";
+import { type Bookmark, isPick, type Item, type OwnerImage, type Part, type QuoteSource, quoteId, type SentQuote, type Steer, store, type Tab, type Tone, useModel, useSignal } from "./model.ts";
 import { SetupCard, SetupScript } from "./setup/engine.tsx";
 import { ago, childKind, clock, count, formatCost, oneLine, plural, resetsIn, short, shortcut, speedText, tilde, took } from "./text.ts";
 import { Pulse } from "@/components/pulse";
@@ -153,22 +155,10 @@ function Call({ tool, subject, status, ms, depth = 0, output, error, images }: {
 		<TraceCollapsible {...root}>
 			<TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
 			<TraceCollapsibleContent className="flex flex-col gap-2">
-				{output || error ? (
-					<CodeBlock size="sm" variant={error ? "destructive" : "default"}>
-						<CodeBlockContent wrap className="max-h-64 select-text">
-							{error ?? output}
-						</CodeBlockContent>
-					</CodeBlock>
-				) : null}
+				{output || error ? <Printed sm text={(error ?? output)!} failed={Boolean(error)} /> : null}
 				{(images ?? []).map((id) => (
 					<div className={MEDIA.box.image} key={id}>
-						<Dialog>
-							<DialogTrigger nativeButton={false} aria-label="Enlarge the picture" render={<img className={MEDIA.image} src={media.tool(id)} alt="" />} />
-							<DialogContent showCloseButton={false} className="flex max-h-11/12 w-auto max-w-11/12 flex-col items-center sm:max-w-11/12">
-								<DialogTitle className="sr-only">Enlarged picture</DialogTitle>
-								<DialogClose nativeButton={false} aria-label="Close the picture" render={<img src={media.tool(id)} alt="" className="min-h-0 max-w-full rounded-md object-contain" />} />
-							</DialogContent>
-						</Dialog>
+						<ImageLightbox src={media.tool(id)} ariaLabel="Enlarge the picture" />
 					</div>
 				))}
 			</TraceCollapsibleContent>
@@ -178,9 +168,21 @@ function Call({ tool, subject, status, ms, depth = 0, output, error, images }: {
 
 /**
  * A sub-task (Subagent): who does it and what, as a line that opens its own tab. Its own calls
- * are not in this conversation's stream, so they are read in that tab and not drawn here.
+ * are not in this conversation's stream, so they are read in that tab and only counted here.
  */
 function Child({ part }: { part: Extract<Part, { p: "child" }> }) {
+	const running = part.status === "run";
+	useTick(1000, running && Boolean(part.startedAt));
+	const meta = running
+		? [
+				"running",
+				part.startedAt ? clock(Math.max(0, Math.round((Date.now() - part.startedAt) / 1000))) : "",
+				part.tools ? plural(part.tools, "tool call") : "",
+				part.failed ? `${part.failed} failed` : "",
+			]
+				.filter(Boolean)
+				.join(" · ")
+		: (part.how ?? "");
 	return (
 		<button type="button" data-part="child" className="rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring" style={part.depth > 1 ? { paddingLeft: `calc(var(--spacing) * ${(part.depth - 1) * 3.5})` } : undefined} onClick={() => void store.openTask(part.task)}>
 			<TraceLine status={traceStatus(part.status)}>
@@ -189,9 +191,10 @@ function Child({ part }: { part: Extract<Part, { p: "child" }> }) {
 				</TraceIcon>
 				<TraceTitle className={STEPPED}>
 					↳ {part.agent} · {childKind(part.kind)} #{part.task}
-					{part.how ? ` ${part.how}` : part.label ? `: ${part.label}` : ""}
+					{part.label ? `: ${part.label}` : ""}
 					<span className="sr-only"> (opens in a new tab)</span>
 				</TraceTitle>
+				{meta ? <TraceDescription>{meta}</TraceDescription> : null}
 				<TraceIcon>
 					<ArrowUpRightIcon />
 				</TraceIcon>
@@ -276,9 +279,19 @@ function Work({ item }: { item: Extract<Item, { t: "work" }> }) {
 	);
 }
 
-/** The owner's turn (or a task's prompt): a bubble on the owner's side, with the files it brought. */
+/** A picture in the conversation, clickable to enlarge in a dialog. */
+function Picture({ url, name, align = "start" }: { url: string; name: string; align?: "start" | "end" }) {
+	return (
+		<div className={cn(MEDIA.box.image, "min-w-0 max-w-full", align === "end" && "flex flex-col items-end")}>
+			<ImageLightbox src={url} alt={name} draggable={false} />
+			{name ? <div className={cn(MEDIA.cap, "max-w-full truncate", align === "end" && "text-right")}>{name}</div> : null}
+		</div>
+	);
+}
+
+/** The owner's turn (or a task's prompt): a bubble on the owner's side, with the files and pictures it brought. */
 /** A message of the owner's. With `menu`, a right click on it offers to branch from it. */
-export function OwnerTurn({ text, from, files, menu, skeleton, footer, actions, quotes, onQuote, quoteTask }: { text?: string; from?: string; files?: string[]; menu?: () => void; quotes?: SentQuote[]; onQuote?: (quote: SentQuote) => void; quoteTask?: number; /** While the conversation loads: a bubble's shape on the owner's side, from stock Skeleton. */ skeleton?: boolean; /** A line under the bubble (whether running work read it). */ footer?: ReactNode; /** What can be done with the message (`OwnerActions`): shown while the pointer or the focus is on it, and always on a touch screen. */ actions?: ReactNode }) {
+export function OwnerTurn({ text, from, files, images, menu, skeleton, footer, actions, quotes, onQuote, quoteTask }: { text?: string; from?: string; files?: string[]; images?: OwnerImage[]; menu?: () => void; quotes?: SentQuote[]; onQuote?: (quote: SentQuote) => void; quoteTask?: number; /** While the conversation loads: a bubble's shape on the owner's side, from stock Skeleton. */ skeleton?: boolean; /** A line under the bubble (whether running work read it). */ footer?: ReactNode; /** What can be done with the message (`OwnerActions`): shown while the pointer or the focus is on it, and always on a touch screen. */ actions?: ReactNode }) {
 	if (skeleton)
 		return (
 			<Message align="end" data-item="user-skeleton">
@@ -321,6 +334,13 @@ export function OwnerTurn({ text, from, files, menu, skeleton, footer, actions, 
 						</BubbleContent>
 					</Bubble>
 				) : null}
+				{images?.length ? (
+					<div data-slot="owner-images" className="flex max-w-[80%] flex-wrap justify-end gap-2">
+						{images.map((img, i) => (
+							<Picture key={`${img.url}:${i}`} url={img.url} name={img.name} align="end" />
+						))}
+					</div>
+				) : null}
 				{files?.length ? (
 					<AttachmentGroup>
 						{files.map((f) => (
@@ -352,13 +372,8 @@ export function OwnerTurn({ text, from, files, menu, skeleton, footer, actions, 
  * message, which the shortcut takes back.
  */
 export function OwnerActions({ at, text, last, onRewind, onBranch }: { at?: number; text?: string; last?: boolean; onRewind: () => void; onBranch?: () => void }) {
-	// How long ago, said again each minute: "just now" must not stay so.
-	const [, tick] = useState(0);
-	useEffect(() => {
-		if (!at) return;
-		const t = window.setInterval(() => tick((n) => n + 1), 60_000);
-		return () => window.clearInterval(t);
-	}, [at]);
+	// How long ago, said again each minute: "just now" must not stay so (shares one timer across all messages).
+	useTick(60_000, Boolean(at));
 	const [copied, setCopied] = useState(false);
 	// "Copied" stands for two seconds, as stock's copy button does.
 	useEffect(() => {
@@ -399,21 +414,56 @@ export function OwnerActions({ at, text, last, onRewind, onBranch }: { at?: numb
 	);
 }
 
+/** Edit / cancel icon buttons for a waiting (steered or queued) message. */
+function WaitingActions({ tab, task, editLabel, editTip, cancelLabel, cancelTip }: { tab: Tab; task: number; editLabel: string; editTip: string; cancelLabel: string; cancelTip: string }) {
+	return (
+		<span className="flex">
+			<HoverTooltip>
+				<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="edit-waiting" aria-label={editLabel} onClick={() => void store.withdrawWaiting(tab, task, true)} />}>
+					<PencilIcon />
+				</TooltipTrigger>
+				<TooltipContent>{editTip}</TooltipContent>
+			</HoverTooltip>
+			<HoverTooltip>
+				<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="cancel-waiting" aria-label={cancelLabel} onClick={() => void store.withdrawWaiting(tab, task, false)} />}>
+					<XIcon />
+				</TooltipTrigger>
+				<TooltipContent>{cancelTip}</TooltipContent>
+			</HoverTooltip>
+		</span>
+	);
+}
+
 /**
  * Under a message that was given to running work: whether that work has read it. Until it has, it
- * can be sent now, which stops the step the work is on (a long command, say) so that it reads it.
+ * can be sent now (stopping the step under way), pulled back into the input box to edit, or cancelled.
  */
 function SteerLine({ tab, steer }: { tab: Tab; steer: Steer }) {
-	if (steer.read) return <span data-slot="steer" data-state="read">read {new Date(steer.read).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>;
+	if (steer.read) return <span data-slot="steer" data-state="read" className="font-normal">read {new Date(steer.read).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>;
 	// Work that ended without reading it: it is answered on its own, next.
 	if (!tab.running.has(steer.into)) return null;
+	// Muted status beside a compact outline Send now button and quiet ghost icon actions (as OwnerActions).
 	return (
-		<span data-slot="steer" data-state="unread" className="flex items-center gap-1">
-			not read yet ·
-			<HoverTooltip>
-				<TooltipTrigger render={<Button variant="link" size="xs" data-action="send-now" onClick={() => void store.sendNow(tab, steer)} />}>send now</TooltipTrigger>
-				<TooltipContent>Interrupts the agent, hands it this message, and lets it continue</TooltipContent>
-			</HoverTooltip>
+		<span data-slot="steer" data-state="unread" className="flex flex-wrap items-center justify-end gap-1.5">
+			<span className="font-normal">not read yet</span>
+			<span className="flex items-center gap-0.5">
+				<HoverTooltip>
+					<TooltipTrigger render={<Button variant="outline" size="xs" data-action="send-now" onClick={() => void store.sendNow(tab, steer)} />}>Send now</TooltipTrigger>
+					<TooltipContent>Interrupts the agent, hands it this message, and lets it continue</TooltipContent>
+				</HoverTooltip>
+				<WaitingActions tab={tab} task={steer.task} editLabel="Edit message" editTip="Edit: pulls this message back into the input box before the agent reads it" cancelLabel="Cancel message" cancelTip="Cancel: removes this message before the agent reads it" />
+			</span>
+		</span>
+	);
+}
+
+/** Under a message queued for after the current work (⌥↩): pull it back to edit, or cancel it. */
+function QueuedLine({ tab, task, editable }: { tab: Tab; task: number; editable: boolean }) {
+	if (!editable) return <span data-slot="queued" className="font-normal">queued, after the current work</span>;
+	return (
+		<span data-slot="queued" className="flex flex-wrap items-center justify-end gap-1">
+			<span className="font-normal">queued, after the current work</span>
+			<WaitingActions tab={tab} task={task} editLabel="Edit queued message" editTip="Edit: pulls this message back into the input box before it starts" cancelLabel="Cancel queued message" cancelTip="Cancel: removes this queued message before it starts" />
 		</span>
 	);
 }
@@ -511,7 +561,14 @@ function ApprovalCard({ item }: { item: Extract<Item, { t: "approval" }> }) {
  * turn closed them. Each is numbered in its turn ("Q2"), whichever of those it is in, and the text
  * is quoted as an answer's is (`data-quote-part="questions"`).
  */
-function Questions({ item, tab }: { item: Extract<Item, { t: "questions" }>; tab: Tab }) {
+function Questions({ item, tab, open }: { item: Extract<Item, { t: "questions" }>; tab: Tab; open?: boolean }) {
+	if (open) return <LiveQuestions item={item} tab={tab} />;
+	const all = item.asked.filter(Boolean);
+	return <AskedLines data-item="questions" data-state="closed" data-quote-task={item.task} data-quote-part="questions" questions={all} numbers={questionNumbers(item.asked, all)} />;
+}
+
+/** Subscribes to `tab` and `store` only while this turn's questions are actually open (avoids subscriptions on historical turns). */
+function LiveQuestions({ item, tab }: { item: Extract<Item, { t: "questions" }>; tab: Tab }) {
 	useModel(tab);
 	// The card turned on or off in Settings (`questionCards`) changes how they show.
 	useModel(store);
@@ -719,12 +776,12 @@ async function branchMenu(tab: Tab, task: number): Promise<void> {
 }
 
 /** One item of a conversation, drawn as what it is. */
-export const Row = memo(function Row({ item, tab, last }: { item: Item; v: number; tab: Tab; /** The owner's last message that can be taken back: the one the shortcut takes back. */ last?: boolean }) {
+export const Row = memo(function Row({ item, tab, last, openQuestions }: { item: Item; v: number; tab: Tab; /** The owner's last message that can be taken back: the one the shortcut takes back. */ last?: boolean; openQuestions?: boolean }) {
 	switch (item.t) {
 		case "user": {
 			const task = tab.kind === "chat" ? item.task : undefined;
 			const steer = tab.kind === "chat" ? item.steer : undefined;
-			return <OwnerTurn text={item.text} from={item.from} files={item.files} quotes={item.quotes} quoteTask={task ?? steer?.task} onQuote={tab.kind === "chat" ? (q) => q.source && store.showQuote(tab.key, q.source) : undefined} menu={task === undefined ? undefined : () => void branchMenu(tab, task)} footer={steer ? <SteerLine tab={tab} steer={steer} /> : typeof item.waits === "number" ? <span data-slot="queued">queued, after the current work</span> : undefined} actions={task === undefined ? undefined : <OwnerActions at={item.at} text={item.text} last={last} onRewind={() => void store.undo(tab, false, task)} onBranch={() => void (tab.folder ? branchMenu(tab, task) : store.branch(tab.agent, tab.session, task))} />} />;
+			return <OwnerTurn text={item.text} from={item.from} files={item.files} images={item.images} quotes={item.quotes} quoteTask={task ?? steer?.task} onQuote={tab.kind === "chat" ? (q) => q.source && store.showQuote(tab.key, q.source) : undefined} menu={task === undefined ? undefined : () => void branchMenu(tab, task)} footer={steer ? <SteerLine tab={tab} steer={steer} /> : typeof item.waits === "number" ? <QueuedLine tab={tab} task={item.waits} editable={task !== undefined} /> : undefined} actions={task === undefined ? undefined : <OwnerActions at={item.at} text={item.text} last={last} onRewind={() => void store.undo(tab, false, task)} onBranch={() => void (tab.folder ? branchMenu(tab, task) : store.branch(tab.agent, tab.session, task))} />} />;
 		}
 		case "answer":
 			return (
@@ -771,21 +828,15 @@ export const Row = memo(function Row({ item, tab, last }: { item: Item; v: numbe
 		case "approval":
 			return <ApprovalCard item={item} />;
 		case "questions":
-			return <Questions item={item} tab={tab} />;
+			return <Questions item={item} tab={tab} open={openQuestions} />;
 		case "steps":
 			return <Steps items={item.items} live={item === tab.steps && tab.busy} />;
 		case "media":
-			return (
+			return item.kind === "image" ? (
+				<Picture url={item.url} name={item.name} />
+			) : (
 				<div className={MEDIA.box[item.kind]}>
-					{item.kind === "image" ? (
-						<Dialog>
-							<DialogTrigger nativeButton={false} render={<img className={MEDIA.image} src={item.url} alt={item.name} draggable={false} />} />
-							<DialogContent showCloseButton={false} className="flex max-h-11/12 w-auto max-w-11/12 flex-col items-center sm:max-w-11/12">
-								<DialogTitle className="sr-only">Enlarged picture</DialogTitle>
-								<DialogClose nativeButton={false} aria-label="Close the picture" render={<img src={item.url} alt="" className="min-h-0 max-w-full rounded-md object-contain" />} />
-							</DialogContent>
-						</Dialog>
-					) : item.kind === "video" ? <video className={MEDIA.video} src={item.url} controls preload="metadata" /> : <Sound src={item.url} name={item.name} />}
+					{item.kind === "video" ? <video className={MEDIA.video} src={item.url} controls preload="metadata" onContextMenu={onMediaContextMenu("video", item.url)} /> : <Sound src={item.url} name={item.name} onContextMenu={onMediaContextMenu("audio", item.url)} />}
 					{item.kind === "audio" ? null : <div className={MEDIA.cap}>{item.name}</div>}
 				</div>
 			);
@@ -825,6 +876,25 @@ export const Row = memo(function Row({ item, tab, last }: { item: Item; v: numbe
 			return <Entry entry={item.entry} agent={tab.agent} />;
 	}
 });
+
+/** Memoized wrapper around `MessageScrollerItem` + `Row` so unchanged messages skip reconciliation entirely. */
+const TranscriptRow = memo(function TranscriptRow({ item, v, tab, scrollAnchor, last, openQuestions }: { item: Item; v: number; tab: Tab; scrollAnchor: boolean; last: boolean; openQuestions: boolean }) {
+	return (
+		<MessageScrollerItem messageId={String(item.id)} scrollAnchor={scrollAnchor}>
+			<Row item={item} v={v} tab={tab} last={last} openQuestions={openQuestions} />
+		</MessageScrollerItem>
+	);
+});
+
+/** Subscribes to `tab.streamModel` for the single active streaming answer or work block so token deltas re-render only this row. */
+function LiveTranscriptRow({ item, tab, scrollAnchor, last }: { item: Item; tab: Tab; scrollAnchor: boolean; last: boolean }) {
+	useModel(tab.streamModel);
+	return (
+		<MessageScrollerItem messageId={String(item.id)} scrollAnchor={scrollAnchor}>
+			<Row item={item} v={item.v} tab={tab} last={last} />
+		</MessageScrollerItem>
+	);
+}
 
 /**
  * What undoing a message does, said the same way by both buttons that do it: the wavy line's and a message's own.
@@ -875,7 +945,7 @@ function Letter({ tab }: { tab: Tab }) {
 			reveal={() => home && void bridge.reveal(home)}
 			say={(text) => {
 				tab.draft = text;
-				tab.touch();
+				tab.touchDraft();
 				store.ask_("focus-input");
 			}}
 		/>
@@ -919,8 +989,8 @@ function WelcomeCard({ tab }: { tab: Tab }) {
 	const [asked, setAsked] = useState<string>();
 	useEffect(() => {
 		let live = true;
-		// (An older pine does not say; the line is then left out.)
-		api.agentDetail(tab.agent).then((d) => live && (setHas(d), setAsked(tab.agent)), () => live && setAsked(tab.agent));
+		// Brief detail skips the synchronous 5000-file workspace walk and is cached across empty tabs.
+		store.agentBrief(tab.agent).then((d) => live && (setHas(d), setAsked(tab.agent)), () => live && setAsked(tab.agent));
 		return () => {
 			live = false;
 		};
@@ -928,11 +998,16 @@ function WelcomeCard({ tab }: { tab: Tab }) {
 	// The main agent without a model that answers: said once in a toast that stays, with the way to "Onboarding".
 	const problem = info?.main && !tab.model ? info.modelProblem : undefined;
 	const tabProblem = store.modelProblemOf(tab);
+	const othersWork = Boolean(problem) && store.agents.some((a) => !a.modelProblem);
 	useEffect(() => {
 		if (!problem) return;
 		// Short, for the stock toast's row: its action says the rest.
-		store.noModelNotice({ title: "Connect a model first", description: "Your agents can't answer you yet." });
-	}, [problem]);
+		store.noModelNotice(
+			othersWork
+				? { title: `${info!.id} needs a model`, description: info!.model ? `${info!.model} can't answer right now.` : "It can't answer you yet." }
+				: { title: "Connect a model first", description: "Your agents can't answer you yet." },
+		);
+	}, [problem, othersWork, info?.id, info?.model]);
 	const h = has?.holdings;
 	const counts: Array<[string, number]> = h ? [["skill", h.skills.length], ["event source", h.sources.length], ["schedule", h.schedules.length], ["MCP server", h.servers.length], ["conversation", h.conversations.length]] : [];
 	return (
@@ -949,7 +1024,7 @@ function WelcomeCard({ tab }: { tab: Tab }) {
 			</EmptyHeader>
 			<EmptyContent>
 				<div className="flex flex-wrap justify-center gap-1.5">
-					{info ? <AgentFacts agent={{ ...info, model: store.modelOf(tab) }} mainId={store.agents.find((a) => a.main)?.id} pick={{ model: () => void store.pickModel(tab), reasoning: () => void store.pickReasoning(tab), mode: () => void store.pickMode(tab) }} /> : null}
+					{info ? <AgentFacts agent={{ ...info, model: store.modelOf(tab), thinking: store.thinkingOf(tab), mode: store.modeOf(tab) }} mainId={store.agents.find((a) => a.main)?.id} pick={{ model: () => void store.pickModel(tab), reasoning: () => void store.pickReasoning(tab), mode: () => void store.pickMode(tab) }} /> : null}
 					{asked === tab.agent ? counts.filter(([, n]) => n > 0).map(([what, n]) => <Badge variant="outline" key={what}><b>{n}</b>{n === 1 ? what : `${what}s`}</Badge>) : <WelcomeBadgesSkeleton count={2} />}
 				</div>
 				{/* The main agent's says it in a toast (above); another agent's (or a conversation's own model) on its card. */}
@@ -1049,12 +1124,7 @@ function FindBar({ root, close, initial }: { root: () => HTMLElement | null; clo
 
 /** The line above the input: what is going on right now, and the way to stop it. */
 function StatusLine({ tab }: { tab: Tab }) {
-	const [, tick] = useState(0);
-	useEffect(() => {
-		if (!tab.busy) return;
-		const t = window.setInterval(() => tick((n) => n + 1), 1000);
-		return () => window.clearInterval(t);
-	}, [tab.busy]);
+	useTick(1000, tab.busy);
 	// What this conversation was asked. A question of another conversation this tab holds (that one has no
 	// tab of its own) is said as waiting there, and never answered from here.
 	const waiting = [...tab.approvals.values()].filter((a) => !isPick(a.req) || store.ownAsk(tab, a.req));
@@ -1064,6 +1134,7 @@ function StatusLine({ tab }: { tab: Tab }) {
 	const elsewhere = store.tabs.find((t) => t !== tab && t.approvals.size > 0);
 	const goal = tab.goal?.status === "active" ? tab.goal : undefined;
 	const swarm = tab.swarm?.status === "active" ? tab.swarm : undefined;
+	const helpers = [...tab.children.values()].filter((c) => c.running).length;
 	// Nothing to say, no line: the input sits at the bottom, so the line grows the block upward and the input never moves.
 	const line = (icon: ReactNode, text: string, action?: ReactNode, warn?: boolean, state?: string) => (
 		<Marker data-line="status" data-state={state} className="min-h-7.5 py-1.5">
@@ -1079,13 +1150,13 @@ function StatusLine({ tab }: { tab: Tab }) {
 		if (goal) return line(<TargetIcon />, `goal · round ${goal.round} of ${goal.until} · checking whether it is met`, <Button variant="outline" size="xs" data-action="pause" onClick={() => void store.setGoal(tab, "pause")}>Pause</Button>, false, "goal");
 		if (held) return line(<TriangleAlertIcon />, `${held.req.agent} has a question for you in another conversation.`, <Button variant="outline" size="xs" data-action="go" onClick={() => void store.goToAsk(held.req)}>Go there</Button>, true, "question-elsewhere");
 		if (elsewhere) return line(<TriangleAlertIcon />, `${elsewhere.agent} · ${elsewhere.session} is waiting for you.`, <Button variant="outline" size="xs" data-action="go" onClick={() => store.activate(elsewhere)}>Go there</Button>, true, "waiting-elsewhere");
+		if (helpers) return line(<Pulse />, `${plural(helpers, "sub-task")} running`, undefined, false, "subtasks");
 		if (tab.programs.length) return line(<PlayIcon />, `${plural(tab.programs.length, "program")} still running`, <Button variant="ghost" size="xs" data-action="show" onClick={() => void store.command("code-running")}>Show</Button>, false, "programs");
 		return null;
 	}
 	const secs = Math.max(0, Math.round((Date.now() - tab.startedAt) / 1000));
 	const steps = tab.steps?.items ?? [];
 	const at = steps.findIndex((s) => s.status === "in_progress");
-	const helpers = [...tab.children.values()].filter((c) => c.running).length;
 	const total = tab.tokens.input + tab.tokens.cached;
 	const parts = [
 		goal ? `goal · round ${goal.round} of ${goal.until}` : "",
@@ -1230,16 +1301,23 @@ function above(tab: Tab): Array<{ key: string; label: string; known: boolean; ti
 function ConvHead({ tab }: { tab: Tab }) {
 	useModel(store);
 	const chat = tab.kind === "chat";
-	const where = chat && tab.worktree ? (
-		<HoverTooltip>
-			<TooltipTrigger render={<Button variant="ghost" size="xs" className="min-w-0 shrink" data-worktree={tab.worktree.branch} onClick={() => void store.worktreeMenu(tab)} />}><GitBranchIcon data-icon="inline-start" /><span className="truncate">{tab.worktree.branch}</span></TooltipTrigger>
-			<TooltipContent side="bottom">Works in the worktree {tab.worktree.branch} of {tab.worktree.base}{tab.folder ? `, at ${tab.folder}` : ""}: merge it, update it or discard it</TooltipContent>
-		</HoverTooltip>
-	) : chat && tab.folder ? (
-		<HoverTooltip>
-			<TooltipTrigger render={<Button variant="ghost" size="xs" className="min-w-0 shrink" data-folder={tab.folder} onClick={() => void store.pickFolder(tab)} />}><FolderIcon data-icon="inline-start" /><span className="truncate">{tilde(tab.folder)}</span></TooltipTrigger>
-			<TooltipContent side="bottom">Works in {tab.folder}</TooltipContent>
-		</HoverTooltip>
+	const branch = chat ? store.branchOf(tab) : undefined;
+	const showIn = SHOW_IN[store.platform] ?? SHOW_IN.darwin;
+	const where = chat && (tab.worktree || tab.folder) ? (
+		<LocationMenu
+			folder={tab.folder}
+			branch={tab.worktree ? undefined : branch}
+			worktree={tab.worktree}
+			loadWorktree={tab.worktree ? () => api.worktree(tab.agent, tab.session).then((r) => r.worktree, () => undefined) : undefined}
+			revealLabel={showIn}
+			onCopy={(text, said) => void store.copyText(text, said)}
+			onReveal={store.remote ? undefined : (p) => void bridge.reveal(p)}
+			onOpenTerminal={() => void store.command("code-terminal")}
+			onWorktreeAction={(info, action) => void store.runWorktreeAction(tab.agent, tab.session, info, action, tab)}
+			onManageWorktree={() => void store.worktreeMenu(tab)}
+			onMakeWorktree={tab.folder && tab.repo && !tab.worktree && !tab.session.endsWith("~u") ? () => void store.makeWorktree(tab) : undefined}
+			onChangeFolder={() => void store.pickFolder(tab)}
+		/>
 	) : null;
 	return (
 		<div data-slot="conversation-head" data-agent={tab.agent} data-session={tab.session} className="flex h-10 min-w-0 shrink-0 items-center gap-2 pr-2 pl-4 text-xs">
@@ -1368,13 +1446,12 @@ function ScrollMemory({ tab, root, initial }: { tab: Tab; root: RefObject<HTMLEl
 		};
 		if (restoring) {
 			apply();
-			frame = requestAnimationFrame(() => {
+			frame = requestAnimationFrame(apply);
+			// Schedule independently of rAF: in an occluded Electron window backgroundThrottling pauses rAF.
+			later = setTimeout(() => {
 				apply();
-				later = setTimeout(() => {
-					apply();
-					restoring = false;
-				}, 80);
-			});
+				restoring = false;
+			}, 80);
 		}
 		const onScroll = () => {
 			if (restoring) return;
@@ -1546,7 +1623,7 @@ export function Conversation({ tab }: { tab: Tab }) {
 		let it = tab.quotes.find((q) => q.text === text && sameSource(q.source, source));
 		if (!it) tab.quotes.push((it = { id: quoteId(), text, tab: tab.key, ...(source ? { source } : {}) }));
 		if (reply) tab.replying = it.id;
-		tab.touch();
+		tab.touchDraft();
 		window.getSelection()?.removeAllRanges();
 		unselect();
 		store.ask_(reply ? "focus-reply" : "focus-input");
@@ -1570,15 +1647,25 @@ export function Conversation({ tab }: { tab: Tab }) {
 	const scroll = store.agent(tab.agent)?.scroll ?? "top";
 	// What the conversation held when this view of it was opened: its history, or what was said while another tab
 	// was in front. With "top", Message Scroller goes to a message of the owner's when it arrives (`scrollAnchor`),
-	// and takes for arrived whichever such message it has not gone to yet. So one that was there from the start is
-	// no anchor: it would be gone to, the oldest first, as soon as a line of the list is exchanged for another
-	// (the mark before the last message for a message that comes), and the view would jump to the very top. For
-	// the same reason the list starts again when the agent's `scroll` changes: what came under "follow" was never
-	// gone to, and would all be gone to at once.
+	// and takes for arrived whichever such message it has not gone to yet. Any message that was there from the start,
+	// or already committed in an earlier render, must not stay an anchor: if an earlier turn missed Message Scroller's
+	// handled WeakSet (e.g. Checkpoint removed in the same batch as a new turn), a later net-zero mutation such as
+	// `foldWords` makes Message Scroller scan from index 0 and jump all the way back to the earliest unhandled anchor.
+	// Keeping `anchored` retired after each commit ensures at most the single newest user message is anchored on arrival.
 	const before = useRef<Set<number> | undefined>(undefined);
+	const anchored = useRef<Set<number> | undefined>(undefined);
 	const scrolled = useRef(scroll);
-	if (loaded && (!before.current || scrolled.current !== scroll)) before.current = new Set(tab.items.map((item) => item.id));
+	if (loaded && (!before.current || scrolled.current !== scroll)) {
+		const ids = tab.items.map((item) => item.id);
+		before.current = new Set(ids);
+		anchored.current = new Set(ids);
+	}
 	scrolled.current = scroll;
+	const anchorId = scroll === "top" ? tab.items.findLast((it) => it.t === "user" && !anchored.current?.has(it.id))?.id : undefined;
+	useEffect(() => {
+		if (!loaded || !anchored.current) return;
+		for (const item of tab.items) anchored.current.add(item.id);
+	}, [loaded, tab.id, tab.items.length]);
 	// The owner's latest message, when it came after this view was opened. While the view goes to it (or, with
 	// "follow", to the end below it) the viewport scrolls smoothly: Message Scroller scrolls at once, and the
 	// viewport's own smooth scrolling turns that scroll into an animation without taking its place.
@@ -1604,11 +1691,28 @@ export function Conversation({ tab }: { tab: Tab }) {
 	const savedScroll = initialScroll.current ?? 0;
 	const setupTab = store.isSetup(tab);
 	const above = store.cardAbove(tab);
+	const openQTask = chat ? store.openQuestions(tab)?.task : undefined;
 	// What the card above the composer tells the composer (`HostedCard`): one for this view of the conversation.
 	const [slot] = useState(() => new ComposerCardSlot());
 	// The wavy line before the owner's last message, always shown, so that taking it back is in view without a
 	// hover; any earlier message is gone back to from its own actions.
-	const checkpoint = chat && !tab.busy ? lastOwnerMessage(tab.items) : -1;
+	const checkpoint = chat && !tab.busy ? owner : -1;
+	// For very long conversations opened at the bottom, paint the latest tail first and mount earlier chunks across
+	// animation frames so switching tabs stays responsive; flush immediately on FindBar, saved scroll, or jumps.
+	const wantAll = finding || savedScroll > 0 || store.pendingQuote?.key === tab.key || store.pendingBookmark?.key === tab.key;
+	const [shownCount, setShownCount] = useState(() => (wantAll || tab.items.length <= 60 ? Infinity : 40));
+	if (wantAll && shownCount !== Infinity) setShownCount(Infinity);
+	useSignal("show-quote", () => setShownCount(Infinity));
+	useSignal("show-bookmark", () => setShownCount(Infinity));
+	useEffect(() => {
+		if (!loaded || shownCount >= tab.items.length) return;
+		const id = window.requestAnimationFrame(() => {
+			setShownCount((n) => (n + 60 >= tab.items.length ? Infinity : n + 60));
+		});
+		return () => window.cancelAnimationFrame(id);
+	}, [loaded, shownCount, tab.items.length]);
+	const visibleStart = shownCount >= tab.items.length ? 0 : Math.max(0, tab.items.length - shownCount);
+	const visibleItems = visibleStart === 0 ? tab.items : tab.items.slice(visibleStart);
 	return (
 		<div data-slot="conversation" className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background text-sm">
 			<ConvHead tab={tab} />
@@ -1626,7 +1730,6 @@ export function Conversation({ tab }: { tab: Tab }) {
 				// Message Scroller follows what arrives while the reader is at the end, holds still when
 				// they went up, and brings them back with its button. A tab opens at its end unless a scrolled-up position was saved.
 				<MessageScrollerProvider autoScroll defaultScrollPosition={savedScroll > 0 ? "start" : "end"}>
-					{chat ? <ScrollMemory tab={tab} root={scroller} initial={savedScroll} /> : null}
 					<QuoteJump tab={tab} root={scroller} />
 					<BookmarkJump tab={tab} root={scroller} />
 					<FollowSent sent={scroll === "follow" ? sent : undefined} />
@@ -1662,23 +1765,32 @@ export function Conversation({ tab }: { tab: Tab }) {
 										</MessageScrollerItem>
 									)
 								) : (
-									tab.items.map((item, i) => (
-										<Fragment key={item.id}>
-											{i === checkpoint ? (
-												<MessageScrollerItem>
-													<Checkpoint tab={tab} />
-												</MessageScrollerItem>
-											) : null}
-											<MessageScrollerItem messageId={String(item.id)} scrollAnchor={scroll === "top" && item.t === "user" && !before.current?.has(item.id)}>
-												<Row item={item} v={item.v} tab={tab} last={item.id === lastOwner} />
-											</MessageScrollerItem>
-										</Fragment>
-									))
+									visibleItems.map((item, idx) => {
+										const i = visibleStart + idx;
+										const isLive = (item.t === "answer" && item.live) || (item.t === "work" && !item.done);
+										const openQ = item.t === "questions" && item.task === openQTask;
+										return (
+											<Fragment key={item.id}>
+												{i === checkpoint ? (
+													<MessageScrollerItem>
+														<Checkpoint tab={tab} />
+													</MessageScrollerItem>
+												) : null}
+												{isLive ? (
+													<LiveTranscriptRow item={item} tab={tab} scrollAnchor={item.id === anchorId} last={item.id === lastOwner} />
+												) : (
+													<TranscriptRow item={item} v={item.v} tab={tab} scrollAnchor={item.id === anchorId} last={item.id === lastOwner} openQuestions={openQ} />
+												)}
+											</Fragment>
+										);
+									})
 								)}
 							</MessageScrollContent>
 						</MessageScrollViewport>
 						<MessageScrollerButton />
 					</MessageScrollArea>
+					{/* After MessageScrollArea so its layout effect runs after MessageScrollContent applies defaultScrollPosition="start". */}
+					{chat ? <ScrollMemory tab={tab} root={scroller} initial={savedScroll} /> : null}
 				</MessageScrollerProvider>
 			)}
 			<div className="flex min-h-0 flex-col px-4 pb-4">

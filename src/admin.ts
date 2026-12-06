@@ -426,6 +426,12 @@ export function eraseAgent(cfg: PineConfig, store: { kv: Kv; tasks: TaskStore; b
 	// A worktree of one of its conversations stays in the owner's repository, which is not pine's to
 	// empty; `pine worktrees` (GET /worktrees) lists it as no conversation's.
 	for (const prefix of [...BY_CONVERSATION, "chrome"]) store.kv.forget(`${prefix}:${id}:`);
+	for (const key of store.kv.keys("task-worktree:")) {
+		const tree = store.kv.get<{ path?: string; owner?: { agent: string; session: string } }>(key);
+		if (tree?.owner?.agent !== id) continue;
+		store.kv.set(key, null);
+		if (tree.path && fs.existsSync(tree.path)) store.kv.set(`orphan:${key.slice("task-worktree:".length)}`, { tree, agent: id, session: tree.owner.session, left: Date.now() });
+	}
 	// Its groups of conversations, and how its list was sorted.
 	store.kv.set(`groups:${id}`, null);
 	// What it said of its own files.
@@ -494,7 +500,7 @@ export function checkAgentId(cfg: PineConfig, id: string): void {
 }
 
 /** The prefixes of what pine stores per conversation as "<prefix>:<agent>:<conversation>". */
-const BY_CONVERSATION = ["taint", "keep", "folder", "group", "worktree", "todos", "turns", "undone", "prefix", "note", "branch", "visited", "goal", "swarm", "bookmarks", "name", "model"];
+const BY_CONVERSATION = ["taint", "keep", "folder", "group", "worktree", "todos", "turns", "undone", "prefix", "note", "branch", "visited", "goal", "swarm", "bookmarks", "name", "model", "thinking", "mode"];
 
 /**
  * Give an agent another id, and with it everything that carries its name, so that nothing is
@@ -596,6 +602,10 @@ export function renameAgent(cfg: PineConfig, store: { kv: Kv; tasks: TaskStore; 
 			if ((prefix === "goal" || prefix === "swarm") && value && typeof value === "object") value.agent = to;
 			rekey(key, `${prefix}:${to}:${key.slice(prefix.length + from.length + 2)}`, value);
 		}
+	}
+	for (const key of kv.keys("task-worktree:")) {
+		const tree = kv.get<{ owner?: { agent: string; session: string } }>(key);
+		if (tree?.owner?.agent === from) kv.set(key, { ...tree, owner: { ...tree.owner, agent: to } });
 	}
 	rekey(`groups:${from}`, `groups:${to}`);
 	// What it said of its own files (src/agents.ts, `releaseFiles`): paths from the top of its workspace, which moves with it.
@@ -747,7 +757,8 @@ export function ownTopics(cfg: PineConfig, own: string): string {
 export function checkRoute(cfg: PineConfig, input: RouteInput, models: string[], own?: string): { entry: Record<string, unknown>; lines: string[]; wider?: string } {
 	const name = String(input.name ?? "").trim();
 	if (!/^[a-z][a-z0-9_-]{0,39}$/.test(name)) throw new Error(`"${name}" is not a usable route name: lowercase letters, digits, - and _, starting with a letter`);
-	if (cfg.routes.some((r) => r.name === name)) throw new Error(`a route called "${name}" exists already. remove_route takes it out; then add it again with what you want changed`);
+	const existing = cfg.routes.find((r) => r.name === name);
+	if (existing) throw new Error(own && existing.of !== own ? `the name "${name}" is already in use; pick another name` : `a route called "${name}" exists already. remove_route takes it out; then add it again with what you want changed`);
 	const on = String(input.on ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 	if (!on.length) throw new Error('"on" is the topic the route listens to, for example source/house/message. The sources tool shows a source\'s topic');
 	const entry: Record<string, unknown> = { name, on: on.length === 1 ? on[0] : on };
@@ -1063,7 +1074,7 @@ export const SETTINGS: Record<string, Setting> = {
 	},
 	"defaults.bashTimeoutSec": { title: "Longest shell command", about: "Maximum seconds a shell command can run before Pine stops it (900 seconds is 15 minutes). Background commands aren't affected by this limit.", kind: { from: 5, to: 86_400 }, now: (c) => String(c.defaults.bashTimeoutSec), live: false },
 	"defaults.taskTimeoutSec": { title: "Longest task", about: "Maximum seconds an agent can work on one message or event before Pine stops it (7200 seconds is 2 hours).", kind: { from: 30, to: 604_800 }, now: (c) => String(c.defaults.taskTimeoutSec), live: false },
-	"limits.maxConcurrentRuns": { title: "Agents at work at once", about: "Maximum agents and sub-agents that can actively work at the same time across all conversations; extra ones wait in line. An agent paused while waiting for helpers, another agent, or your approval doesn't count. If you use a local AI model, match this to how many requests your server can handle at once, since higher numbers just slow everyone down.", kind: { from: 1, to: 64 }, now: (c) => String(c.limits.maxConcurrentRuns), live: false },
+	"limits.maxConcurrentRuns": { title: "Agents at work at once", about: "Maximum agents and sub-agents that can actively work at the same time across all conversations; extra ones wait in line. An agent paused while waiting for helpers, another agent, or your approval doesn't count. If you use a local AI model, match this to how many requests your server can handle at once, since higher numbers just slow everyone down.", kind: { from: 1, to: 64 }, now: (c) => String(c.limits.maxConcurrentRuns), live: true },
 	"limits.maxSubagents": { title: "Sub-agents at a time", about: "Maximum helper sub-agents one conversation can run at the same time, unless an agent sets its own limit. Extra tasks wait for a free slot, and active helpers also count toward the overall concurrent-agents limit.", kind: { from: 1, to: 32 }, now: (c) => String(c.limits.maxSubagents), live: true },
 	"limits.maxPoolTasks": { title: "Largest batch of sub-agent tasks", about: "Maximum tasks an agent can put into a single batch when splitting up a big job (like checking many files). Sub-agents work through the batch a few tasks at a time.", kind: { from: 1, to: 1000 }, now: (c) => String(c.limits.maxPoolTasks), live: true },
 	"limits.maxDownloadMb": { title: "Largest download", about: "Maximum file size an agent is allowed to download, in megabytes.", kind: { from: 1, to: 100_000 }, now: (c) => String(c.limits.maxDownloadMb), live: true },
@@ -1277,6 +1288,12 @@ export async function settleModel(cfg: PineConfig, manager: AgentManager, log: L
 		const chosen = suggestModel(usable, choices, provider) ?? suggestModel(usable, choices);
 		if (!chosen) return undefined;
 		applySetting(cfg, checkSetting(cfg, "defaults.model", chosen, available));
+		// If the main agent also has a broken per-agent override of its own, clear it so main
+		// inherits the new default instead of leaving Onboarding and "Connect a model first" stuck.
+		const main = cfg.agents[mainAgentId(cfg)];
+		if (main?.model && manager.modelProblem(main.model, known, claude)) {
+			applyAgentChange(cfg, main, checkAgentChange(cfg, main, { model: "default" }, []));
+		}
 		await manager.refreshSessions();
 		manager.settingChanged("defaults.model");
 		log.info(`agents now run on ${chosen} by default: the model before could not answer`);

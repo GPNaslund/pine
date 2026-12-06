@@ -28,6 +28,7 @@ async function ready() {
 	const w = windows();
 	const opened: string[] = [];
 	const saved: [string, string][] = [];
+	const downloaded: [string, Uint8Array, string][] = [];
 	const machine = fakeMachine(daemon);
 	const bridge = webBridge({
 		connect: machine.connect,
@@ -36,6 +37,7 @@ async function ready() {
 		clipboard: async () => {},
 		open: (url) => void opened.push(url),
 		save: (name, text) => void saved.push([name, text]),
+		saveBytes: (name, bytes, type) => void downloaded.push([name, bytes, type]),
 		version: "9.9.9",
 	});
 	serve(bridge, w.top, () => w.frame);
@@ -57,7 +59,7 @@ async function ready() {
 	const asked = await becomes((s) => s.status === "error");
 	await page.trustHostKey!("me@box.example", (asked as { fingerprint: string }).fingerprint);
 	await becomes((s) => s.status === "ready");
-	return { page, opened, saved, stop: () => bridge.stop() };
+	return { page, opened, saved, downloaded, stop: () => bridge.stop() };
 }
 
 test("media: a listed path comes to the page as its bytes and kind, fetched with the token the page never sees", async () => {
@@ -107,6 +109,30 @@ test("saving: the text is handed to the browser to save under the name's last pa
 	assert.equal(await c.page.saveText("pine-main-s1-2026-11-19.md", "# hi\n"), "pine-main-s1-2026-11-19.md");
 	assert.equal(await c.page.saveText("../../etc/x.md", "x"), "x.md");
 	assert.deepEqual(c.saved, [["pine-main-s1-2026-11-19.md", "# hi\n"], ["x.md", "x"]]);
+	c.stop();
+});
+
+test("downloading: allowed endpoints stream single files and ZIPs through the tunnel; other paths are refused", async () => {
+	const c = await ready();
+	assert.equal(await c.page.download!("/agents/main/view/download", { session: "main", paths: ["data.bin"] }, "data.bin"), "data.bin");
+	assert.equal(await c.page.download!("/agents/main/view/download", { session: "main", paths: ["a.txt", "b.txt"] }, "files.zip"), "bundle.zip");
+	assert.equal(c.downloaded.length, 2);
+	assert.equal(c.downloaded[0][0], "data.bin");
+	assert.deepEqual([...c.downloaded[0][1]], [0, 1, 2, 3]);
+	assert.equal(c.downloaded[0][2], "application/octet-stream");
+	assert.equal(c.downloaded[1][0], "bundle.zip");
+	assert.equal(c.downloaded[1][2], "application/zip");
+	await assert.rejects(c.page.download!("/agents/main/view/download", { tooBig: true }), /selection too large/);
+	// Older remote daemon without /view/download: single media file falls back to /image, multi-select asks to update pine.
+	assert.equal(await c.page.download!("/agents/main/view/download", { session: "s1", paths: ["clip.mp4"], legacy: true }, "clip.mp4"), "clip.mp4");
+	assert.equal(c.downloaded[2][0], "clip.mp4");
+	assert.equal(new TextDecoder().decode(c.downloaded[2][1]), "not really a video");
+	await assert.rejects(c.page.download!("/agents/main/view/download", { session: "s1", paths: ["a.txt", "b.txt"], legacy: true }, "files.zip"), /pine update/i);
+	const before = daemon.seen.length;
+	for (const bad of ["/agents", "/home/file", "/agents/../home/download", "/agents/main/view/download?x=1"]) {
+		await assert.rejects(c.page.download!(bad, {}), bad);
+	}
+	assert.deepEqual(daemon.seen.slice(before).map((x) => x.url).filter((u) => !u.startsWith("/events")), []);
 	c.stop();
 });
 

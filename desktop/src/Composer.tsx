@@ -1,16 +1,17 @@
 // Where the owner writes: the message, the files that go with it, and under it what the
 // conversation runs on (folder, model, reasoning, mode), each a click away.
 import { Combobox as ComboboxPrimitive } from "@base-ui/react";
-import { ArchiveIcon, ArrowUpIcon, ChevronDownIcon, ClockIcon, CpuIcon, EyeIcon, FileIcon, FolderIcon, MicIcon, PlusIcon, ShieldIcon, SparkleIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArchiveIcon, ArrowUpIcon, ChevronDownIcon, ClockIcon, CpuIcon, EyeIcon, FileIcon, FolderIcon, MicIcon, PlusIcon, ShieldCheckIcon, ShieldIcon, SparkleIcon, SquareIcon, XIcon } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Attachment as Chip, AttachmentAction, AttachmentActions, AttachmentGroup, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from "@/components/ui/attachment";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Combobox, ComboboxContent, ComboboxGroup, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Combobox, ComboboxContent, ComboboxGroup, ComboboxItem, ComboboxList, useComboboxAnchor } from "@/components/ui/combobox";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
 import { HoverTooltip } from "@/components/hover-tooltip";
+import { contextMenu } from "@/components/page-menu";
 import { QuoteChip, QuoteReply } from "@/components/quote-chip";
 import { StashChip } from "@/components/stash-chip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -19,9 +20,11 @@ import type { ComposerCardSlot } from "@/components/question-card";
 import { useMediaQuery } from "usehooks-ts";
 import { api } from "./api.ts";
 import { bridge } from "./bridge.ts";
+import { SHOW_IN } from "./FileActions.tsx";
 import { COMMANDS, runSlash } from "./commands.ts";
 import { type Attachment, attachmentMention, REASONING_ABOUT, store, type Tab, useModel, useSignal } from "./model.ts";
 import { baseName, MODES, shortcut, size, tilde } from "./text.ts";
+import { activeSkillsFor, isSkillInvocation, isSkillSubmenu, searchSkillsForSlash, skillCommandEntry, suggestSkills } from "../../src/skill-suggest.ts";
 
 const MAX_FILE = 20 * 1024 * 1024;
 const MAX_FILES = 10;
@@ -56,13 +59,15 @@ export async function attach(tab: Tab, files: File[]): Promise<void> {
 		if (/^image\/(png|jpeg|gif|webp)$/.test(file.type)) item.preview = URL.createObjectURL(file);
 		tab.attachments.push(item);
 	}
-	tab.touch();
+	tab.touchDraft();
 }
 
 interface Suggestion {
 	value: string;
 	label: string;
 	about?: string;
+	/** Namespace step ending in `:` (`/skill:`, `/skill:<pack>:`): inserts without a trailing space and opens the next level. */
+	submenu?: boolean;
 }
 
 /** A key event that went through Base UI: `preventBaseUIHandler` keeps the combobox's own handling out of it. */
@@ -71,8 +76,10 @@ type ListKeyEvent = React.KeyboardEvent<HTMLTextAreaElement> & { preventBaseUIHa
 /** `host`: what the card above the composer says (`HostedCard`): whether it takes what is typed, and how. */
 export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 	useModel(tab);
+	useModel(tab.draftModel);
 	useModel(store);
 	const area = useRef<HTMLTextAreaElement>(null);
+	const anchor = useComboboxAnchor();
 	const picker = useRef<HTMLInputElement>(null);
 	const replyArea = useRef<HTMLTextAreaElement>(null);
 	const [over, setOver] = useState(false);
@@ -91,12 +98,16 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 
 	const set = (value: string) => {
 		tab.draft = value;
-		tab.touch();
+		tab.touchDraft();
 	};
 
+	const findTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useEffect(() => () => clearTimeout(findTimer.current), []);
+
 	const close = () => {
-		setItems([]);
-		setKind(undefined);
+		clearTimeout(findTimer.current);
+		setItems((prev) => (prev.length ? [] : prev));
+		setKind((prev) => (prev !== undefined ? undefined : prev));
 	};
 
 	// On a touch screen a focus nobody asked for raises the on-screen keyboard, which covers half the
@@ -175,21 +186,42 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 	const openReply = (id: number) => {
 		if (tab.replying === id) return replyArea.current?.focus();
 		tab.replying = id;
-		tab.touch();
+		tab.touchDraft();
 	};
 	const doneReply = () => {
 		tab.replying = undefined;
-		tab.touch();
+		tab.touchDraft();
 		area.current?.focus();
 	};
 
-	/** What is being typed right before the cursor: a command at the start of the input, or a file after an @. */
+	const slashItemsFor = (before: string, skills = activeSkillsFor(store.skills, tab.agent, tab.session)): Suggestion[] | undefined => {
+		const skillItems = suggestSkills(skills, before);
+		if (skillItems !== undefined) return skillItems;
+		if (/^\/[a-z0-9._-]*$/i.test(before)) {
+			const word = before.slice(1).toLowerCase();
+			const cmds: Suggestion[] = COMMANDS.filter((c) => c.name.startsWith(word)).map((c) => ({ value: c.name, label: `/${c.name}${c.hint ? ` ${c.hint}` : ""}`, about: c.about }));
+			if ("skill:".startsWith(word)) cmds.push(skillCommandEntry(skills.length));
+			// Non-empty `/<query>` also searches skills below native commands so `/foo` finds `/skill:<pack>:foo`.
+			if (word) cmds.push(...searchSkillsForSlash(skills, word));
+			return cmds;
+		}
+		return undefined;
+	};
+
+	/** What is being typed right before the cursor: a command or `/skill:` path at the start of the input, or a file after an @. */
 	const suggest = async (value: string, cursor: number) => {
 		const before = value.slice(0, cursor);
-		if (/^\/[a-z]*$/i.test(before)) {
-			const word = before.slice(1).toLowerCase();
+		const slash = slashItemsFor(before);
+		if (slash !== undefined) {
 			setKind("slash");
-			return setItems(COMMANDS.filter((c) => c.name.startsWith(word)).map((c) => ({ value: c.name, label: `/${c.name}${c.hint ? ` ${c.hint}` : ""}`, about: c.about })));
+			setItems(slash);
+			if (!store.skillsLoaded && (/^\/skill:/i.test(before) || /^\/[a-z0-9._-]+$/i.test(before))) {
+				const loaded = await store.refreshSkills();
+				if (area.current && area.current.value.slice(0, area.current.selectionStart) !== before) return;
+				const next = slashItemsFor(before, activeSkillsFor(loaded, tab.agent, tab.session));
+				if (next !== undefined) setItems(next);
+			}
+			return;
 		}
 		const mention = /(?:^|\s)@([^\s@]*)$/.exec(before);
 		if (mention) {
@@ -204,13 +236,21 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 				seen.add(value);
 				attached.push({ value, label: a.name, about: "attached" });
 			}
-			const found = await api.find(tab.agent, tab.session, query).catch(() => ({ files: [] as string[] }));
-			// What was typed meanwhile decides whether the answer is still wanted.
-			if (area.current && area.current.value.slice(0, area.current.selectionStart) !== before) return;
-			for (const f of found.files) tab.files.add(f);
-			const files = found.files.filter((f) => !seen.has(f)).map((f) => ({ value: f, label: f }));
-			setKind("file");
-			return setItems([...attached, ...files].slice(0, 12));
+			clearTimeout(findTimer.current);
+			if (attached.length) {
+				setKind("file");
+				setItems(attached.slice(0, 12));
+			}
+			findTimer.current = setTimeout(async () => {
+				const found = await api.find(tab.agent, tab.session, query).catch(() => ({ files: [] as string[] }));
+				// What was typed meanwhile decides whether the answer is still wanted.
+				if (area.current && area.current.value.slice(0, area.current.selectionStart) !== before) return;
+				for (const f of found.files) tab.files.add(f);
+				const files = found.files.filter((f) => !seen.has(f)).map((f) => ({ value: f, label: f }));
+				setKind("file");
+				setItems([...attached, ...files].slice(0, 12));
+			}, 120);
+			return;
 		}
 		close();
 	};
@@ -240,13 +280,22 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 		if (el) focusAt(el, tab.draft, pos);
 	};
 
-	const take = (s: Suggestion) => {
+	const take = (s: Suggestion, forcedKind?: "slash" | "file") => {
 		const el = area.current!;
 		const cursor = el.selectionStart;
 		const before = text.slice(0, cursor);
-		const next = kind === "slash" ? `/${s.value} ` : `${before.replace(/@([^\s@]*)$/, `@${s.value} `)}`;
-		const whole = kind === "slash" ? next : next + text.slice(cursor);
-		const pos = kind === "slash" ? whole.length : next.length;
+		const activeKind = forcedKind ?? kind;
+		if (activeKind === "slash" && s.submenu) {
+			const whole = `/${s.value}`;
+			set(whole);
+			highlighted.current = undefined;
+			focusAt(el, whole, whole.length);
+			void suggest(whole, whole.length);
+			return;
+		}
+		const next = activeKind === "slash" ? `/${s.value} ` : `${before.replace(/@([^\s@]*)$/, `@${s.value} `)}`;
+		const whole = activeKind === "slash" ? next : next + text.slice(cursor);
+		const pos = activeKind === "slash" ? whole.length : next.length;
 		set(whole);
 		close();
 		focusAt(el, whole, pos);
@@ -257,7 +306,8 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 	const card = host?.card;
 	const send = async (whenBusy: "steer" | "queue") => {
 		const value = text.trim();
-		const command = value.startsWith("/") && !value.startsWith("//");
+		const skillRun = isSkillInvocation(value);
+		const command = value.startsWith("/") && !value.startsWith("//") && !skillRun;
 		if (!value && !tab.quotes.length && !tab.attachments.length) return;
 		recall.current = -1;
 		close();
@@ -267,6 +317,11 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 		if (above?.secret && value) {
 			set("");
 			return store.flash("Paste the key into the card above. Text typed here is not saved.", "warn", 7000);
+		}
+		if (isSkillSubmenu(value)) {
+			// An unfinished `/skill:` or `/skill:<pack>:`: open its sub-menu instead of discarding what was typed.
+			if (area.current) void suggest(text, area.current.selectionStart ?? text.length);
+			return;
 		}
 		if (command) {
 			tab.inputs.push(value);
@@ -296,9 +351,29 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 				e.preventDefault();
 				return take(s);
 			}
-			// A command typed out whole is run, not picked again.
-			const whole = e.key === "Enter" && !e.shiftKey && kind === "slash" && s.value === text.slice(1).trim();
+			// A command typed out whole is run, not picked again (namespace sub-menus always drill down).
+			const whole = e.key === "Enter" && !e.shiftKey && kind === "slash" && !s.submenu && s.value === text.slice(1).trim();
 			if (!whole && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Escape" || (e.key === "Enter" && !e.shiftKey))) return;
+		}
+		// Tab when the popup was closed (e.g. after Escape or moving the cursor back) re-triggers completion for `/` or `@`.
+		if (!items.length && e.key === "Tab" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && area.current) {
+			const cursor = area.current.selectionStart ?? text.length;
+			const before = text.slice(0, cursor);
+			const slash = slashItemsFor(before);
+			if (slash && slash.length) {
+				e.preventBaseUIHandler();
+				e.preventDefault();
+				if (slash.length === 1) return take(slash[0], "slash");
+				setKind("slash");
+				setItems(slash);
+				return;
+			}
+			if (/(?:^|\s)@([^\s@]*)$/.test(before)) {
+				e.preventBaseUIHandler();
+				e.preventDefault();
+				void suggest(text, cursor);
+				return;
+			}
 		}
 		e.preventBaseUIHandler();
 		if (e.code === "KeyS" && e.shiftKey && (e.metaKey || e.ctrlKey) && !e.altKey) {
@@ -358,12 +433,13 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 	const mode = store.modeOf(tab);
 	const paused = store.bypassPaused(tab);
 	const tainted = store.taints.get(`${tab.agent}:${tab.session}`);
+	const untrusted = tab.session.endsWith("~u");
 	const goal = tab.goal && tab.goal.status !== "met" ? tab.goal : undefined;
 	const swarm = tab.swarm && (tab.swarm.status === "paused" || tab.swarm.status === "limit") ? tab.swarm : undefined;
 
 	const currentModel = store.modelOf(tab);
 	const model = currentModel ?? "none";
-	const thinking = info?.thinking ?? "medium";
+	const thinking = store.thinkingOf(tab);
 	// A menu's popup lies elsewhere on the page but inside the Input Group's addon for React, so a
 	// click in it would reach the addon's own handler (a click there puts focus into the input) and
 	// take focus from the button the menu gives it back to.
@@ -395,6 +471,16 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 					</AlertAction>
 				</Alert>
 			) : null}
+			{paused && tainted && !untrusted ? (
+				<Alert data-notice="bypass-paused">
+					<EyeIcon />
+					<AlertTitle>Bypass paused after outside content</AlertTitle>
+					<AlertDescription className="truncate">This conversation read outside content ({tainted}), so critical actions and sending out ask again.</AlertDescription>
+					<AlertAction>
+						<Button variant="link" size="xs" data-action="untaint" onClick={() => void store.untaint(tab.agent, tab.session)}>Trust thread</Button>
+					</AlertAction>
+				</Alert>
+			) : null}
 			{voice !== "off" ? (
 				<Alert data-notice="voice" data-state={voice}>
 					<MicIcon />
@@ -423,7 +509,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 						))}
 					</div>
 				) : null}
-				<InputGroup className="has-[[data-slot=input-group-control]:focus-visible]:ring-0 md:[&_[data-slot=input-group-control]]:text-read">
+				<InputGroup ref={anchor} className="has-[[data-slot=input-group-control]:focus-visible]:ring-0 md:[&_[data-slot=input-group-control]]:text-read">
 					{tab.attachments.length || tab.quotes.length || over ? (
 						<InputGroupAddon align="block-start" className="flex-col items-stretch">
 							{/* The quotes and files, as a stock row of attachments; the reply being written under them. */}
@@ -439,7 +525,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 									onRemove={() => {
 										tab.quotes.splice(i, 1);
 										if (tab.replying === q.id) tab.replying = undefined;
-										tab.touch();
+										tab.touchDraft();
 									}}
 								/>
 							))}
@@ -458,7 +544,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 										</AttachmentContent>
 										<AttachmentActions>
 											<HoverTooltip>
-												<TooltipTrigger render={<AttachmentAction onClick={() => (tab.attachments.splice(i, 1), tab.touch())} aria-label={`Remove ${f.name}`} />}><XIcon /></TooltipTrigger>
+												<TooltipTrigger render={<AttachmentAction onClick={() => (tab.attachments.splice(i, 1), tab.touchDraft())} aria-label={`Remove ${f.name}`} />}><XIcon /></TooltipTrigger>
 												<TooltipContent>Remove {f.name}</TooltipContent>
 											</HoverTooltip>
 										</AttachmentActions>
@@ -483,7 +569,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 									inputRef={replyArea}
 									text={replying.text}
 									value={replying.reply ?? ""}
-									onChange={(value) => ((replying.reply = value), tab.touch())}
+									onChange={(value) => ((replying.reply = value), tab.touchDraft())}
 									onDone={doneReply}
 								/>
 							) : null}
@@ -522,7 +608,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 								void attach(tab, files);
 							}}
 						/>
-						<ComboboxContent side="top">
+						<ComboboxContent side="top" anchor={anchor}>
 							<ComboboxList>
 								<ComboboxGroup>
 									{items.map((s, i) => (
@@ -556,11 +642,11 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 									<span className="@max-md/bar:hidden">{thinking}</span>
 									<ChevronDownIcon data-icon="inline-end" className="@max-md/bar:hidden" />
 								</TooltipTrigger>
-								<TooltipContent>Reasoning: {thinking}, how much the model thinks before answering</TooltipContent>
+								<TooltipContent>Reasoning: {thinking}{tab.reasoning ? ` (for this conversation; ${tab.agent}'s default is ${info?.thinking ?? "medium"})` : ""}, how much the model thinks before answering</TooltipContent>
 							</HoverTooltip>
 							<DropdownMenuContent side="top" className="w-72" onClick={inMenu}>
 								<DropdownMenuGroup>
-									<DropdownMenuLabel>Reasoning for {tab.agent}</DropdownMenuLabel>
+									<DropdownMenuLabel>Reasoning for this conversation</DropdownMenuLabel>
 									<DropdownMenuRadioGroup value={thinking} onValueChange={(level: string) => void store.setReasoning(tab, level)}>
 										{/* Two columns, each row on one line: the level, and what it means beside it. */}
 										{Object.entries(REASONING_ABOUT).map(([level, about]) => (
@@ -580,11 +666,11 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 									<span className="@max-xl/bar:hidden">{mode}{paused ? " (paused)" : ""}</span>
 									<ChevronDownIcon data-icon="inline-end" className="@max-md/bar:hidden" />
 								</TooltipTrigger>
-								<TooltipContent>Mode: {mode}{paused ? " (paused)" : ""}, how much this agent does without asking</TooltipContent>
+								<TooltipContent>Mode: {mode}{paused ? " (paused)" : ""}{tab.mode ? ` (for this conversation; ${tab.agent}'s default is ${info?.mode ?? "auto"})` : ""}, how much this agent does without asking</TooltipContent>
 							</HoverTooltip>
 							<DropdownMenuContent side="top" className="w-80" onClick={inMenu}>
 								<DropdownMenuGroup>
-									<DropdownMenuLabel>Mode for {tab.agent}</DropdownMenuLabel>
+									<DropdownMenuLabel>Mode for this conversation</DropdownMenuLabel>
 									<DropdownMenuRadioGroup value={mode} onValueChange={(next: string) => void store.setMode(tab, next)}>
 										{MODES.map((m) => (
 											<DropdownMenuRadioItem key={m.value} value={m.value} closeOnClick>
@@ -596,23 +682,96 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 										))}
 									</DropdownMenuRadioGroup>
 								</DropdownMenuGroup>
+								{tainted && !untrusted ? (
+									<>
+										<DropdownMenuSeparator />
+										<DropdownMenuGroup>
+											<DropdownMenuItem data-action="untaint" onClick={() => void store.untaint(tab.agent, tab.session)}>
+												<ShieldCheckIcon />
+												<span className="flex flex-col">
+													Trust thread
+													<span className="text-muted-foreground">Clear the outside-content mark ({tainted})</span>
+												</span>
+											</DropdownMenuItem>
+										</DropdownMenuGroup>
+									</>
+								) : null}
 							</DropdownMenuContent>
 						</DropdownMenu>
 						<HoverTooltip>
-							<TooltipTrigger render={<InputGroupButton size="sm" className="@max-md/bar:size-8 @max-md/bar:px-0! min-w-0 shrink" onClick={() => void store.pickFolder(tab)} aria-label={tab.folder ? `Works in ${tab.folder}` : "Where this conversation works: the agent's workspace or one of your folders"} />}>
+							<TooltipTrigger
+								render={
+									<InputGroupButton
+										size="sm"
+										className="@max-md/bar:size-8 @max-md/bar:px-0! min-w-0 shrink"
+										onClick={() => void store.pickFolder(tab)}
+										onContextMenu={(e) => {
+											const dir = tab.folder ?? tab.workspace;
+											const branch = store.branchOf(tab);
+											if (!dir && !branch) return;
+											e.preventDefault();
+											const showIn = SHOW_IN[store.platform] ?? SHOW_IN.darwin;
+											void contextMenu([
+												...(branch ? [{ id: "copy-branch", label: "Copy Branch" }] : []),
+												...(dir ? [{ id: "copy-path", label: "Copy Path" }] : []),
+												...(!store.remote && dir ? [{ id: "reveal", label: showIn }] : []),
+												{ id: "sep", label: "", separator: true },
+												{ id: "change", label: "Change Folder…" },
+											]).then((picked) => {
+												if (picked === "copy-branch" && branch) void store.copyText(branch, `Copied ${branch}.`);
+												else if (picked === "copy-path" && dir) void store.copyText(dir, "Copied the path.");
+												else if (picked === "reveal" && dir) void bridge.reveal(dir);
+												else if (picked === "change") void store.pickFolder(tab);
+											});
+										}}
+										aria-label={tab.folder ? `Works in ${tab.folder}` : "Where this conversation works: the agent's workspace or one of your folders"}
+									/>
+								}
+							>
 								<FolderIcon data-icon="inline-start" />
 								<span className="truncate @max-sm/bar:hidden">{tab.folder ? baseName(tab.folder) : "workspace"}</span>
 							</TooltipTrigger>
 							<TooltipContent>{tab.folder ? `Works in ${tab.folder}` : "Where this conversation works: the agent's workspace or one of your folders"}</TooltipContent>
 						</HoverTooltip>
 						{tainted ? (
-							<HoverTooltip>
-								<TooltipTrigger render={<Badge variant="outline" className="min-w-0 shrink" tabIndex={0} />}>
-									<EyeIcon data-icon="inline-start" />
-									<span className="truncate @max-xl/bar:hidden">outside content</span>
-								</TooltipTrigger>
-								<TooltipContent>This conversation has read outside content ({tainted}), so the agent asks before sending anything out.</TooltipContent>
-							</HoverTooltip>
+							<div className="flex shrink-0 items-center gap-1" data-mark="tainted">
+								<HoverTooltip>
+									<TooltipTrigger
+										render={
+											<Badge
+												variant="secondary"
+												className={untrusted ? "@max-2xl/bar:px-1.5" : "px-1.5"}
+												tabIndex={0}
+												aria-label={`Outside content: ${tainted}`}
+											/>
+										}
+									>
+										<EyeIcon data-icon="inline-start" />
+										{untrusted ? <span className="@max-2xl/bar:hidden">outside content</span> : null}
+									</TooltipTrigger>
+									<TooltipContent>This conversation has read outside content ({tainted}), so the agent asks before sending anything out.</TooltipContent>
+								</HoverTooltip>
+								{!untrusted ? (
+									<HoverTooltip>
+										<TooltipTrigger
+											render={
+												<InputGroupButton
+													size="xs"
+													variant="ghost"
+													className="@max-2xl/bar:size-6 @max-2xl/bar:px-0!"
+													data-action="untaint"
+													aria-label="Trust thread"
+													onClick={() => void store.untaint(tab.agent, tab.session)}
+												/>
+											}
+										>
+											<ShieldCheckIcon data-icon="inline-start" />
+											<span className="@max-2xl/bar:hidden">Trust thread</span>
+										</TooltipTrigger>
+										<TooltipContent>Clear the outside-content mark for this conversation (/untaint)</TooltipContent>
+									</HoverTooltip>
+								) : null}
+							</div>
 						) : null}
 						<span className="ml-auto" />
 						<HoverTooltip>

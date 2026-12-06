@@ -11,13 +11,13 @@
             "turn": 1,
             "requests": 1,
             "summaryRequests": 0,
-            "ctx": 3130
+            "ctx": 3223
           },
           {
             "turn": 2,
             "requests": 1,
             "summaryRequests": 0,
-            "ctx": 4715
+            "ctx": 4808
           },
           {
             "turn": 3,
@@ -29,7 +29,7 @@
             "turn": 4,
             "requests": 1,
             "summaryRequests": 0,
-            "ctx": 4761
+            "ctx": 4855
           },
           {
             "turn": 5,
@@ -41,7 +41,7 @@
             "turn": 6,
             "requests": 1,
             "summaryRequests": 0,
-            "ctx": 4761
+            "ctx": 4855
           }
         ]
       },
@@ -83,7 +83,7 @@
             "type": "compaction_end",
             "reason": "threshold",
             "aborted": false,
-            "tokensBefore": 6300
+            "tokensBefore": 6394
           },
           {
             "type": "compaction_start",
@@ -93,7 +93,7 @@
             "type": "compaction_end",
             "reason": "threshold",
             "aborted": false,
-            "tokensBefore": 6347
+            "tokensBefore": 6441
           }
         ]
       },
@@ -130,13 +130,13 @@
       {
         "label": "context usage now",
         "value": {
-          "tokens": 4761,
+          "tokens": 4855,
           "contextWindow": 8000,
-          "percent": 59.5125
+          "percent": 60.68750000000001
         }
       }
     ],
-    "ms": 88
+    "ms": 85
   },
   {
     "id": "C2",
@@ -206,7 +206,7 @@
         "label": "two 500s then ok",
         "value": {
           "requests": 3,
-          "ms": 421,
+          "ms": 452,
           "promptThrew": false,
           "retries": [
             "#1/3 in 50ms",
@@ -229,7 +229,7 @@
         "label": "429 then ok",
         "value": {
           "requests": 2,
-          "ms": 987,
+          "ms": 117,
           "promptThrew": false,
           "retries": [
             "#1/3 in 50ms"
@@ -250,7 +250,7 @@
         "label": "503 loading model then ok",
         "value": {
           "requests": 2,
-          "ms": 498,
+          "ms": 375,
           "promptThrew": false,
           "retries": [
             "#1/3 in 50ms"
@@ -289,7 +289,7 @@
         "label": "five 500s (retries exhausted)",
         "value": {
           "requests": 4,
-          "ms": 994,
+          "ms": 993,
           "promptThrew": false,
           "retries": [
             "#1/3 in 50ms",
@@ -311,7 +311,7 @@
         }
       }
     ],
-    "ms": 2922
+    "ms": 1964
   },
   {
     "id": "C4",
@@ -321,13 +321,13 @@
       {
         "label": "server down",
         "value": {
-          "ms": 164,
+          "ms": 161,
           "promptThrew": false,
           "retries": 2,
           "last": {
             "role": "assistant",
             "stopReason": "error",
-            "error": "Connection error.: connect ECONNREFUSED 127.0.0.1:56913"
+            "error": "Connection error.: connect ECONNREFUSED 127.0.0.1:54041"
           }
         }
       },
@@ -346,7 +346,7 @@
         "value": "300000 (5 min) per docs/settings.md"
       }
     ],
-    "ms": 8191
+    "ms": 8193
   },
   {
     "id": "C5",
@@ -355,7 +355,7 @@
     "findings": [
       {
         "label": "default session file",
-        "value": "<PI_CODING_AGENT_DIR>/sessions/--private-var-folders-p_-7h2d2cr50rzbcy7cntnrpsyr0000gn-T-pi-baseline-S2pMC4-persist-repo--/2026-11-25T21-48-44-707Z_01a214ae-b923-7174-81de-45fafb0e1e0b.jsonl"
+        "value": "<PI_CODING_AGENT_DIR>/sessions/--private-var-folders-p_-7h2d2cr50rzbcy7cntnrpsyr0000gn-T-pi-baseline-oM2Dks-persist-repo--/2026-12-06T01-50-50-596Z_01a2490b-f6e4-7648-bdc4-9069bdecbd02.jsonl"
       },
       {
         "label": "createAgentSession({agentDir}) decides session location",
@@ -391,7 +391,7 @@
         "value": true
       }
     ],
-    "ms": 29
+    "ms": 34
   },
   {
     "id": "C6",
@@ -441,7 +441,7 @@
         }
       }
     ],
-    "ms": 88
+    "ms": 98
   },
   {
     "id": "C7",
@@ -454,12 +454,12 @@
       },
       {
         "label": "default length chars",
-        "value": 3403
+        "value": 3773
       },
       {
         "label": "replaced prompt",
         "value": {
-          "length": 1273,
+          "length": 1547,
           "hasReplaced": true,
           "hasAppended": true,
           "stillHasAgentsMd": true,
@@ -468,9 +468,9 @@
       },
       {
         "label": "replaced prompt text",
-        "value": "You are gonzo, a legal aid agent. REPLACED-MARK\n\n<addendum>\nAPPENDED-MARK current house mode: away\n</addendum>\n\n<project_context>\nProject-specific instructions and guidelines:\n\n<project_instructions path=\"/private/var/folders/p_/7h2d2cr50rzbcy7cntnrpsyr0000gn/T/pi-baseline-S2pMC4/sysprompt/repo/AGENTS.md\">\nMARK-AGENTS\n\n</project_instructions>\n</project_context>\n\n<skills>\nThe following skills provide specialized instructions for specific tasks.\nUse the read tool to load a skill's file when the ta"
+        "value": "You are gonzo, a legal aid agent. REPLACED-MARK\n\n<addendum>\nAPPENDED-MARK current house mode: away\n</addendum>\n\n<project_context>\nProject-specific instructions and guidelines:\n\n<project_instructions path=\"/private/var/folders/p_/7h2d2cr50rzbcy7cntnrpsyr0000gn/T/pi-baseline-oM2Dks/sysprompt/repo/AGENTS.md\">\nMARK-AGENTS\n\n</project_instructions>\n</project_context>\n\n<skills>\nThe following skills provide specialized instructions for specific tasks.\nUse the read tool to load a skill's file when the ta"
       }
     ],
-    "ms": 8
+    "ms": 11
   }
 ]

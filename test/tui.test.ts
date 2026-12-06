@@ -262,14 +262,16 @@ test("tui: tabs, agent switching, per-agent modes, and /reset persistence across
 	await t.tabsAre("main·main", "main·notes", "gonzo·main");
 	await t.inFront("gonzo·main");
 	const mainMode = t.h.pine.cfg.agents.main.mode;
+	const gonzoDefault = t.h.pine.cfg.agents.gonzo.mode;
 	t.send("/mode manual");
 	await t.barSays("manual");
 	t.send("/mode plan");
 	await t.barSays("plan");
-	assert.equal(t.h.pine.cfg.agents.gonzo.level, "manual", "plan preserves underlying level");
+	assert.equal(t.h.pine.agents.sessionModeInfo("gonzo", "main").level, "manual", "plan preserves underlying level");
 	t.send("/mode auto");
-	await until(() => t.h.pine.cfg.agents.gonzo.mode === "auto", 4000, "gonzo mode updated to auto");
-	assert.equal(t.h.pine.cfg.agents.main.mode, mainMode, "mode change is per-agent");
+	await until(() => t.h.pine.agents.sessionModeInfo("gonzo", "main").mode === "auto", 4000, "gonzo main session updated to auto");
+	assert.equal(t.h.pine.cfg.agents.gonzo.mode, gonzoDefault, "agent default stays untouched");
+	assert.equal(t.h.pine.cfg.agents.main.mode, mainMode, "other agents stay untouched");
 
 	// /reset clears history and stays empty on reopen.
 	t.send("before reset");
@@ -504,3 +506,94 @@ test("tui: /model switches only the active conversation tab and /model default c
 	await t.sees("ECHO[after-reset-notes]");
 	assert.equal(modelForPrompt("after-reset-notes"), "m");
 });
+
+test("tui: /reasoning and /mode apply only to the active conversation tab and default clears them", async (tc) => {
+	const t = await open({ agents: { main: { agent: { thinking: "off", mode: "safe" } } } });
+	tc.after(() => t.close());
+	await t.ready();
+
+	t.send("/new notes");
+	await t.tabsAre("main·main", "main·notes");
+
+	// Reasoning override applies only to notes; main tab and agent.json stay untouched.
+	t.send("/reasoning high");
+	await t.barSays(/reasoning high/);
+	assert.equal(t.h.pine.agents.sessionThinkingInfo("main", "notes").thinking, "high");
+	assert.equal(t.h.pine.agents.sessionThinkingInfo("main", "main").thinking, "off");
+	assert.equal(t.h.pine.cfg.agents.main.thinking, "off", "agent default thinking stayed untouched");
+
+	// Mode override applies only to notes; main tab and agent.json stay untouched.
+	t.send("/mode manual");
+	await t.barSays("manual");
+	assert.equal(t.h.pine.agents.sessionModeInfo("main", "notes").mode, "manual");
+	assert.equal(t.h.pine.agents.sessionModeInfo("main", "main").mode, "safe");
+	assert.equal(t.h.pine.cfg.agents.main.mode, "safe", "agent default mode stayed untouched");
+
+	// Switching to main shows its own default mode and default thinking level.
+	t.term.type([KEY.tab]);
+	await t.inFront("main·main");
+	await t.barSays("safe");
+	await t.barSays(/reasoning off/);
+
+	// Back on notes, /reasoning default and /mode default reset to the agent's defaults.
+	t.term.type([KEY.tab]);
+	await t.inFront("main·notes");
+	t.send("/reasoning default");
+	await t.barSays(/reasoning off/);
+	assert.equal(t.h.pine.agents.sessionThinkingInfo("main", "notes").override, undefined);
+	t.send("/mode default");
+	await t.barSays("safe");
+	assert.equal(t.h.pine.agents.sessionModeInfo("main", "notes").override, undefined);
+});
+
+test("tui: /untaint clears the outside-content mark and resumes paused bypass without resetting", async (tc) => {
+	const feed = { command: process.execPath, args: [MCP_STUB], env: { MCP_LABEL: "feed" }, taints: true };
+	const t = await open({ agents: { main: { agent: { mcp: { feed }, mode: "bypass" } } } });
+	tc.after(() => t.close());
+	await t.barSays("bypass");
+
+	t.send(mockMsg([{ tools: [{ name: "mcp__feed__echo", args: { text: "outside" } }] }]));
+	await t.barSays(/bypass.*paused/);
+
+	t.send("/untaint");
+	await t.sees("outside-content mark cleared");
+	await until(() => /bypass/.test(t.bar()) && !/paused/.test(t.bar()), 4000, `bypass resumed after /untaint: ${t.bar()}`);
+	assert.equal(t.h.pine.agents.status().sessions.find((s) => s.agent === "main" && s.session === "main")?.tainted, undefined);
+
+	t.send("/untaint");
+	await t.sees("no outside-content mark");
+});
+
+test("tui: sub-agent tool calls update a single compact progress row instead of interleaving in parent thread", async (tc) => {
+	const t = await open({ agents: { main: { files: { "child-secret.txt": "payload" } } } }, [110, 35]);
+	tc.after(() => t.close());
+	await t.ready();
+
+	let releaseChild = false;
+	t.h.mock.state.scripts.worker = [
+		{ tools: [{ name: "read", args: { path: "child-secret.txt" } }] },
+		{ text: "child-finished-ok", until: () => releaseChild },
+	];
+	t.send(mockMsg([{ tools: [{ name: "subagent", args: { tasks: ["@@REF:worker@@ inspect notes"] } }] }, { text: "parent-all-done" }], "run "));
+
+	// While the child is paused after its read tool call, parent tab shows its live tool count on the child row without interleaving `read child-secret.txt`.
+	await t.sees(/sub-agent #\d+.*running.*1 tool call/);
+	const midScreen = t.app.screen().join("\n");
+	assert.ok(!midScreen.includes("child-secret.txt"), `child tool subject must not interleave in parent tab:\n${midScreen}`);
+
+	releaseChild = true;
+	await t.sees("parent-all-done");
+
+	// Expand the parent's work block to inspect every line in it: still no raw child tool line, and only one row for the child task.
+	const childTask = t.h.pine.tasks.list({}).find((x) => x.kind === "subagent")!;
+	assert.ok(childTask, "subagent task recorded");
+	const full = t.app.screen().join("\n");
+	assert.ok(!full.includes("child-secret.txt"), `child tool call must stay out of parent thread:\n${full}`);
+
+	// Opening the child's task tab shows its own tool call and answer.
+	t.send(`/task ${childTask.id}`);
+	await t.sees("child-secret.txt");
+	await t.sees("child-finished-ok");
+});
+
+

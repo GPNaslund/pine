@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { cannotRun, pickEffort, promptUsageOf, stopText } from "../src/acp.ts";
-import { harness, type Harness, until } from "./support/harness.ts";
+import { cannotRun, pickEffort, promptUsageOf, stopText, toolsPrint } from "../src/acp.ts";
+import { pineOwn } from "../src/actions.ts";
+import { bwrapArgs } from "../src/sandbox-linux.ts";
+import { checkPath, grantable, realish, rootsFor } from "../src/security.ts";
+import { harness, type Harness, MCP_STUB, until } from "./support/harness.ts";
 
 const STANDIN = path.resolve(import.meta.dirname, "support", "acp-agent.mjs");
 const skip = cannotRun();
@@ -674,5 +677,460 @@ test("acp: reasoning level reaches thought_level, and usage_update size/cost plu
 		record(h).filter((e) => e.kind === "option" && e.configId === "reasoning_effort").map((e) => e.value),
 		["high", "none"],
 	);
+	await h.close();
+});
+
+test("acp: Antigravity spilled .system_generated output is read-only in safe and auto, while sibling sessions and harness secrets stay closed", { skip }, async () => {
+	const files = {
+		"acp/acp.json": JSON.stringify({
+			harnesses: {
+				"antigravity-acp": {
+					name: "Google Antigravity",
+					dir: path.dirname(STANDIN),
+					command: process.execPath,
+					args: [STANDIN],
+				},
+			},
+		}),
+	};
+	const h = await harness({ files, agents: { main: { agent: { model: "acp-antigravity-acp/default", mode: "safe" } } } });
+	const recOf = () => {
+		const f = path.join(h.home, "acp", "antigravity-acp", "home", "record.jsonl");
+		return fs.existsSync(f) ? fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+	};
+
+	// Open the session so pine knows its Antigravity session id.
+	const open = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: acp([{ say: "ready" }]) });
+	assert.equal(open.status, "done", open.error ?? "");
+	const sessId = recOf().find((e) => e.kind === "new")?.session as string;
+	assert.ok(sessId);
+
+	const hHome = path.join(h.home, "acp", "antigravity-acp", "home");
+	const sysGen = path.join(hHome, ".gemini", "antigravity-acp", "brain", sessId, ".system_generated");
+	const spilled = path.join(sysGen, "steps", "1", "output.txt");
+	const otherBrain = path.join(hHome, ".gemini", "antigravity-acp", "brain", "other-session", ".system_generated", "steps", "1", "output.txt");
+	const oauth = path.join(hHome, "oauth.json");
+	const outsideSysGen = path.join(hHome, ".gemini", "antigravity-acp", "brain", sessId, "notes.txt");
+	fs.mkdirSync(path.dirname(spilled), { recursive: true });
+	fs.mkdirSync(path.dirname(otherBrain), { recursive: true });
+	fs.writeFileSync(spilled, "SPILLED-STEP-OUTPUT-42\n");
+	fs.writeFileSync(otherBrain, "OTHER-SESSION-SECRET\n");
+	fs.writeFileSync(oauth, '{"token":"TOP-SECRET-OAUTH"}\n');
+	fs.writeFileSync(outsideSysGen, "OUTSIDE-SYSGEN-SECRET\n");
+
+	// Verify grantable refuses pine home, pineOwn allows read / blocks write, and Linux bwrapArgs mounts acpRead read-only.
+	const baseRoots = rootsFor(h.pine.cfg, h.pine.cfg.agents.main);
+	baseRoots.acpRead = [realish(sysGen)];
+	assert.equal(grantable(baseRoots, "read", realish(spilled)), false, "grantable must keep refusing roots.home");
+	assert.equal(checkPath(baseRoots, "read", spilled, baseRoots.cwd, "normal"), undefined);
+	assert.equal(checkPath(baseRoots, "read", spilled, baseRoots.cwd, "open"), undefined);
+	assert.ok(checkPath(baseRoots, "write", spilled, baseRoots.cwd, "normal"), "write to acpRead refused in boxed mode");
+	assert.ok(checkPath(baseRoots, "write", spilled, baseRoots.cwd, "open"), "write to acpRead refused in open mode");
+	assert.ok(checkPath(baseRoots, "read", otherBrain, baseRoots.cwd, "open"), "other session brain stays closed");
+	assert.ok(checkPath(baseRoots, "read", oauth, baseRoots.cwd, "open"), "harness oauth.json stays closed");
+	assert.equal(pineOwn(`cat ${spilled}`, { home: baseRoots.home, own: [...baseRoots.ownedRead, ...baseRoots.ownedWrite], acpRead: baseRoots.acpRead, code: "/nonexistent", cwd: baseRoots.cwd, ownerHome: "/nonexistent" }), undefined);
+	assert.ok(pineOwn(`echo hack > ${spilled}`, { home: baseRoots.home, own: [...baseRoots.ownedRead, ...baseRoots.ownedWrite], acpRead: baseRoots.acpRead, code: "/nonexistent", cwd: baseRoots.cwd, ownerHome: "/nonexistent" }));
+	assert.ok(pineOwn(`cat ${oauth}`, { home: baseRoots.home, own: [...baseRoots.ownedRead, ...baseRoots.ownedWrite], acpRead: baseRoots.acpRead, code: "/nonexistent", cwd: baseRoots.cwd, ownerHome: "/nonexistent" }));
+	const bwrap = bwrapArgs({
+		userHome: "/tmp/no-user-home",
+		pineHome: baseRoots.home,
+		pineCode: "/tmp/no-code",
+		read: baseRoots.read,
+		write: baseRoots.write,
+		ownedRead: baseRoots.ownedRead,
+		ownedWrite: baseRoots.ownedWrite,
+		closed: baseRoots.secrets,
+		acpRead: [realish(sysGen)],
+		network: false,
+		variant: "normal",
+	});
+	const roIdx = bwrap.findIndex((a, i) => a === "--ro-bind" && bwrap[i + 1] === realish(sysGen) && bwrap[i + 2] === realish(sysGen));
+	assert.ok(roIdx >= 0, "bwrapArgs mounts acpRead read-only");
+	assert.equal(bwrap.findIndex((a, i) => a === "--bind" && bwrap[i + 1] === realish(sysGen)), -1, "bwrapArgs never mounts acpRead read-write");
+
+	const callOne = async (tool: string, args: Record<string, unknown>) => {
+		const before = recOf().filter((e) => e.kind === "result").length;
+		const r = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: acp([{ call: tool, args }, { say: "{{result}}" }]) });
+		assert.equal(r.status, "done", r.error ?? "");
+		const results = recOf().filter((e) => e.kind === "result");
+		return results[before];
+	};
+
+	for (const mode of ["safe", "auto"] as const) {
+		h.pine.agents.setMode("main", mode);
+		const readOk = await callOne("read", { path: spilled });
+		assert.equal(readOk.isError, false, `${mode}: read spilled output should succeed: ${readOk.text}`);
+		assert.match(readOk.text, /SPILLED-STEP-OUTPUT-42/);
+
+		const bashRead = await callOne("bash", { command: `cat "${spilled}"` });
+		assert.equal(bashRead.isError, false, `${mode}: bash cat spilled output should succeed: ${bashRead.text}`);
+		assert.match(bashRead.text, /SPILLED-STEP-OUTPUT-42/);
+
+		const writeFail = await callOne("write", { path: spilled, content: "OVERWRITTEN" });
+		assert.equal(writeFail.isError, true, `${mode}: write to spilled output must fail`);
+		assert.equal(fs.readFileSync(spilled, "utf8"), "SPILLED-STEP-OUTPUT-42\n");
+
+		const bashWriteFail = await callOne("bash", { command: `echo OVERWRITTEN > "${spilled}"` });
+		assert.equal(bashWriteFail.isError, true, `${mode}: bash write to spilled output must fail`);
+		assert.equal(fs.readFileSync(spilled, "utf8"), "SPILLED-STEP-OUTPUT-42\n");
+
+		const otherFail = await callOne("read", { path: otherBrain });
+		assert.equal(otherFail.isError, true, `${mode}: reading another session's brain must fail`);
+		assert.doesNotMatch(otherFail.text, /OTHER-SESSION-SECRET/);
+
+		const outsideFail = await callOne("read", { path: outsideSysGen });
+		assert.equal(outsideFail.isError, true, `${mode}: reading brain outside .system_generated must fail`);
+		assert.doesNotMatch(outsideFail.text, /OUTSIDE-SYSGEN-SECRET/);
+
+		const oauthFail = await callOne("read", { path: oauth });
+		assert.equal(oauthFail.isError, true, `${mode}: reading harness oauth.json must fail`);
+		assert.doesNotMatch(oauthFail.text, /TOP-SECRET-OAUTH/);
+
+		const bashOauthFail = await callOne("bash", { command: `cat "${oauth}"` });
+		assert.equal(bashOauthFail.isError, true, `${mode}: bash reading harness oauth.json must fail`);
+		assert.doesNotMatch(bashOauthFail.text, /TOP-SECRET-OAUTH/);
+	}
+
+	await h.close();
+});
+
+test("acp: interrupting a streaming turn and sending a follow-up before the cancelled RPC settles does not deadlock", { skip }, async () => {
+	// Custom ACP harness whose cancelled session/prompt waits for a gate file in its HOME before settling
+	// (or never settles when "HUNG-CANCEL" is sent), guaranteeing the follow-up turn's step() runs while
+	// sess.prompting is still true and sess.cancelled === sess.seq.
+	const script = `
+		const fs = require("node:fs");
+		const path = require("node:path");
+		const home = process.env.HOME || ".";
+		const rec = (w) => fs.appendFileSync(path.join(home, "record.jsonl"), JSON.stringify(w) + "\\n");
+		const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+		const update = (sid, u) => send({ method: "session/update", params: { sessionId: sid, update: u } });
+		let buf = "";
+		let activeCancel = null;
+		const waitGate = (name) => new Promise((resolve) => {
+			const f = path.join(home, name);
+			const t = setInterval(() => {
+				if (fs.existsSync(f)) { clearInterval(t); try { fs.unlinkSync(f); } catch {} resolve(); }
+			}, 15);
+		});
+		async function handle(msg) {
+			const p = msg.params || {};
+			if (msg.method === "initialize") {
+				return { protocolVersion: 1, agentCapabilities: { loadSession: false, promptCapabilities: { image: true }, mcpCapabilities: { http: true }, sessionCapabilities: { systemPrompt: { mode: { override: {} } }, close: {} } }, authMethods: [] };
+			}
+			if (msg.method === "session/new") return { sessionId: "s-cancel", configOptions: [] };
+			if (msg.method === "session/cancel") {
+				rec({ kind: "cancel" });
+				if (activeCancel) activeCancel();
+				return undefined;
+			}
+			if (msg.method === "session/prompt") {
+				const text = (p.prompt || []).map((b) => b.text || "").join("\\n");
+				rec({ kind: "prompt", text });
+				if (text.includes("SLOW-CANCEL")) {
+					update(p.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "streaming-one" } });
+					await new Promise((r) => { activeCancel = r; });
+					activeCancel = null;
+					await waitGate("release-cancel");
+					rec({ kind: "settled-cancel" });
+					return { stopReason: "cancelled" };
+				}
+				if (text.includes("HUNG-CANCEL")) {
+					update(p.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "streaming-hung" } });
+					await new Promise(() => {});
+				}
+				update(p.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "REPLY:" + text.replace(/<pine-note>[\\s\\S]*?<\\/pine-note>\\s*/g, "").trim() } });
+				return { stopReason: "end_turn" };
+			}
+			return {};
+		}
+		process.stdin.setEncoding("utf8");
+		process.stdin.on("data", (c) => {
+			buf += c;
+			for (let i = buf.indexOf("\\n"); i >= 0; i = buf.indexOf("\\n")) {
+				const line = buf.slice(0, i).trim();
+				buf = buf.slice(i + 1);
+				if (!line) continue;
+				const msg = JSON.parse(line);
+				if (msg.method) handle(msg).then((result) => msg.id != null && send({ id: msg.id, result: result ?? null }), (e) => msg.id != null && send({ id: msg.id, error: { code: -32603, message: String(e) } }));
+			}
+		});
+	`;
+	const files = {
+		"acp/acp.json": JSON.stringify({
+			harnesses: { slowcancel: { name: "Slow Cancel", dir: path.dirname(STANDIN), command: process.execPath, args: ["-e", script] } },
+		}),
+	};
+	const h = await harness({ files, agents: { main: { agent: { model: "acp-slowcancel/default" } } } });
+	const hHome = path.join(h.home, "acp", "slowcancel", "home");
+	const recOf = () => {
+		const f = path.join(hHome, "record.jsonl");
+		return fs.existsSync(f) ? fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+	};
+
+	// Case 1: follow-up arrives while cancelled RPC is still in flight, then cancelled RPC settles.
+	let sawStream = false;
+	h.pine.bus.subscribe("agent/main/delta", (e) => {
+		if (String((e.payload as any)?.text ?? "").includes("streaming-one")) sawStream = true;
+	});
+	const t1 = h.pine.agents.submit({ agent: "main", session: "s", trust: "owner", prompt: "SLOW-CANCEL" });
+	await until(() => sawStream, 5000, "first turn is streaming");
+	h.pine.agents.cancel(t1.id);
+	const r1 = await h.pine.agents.wait(t1.id);
+	assert.notEqual(r1.status, "done");
+	await until(() => recOf().some((e) => e.kind === "cancel"), 5000, "session/cancel delivered");
+	assert.equal(recOf().some((e) => e.kind === "settled-cancel"), false, "cancelled RPC has not settled yet");
+
+	const t2 = h.pine.agents.submit({ agent: "main", session: "s", trust: "owner", prompt: "FOLLOWUP-AFTER-CANCEL" });
+	await until(() => {
+		const bySess = (h.pine.agents.acp as any).bySess as Map<string, any>;
+		return [...bySess.values()].some((s) => s.pending.length > 0);
+	}, 3000, "follow-up entered step() and queued pending blocks while cancelled RPC is still unsettled");
+	fs.writeFileSync(path.join(hHome, "release-cancel"), "go");
+	const r2 = await h.pine.agents.wait(t2.id);
+	assert.equal(r2.status, "done", r2.error ?? "");
+	assert.match(r2.text, /REPLY:.*FOLLOWUP-AFTER-CANCEL/);
+
+	// Case 2: cancelled RPC never settles at all -> bounded cancel settle timeout releases the session for the follow-up.
+	(h.pine.agents.acp as any).cancelSettleMs = 150;
+	let sawHung = false;
+	h.pine.bus.subscribe("agent/main/delta", (e) => {
+		if (String((e.payload as any)?.text ?? "").includes("streaming-hung")) sawHung = true;
+	});
+	const t3 = h.pine.agents.submit({ agent: "main", session: "s", trust: "owner", prompt: "HUNG-CANCEL" });
+	await until(() => sawHung, 5000, "hung turn is streaming");
+	h.pine.agents.cancel(t3.id);
+	await h.pine.agents.wait(t3.id);
+
+	const r4 = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: "FOLLOWUP-RECOVERED" });
+	assert.equal(r4.status, "done", r4.error ?? "");
+	assert.match(r4.text, /REPLY:.*FOLLOWUP-RECOVERED/);
+	await h.close();
+});
+
+test("acp: slow tool hitting toolPatienceSec + steered follow-up while prompting delivers both without dropping words or returning empty", { skip }, async () => {
+	// Custom ACP harness: on prompt 1, calls write (held on approval), gets STILL_RUNNING when toolPatienceSec fires,
+	// then stays prompting until gate file "end-first" appears, and ends prompt 1 with EMPTY content.
+	// Prompt 2 must receive BOTH the late write result (once) AND the steered user follow-up words, and reply with them.
+	const script = `
+		const fs = require("node:fs");
+		const path = require("node:path");
+		const home = process.env.HOME || ".";
+		const rec = (w) => fs.appendFileSync(path.join(home, "record.jsonl"), JSON.stringify(w) + "\\n");
+		const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+		const update = (sid, u) => send({ method: "session/update", params: { sessionId: sid, update: u } });
+		let buf = "";
+		let mcpServer = null;
+		let promptNum = 0;
+		const waitGate = (name) => new Promise((resolve) => {
+			const f = path.join(home, name);
+			const t = setInterval(() => {
+				if (fs.existsSync(f)) { clearInterval(t); try { fs.unlinkSync(f); } catch {} resolve(); }
+			}, 15);
+		});
+		async function mcpCall(name, args) {
+			const headers = { "Content-Type": "application/json" };
+			for (const h of mcpServer.headers || []) headers[h.name] = h.value;
+			const res = await fetch(mcpServer.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+			return (await res.json()).result;
+		}
+		async function handle(msg) {
+			const p = msg.params || {};
+			if (msg.method === "initialize") {
+				return { protocolVersion: 1, agentCapabilities: { loadSession: false, promptCapabilities: { image: true }, mcpCapabilities: { http: true }, sessionCapabilities: { systemPrompt: { mode: { override: {} } }, close: {} } }, authMethods: [] };
+			}
+			if (msg.method === "session/new") {
+				mcpServer = (p.mcpServers || [])[0];
+				return { sessionId: "s-patience", configOptions: [] };
+			}
+			if (msg.method === "session/prompt") {
+				promptNum++;
+				const text = (p.prompt || []).map((b) => b.text || "").join("\\n");
+				rec({ kind: "prompt", n: promptNum, text });
+				if (promptNum === 1) {
+					const r = await mcpCall("write", { path: "late-race.txt", content: "WRITTEN-OK" });
+					rec({ kind: "mcp-result", text: (r.content || []).map((c) => c.text).join("\\n") });
+					// Stay prompting until test releases prompt 1, then return empty end_turn.
+					await waitGate("end-first");
+					rec({ kind: "ended-first" });
+					return { stopReason: "end_turn" };
+				}
+				update(p.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "FULL-REPLY:" + text } });
+				return { stopReason: "end_turn" };
+			}
+			return {};
+		}
+		process.stdin.setEncoding("utf8");
+		process.stdin.on("data", (c) => {
+			buf += c;
+			for (let i = buf.indexOf("\\n"); i >= 0; i = buf.indexOf("\\n")) {
+				const line = buf.slice(0, i).trim();
+				buf = buf.slice(i + 1);
+				if (!line) continue;
+				const msg = JSON.parse(line);
+				if (msg.method) handle(msg).then((result) => msg.id != null && send({ id: msg.id, result: result ?? null }), (e) => msg.id != null && send({ id: msg.id, error: { code: -32603, message: String(e) } }));
+			}
+		});
+	`;
+	const files = {
+		"acp/acp.json": JSON.stringify({
+			harnesses: { slowtool: { name: "Slow Tool", dir: path.dirname(STANDIN), command: process.execPath, args: ["-e", script], toolPatienceSec: 0.2 } },
+		}),
+	};
+	const h = await harness({ files, agents: { main: { agent: { model: "acp-slowtool/default", mode: "manual" } } } });
+	const hHome = path.join(h.home, "acp", "slowtool", "home");
+	const recOf = () => {
+		const f = path.join(hHome, "record.jsonl");
+		return fs.existsSync(f) ? fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+	};
+
+	const t1 = h.pine.agents.submit({ agent: "main", session: "s", trust: "owner", prompt: "do slow write" });
+	await until(() => h.pine.approvals.pending().length > 0, 5000, "write awaits approval");
+	// Wait until toolPatienceSec fires and empties sess.held while prompt 1 stays prompting.
+	await until(() => recOf().some((e) => e.kind === "mcp-result" && /still running/i.test(e.text)), 5000, "toolPatienceSec released held call");
+
+	// Steer a follow-up user message into the running turn, then approve the write tool while prompt 1 is still prompting.
+	const steered = h.pine.agents.submit({ agent: "main", session: "s", trust: "owner", kind: "prompt", whenBusy: "steer", prompt: "STEERED-FOLLOWUP-WORDS" });
+	assert.equal(steered.meta.steered, t1.id, "follow-up steered into running turn");
+	// Wait for steerChain to enqueue the message on pi's session before releasing the write approval.
+	const live = [...((h.pine.agents as any).lives as Map<string, any>).values()].find((l) => l.agent.id === "main" && l.key === "s");
+	await live?.steerChain;
+	await h.pine.approvals.decide(h.pine.approvals.pending()[0].id, true, "test");
+	await until(() => fs.existsSync(path.join(h.workspace("main"), "late-race.txt")), 5000, "write tool finished");
+	// Give step() a tick to enter consume() with queued pending blocks while prompt 1 is still open, then release prompt 1.
+	await until(() => {
+		const bySess = (h.pine.agents.acp as any).bySess as Map<string, any>;
+		return [...bySess.values()].some((s) => s.pending.length > 0);
+	}, 5000, "step() queued late result and steered words into sess.pending");
+
+	fs.writeFileSync(path.join(hHome, "end-first"), "go");
+	const r1 = await h.pine.agents.wait(t1.id);
+	assert.equal(r1.status, "done", r1.error ?? "");
+	assert.match(r1.text, /FULL-REPLY:/, "must not return an empty reply when prompt 1 ends empty");
+	assert.match(r1.text, /result of your earlier call of write/, "must deliver late tool result");
+	assert.match(r1.text, /STEERED-FOLLOWUP-WORDS/, "must not drop steered follow-up words while prompting");
+	const prompts = recOf().filter((e) => e.kind === "prompt");
+	assert.equal(prompts.length, 2, "prompt 2 dispatched immediately after prompt 1 ended");
+	assert.doesNotMatch(prompts[1].text, /A result of a tool call of yours:/, "released call result must not be duplicated");
+	await h.close();
+});
+
+test("acp: toolsPrint is order-independent and detects added, removed, and changed tool schemas", () => {
+	const a = { name: "read", description: "Read a file", parameters: { type: "object", properties: { path: { type: "string" } } } } as any;
+	const b = { name: "feed", description: "Feed tools", parameters: { type: "object", properties: { tool: { type: "string" } } } } as any;
+	const bChanged = { ...b, description: "Feed tools v2" };
+	const bSchema = { ...b, parameters: { type: "object", properties: { tool: { type: "string" }, text: { type: "string" } } } };
+
+	assert.equal(toolsPrint([a, b]), toolsPrint([b, a]), "order-independent");
+	assert.notEqual(toolsPrint([a]), toolsPrint([a, b]), "detects addition");
+	assert.notEqual(toolsPrint([a, b]), toolsPrint([a]), "detects removal");
+	assert.notEqual(toolsPrint([a, b]), toolsPrint([a, bChanged]), "detects description change");
+	assert.notEqual(toolsPrint([a, b]), toolsPrint([a, bSchema]), "detects parameter schema change");
+});
+
+test("acp: when declared tools change between turns, a resume-capable session closes and resumes with a fresh bridge URL so the program re-lists tools", { skip }, async () => {
+	const feed = { command: process.execPath, args: [MCP_STUB], env: { MCP_LABEL: "feed" } };
+	const h = await harness({ files: acpFiles(), agents: { main: { agent: { model: "acp-standin/default" } } } });
+	const say = (text: string) => h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: text });
+
+	// Turn 1: no feed MCP server yet.
+	const r1 = await say(`ALPHA first ${acp([{ say: "turn1" }])}`);
+	assert.equal(r1.status, "done", r1.error ?? "");
+	const opened = record(h).find((e) => e.kind === "new");
+	const firstEarly = record(h).find((e) => e.kind === "early");
+	assert.ok(firstEarly?.ok && !firstEarly.names.includes("feed"), "turn 1 has no feed tool");
+
+	// Turn 2 with unchanged tools: must NOT close or resume.
+	const r2 = await say(`BETA steady ${acp([{ say: "turn2" }])}`);
+	assert.equal(r2.status, "done", r2.error ?? "");
+	assert.equal(record(h).filter((e) => e.kind === "resume").length, 0, "no spurious resume when tools are unchanged");
+	assert.equal(record(h).filter((e) => e.kind === "close").length, 0, "no spurious close when tools are unchanged");
+
+	// Add an MCP server and refresh pi's session (same pi session id, new declared tool set).
+	h.pine.cfg.agents.main.mcp.feed = feed as any;
+	await h.pine.agents.refreshSessions();
+
+	// Turn 3: session closes and resumes with the same sessionId and a fresh bridge URL; tools/list now includes feed.
+	const r3 = await say(`GAMMA call feed ${acp([{ call: "feed", args: { tool: "echo", text: "FRESH-TOOL" } }, { say: "got: {{result}}" }])}`);
+	assert.equal(r3.status, "done", r3.error ?? "");
+	assert.match(r3.text, /echo\(feed\): FRESH-TOOL/);
+	const rec3 = record(h);
+	const closes = rec3.filter((e) => e.kind === "close");
+	const resumes = rec3.filter((e) => e.kind === "resume");
+	assert.equal(closes.length, 1, "old session handle was closed before resuming");
+	assert.equal(resumes.length, 1, "session was resumed to refresh MCP tool list");
+	assert.equal(resumes[0].session, opened.session, "same ACP session id kept");
+	assert.notEqual(resumes[0].mcpServers[0].url, opened.mcpServers[0].url, "fresh bridge URL passed on resume");
+	assert.equal(rec3.filter((e) => e.kind === "new").length, 1, "no new session created");
+	const resumeEarly = rec3.filter((e) => e.kind === "early" && e.phase === "resume").at(-1);
+	assert.ok(resumeEarly?.ok && resumeEarly.names.includes("feed"), `resumed tools/list includes feed: ${JSON.stringify(resumeEarly)}`);
+	const prompt3 = rec3.filter((e) => e.kind === "prompt").at(-1);
+	assert.doesNotMatch(prompt3.text, /taking up a conversation|ALPHA/, "resumed session does not retell conversation");
+
+	// Turn 4 with unchanged tools after resume: stays on the resumed session without another refresh.
+	const r4 = await say(`DELTA steady ${acp([{ say: "turn4" }])}`);
+	assert.equal(r4.status, "done", r4.error ?? "");
+	assert.equal(record(h).filter((e) => e.kind === "resume").length, 1, "no second resume once tools match");
+
+	// Removing the MCP server refreshes again and drops feed from tools/list.
+	delete h.pine.cfg.agents.main.mcp.feed;
+	await h.pine.agents.refreshSessions();
+	const r5 = await say(`EPSILON after remove ${acp([{ say: "turn5" }])}`);
+	assert.equal(r5.status, "done", r5.error ?? "");
+	const rec5 = record(h);
+	assert.equal(rec5.filter((e) => e.kind === "resume").length, 2, "removed tool triggers resume refresh");
+	const removedEarly = rec5.filter((e) => e.kind === "early" && e.phase === "resume").at(-1);
+	assert.ok(removedEarly?.ok && !removedEarly.names.includes("feed"), `removed feed absent from tools/list: ${JSON.stringify(removedEarly)}`);
+	await h.close();
+});
+
+test("acp: when declared tools change and the program lacks session/resume, it opens a new session with the updated tool list and transcript", { skip }, async () => {
+	const feed = { command: process.execPath, args: [MCP_STUB], env: { MCP_LABEL: "feed" } };
+	const h = await harness({ files: acpFiles({}, { ACP_STANDIN_NO_RESUME: "1" }), agents: { main: { agent: { model: "acp-standin/default" } } } });
+	const say = (text: string) => h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: text });
+
+	assert.equal((await say(`ALPHA first ${acp([{ say: "turn1" }])}`)).status, "done");
+	h.pine.cfg.agents.main.mcp.feed = feed as any;
+	await h.pine.agents.refreshSessions();
+
+	const r2 = await say(`BETA use feed ${acp([{ call: "feed", args: { tool: "echo", text: "NEW-SESS" } }, { say: "got: {{result}}" }])}`);
+	assert.equal(r2.status, "done", r2.error ?? "");
+	assert.match(r2.text, /echo\(feed\): NEW-SESS/);
+	const rec = record(h);
+	const opened = rec.filter((e) => e.kind === "new");
+	assert.equal(opened.length, 2, "opened a new session when resume is unavailable");
+	assert.ok(rec.some((e) => e.kind === "close" && e.session === opened[0].session), "closed the stale session");
+	const lastEarly = rec.filter((e) => e.kind === "early").at(-1);
+	assert.ok(lastEarly?.ok && lastEarly.names.includes("feed"), "new session's tools/list includes feed");
+	assert.match(rec.filter((e) => e.kind === "prompt").at(-1).text, /taking up a conversation[\s\S]*ALPHA first[\s\S]*BETA use feed/);
+	await h.close();
+});
+
+test("acp: a mid-turn tool list change does not close an active prompting session and refreshes on the next idle turn", { skip }, async () => {
+	const h = await harness({ files: acpFiles(), agents: { main: { agent: { model: "acp-standin/default", mode: "manual" } } } });
+	const t1 = h.pine.agents.submit({
+		agent: "main",
+		session: "s",
+		trust: "owner",
+		prompt: `MIDTURN ${acp([{ call: "write", args: { path: "mid.txt", content: "ok" } }, { say: "wrote: {{result}}" }])}`,
+	});
+	await until(() => h.pine.approvals.pending().length > 0, 5000, "write awaits approval");
+	// Simulate a background tool-list change while the ACP session is mid-turn with a held call.
+	const bySess = (h.pine.agents.acp as any).bySess as Map<string, any>;
+	const liveSess = [...bySess.values()][0];
+	assert.ok(liveSess && liveSess.prompting && liveSess.held.size === 1, "session is actively prompting with a held call");
+	liveSess.toolsPrint = "stale-mid-turn";
+
+	await h.pine.approvals.decide(h.pine.approvals.pending()[0].id, true, "test");
+	const r1 = await h.pine.agents.wait(t1.id);
+	assert.equal(r1.status, "done", r1.error ?? "");
+	assert.equal(record(h).filter((e) => e.kind === "close").length, 0, "must not close session mid-turn while prompting");
+	assert.equal(record(h).filter((e) => e.kind === "resume").length, 0, "must not resume session mid-turn while prompting");
+
+	// Next idle turn sees the stale toolsPrint and refreshes via session/resume.
+	const r2 = await h.pine.agents.run({ agent: "main", session: "s", trust: "owner", prompt: `AFTER ${acp([{ say: "refreshed" }])}` });
+	assert.equal(r2.status, "done", r2.error ?? "");
+	assert.equal(record(h).filter((e) => e.kind === "close").length, 1, "closed on next idle turn");
+	assert.equal(record(h).filter((e) => e.kind === "resume").length, 1, "resumed on next idle turn");
 	await h.close();
 });

@@ -21,7 +21,7 @@
 import "./page-hooks.mjs";
 import { harness, type Harness, PATIENCE } from "../../../test/support/harness.ts";
 import { callDaemon, type Daemon, followEvents } from "../../electron/daemon.ts";
-import { cleanWindowLayout, type WindowLayout } from "../../electron/window-layout.ts";
+import { cleanWindowLayout, sidebarOf, type EnvSidebar, type WindowLayout } from "../../electron/window-layout.ts";
 import type { AppState, LocalDaemon, PageBridge, Prefs, WindowAppearanceSupport } from "../../src/bridge.ts";
 import { isLocalHome, localHomeLabel } from "../../src/machines.ts";
 import type { Store, Tab } from "../../src/model.ts";
@@ -42,6 +42,10 @@ export interface Page {
 	load<T>(module: string): Promise<T>;
 	/** The window came to the front (true) or went behind (false), as the app tells the page. */
 	focus(on: boolean): void;
+	/** Cuts the live event stream (simulating sleep or a dropped connection) until `resumeStream()`. */
+	dropStream(): void;
+	/** Resumes the live event stream after `dropStream()`. */
+	resumeStream(): void;
 	/** The toasts that are open. */
 	toasts: Said[];
 	/** What the page asked of the world outside itself, in order. */
@@ -141,6 +145,12 @@ type Options = {
 	/** Emulates Electron's `bridge.windowLayout` persistence across `reload()`. */
 	desktopLayout?: boolean;
 	windowLayout?: WindowLayout;
+	/** Desktop-only: initial per-environment sidebar configs persisted across `reload()`. */
+	envSidebars?: Record<string, EnvSidebar>;
+	/** Additional real pine harnesses reachable via `useMachine(host)` (e.g. `{ studio: otherHarness }`). */
+	hosts?: Record<string, Harness>;
+	/** Initial active environment host (e.g. `"studio"`). */
+	host?: string;
 	/** Desktop-only: window backdrop translucency capability exposed by `bridge.state()`. */
 	windowAppearance?: WindowAppearanceSupport;
 	/** Desktop-only: other local daemons returned by `bridge.localDaemons()`. */
@@ -170,7 +180,9 @@ export async function openPage(spec: Spec & Options): Promise<Page> {
 }
 
 async function attach(h: Harness, spec: Options, storage?: Map<string, string>): Promise<Page> {
-	const daemon: Daemon = { base: `http://127.0.0.1:${h.pine.http!.port}`, token: h.pine.token };
+	const toDaemon = (target: Harness): Daemon => ({ base: `http://127.0.0.1:${target.pine.http!.port}`, token: target.pine.token });
+	const primaryDaemon: Daemon = toDaemon(h);
+	const hostDaemons = new Map<string, { daemon: Daemon; home: string }>(Object.entries(spec.hosts ?? {}).map(([host, target]) => [host, { daemon: toDaemon(target), home: target.home }]));
 	const w = world(!spec.narrow, storage);
 	const g = globalThis as any;
 	g.window = w.window;
@@ -189,18 +201,35 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 			void outside.push({ what, args });
 	let prefs = { keepRunning: false, hosts: [], notify: false, updates: false, questionCards: true, worktreeByDefault: true, ...(spec.prefs ?? {}) } as Prefs;
 	let savedLayout: WindowLayout | undefined = spec.windowLayout ? cleanWindowLayout(spec.windowLayout) : undefined;
-	let currentHost: string | undefined;
+	const envSidebars: Record<string, EnvSidebar> = { ...(spec.envSidebars ?? {}) };
+	let currentHost: string | undefined = spec.host;
+	const currentDaemon = (): Daemon => (currentHost ? hostDaemons.get(currentHost)?.daemon : undefined) ?? primaryDaemon;
 	const state = () => ({
 		status: "ready" as const,
 		mode: "attached",
 		started: false,
-		home: currentHost && isLocalHome(currentHost) ? currentHost.slice("local:".length) : h.home,
+		home: currentHost ? (hostDaemons.get(currentHost)?.home ?? (isLocalHome(currentHost) ? currentHost.slice("local:".length) : h.home)) : h.home,
 		version: "0.0.0-test",
 		from: "a test",
 		...(currentHost ? { host: currentHost, label: isLocalHome(currentHost) ? localHomeLabel(currentHost) : currentHost } : {}),
 	});
-	const following = new AbortController();
+	let following = new AbortController();
 	let up = false;
+	const startStream = () => {
+		following.abort();
+		const stream = (following = new AbortController());
+		followEvents(currentDaemon(), stream.signal, {
+			batch: (events) => {
+				if (stream !== following) return;
+				listeners.events.forEach((fn) => fn(events));
+			},
+			connection: (now) => {
+				if (stream !== following) return;
+				up = now;
+				listeners.connection.forEach((fn) => fn(now));
+			},
+		});
+	};
 	const notHere = (what: string) => async () => {
 		throw new Error(`${what} is in the Pine app only.`);
 	};
@@ -213,6 +242,7 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 			home: h.home,
 			prefs: { ...prefs },
 			...(savedLayout ? { windowLayout: savedLayout } : {}),
+			...(spec.desktopLayout && Object.keys(envSidebars).length ? { envSidebars: { ...envSidebars } } : {}),
 			...(spec.windowAppearance ? { windowAppearance: spec.windowAppearance } : {}),
 			platform: spec.platform ?? "darwin",
 			focused: true,
@@ -222,20 +252,16 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 		...(spec.desktopLayout
 			? {
 					windowLayout: async (raw: WindowLayout) => {
-						savedLayout = cleanWindowLayout(raw);
+						const cleaned = cleanWindowLayout(raw);
+						if (!cleaned || (cleaned.host ?? "") !== (currentHost ?? "")) return;
+						savedLayout = cleaned;
+						envSidebars[currentHost ?? ""] = sidebarOf(cleaned);
+						await callDaemon(currentDaemon(), "POST", "/ui/tabs", { tabs: cleaned.tabs, active: cleaned.active, code: cleaned.code === true }).catch(() => {});
 					},
 				}
 			: {}),
-		ready: () => {
-			followEvents(daemon, following.signal, {
-				batch: (events) => listeners.events.forEach((fn) => fn(events)),
-				connection: (now) => {
-					up = now;
-					listeners.connection.forEach((fn) => fn(now));
-				},
-			});
-		},
-		call: (method: "GET" | "POST", url: string, body?: unknown) => callDaemon(daemon, method, url, body),
+		ready: () => startStream(),
+		call: (method: "GET" | "POST", url: string, body?: unknown) => callDaemon(currentDaemon(), method, url, body),
 		retry: async () => listeners.service.forEach((fn) => fn(state())),
 		update: async () => undefined,
 		restart: notHere("Starting pine again"),
@@ -243,8 +269,10 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 		browserInstall: async () => 1,
 		prefs: async (change: Record<string, unknown>) => (prefs = { ...prefs, ...change } as Prefs),
 		use: async (host?: string) => {
-			if (host && !isLocalHome(host)) throw new Error("Other machines are in the Pine app only.");
+			if (host && !isLocalHome(host) && !hostDaemons.has(host)) throw new Error("Other machines are in the Pine app only.");
+			if (spec.desktopLayout && savedLayout) envSidebars[currentHost ?? ""] = sidebarOf(savedLayout);
 			currentHost = host;
+			if (spec.desktopLayout) savedLayout = undefined;
 			listeners.service.forEach((fn) => fn(state()));
 		},
 		localDaemons: async () => spec.localDaemons ?? [],
@@ -255,6 +283,7 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 		},
 		forgetHost: async (host: string) => {
 			prefs = { ...prefs, hosts: prefs.hosts.filter((x) => x !== host) };
+			delete envSidebars[host];
 			return { ...prefs };
 		},
 		pickFolder: async () => undefined,
@@ -299,6 +328,14 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 		api,
 		load: (module) => import(`../../src/${module}?page=${n}`),
 		focus: (now) => listeners.focus.forEach((fn) => fn(now)),
+		dropStream: () => {
+			following.abort();
+			if (up) {
+				up = false;
+				listeners.connection.forEach((fn) => fn(false));
+			}
+		},
+		resumeStream: () => startStream(),
 		toasts: said,
 		outside,
 		prefs: () => ({ ...prefs }),
@@ -325,7 +362,7 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 			}
 		},
 		call: async (method, url, body) => {
-			const res = await callDaemon(daemon, method, url, body);
+			const res = await callDaemon(currentDaemon(), method, url, body);
 			if (!res.ok) throw new Error(`${method} ${url}: ${res.status} ${JSON.stringify(res.data)}`);
 			return res.data;
 		},
@@ -333,7 +370,7 @@ async function attach(h: Harness, spec: Options, storage?: Map<string, string>):
 			open.delete(page);
 			following.abort();
 			w.end();
-			next = await attach(h, { ...spec, prefs, ...(spec.desktopLayout ? { windowLayout: savedLayout } : {}) }, w.kept);
+			next = await attach(h, { ...spec, prefs, host: currentHost, ...(spec.desktopLayout ? { windowLayout: savedLayout, envSidebars: { ...envSidebars } } : {}) }, w.kept);
 			return next;
 		},
 		close: async () => {

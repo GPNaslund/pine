@@ -132,6 +132,9 @@ export function cleanDockItem(raw: unknown): DockItem | undefined {
 /** Chrome-only layout preserved as the fallback when reopening after all windows are closed. */
 export type ChromeLayout = Pick<WindowLayout, "sidebar" | "aside" | "view" | "codeView" | "order" | "widths" | "folded" | "lens" | "pinned" | "named" | "grouped" | "sorted" | "filtered" | "shown">;
 
+/** Per-environment sidebar configuration kept separately for each pine environment (`host ?? ""`). */
+export type EnvSidebar = Pick<WindowLayout, "lens" | "shown" | "grouped" | "sorted" | "filtered" | "folded" | "pinned" | "named">;
+
 /** Options for opening a new desktop window via `bridge.newWindow`. */
 export interface NewWindowOptions {
 	/** Target machine host; `null` explicitly opens this computer's local pine; `undefined` inherits caller's environment. */
@@ -408,6 +411,72 @@ export function chromeOf(layout: WindowLayout): ChromeLayout {
 		...(layout.filtered ? { filtered: Object.fromEntries(Object.entries(layout.filtered).map(([lens, on]) => [lens, [...on]])) } : {}),
 		...(layout.shown ? { shown: [...layout.shown] } : {}),
 	};
+}
+
+/** Extracts the per-environment sidebar fields from a `WindowLayout` or `ChromeLayout`. */
+export function sidebarOf(layout: Pick<ChromeLayout, keyof EnvSidebar>): EnvSidebar {
+	return {
+		folded: [...layout.folded],
+		...(layout.lens ? { lens: layout.lens } : {}),
+		...(layout.pinned?.length ? { pinned: [...layout.pinned] } : {}),
+		...(layout.named ? { named: { ...layout.named } } : {}),
+		...(layout.grouped ? { grouped: { ...layout.grouped } } : {}),
+		...(layout.sorted ? { sorted: { ...layout.sorted } } : {}),
+		...(layout.filtered ? { filtered: Object.fromEntries(Object.entries(layout.filtered).map(([key, on]) => [key, [...on]])) } : {}),
+		...(layout.shown?.length ? { shown: [...layout.shown] } : {}),
+	};
+}
+
+/** Replaces only the environment-specific sidebar fields on a `ChromeLayout`, preserving window chrome (open state, widths, panels). */
+export function withEnvSidebar(chrome: ChromeLayout, sidebar?: EnvSidebar): ChromeLayout {
+	const next: ChromeLayout = {
+		sidebar: chrome.sidebar,
+		aside: chrome.aside,
+		view: chrome.view,
+		...(chrome.codeView ? { codeView: chrome.codeView } : {}),
+		...(chrome.order ? { order: [...chrome.order] } : {}),
+		widths: { ...chrome.widths },
+		folded: [],
+	};
+	return sidebar ? { ...next, ...sidebarOf(sidebar) } : next;
+}
+
+/** Sanitizes a single per-environment sidebar snapshot from disk or localStorage. */
+export function cleanEnvSidebar(raw: unknown): EnvSidebar | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const r = raw as Record<string, unknown>;
+	const lens = isLens(r.lens) ? r.lens : undefined;
+	const pinned = cleanFolded(r.pinned);
+	const named = cleanNamed(r.named);
+	const grouped = cleanGrouped(r.grouped);
+	const sorted = cleanGrouped(r.sorted);
+	const filtered = cleanFiltered(r.filtered);
+	const shown = cleanShown(r.shown);
+	return {
+		folded: cleanFolded(r.folded),
+		...(lens ? { lens } : {}),
+		...(pinned.length ? { pinned } : {}),
+		...(named ? { named } : {}),
+		...(grouped ? { grouped } : {}),
+		...(sorted ? { sorted } : {}),
+		...(filtered ? { filtered } : {}),
+		...(shown ? { shown } : {}),
+	};
+}
+
+/** Sanitizes a map of per-environment sidebar configs (`host ?? ""` -> `EnvSidebar`), dropping removed remote hosts. */
+export function cleanEnvSidebars(raw: unknown, hosts: string[]): Record<string, EnvSidebar> | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const out: Record<string, EnvSidebar> = {};
+	for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+		const allowed = key === "" || hosts.includes(key) || (key.startsWith("local:") && key.length > 6 && key.length <= 400);
+		if (!allowed) continue;
+		const cleaned = cleanEnvSidebar(value);
+		if (!cleaned) continue;
+		out[key] = cleaned;
+		if (Object.keys(out).length >= 30) break;
+	}
+	return Object.keys(out).length ? out : undefined;
 }
 
 /** Sanitizes persisted window bounds. */

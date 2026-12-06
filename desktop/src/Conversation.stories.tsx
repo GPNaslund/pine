@@ -49,7 +49,7 @@ const conversation: Made[] = [
 			{ p: "tool", key: "1", tool: "read", subject: "notes.md", status: "ok", ms: 40, depth: 0 },
 			{ p: "words", text: "Let me look at the notes first." },
 			{ p: "tool", key: "2", tool: "bash", subject: "grep -n TODO notes.md", status: "fail", ms: 90, depth: 0, preview: "grep: notes.md: No such file or directory" },
-			{ p: "child", task: 12, agent: "scout", kind: "subagent", label: "look it up", status: "done", depth: 1 },
+			{ p: "child", task: 12, agent: "scout", kind: "subagent", label: "look it up", status: "done", how: "answered (1.4s, 3 tool calls)", tools: 3, depth: 1 },
 		],
 	},
 	{ t: "steps", task: 1, items: [{ text: "Read the notes", status: "done" }, { text: "Sum them up", status: "in_progress" }, { text: "Say what is missing", status: "pending" }] },
@@ -98,7 +98,7 @@ const working: Made[] = [
 			{ p: "tool", key: "1", tool: "ls", subject: "build", status: "ok", ms: 12, depth: 0 },
 			{ p: "thought", text: "The folder holds old bundles. I remove them and keep the config.", done: false, startedAt: now },
 			{ p: "tool", key: "2", tool: "bash", subject: "rm -rf build/assets", status: "run", depth: 0 },
-			{ p: "child", task: 14, agent: "scout", kind: "delegate", label: "check the links", status: "run", depth: 1 },
+			{ p: "child", task: 14, agent: "scout", kind: "delegate", label: "check the links", status: "run", startedAt: now, tools: 4, depth: 1 },
 		],
 	},
 	// Messages given to the work while it runs: one it read, one it has not read yet.
@@ -156,6 +156,15 @@ const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www
 /** A picture in the conversation: a click opens it larger over the page. */
 const picture: Made[] = [{ t: "media", kind: "image", name: "okapi.svg", url: PICTURE }];
 export const Picture: Story = { args: { items: picture } };
+
+/** Pictures sent by the owner stay on the owner's side (with text, alone, or alongside other files), while agent media stays on the agent's side. */
+const ownerPicture: Made[] = [
+	{ t: "user", text: "What does this screenshot show?", images: [{ name: "CleanShot 2026-12-05 at 4.02.46 PM@2x.png", url: PICTURE }], steer: { task: 2, into: 1, read: now }, at: now },
+	{ t: "answer", task: 1, agent: "main", live: false, text: "It shows a mint rectangle with a dark circle in the center." },
+	{ t: "user", text: "", files: ["notes.md"], images: [{ name: "diagram.png", url: PICTURE }], task: 3, at: now },
+	{ t: "media", kind: "image", name: "from read", url: PICTURE },
+];
+export const OwnerPicture: Story = { args: { items: ownerPicture } };
 
 /** The same picture, clicked: larger over the page. No docs page: it would open over the other stories. */
 export const PictureLarger: Story = {

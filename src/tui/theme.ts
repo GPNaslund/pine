@@ -1,4 +1,8 @@
+import os from "node:os";
 import { type Component, type EditorTheme, Markdown, type MarkdownTheme, type SelectListTheme, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+
+/** Shorten paths inside the user's home directory with `~`. */
+export const tilde = (p: string): string => (p === os.homedir() ? "~" : p.startsWith(`${os.homedir()}/`) ? `~${p.slice(os.homedir().length)}` : p);
 import { foldsIn, summaryOf } from "../util.ts";
 import { highlightCode } from "./highlight.ts";
 

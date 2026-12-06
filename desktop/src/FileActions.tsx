@@ -4,12 +4,13 @@
 // touches a file itself.
 
 import { useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from "react";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { contextMenu, type MenuEntry } from "@/components/page-menu";
+import { suggestedDownloadName } from "../electron/daemon.ts";
 import { api, type FileChange } from "./api.ts";
 import { bridge } from "./bridge.ts";
 import { store, type Tab } from "./model.ts";
-import { macKeys, plural } from "./text.ts";
+import { errText, macKeys, plural } from "./text.ts";
 
 /** What "Show in …" is called on each system. */
 export const SHOW_IN: Record<string, string> = { darwin: "Show in Finder", win32: "Show in Explorer", linux: "Show in Files" };
@@ -53,6 +54,21 @@ const parentOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")
 const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
+/** Downloads one or more remote files via the bridge and flashes the outcome. */
+export async function downloadFromView(url: string, body: unknown, suggestedName: string): Promise<boolean> {
+	if (typeof bridge.download !== "function") return false;
+	try {
+		const saved = await bridge.download(url, body, suggestedName);
+		if (!saved) return false;
+		const label = saved.split(/[/\\]/).pop() || suggestedName;
+		store.flash(`Downloaded ${label}.`, "good", 2500);
+		return true;
+	} catch (e) {
+		store.flash(`Could not download: ${errText(e)}`, "bad", 6000);
+		return false;
+	}
+}
+
 /** A name the owner typed for a file or a folder, checked: names joined by "/" where folders may be on the way, and nothing that climbs out. */
 function checkName(typed: string, nested: boolean): string | undefined {
 	const name = typed.trim().replace(/\/+$/, "");
@@ -82,7 +98,8 @@ export interface FileHost {
 export function useFileActions(host: FileHost) {
 	const { tab, root, isDir, open, selected, select, changed } = host;
 	const [deleting, setDeleting] = useState<string[]>();
-	const local = !store.remote;
+	const local = store.local && !store.remote;
+	const canDownload = !local && typeof bridge.download === "function";
 	const showIn = SHOW_IN[store.platform] ?? SHOW_IN.darwin;
 	const abs = (p: string) => (p ? `${root}/${p}` : root!);
 	// Only in the agent's workspace (no folder opened): elsewhere an AGENTS.md is the project's own.
@@ -107,8 +124,9 @@ export function useFileActions(host: FileHost) {
 		const sep = (id: string): MenuEntry => ({ id, label: "", separator: true });
 		return [
 			...(some ? [entry("open", "Open", one && !isDir(paths[0]))] : []),
-			// The system's file manager can only show what lies on this computer.
+			// The system's file manager can only show what lies on this computer; elsewhere the owner downloads copies.
 			...(local && root ? [entry("reveal", showIn, !some || one)] : []),
+			...(canDownload && some ? [entry("download", paths.length > 1 ? `Download ${paths.length} Items…` : "Download…", true, { keys: undefined })] : []),
 			sep("s1"),
 			entry("new-file", "New File…", paths.length <= 1, { keys: undefined }),
 			entry("new-folder", "New Folder…", paths.length <= 1, { keys: undefined }),
@@ -139,6 +157,11 @@ export function useFileActions(host: FileHost) {
 				return;
 			case "reveal":
 				if (root) void bridge.reveal(abs(paths[0] ?? ""));
+				return;
+			case "download":
+				if (canDownload && paths.length) {
+					void downloadFromView(`/agents/${encodeURIComponent(tab.agent)}/view/download`, { session: tab.session, paths }, suggestedDownloadName(paths, isDir, root));
+				}
 				return;
 			case "new-file":
 			case "new-folder": {
@@ -258,23 +281,21 @@ export function useFileActions(host: FileHost) {
 	// What of the selection is kept from the deletion: said in the dialog, and once more after it.
 	const skipped = deleting ? selected.filter(own) : [];
 	const dialog = (
-		<AlertDialog open={Boolean(deleting)} onOpenChange={(now) => now || setDeleting(undefined)}>
-			<AlertDialogContent>
-				<AlertDialogHeader>
-					<AlertDialogTitle>Delete {names.length === 1 ? names[0] : plural(names.length, "item")}?</AlertDialogTitle>
-					<AlertDialogDescription>
-						{names.length > 1 ? `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}. ` : ""}
-						{deleting?.some(isDir) ? "Deleting a folder deletes everything in it. " : ""}
-						{names.length > 1 ? "They are" : "It is"} deleted permanently, not moved to the trash.
-						{skipped.length ? ` ${skipped.join(", ")} ${skipped.length === 1 ? "is" : "are"} kept. The agent's own files can be edited but not deleted.` : ""}
-					</AlertDialogDescription>
-				</AlertDialogHeader>
-				<AlertDialogFooter>
-					<AlertDialogCancel>Cancel</AlertDialogCancel>
-					<AlertDialogAction variant="destructive" onClick={() => deleting && void remove(deleting)}>Delete</AlertDialogAction>
-				</AlertDialogFooter>
-			</AlertDialogContent>
-		</AlertDialog>
+		<ConfirmDialog
+			open={Boolean(deleting)}
+			onOpenChange={(now) => now || setDeleting(undefined)}
+			title={`Delete ${names.length === 1 ? names[0] : plural(names.length, "item")}?`}
+			description={
+				<>
+					{names.length > 1 ? `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}. ` : ""}
+					{deleting?.some(isDir) ? "Deleting a folder deletes everything in it. " : ""}
+					{names.length > 1 ? "They are" : "It is"} deleted permanently, not moved to the trash.
+					{skipped.length ? ` ${skipped.join(", ")} ${skipped.length === 1 ? "is" : "are"} kept. The agent's own files can be edited but not deleted.` : ""}
+				</>
+			}
+			confirmLabel="Delete"
+			onConfirm={() => deleting && remove(deleting)}
+		/>
 	);
 
 	/** Whether a row is cut and waits to be pasted: drawn faded, as editors draw it. */

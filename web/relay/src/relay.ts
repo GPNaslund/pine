@@ -8,7 +8,7 @@
 // Everything that is Cloudflare's own (connect(), the WebSocket pair, the name lookup) is handed
 // in, so that the handler can be tested in Node against a server on a loopback port.
 
-import { allowed, format, FUNNEL_PORTS, isFunnel, isLoopback, isName, parse } from "./addresses.ts";
+import { allowed, format, FUNNEL_PORTS, isFunnel, isLoopback, isName, isPrivate, parse } from "./addresses.ts";
 
 /** A TCP socket as Cloudflare's `connect()` returns it. */
 export type TcpSocket = {
@@ -46,10 +46,10 @@ export type Env = {
 	/** The Workers rate-limiting binding, keyed by the client's IP. */
 	LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
 	/**
-	 * "1" lets a relay that is itself served on the loopback reach the loopback, and nothing else
-	 * besides. For the web client's smoke alone, which passes it to `wrangler dev` on its command
-	 * line; no configuration that is deployed sets it (test/loopback.test.ts), and a deployed
-	 * Worker is never served on the loopback.
+	 * "1" lets a relay served locally or on a private/tailnet address reach the loopback, and
+	 * nothing else besides. For the web client's smoke and self-hosted private/Tailscale relays,
+	 * passed on the command line; no configuration that is deployed sets it (test/loopback.test.ts),
+	 * and a publicly deployed Worker is never served privately.
 	 */
 	RELAY_ALLOW_LOOPBACK?: string;
 };
@@ -95,7 +95,7 @@ export function relay(deps: Deps) {
 		else return refuse(400, "The host is a name or an IP address.");
 		if (found.length === 0) return refuse(502, `${host} has no address. Check the name's spelling, and that it has an A or AAAA record in DNS.`);
 		const addresses = found.map(parse);
-		const loopback = env.RELAY_ALLOW_LOOPBACK === "1" && servedOnLoopback(url.hostname);
+		const loopback = env.RELAY_ALLOW_LOOPBACK === "1" && servedPrivately(url.hostname);
 		if (addresses.some((a) => a === null || !(allowed(a) || (loopback && isLoopback(a))))) {
 			return refuse(403, `${host} is not a public address. The relay reaches only servers on the internet${funnel ? ": turn Tailscale Funnel on for it" : ""}.`);
 		}
@@ -120,11 +120,12 @@ function funnelName(host: string) {
 	return host.replace(/\.$/, "").toLowerCase();
 }
 
-/** Whether the relay's own address is this computer's: a deployment never is. */
-function servedOnLoopback(hostname: string) {
-	if (hostname === "localhost") return true;
+/** Whether the relay's own address is local or on a private/tailnet network: a public deployment never is. */
+function servedPrivately(hostname: string) {
+	if (hostname.toLowerCase() === "localhost") return true;
+	if (isFunnel(hostname)) return true;
 	const address = parse(hostname);
-	return address !== null && isLoopback(address);
+	return address !== null && isPrivate(address);
 }
 
 function refuse(status: number, message: string) {

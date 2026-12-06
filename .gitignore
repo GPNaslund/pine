@@ -1,5 +1,5 @@
-# Dependencies
-node_modules/
+# Dependencies (no trailing slash so worktree symlinks to node_modules are ignored too)
+node_modules
 
 # Secrets and local configuration. examples/home/.env.example is the template that is kept.
 .env

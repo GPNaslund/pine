@@ -304,22 +304,30 @@ You can also say:
 
 ## Abandoned worktrees
 
-When you remove a conversation that worked in a worktree, the worktree goes with it if its work is
-merged. If not, it stays in your repository, and pine tells you once. From then on:
+When you remove a conversation that worked in a worktree (or held open sub-task worktrees), any
+worktree whose work is merged and clean goes with it. Any worktree that holds unmerged commits or
+uncommitted changes stays in your repository, and pine tells you once. From then on:
 
 - When its work is merged and nothing is open in it, pine removes it at the next tidying.
 - After `cleanup.worktreeDays` (7) pine folds it: what is open is committed on its branch
-  (`pine/<name>`), the folder is removed, the branch stays. Its work is never dropped.
+  (`pine/<name>`, never auto-staging untracked symlinks), the folder is removed, the branch stays.
+  Its work is never dropped.
 - You fold or discard one yourself in Settings > Storage, or with `pine storage fold` and
   `pine storage discard`.
+
+Open sub-task worktrees (`worktree` on `subagent` or `delegate`) belong to their conversation while
+it lives and stay on disk without auto-committing so the conversation can inspect, re-enter or
+remove them (`remove_worktree`). Once a sub-task worktree's commits are merged into its base and
+its working tree is clean, pine removes it at the next tidying. If the conversation is removed
+first, any unmerged sub-task worktree becomes abandoned and follows the rules above.
 
 A worktree under `.pine/worktrees` that this pine did not leave itself (another pine's that works
 in the same repository, or one from an older version) is listed, and no rule removes it: only you
 fold or discard it.
 
-A sub-agent's worktree that a stopped pine left behind is finished at the next start: its work is
-committed on its branch and the folder removed. A sub-agent's branch (`pine/<name>-sub`) is deleted
-once your repository has merged it.
+An unowned sub-agent worktree left behind by an older pine is folded at the next start: its work is
+committed on its branch (skipping untracked symlinks) and the folder removed. A detached sub-agent
+branch (`pine/<name>-sub`) is deleted once your repository has merged it.
 
 ## What pine does not remove
 

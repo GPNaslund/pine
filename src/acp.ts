@@ -22,6 +22,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { pineVersion } from "./service.ts";
 import { type AssistantMessage, type AssistantMessageEventStream, createAssistantMessageEventStream, getCurrentTools, type Message, type Model, type SimpleStreamOptions, type Tool, type TranscriptContext } from "@earendil-works/pi-ai";
 import type { AgentConfig, PineConfig } from "./config.ts";
 import { realish, type Roots, SANDBOX_BIN, sandboxArgv, sandboxKind } from "./security.ts";
@@ -117,8 +118,6 @@ export function modelsOf(entry: AcpEntry): Array<{ id: string; name: string }> {
 }
 
 // --- JSON-RPC over a line each -------------------------------------------------------------
-
-type Handler = (params: any) => Promise<unknown> | unknown;
 
 /** JSON-RPC 2.0, one message a line, both ways: what ACP is on stdio. */
 export class Rpc {
@@ -369,6 +368,8 @@ interface Sess {
 	word: string;
 	/** The tools of the last request: what the bridge lists. */
 	tools: Tool[];
+	/** Fingerprint of the tools advertised when this session opened: a change while idle reopens the session so the program re-lists them. */
+	toolsPrint: string;
 	/** How many messages of the conversation the program has been given, and their roles and times. */
 	seen: number;
 	print: string;
@@ -382,11 +383,17 @@ interface Sess {
 	released: Map<string, string>;
 	/** What goes with the next prompt: results that came late, what the owner wrote while a call ran. */
 	late: string[];
+	/** Prompt blocks queued while a previous prompt was still settling (cancelled or finishing after a patience release). */
+	pending: any[];
+	/** Snapshot to restore if the next queued prompt fails before being heard. */
+	pendingUndo?: { seen: number; print: string };
 	/** The number of the last prompt sent, and whether it still runs. */
 	seq: number;
 	prompting: boolean;
 	/** The number of a prompt a stop was sent for: what the program still says of it is dropped. */
 	cancelled: number;
+	/** Bounded wait for a cancelled `session/prompt` RPC to settle so a hung harness cannot deadlock the next turn. */
+	cancelTimer?: NodeJS.Timeout;
 	/** Tool calls of the program's own it announced, with how many of pine's had been made by then. */
 	own: Map<string, { title: string; kind?: string; bridged: number }>;
 	bridged: number;
@@ -518,6 +525,8 @@ export class AcpHost {
 	private doorPort = 0;
 	private file: AcpFile = { harnesses: {} };
 	private watched = new WeakSet<AbortSignal>();
+	/** How long to wait for a cancelled `session/prompt` RPC to settle before releasing the session for the next prompt. */
+	private cancelSettleMs = 2_000;
 
 	private cfg: PineConfig;
 	private log: Logger;
@@ -638,6 +647,17 @@ export class AcpHost {
 		return [...this.procs.keys()];
 	}
 
+	/** Read-only folders inside an ACP program's home that this conversation may read (e.g. Antigravity's spilled large tool outputs). */
+	readableDirs(piSessionId: string): string[] {
+		const sess = this.bySess.get(piSessionId);
+		if (!sess) return [];
+		if (!/^[A-Za-z0-9._-]+$/.test(sess.id) || sess.id === "." || sess.id === "..") return [];
+		if (sess.harness.startsWith("antigravity")) {
+			return [realish(path.join(harnessHome(this.cfg.home, sess.harness), ".gemini", sess.harness, "brain", sess.id, ".system_generated"))];
+		}
+		return [];
+	}
+
 	// --- A step of pi's loop ---
 
 	private stream(id: string, model: Model<any>, context: TranscriptContext, options?: SimpleStreamOptions): AssistantMessageEventStream {
@@ -692,11 +712,34 @@ export class AcpHost {
 	/** The conversation's session: the one it has, or a new one that is handed the conversation so far. */
 	private async sessionFor(id: string, conv: Conversation, pi: string, model: Model<any>, context: TranscriptContext, options?: SimpleStreamOptions): Promise<Sess> {
 		const msgs = nonSystem(context.messages);
+		const tools = getCurrentTools(context.messages);
+		const toolsKey = toolsPrint(tools);
 		let sess = this.bySess.get(pi);
-		// Another program, or a conversation that was taken back or branched since (undo, a branch, a move): a session that knew something else is closed.
-		if (sess && (sess.harness !== id || sess.proc.gone || printOf(msgs.slice(0, sess.seen)) !== sess.print)) {
-			if (!sess.prompting || sess.harness !== id || sess.proc.gone) {
-				this.close(sess);
+		let resumeNote: SessionNote | undefined;
+		let carryReleased: Map<string, string> | undefined;
+		if (sess) {
+			const rewound = sess.harness !== id || sess.proc.gone || printOf(msgs.slice(0, sess.seen)) !== sess.print;
+			const settled = !sess.prompting && !sess.held.size && !sess.pending.length && !sess.late.length;
+			const toolsChanged = !rewound && settled && sess.toolsPrint !== toolsKey;
+			if (toolsChanged) {
+				// The declared tool set changed (e.g. a slow MCP server finished connecting or a server was added/removed).
+				// The bridge is POST-only with listChanged: false, so the program only re-reads tools/list when a session opens or resumes.
+				this.log.info(`ACP ${id}: tool list changed for ${conv.key}; reopening session so the program re-lists tools`);
+				this.note(sess);
+				resumeNote = {
+					session: sess.id,
+					seen: sess.seen,
+					print: sess.print,
+					at: Date.now(),
+					...(sess.context ? { context: sess.context } : {}),
+					...(sess.cost ? { cost: sess.cost } : {}),
+				};
+				if (sess.released.size) carryReleased = new Map(sess.released);
+				await this.close(sess);
+				sess = undefined;
+			} else if (rewound && (!sess.prompting || sess.cancelled === sess.seq || sess.harness !== id || sess.proc.gone)) {
+				// Another program, or a conversation that was taken back or branched since (undo, a branch, a move): a session that knew something else is closed.
+				await this.close(sess);
 				sess = undefined;
 			}
 		}
@@ -705,16 +748,16 @@ export class AcpHost {
 			const word = crypto.randomBytes(18).toString("base64url");
 			// A program may connect to the bridge while it opens the session (Claude Code does, and lists the tools then):
 			// the door knows the word and the tools before session/new returns.
-			this.early.set(word, getCurrentTools(context.messages));
+			this.early.set(word, tools);
 			// Its own home, not the conversation's folder: its sandbox closes that, and a program that checks its folder (Claude Code)
 			// refuses one it cannot read. pine's tools work in the conversation's folder, and the note before each message names it.
 			let created: any;
 			let resumed: SessionNote | undefined;
 			try {
 				const open = { cwd: this.sessionCwd(id, pi), mcpServers: [await this.bridgeFor(proc, word)], ...this.systemPrompt(proc, context), ...PLAIN };
-				// The session it had before a restart (or before the program was stopped when idle), where the conversation is still
-				// what that session heard: the program keeps what its tools returned, which a retelling leaves out.
-				const note = readNotes(this.cfg.home, id)[pi];
+				// The session it had before a restart (or before the program was stopped when idle, or reopened for a tool-list change),
+				// where the conversation is still what that session heard: the program keeps what its tools returned, which a retelling leaves out.
+				const note = resumeNote ?? readNotes(this.cfg.home, id)[pi];
 				if (note && proc.caps?.agentCapabilities?.sessionCapabilities?.resume && note.seen <= msgs.length && printOf(msgs.slice(0, note.seen)) === note.print) {
 					try {
 						created = { ...(await proc.rpc.request("session/resume", { sessionId: note.session, ...open })), sessionId: note.session };
@@ -733,13 +776,15 @@ export class AcpHost {
 				sess.print = resumed.print;
 				if (resumed.context) sess.context = resumed.context;
 				if (resumed.cost) sess.cost = resumed.cost;
+				if (carryReleased) for (const [k, v] of carryReleased) sess.released.set(k, v);
 			}
 			sess.word = word;
+			sess.toolsPrint = toolsKey;
 			this.byWord.set(word, sess);
 			this.bySess.set(pi, sess);
 		}
 		sess.conv = conv;
-		sess.tools = getCurrentTools(context.messages);
+		sess.tools = tools;
 		// pi's stop holds for the whole run, also while it runs a tool between two steps: the program's turn is cancelled then too.
 		const signal = options?.signal;
 		if (signal && !this.watched.has(signal)) {
@@ -753,7 +798,7 @@ export class AcpHost {
 
 	private newSess(harness: string, proc: Proc, created: any, pi: string, conv: Conversation): Sess {
 		if (typeof created?.sessionId !== "string") throw new Error("the program opened no session");
-		const sess: Sess = { harness, proc, id: created.sessionId, pi, word: "", tools: [], seen: 0, print: printOf([]), queue: [], held: new Map(), released: new Map(), late: [], seq: 0, prompting: false, cancelled: 0, own: new Map(), bridged: 0, options: {}, conv };
+		const sess: Sess = { harness, proc, id: created.sessionId, pi, word: "", tools: [], toolsPrint: "", seen: 0, print: printOf([]), queue: [], held: new Map(), released: new Map(), late: [], pending: [], seq: 0, prompting: false, cancelled: 0, own: new Map(), bridged: 0, options: {}, conv };
 		this.takeOptions(sess, created?.configOptions);
 		proc.sessions.set(sess.id, sess);
 		clearTimeout(proc.idle);
@@ -841,6 +886,7 @@ export class AcpHost {
 			const name = sess.released.get(callId);
 			if (!name) continue;
 			sess.released.delete(callId);
+			results.delete(callId);
 			sess.late.push(`[pine] The result of your earlier call of ${name} (${r.isError ? "it failed" : "it is done"}):\n${r.content.map((c) => (c.type === "text" ? c.text : "[a picture]")).join("\n")}`);
 		}
 		this.log.debug(`ACP ${sess.harness}: a step of ${sess.conv.key}: ${fresh.map((m) => m.role).join(", ") || "nothing new"}; ${sess.held.size} held, ${sess.prompting ? "prompting" : "idle"}`);
@@ -849,17 +895,46 @@ export class AcpHost {
 		sess.seen = msgs.length;
 		sess.print = printOf(msgs);
 		this.note(sess);
-		if (!sess.prompting && !sess.held.size) {
+		const extraBlocks = (): any[] => {
 			const blocks = [...this.systemFallback(sess.proc, context, first)];
 			if (before.length) blocks.push({ type: "text", text: `[pine] You are taking up a conversation that began before this session. What was said, and which tools were called (their results are not repeated; call one again if you need what it returned):\n\n${transcript(before)}\n\n[pine] What follows is new.` });
-			for (const [callId, r] of results) if (!sess.released.has(callId)) blocks.push({ type: "text", text: `[pine] A result of a tool call of yours:\n${r.content.map((c) => (c.type === "text" ? c.text : "[a picture]")).join("\n")}` });
+			for (const [, r] of results) blocks.push({ type: "text", text: `[pine] A result of a tool call of yours:\n${r.content.map((c) => (c.type === "text" ? c.text : "[a picture]")).join("\n")}` });
 			blocks.push(...sess.late.map((text) => ({ type: "text", text })), ...words);
 			sess.late = [];
+			return blocks;
+		};
+		if (!sess.prompting && !sess.held.size) {
+			const blocks = [...sess.pending, ...extraBlocks()];
+			sess.pending = [];
+			const effectiveUndo = sess.pendingUndo ?? undo;
+			sess.pendingUndo = undefined;
 			if (!blocks.length) throw new Error("there was nothing new to tell it");
-			sess.undo = undo;
+			sess.undo = effectiveUndo;
 			this.prompt(sess, this.blocks(sess.proc, blocks));
+		} else if (!sess.held.size) {
+			// A previous prompt is still settling (cancelled or finishing after a patience release):
+			// queue any new blocks so `consume()` dispatches them as soon as it ends, instead of dropping them.
+			const blocks = extraBlocks();
+			if (blocks.length) {
+				sess.pending.push(...blocks);
+				sess.pendingUndo ??= undo;
+			}
 		}
 		await this.consume(sess, options, msg, out);
+	}
+
+	/** Start the next prompt from queued pending blocks / late tool results, if any. */
+	private dispatchPending(sess: Sess): boolean {
+		const blocks = [...sess.pending, ...sess.late.map((text) => ({ type: "text", text }))];
+		if (!blocks.length) return false;
+		sess.pending = [];
+		sess.late = [];
+		if (sess.pendingUndo) {
+			sess.undo = sess.pendingUndo;
+			sess.pendingUndo = undefined;
+		}
+		this.prompt(sess, this.blocks(sess.proc, blocks));
+		return true;
 	}
 
 	/** Pictures only where the program reads them. */
@@ -885,6 +960,8 @@ export class AcpHost {
 			)
 			.finally(() => {
 				if (sess.seq !== seq) return;
+				clearTimeout(sess.cancelTimer);
+				sess.cancelTimer = undefined;
 				sess.prompting = false;
 				this.idleLater(sess.proc);
 			});
@@ -1002,14 +1079,21 @@ export class AcpHost {
 				}
 			} else if (ev.t === "call") calls.push(ev.held);
 			else if (ev.t === "end") {
-				// The end of a prompt that was stopped, or of one before the prompt that runs now.
-				if (ev.seq !== sess.seq || ev.seq === sess.cancelled) continue;
-				// Results that came after the program stopped waiting for them: its turn goes on with them.
-				if (sess.late.length && (ev.reason === "end_turn" || ev.reason === "max_turn_requests") && !calls.length) {
+				// The end of a prompt before the one that runs now.
+				if (ev.seq !== sess.seq) continue;
+				// The end of a prompt that was stopped: if the next turn queued blocks while it settled, start it now.
+				if (ev.seq === sess.cancelled) {
+					clearTimeout(sess.cancelTimer);
+					sess.cancelTimer = undefined;
+					if (this.dispatchPending(sess)) continue;
+					sess.prompting = false;
+					continue;
+				}
+				// Queued user words, follow-up results, or results that came after the program stopped waiting for them:
+				// its turn goes on with them.
+				if ((sess.pending.length || sess.late.length) && (ev.reason === "end_turn" || ev.reason === "max_turn_requests") && !calls.length) {
 					applyPromptUsage(ev.usage);
-					const late = sess.late.map((text) => ({ type: "text", text }));
-					sess.late = [];
-					this.prompt(sess, late);
+					this.dispatchPending(sess);
 					continue;
 				}
 				if (calls.length) {
@@ -1024,8 +1108,11 @@ export class AcpHost {
 				if (ev.reason === "cancelled") return abort();
 				close();
 				// A prompt that failed was not heard: pi's retry sends it again.
-				if (ev.reason === "error" && sess.undo) {
-					Object.assign(sess, sess.undo);
+				const restore = sess.pendingUndo ?? sess.undo;
+				sess.pending = [];
+				sess.pendingUndo = undefined;
+				if (ev.reason === "error" && restore) {
+					Object.assign(sess, restore);
 					this.note(sess);
 				}
 				msg.stopReason = "error";
@@ -1083,11 +1170,23 @@ export class AcpHost {
 		for (const e of sess.queue) if (e.t === "call") this.release(sess, e.held, stopped);
 		sess.queue = [];
 		sess.released.clear();
-		if (sess.prompting) {
-			sess.cancelled = sess.seq;
-			sess.proc.rpc.notify("session/cancel", { sessionId: sess.id });
-		}
 		sess.late = [];
+		sess.pending = [];
+		sess.pendingUndo = undefined;
+		if (sess.prompting && sess.cancelled !== sess.seq) {
+			const cancelledSeq = sess.seq;
+			sess.cancelled = cancelledSeq;
+			sess.proc.rpc.notify("session/cancel", { sessionId: sess.id });
+			clearTimeout(sess.cancelTimer);
+			sess.cancelTimer = setTimeout(() => {
+				sess.cancelTimer = undefined;
+				if (sess.seq !== cancelledSeq || !sess.prompting) return;
+				sess.prompting = false;
+				this.idleLater(sess.proc);
+				if (sess.pending.length || sess.late.length || sess.wake) this.push(sess, { t: "end", seq: cancelledSeq, reason: "cancelled" });
+			}, this.cancelSettleMs);
+			sess.cancelTimer.unref();
+		}
 	}
 
 	/** Note which session the conversation has and what it heard, in the program's folder in pine's home (not the program's own). */
@@ -1137,13 +1236,29 @@ export class AcpHost {
 		}
 	}
 
-	private close(sess: Sess): void {
+	private close(sess: Sess): Promise<void> {
 		this.cancel(sess);
+		clearTimeout(sess.cancelTimer);
+		sess.cancelTimer = undefined;
 		sess.proc.sessions.delete(sess.id);
 		if (this.bySess.get(sess.pi) === sess) this.bySess.delete(sess.pi);
 		if (sess.word) this.byWord.delete(sess.word);
-		if (sess.proc.caps?.agentCapabilities?.sessionCapabilities?.close) sess.proc.rpc.request("session/close", { sessionId: sess.id }).catch(() => {});
+		let closing: Promise<void> = Promise.resolve();
+		if (sess.proc.caps?.agentCapabilities?.sessionCapabilities?.close) {
+			let timer: NodeJS.Timeout | undefined;
+			closing = Promise.race([
+				sess.proc.rpc.request("session/close", { sessionId: sess.id }).then(
+					() => {},
+					() => {},
+				),
+				new Promise<void>((r) => {
+					timer = setTimeout(r, 5_000);
+					timer.unref();
+				}),
+			]).finally(() => clearTimeout(timer));
+		}
 		this.idleLater(sess.proc);
+		return closing;
 	}
 
 	// --- Processes ---
@@ -1184,6 +1299,8 @@ export class AcpHost {
 			clearTimeout(proc.idle);
 			proc.rpc.close(new Error(`${entry.name} ended: ${why}`));
 			for (const s of [...proc.sessions.values()]) {
+				clearTimeout(s.cancelTimer);
+				s.cancelTimer = undefined;
 				for (const h of [...s.held.values()]) this.answer(s, h, { content: [{ type: "text", text: "The program ended." }], isError: true });
 				if (s.prompting) this.push(s, { t: "end", seq: s.seq, reason: "error", error: `the program ended (${why})${err ? `: ${err.trim().split("\n").at(-1)?.slice(0, 300)}` : ""}` });
 				if (this.bySess.get(s.pi) === s) this.bySess.delete(s.pi);
@@ -1513,17 +1630,6 @@ export function patienceOf(entry: AcpEntry | undefined): number {
 	return Math.max(0.05, waits > 60 ? waits - 30 : waits * 0.8);
 }
 
-let version: string | undefined;
-function pineVersion(): string {
-	if (version) return version;
-	try {
-		version = String(JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "..", "package.json"), "utf8")).version);
-	} catch {
-		version = "0";
-	}
-	return version;
-}
-
 /** The environment of a program: a short list of the owner's, its home as HOME, the registry's fixed values. */
 export function harnessEnv(own: string, entry: AcpEntry): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {};
@@ -1573,6 +1679,20 @@ function printOf(msgs: Message[]): string {
 		.digest("base64url");
 }
 
+/** Fingerprint of what the bridge declares in `tools/list`: order-independent, sensitive to added, removed, or changed tool declarations. */
+export function toolsPrint(tools: Tool[]): string {
+	return crypto
+		.createHash("sha256")
+		.update(
+			JSON.stringify(
+				[...tools]
+					.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+					.map((t) => [t.name, t.description ?? "", t.parameters ?? null]),
+			),
+		)
+		.digest("base64url");
+}
+
 function systemText(messages: Message[]): string {
 	return messages
 		.filter((m) => m.role === "system")
@@ -1605,5 +1725,3 @@ export function transcript(msgs: Message[]): string {
 	}
 	return out.join("\n\n");
 }
-
-export const _test = { printOf, transcript, systemText };

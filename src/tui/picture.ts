@@ -340,8 +340,6 @@ function d_exists(f: string): boolean {
 }
 const FFMPEG = findTool("ffmpeg");
 const FFPROBE = findTool("ffprobe");
-/** Whether videos can be played in the conversation (ffmpeg is installed). */
-export const canPlayVideo = Boolean(FFMPEG);
 
 const finished = (child: ChildProcess, ms: number) =>
 	new Promise<boolean>((resolve) => {

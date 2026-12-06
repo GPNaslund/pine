@@ -70,6 +70,7 @@ export class Bus {
 	private getStmt: ReturnType<DatabaseSync["prepare"]>;
 	private subs = new Set<{ pattern: string; handler: Handler; name: string }>();
 	private pending = new Set<Promise<void>>();
+	private nextSeq = 0;
 	/** Applied to every payload before it is stored or delivered. */
 	redact?: <T>(payload: T) => T;
 
@@ -99,6 +100,7 @@ export class Bus {
 		const cause = opts.cause ?? undefined;
 		const event: PineEvent = {
 			id: 0,
+			seq: ++this.nextSeq,
 			ts: Date.now(),
 			topic,
 			source: opts.source ?? "pine",
@@ -210,26 +212,61 @@ export class State {
 	}
 }
 
+/** Exclusive upper bound for an indexed UTF-8 text prefix range scan, or undefined if not representable safely. */
+function prefixBound(prefix: string): string | undefined {
+	if (!prefix) return undefined;
+	const last = prefix.charCodeAt(prefix.length - 1);
+	// Surrogates (0xD800..0xDFFF) and 0xFFFF could cross UTF-8 ordering boundaries; fall back to substr for those.
+	if (last >= 0xd7ff) return undefined;
+	return prefix.slice(0, -1) + String.fromCharCode(last + 1);
+}
+
 /** Private key-value storage for sources and the daemon (cursors, last-run times). No events. */
 export class Kv {
 	private db: DatabaseSync;
+	private getStmt: ReturnType<DatabaseSync["prepare"]>;
+	private setStmt: ReturnType<DatabaseSync["prepare"]>;
+	private forgetRangeStmt: ReturnType<DatabaseSync["prepare"]>;
+	private forgetSubstrStmt: ReturnType<DatabaseSync["prepare"]>;
+	private keysRangeStmt: ReturnType<DatabaseSync["prepare"]>;
+	private keysSubstrStmt: ReturnType<DatabaseSync["prepare"]>;
+	private entriesRangeStmt: ReturnType<DatabaseSync["prepare"]>;
+	private entriesSubstrStmt: ReturnType<DatabaseSync["prepare"]>;
 	constructor(db: DatabaseSync) {
 		this.db = db;
+		this.getStmt = db.prepare("SELECT value FROM kv WHERE key = ?");
+		this.setStmt = db.prepare("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+		this.forgetRangeStmt = db.prepare("DELETE FROM kv WHERE key >= ? AND key < ?");
+		this.forgetSubstrStmt = db.prepare("DELETE FROM kv WHERE substr(key, 1, ?) = ?");
+		this.keysRangeStmt = db.prepare("SELECT key FROM kv WHERE key >= ? AND key < ? ORDER BY key");
+		this.keysSubstrStmt = db.prepare("SELECT key FROM kv WHERE substr(key, 1, ?) = ? ORDER BY key");
+		this.entriesRangeStmt = db.prepare("SELECT key, value FROM kv WHERE key >= ? AND key < ? ORDER BY key");
+		this.entriesSubstrStmt = db.prepare("SELECT key, value FROM kv WHERE substr(key, 1, ?) = ? ORDER BY key");
 	}
 	get<T = unknown>(key: string): T | undefined {
-		const row = this.db.prepare("SELECT value FROM kv WHERE key = ?").get(key) as any;
+		const row = this.getStmt.get(key) as any;
 		return row ? (parse(row.value) as T) : undefined;
 	}
 	set(key: string, value: unknown): void {
-		this.db.prepare("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, JSON.stringify(value));
+		this.setStmt.run(key, JSON.stringify(value));
 	}
 	/** Remove every entry whose key starts with a prefix. */
 	forget(prefix: string): void {
-		this.db.prepare("DELETE FROM kv WHERE substr(key, 1, ?) = ?").run(prefix.length, prefix);
+		const bound = prefixBound(prefix);
+		if (bound !== undefined) this.forgetRangeStmt.run(prefix, bound);
+		else this.forgetSubstrStmt.run(prefix.length, prefix);
 	}
 	/** The keys that start with a prefix. */
 	keys(prefix: string): string[] {
-		return (this.db.prepare("SELECT key FROM kv WHERE substr(key, 1, ?) = ? ORDER BY key").all(prefix.length, prefix) as any[]).map((r) => r.key);
+		const bound = prefixBound(prefix);
+		const rows = (bound !== undefined ? this.keysRangeStmt.all(prefix, bound) : this.keysSubstrStmt.all(prefix.length, prefix)) as any[];
+		return rows.map((r) => r.key);
+	}
+	/** Every [key, value] entry whose key starts with a prefix, in key order. */
+	entries<T = unknown>(prefix: string): Array<[string, T]> {
+		const bound = prefixBound(prefix);
+		const rows = (bound !== undefined ? this.entriesRangeStmt.all(prefix, bound) : this.entriesSubstrStmt.all(prefix.length, prefix)) as any[];
+		return rows.map((r) => [r.key as string, parse(r.value) as T]);
 	}
 }
 
@@ -272,9 +309,9 @@ export class TaskStore {
 		return this.db.prepare(sql).all(...args, Math.min(q.limit ?? 50, 1000)).map((r) => this.fromRow(r));
 	}
 
-	/** The latest turn of each conversation, or of one conversation: its latest top-level task that is not a message steered into running work. */
+	/** The latest turn of each conversation, or of one conversation: its latest top-level task (or message from another conversation) that is not steered into running work. */
 	latestTurns(agent?: string, session?: string): Task[] {
-		const where = ["parent IS NULL", "json_extract(meta, '$.steered') IS NULL", ...(agent ? ["agent = ?"] : []), ...(session ? ["session = ?"] : [])];
+		const where = ["(parent IS NULL OR kind = 'thread')", "json_extract(meta, '$.steered') IS NULL", ...(agent ? ["agent = ?"] : []), ...(session ? ["session = ?"] : [])];
 		const args = [...(agent ? [agent] : []), ...(session ? [session] : [])];
 		return this.db
 			.prepare(`SELECT * FROM tasks WHERE id IN (SELECT MAX(id) FROM tasks WHERE ${where.join(" AND ")} GROUP BY agent, session)`)
@@ -317,11 +354,11 @@ export class TaskStore {
 		});
 	}
 
-	/** Delete everything said in these conversations of an agent, with all the work they started. */
+	/** Delete everything said in these conversations of an agent, with all the work they started (except messages sent into other named conversations). */
 	forget(agent: string, sessions: string[]): number {
 		if (!sessions.length) return 0;
 		const marks = sessions.map(() => "?").join(", ");
-		const sql = `WITH RECURSIVE gone(id) AS (SELECT id FROM tasks WHERE agent = ? AND session IN (${marks}) UNION SELECT t.id FROM tasks t JOIN gone g ON t.parent = g.id) DELETE FROM tasks WHERE id IN (SELECT id FROM gone)`;
+		const sql = `WITH RECURSIVE gone(id) AS (SELECT id FROM tasks WHERE agent = ? AND session IN (${marks}) UNION SELECT t.id FROM tasks t JOIN gone g ON t.parent = g.id WHERE t.kind != 'thread') DELETE FROM tasks WHERE id IN (SELECT id FROM gone)`;
 		return Number(this.db.prepare(sql).run(agent, ...sessions).changes);
 	}
 
@@ -338,9 +375,9 @@ export class TaskStore {
 		return Number(this.db.prepare(sql).run(agent, ...sessions).changes);
 	}
 
-	/** Delete everything an agent was ever asked, with all the work that started: for an agent that is removed. */
+	/** Delete everything an agent was ever asked, with all the work that started (except messages sent into other agents' named conversations): for an agent that is removed. */
 	forgetAgent(agent: string): number {
-		const sql = "WITH RECURSIVE gone(id) AS (SELECT id FROM tasks WHERE agent = ? UNION SELECT t.id FROM tasks t JOIN gone g ON t.parent = g.id) DELETE FROM tasks WHERE id IN (SELECT id FROM gone)";
+		const sql = "WITH RECURSIVE gone(id) AS (SELECT id FROM tasks WHERE agent = ? UNION SELECT t.id FROM tasks t JOIN gone g ON t.parent = g.id WHERE t.kind != 'thread') DELETE FROM tasks WHERE id IN (SELECT id FROM gone)";
 		return Number(this.db.prepare(sql).run(agent).changes);
 	}
 

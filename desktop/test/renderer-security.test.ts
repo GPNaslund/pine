@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import rehypeSanitize from "rehype-sanitize";
-import { pageCsp, VIEW_CSP } from "../electron/daemon.ts";
+import { pageCsp, pagePermits, VIEW_CSP } from "../electron/daemon.ts";
 import { CLEAN } from "../src/markdown-clean.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -82,8 +82,31 @@ test("CSP and Electron webPreferences isolate renderer and sandbox view frames",
 	assert.match(main, /sandbox:\s*true/);
 	assert.match(main, /nodeIntegration:\s*false/);
 	assert.match(main, /path\.relative\(dist, file\)\.toLowerCase\(\) === "view\.html"/, "case-insensitive view.html CSP check");
+	assert.match(main, /return pagePermits\(permission,/, "Electron permission handler delegates to pagePermits");
 
 	const view = fs.readFileSync(path.join(root, "src/View.tsx"), "utf8");
 	assert.match(view, /<iframe[^>]*src="view\.html"[^>]*sandbox="allow-scripts"/, "view iframe must be sandboxed with allow-scripts only");
 	assert.doesNotMatch(view, /sandbox="[^"]*allow-same-origin/, "view iframe must never allow-same-origin");
+	assert.doesNotMatch(view, /<iframe[^>]*src="view\.html"[^>]*allow=/, "view iframe must not delegate browser features");
+});
+
+test("pagePermits allows only clipboard-sanitized-write and user-initiated fullscreen for the app main frame", () => {
+	const base = { appWindow: true, isMainFrame: true, requestingUrl: "app://pine/", origin: "app://pine" };
+	assert.equal(pagePermits("clipboard-sanitized-write", base), true);
+	assert.equal(pagePermits("fullscreen", base), true);
+	assert.equal(pagePermits("fullscreen", { ...base, requestingUrl: "app://pine/index.html#tab" }), true);
+
+	// Subframes (view.html), non-app windows (agent browser tabs), and other/missing origins are always refused.
+	for (const perm of ["clipboard-sanitized-write", "fullscreen"]) {
+		assert.equal(pagePermits(perm, { ...base, isMainFrame: false }), false, `${perm} must be refused in subframes`);
+		assert.equal(pagePermits(perm, { ...base, appWindow: false }), false, `${perm} must be refused in non-app windows`);
+		assert.equal(pagePermits(perm, { ...base, requestingUrl: "https://example.com/" }), false, `${perm} must be refused on foreign origins`);
+		assert.equal(pagePermits(perm, { ...base, requestingUrl: "" }), false, `${perm} must be refused with empty URL`);
+		assert.equal(pagePermits(perm, { ...base, origin: "" }), false, `${perm} must be refused with empty origin`);
+	}
+
+	// Automatic fullscreen and all sensitive permissions remain refused even for the app's own main frame.
+	for (const refused of ["automatic-fullscreen", "clipboard-read", "media", "display-capture", "geolocation", "notifications", "openExternal", "pointerLock", "fileSystem"]) {
+		assert.equal(pagePermits(refused, base), false, `${refused} must always be refused`);
+	}
 });

@@ -70,14 +70,16 @@ const SYNONYMS: string[][] = [
 	["search", "google", "googling", "lookup", "engine", "websearch", "serp", "duckduckgo", "keenable", "brave"],
 	["approve", "approval", "permission", "confirm", "consent", "ask", "allow", "deny", "dialog", "prompt", "question"],
 	["sandbox", "isolation", "confine", "restrict", "jail", "permission", "access", "bubblewrap", "bwrap", "seccomp", "apparmor"],
-	["conversation", "session", "tab", "chat", "thread"],
+	["conversation", "session", "tab", "chat", "thread", "sibling"],
+	// Thread-to-thread communication: what somebody asks who has not read "ask_conversation".
+	["ask_conversation", "communicate", "collaborate", "coordinate", "sync"],
 	["quote", "quotes", "quoting", "quoted", "cite", "excerpt", "passage", "sentence", "selection", "select", "selected", "highlight"],
 	["group", "groups", "folders", "organise", "organize", "categorise", "categorize", "categories", "sort", "tidy", "order", "arrange"],
 	["theme", "colour", "color", "colorscheme", "appearance", "skin", "dark", "light"],
 	// An agent's `scroll`: what somebody says who saw the conversation move when they sent a message.
 	["scroll", "scrolls", "scrolling", "scrolled", "jump", "jumps", "jumping", "glide", "glides"],
 	["branch", "fork", "split", "offshoot", "copy", "duplicate", "clone", "sidetrack", "tangent"],
-	["worktree", "worktrees", "checkout", "isolated", "collide", "clash", "interfere", "overwrite", "simultaneously"],
+	["worktree", "worktrees", "checkout", "isolated", "collide", "clash", "interfere", "overwrite", "simultaneously", "reenter", "re-enter", "worktreeinclude", "node_modules", "remove_worktree"],
 	// Boards: what somebody who has not heard the word calls agents that share tasks and findings.
 	["board", "blackboard", "kanban", "backlog", "coordinate", "coordination", "collaborate", "claim", "findings"],
 	["swarm", "team", "crew", "fleet", "orchestrate", "orchestrator", "orchestration", "lead", "coordinator", "parallelize", "fan-out"],
@@ -130,7 +132,7 @@ const SYNONYMS: string[][] = [
 	["cache", "cached", "caching", "kv", "slot", "warm", "reread", "reprocess", "reprocessing", "kept", "prefix", "page", "paging"],
 	// Not "redo": it is the opposite of undo, and with it every undo part outranked the parts about /redo.
 	["undo", "revert", "rollback", "rewind", "restore", "checkpoint", "snapshot", "unsend", "mistake"],
-	["taint", "tainted", "outside", "untrusted", "injection", "external", "hostile"],
+	["taint", "tainted", "untaint", "outside", "untrusted", "injection", "external", "hostile"],
 	["trust", "owner", "trusted", "yours"],
 	["scope", "local", "global"],
 	["global", "everyone", "all", "shared", "every"],
@@ -342,7 +344,7 @@ interface Indexed {
 }
 
 /** The names of the tools pine gives its agents, as the manual writes them. */
-const TOOL = /^(?:(?:add|remove)_[a-z_]+|subscribe|unsubscribe|send|schedules|sources|manual|create_agent|update_agent|set_setting|agents|settings|routes|delegate|subagent|request_access|publish_event|state_[gs]et)$/;
+const TOOL = /^(?:(?:add|remove)_[a-z_]+|subscribe|unsubscribe|send|schedules|sources|manual|create_agent|update_agent|set_setting|agents|settings|routes|delegate|subagent|conversations|read_conversation|ask_conversation|set_conversation|request_access|publish_event|state_[gs]et)$/;
 
 /** title, the headings above, code terms, text: how much a hit in each counts, and how strongly its length is held against it. */
 const FIELDS = [

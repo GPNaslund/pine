@@ -5,6 +5,8 @@ import {
 	cleanActiveTabRef,
 	cleanBounds,
 	cleanDockItem,
+	cleanEnvSidebar,
+	cleanEnvSidebars,
 	cleanNewWindowOptions,
 	cleanTabDrag,
 	cleanTabDragEnd,
@@ -13,6 +15,8 @@ import {
 	cleanWindows,
 	fitBounds,
 	MAX_WINDOWS,
+	sidebarOf,
+	withEnvSidebar,
 } from "../electron/window-layout.ts";
 
 test("cleanBounds validates dimensions, rounds finite numbers, and drops invalid coordinates", () => {
@@ -240,4 +244,68 @@ test("cleanWindowLayout persists non-chat dock items, activeItem, codeView, code
 	assert.equal(stripped.layout?.scroll, undefined);
 	assert.deepEqual(stripped.layout?.settings, { section: "agents" });
 	assert.equal(stripped.layout?.codeView, "changes");
+});
+
+test("cleanEnvSidebars, sidebarOf, and withEnvSidebar isolate per-environment sidebar config while keeping window chrome", () => {
+	assert.equal(cleanEnvSidebar(null), undefined);
+	assert.equal(cleanEnvSidebars("nope", []), undefined);
+
+	const cleaned = cleanEnvSidebars(
+		{
+			"": {
+				lens: "work",
+				shown: ["dev", "dev", ""],
+				grouped: { all: "time", "all:dev": "agent", "bad:dev": "folder" },
+				sorted: { "all:dev": "name:up" },
+				filtered: { "all:dev": ["working", "bad!"] },
+				folded: ["section:all:agent:main", "section:all:agent:main"],
+				pinned: ["project:/tmp/app"],
+				named: { "/tmp/app": "App" },
+			},
+			studio: { lens: "all", folded: [] },
+			removed: { lens: "automations", shown: ["ops"], folded: [] },
+			"local:/tmp/other-home": { shown: ["dev"], folded: ["g1"] },
+		},
+		["studio"],
+	);
+	assert.deepEqual(cleaned, {
+		"": {
+			lens: "work" as const,
+			shown: ["dev"],
+			grouped: { all: "time", "all:dev": "agent" },
+			sorted: { "all:dev": "name:up" },
+			filtered: { "all:dev": ["working"] },
+			folded: ["section:all:agent:main"],
+			pinned: ["project:/tmp/app"],
+			named: { "/tmp/app": "App" },
+		},
+		studio: { lens: "all" as const, folded: [] },
+		"local:/tmp/other-home": { shown: ["dev"], folded: ["g1"] },
+	});
+
+	assert.ok(cleaned);
+	const localChrome = {
+		sidebar: true,
+		aside: false,
+		view: true,
+		codeView: "changes" as const,
+		widths: { sidebar: 290, code: 420 },
+		...sidebarOf(cleaned[""]),
+	};
+	// Switching chrome to another environment replaces sidebar fields while keeping window widths and panel state.
+	const studioChrome = withEnvSidebar(localChrome, cleaned.studio);
+	assert.equal(studioChrome.sidebar, true);
+	assert.equal(studioChrome.view, true);
+	assert.equal(studioChrome.codeView, "changes");
+	assert.deepEqual(studioChrome.widths, { sidebar: 290, code: 420 });
+	assert.equal(studioChrome.lens, "all");
+	assert.equal(studioChrome.shown, undefined);
+	assert.equal(studioChrome.grouped, undefined);
+	assert.deepEqual(studioChrome.folded, []);
+
+	// Replacing with no saved sidebar yields fresh sidebar defaults without leaking the previous env.
+	const freshChrome = withEnvSidebar(localChrome, undefined);
+	assert.deepEqual(freshChrome.widths, { sidebar: 290, code: 420 });
+	assert.equal(freshChrome.shown, undefined);
+	assert.deepEqual(freshChrome.folded, []);
 });

@@ -434,10 +434,17 @@ test("sidebar git status tracks folder branch/dirty state and worktree ahead/mer
 	assert.equal(p.store.folderGit(folder)?.added, 1);
 	assert.equal(p.store.folderGit(folder)?.removed, 1);
 
-	// Move into a worktree, make an uncommitted edit first, then commit it and verify worktreeGit updates.
+	// Move into a worktree: untouched, it must not show "merged" in the sidebar.
 	await p.store.openFolder(folder, "main", true);
 	const wt = p.tab();
 	const wtPath = wt.worktree!.path;
+	await p.store.refreshGit(true);
+	const untouched = p.store.worktreeGit("main", wt.session);
+	assert.equal(untouched?.ahead, 0);
+	assert.equal(untouched?.dirty, 0);
+	assert.equal(untouched?.merged, undefined, "a brand-new worktree with no commits must not show merged");
+
+	// Make an uncommitted edit first, then commit it and verify worktreeGit updates.
 	fs.writeFileSync(path.join(wtPath, "src", "index.ts"), "export const answer = 99;\nexport const more = 1;\n");
 	await p.store.refreshGit(true);
 	const whileDirty = p.store.worktreeGit("main", wt.session);
@@ -518,4 +525,97 @@ test("worktreeByDefault defaults to true and follows Settings > General", async 
 	p.store.touch();
 	assert.equal(p.store.worktreeByDefault, true);
 	assert.equal(p.prefs().worktreeByDefault, true);
+});
+
+test("branchOf reports folder and worktree branches, copyText writes the clipboard, and runWorktreeAction merges directly", sandboxed, async (t) => {
+	const folder = repository(t);
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+
+	// Regular git folder tab exposes its checked-out branch once git status loads.
+	const folderTab = await inFolder(p, folder);
+	await p.store.refreshGit(true);
+	await p.until(() => p.store.branchOf(folderTab) === "main", "regular git folder branch");
+	assert.equal(p.store.branchOf(folderTab), "main");
+
+	// Worktree tab exposes its worktree branch immediately.
+	await p.store.openFolder(folder, "main", true);
+	const wtTab = p.tab();
+	const branch = worktreeOf(wtTab)!.branch;
+	assert.equal(p.store.branchOf(wtTab), branch);
+
+	// copyText writes to the clipboard and reports failure cleanly.
+	const copied: string[] = [];
+	const origClipboard = Object.getOwnPropertyDescriptor(globalThis.navigator, "clipboard");
+	Object.defineProperty(globalThis.navigator, "clipboard", {
+		configurable: true,
+		value: { writeText: async (text: string) => void copied.push(text) },
+	});
+	t.after(() => {
+		if (origClipboard) Object.defineProperty(globalThis.navigator, "clipboard", origClipboard);
+		else delete (globalThis.navigator as { clipboard?: unknown }).clipboard;
+	});
+	assert.equal(await p.store.copyText(branch, `Copied ${branch}.`), true);
+	assert.equal(await p.store.copyText(wtTab.folder!, "Copied the path."), true);
+	assert.deepEqual(copied, [branch, wtTab.folder!]);
+
+	// Direct single-worktree action (from the header LocationMenu) merges without opening a picker.
+	gitIn(folder, "checkout", "--", "src/index.ts");
+	const tree = worktreeOf(wtTab)!.path;
+	fs.writeFileSync(path.join(tree, "DIRECT.md"), "direct\n");
+	gitIn(tree, "add", "DIRECT.md");
+	gitIn(tree, "commit", "-qm", "direct");
+	const info = (await p.api.worktree("main", wtTab.session)).worktree!;
+	assert.equal(info.ahead, 1);
+	await p.store.runWorktreeAction("main", wtTab.session, info, "merge", wtTab);
+	assert.equal(p.store.picker, undefined, "merging directly from the header menu opens no picker");
+	assert.equal(fs.readFileSync(path.join(folder, "DIRECT.md"), "utf8"), "direct\n");
+});
+
+test("creating a worktree or folder conversation places it straight under its folder without flashing in No folder", sandboxed, async (t) => {
+	const folder = repository(t);
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const regular = await inFolder(p, folder);
+	p.store.setGroupBy("folder");
+
+	// Fold "No folder" to also verify revealConversation never unfolds it when opening a folder/worktree conversation.
+	p.store.toggleSection("no-folder");
+	assert.equal(p.store.sectionOpen("no-folder"), false);
+
+	const looseFlashes: string[] = [];
+	const extraProjects: string[] = [];
+	const unsub = p.store.subscribe(() => {
+		const view = p.store.folderView();
+		for (const e of view.loose) if (e.c.session !== "main") looseFlashes.push(e.c.session);
+		for (const proj of view.projects) if (!samePlace(proj.folder, folder)) extraProjects.push(proj.folder);
+	});
+	t.after(unsub);
+
+	// 1. New worktree in the folder.
+	await p.store.openFolder(folder, "main", true);
+	const wt = p.tab();
+	assert.deepEqual(looseFlashes, [], "new worktree never flashes in No folder");
+	assert.deepEqual(extraProjects, [], "new worktree never flashes as a separate project");
+	assert.equal(p.store.sectionOpen("no-folder"), false, "No folder stays folded");
+	assert.ok(p.store.folderView().projects[0].entries.some((e) => e.c.session === wt.session && e.c.worktree?.branch.startsWith("pine/")));
+
+	// 2. New plain conversation in the folder.
+	await p.store.openFolder(folder, "main", false, true);
+	const plain = p.tab();
+	assert.deepEqual(looseFlashes, [], "new folder conversation never flashes in No folder");
+	assert.deepEqual(extraProjects, [], "new folder conversation never flashes as a separate project");
+	assert.ok(p.store.folderView().projects[0].entries.some((e) => e.c.session === plain.session));
+
+	// 3. Branching an existing folder conversation into a worktree.
+	p.store.activate(regular);
+	await p.store.submit(regular, mockMsg([{ text: "hello" }], "hi "));
+	await p.until(() => !regular.running.size && regular.items.some((i) => i.t === "answer"), "turn done");
+	await p.store.branch("main", regular.session, undefined, true);
+	const branched = p.tab();
+	assert.notEqual(branched.session, regular.session);
+	assert.deepEqual(looseFlashes, [], "branched worktree never flashes in No folder");
+	assert.deepEqual(extraProjects, [], "branched worktree never flashes as a separate project");
+	assert.equal(p.store.sectionOpen("no-folder"), false, "No folder still stays folded");
+	assert.ok(p.store.folderView().projects[0].entries.some((e) => e.c.session === branched.session && e.c.worktree?.branch.startsWith("pine/")));
 });

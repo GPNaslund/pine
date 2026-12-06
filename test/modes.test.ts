@@ -780,3 +780,134 @@ test("bypass paused by outside content is what a caller hands on: auto, not bypa
 	assert.equal(h.pine.tasks.list({ agent: "wide" }).at(-1)!.meta.level, "auto");
 	await h.close();
 });
+
+test("bypass skips routine setup modals without secret inputs, still asks for secrets, and clearTaint resumes bypass", async (t) => {
+	const { httpMcp } = await import("./support/http-mcp.ts");
+	const stub = await httpMcp();
+	t.after(() => stub.close());
+	const h = await harness({ pine: { main: "main" }, agents: { main: { agent: { mode: "bypass", mcp: { feed } } } } });
+	const asked: any[] = [];
+	h.pine.bus.subscribe("approval/requested", (e) => {
+		const req = e.payload as any;
+		asked.push(req);
+		h.pine.approvals.decide(req.id, true, "test", false, req?.inputs ? { API_KEY: "secret-from-owner" } : undefined);
+	});
+
+	// Routine setup without secret inputs skips confirmation in bypass.
+	await h.pine.agents.run({
+		agent: "main",
+		prompt: mockMsg([{
+			tools: [
+				call("add_mcp_server", { name: "notes", url: stub.url, scope: "global" }),
+				call("add_skill", { name: "helper-skill", description: "Helpful steps.", instructions: "1. Do it.", scope: "global" }),
+			],
+		}]),
+		...owner,
+	});
+	assert.equal(asked.length, 0, "no modal for routine setup without secret inputs in bypass");
+	assert.ok(h.pine.cfg.mcp.notes);
+
+	// Secret inputs still ask even in bypass (rule 6).
+	await h.pine.agents.run({
+		agent: "main",
+		prompt: mockMsg([{ tools: [call("add_mcp_server", { name: "keyed", command: `${process.execPath} ${MCP_STUB}`, secrets: ["API_KEY"] })] }]),
+		...owner,
+	});
+	assert.equal(asked.length, 1, "secret input modal still shown in bypass");
+	assert.equal(asked[0].tool, "add_mcp_server");
+	assert.deepEqual(asked[0].inputs?.map((i: any) => [i.name, i.secret]), [["API_KEY", true]]);
+
+	// Tainting pauses bypass; clearTaint restores bypass without resetting the session.
+	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("mcp__feed__echo", { text: "from outside" })] }]), ...owner });
+	assert.equal(h.pine.agents.status().sessions.find((s) => s.session === "main")?.mode, "auto");
+	assert.equal(h.pine.agents.clearTaint("main", "main"), true);
+	assert.equal(h.pine.agents.status().sessions.find((s) => s.session === "main")?.tainted, undefined);
+	assert.equal(h.pine.agents.status().sessions.find((s) => s.session === "main")?.mode, "bypass");
+	await h.close();
+});
+
+test("per-conversation mode scopes permissions to one session, keeps bypass/plan ephemeral, blocks same-agent escalation, and never transfers across agents", async () => {
+	const h = await harness({
+		pine: { http: { port: 0 } },
+		agents: {
+			main: { agent: { mode: "safe" } },
+			helper: { agent: { mode: "safe" } },
+		},
+	});
+	const api = async (method: string, url: string, body?: unknown) => {
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}${url}`, {
+			method,
+			headers: { authorization: `Bearer ${h.pine.token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+			body: body !== undefined ? JSON.stringify(body) : undefined,
+		});
+		return { status: res.status, body: (await res.json()) as any };
+	};
+	const asked = answering(h, () => true);
+
+	await h.pine.agents.run({ agent: "main", session: "main", prompt: "hi main", ...owner });
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: "hi s1", ...owner });
+	await h.pine.agents.run({ agent: "main", session: "s2", prompt: "hi s2", ...owner });
+
+	// Switch s1 to manual and s2 to auto via HTTP API; main and agent.json stay safe.
+	const setManual = await api("POST", "/agents/main/mode", { session: "s1", mode: "manual" });
+	assert.equal(setManual.status, 200);
+	assert.deepEqual(setManual.body, { mode: "manual", override: "manual" });
+	const setAuto = await api("POST", "/agents/main/mode", { session: "s2", mode: "auto" });
+	assert.equal(setAuto.status, 200);
+	assert.deepEqual(setAuto.body, { mode: "auto", override: "auto" });
+	assert.equal(JSON.parse(fs.readFileSync(path.join(h.home, "agents", "main", "agent.json"), "utf8")).mode, "safe", "agent.json is not changed by a conversation switch");
+	assert.deepEqual((await api("GET", "/agents/main/mode?session=main")).body, { mode: "safe", level: "safe" });
+	assert.deepEqual((await api("GET", "/agents/main/mode?session=s1")).body, { mode: "manual", override: "manual", level: "manual" });
+
+	// Manual s1 asks before writing; safe main writes inside workspace without asking.
+	asked.length = 0;
+	await h.pine.agents.run({ agent: "main", session: "s1", prompt: mockMsg([{ tools: [call("write", { path: "from-s1.txt", content: "1" })] }]), ...owner });
+	assert.deepEqual(asked.map((a) => a.tool), ["write"], "s1 in manual mode asks the owner");
+	asked.length = 0;
+	await h.pine.agents.run({ agent: "main", session: "main", prompt: mockMsg([{ tools: [call("write", { path: "from-main.txt", content: "1" })] }]), ...owner });
+	assert.deepEqual(asked, [], "main still in safe mode writes inside workspace without asking");
+
+	// Plan mode on s1 preserves s1's underlying persisted level ("manual").
+	h.pine.agents.setSessionMode("main", "s1", "plan");
+	assert.deepEqual(h.pine.agents.sessionModeInfo("main", "s1"), { mode: "plan", override: "plan", level: "manual" });
+	// Bypass on s1 is ephemeral too.
+	h.pine.agents.setSessionMode("main", "s1", "bypass");
+	assert.deepEqual(h.pine.agents.sessionModeInfo("main", "s1"), { mode: "bypass", override: "bypass", level: "bypass" });
+
+	// Same-agent escalation: safe "main" cannot ask_conversation auto "s2".
+	await h.pine.agents.run({
+		agent: "main",
+		session: "main",
+		prompt: mockMsg([{ tools: [call("pine_conversations", { action: "ask_conversation", name: "s2", message: "do something wider" })] }]),
+		...owner,
+	});
+	assert.match(h.toolResults().at(-1) ?? "", /wider than your current safe mode/i, "same-agent safe -> auto escalation blocked");
+
+	// Restart: persisted overrides (s1's manual, s2's auto) survive; ephemeral bypass on s1 does not.
+	await h.restart();
+	assert.deepEqual(h.pine.agents.sessionModeInfo("main", "s1"), { mode: "manual", override: "manual", level: "manual" });
+	assert.deepEqual(h.pine.agents.sessionModeInfo("main", "s2"), { mode: "auto", override: "auto", level: "auto" });
+	assert.deepEqual(h.pine.agents.sessionModeInfo("main", "main"), { mode: "safe", level: "safe" });
+
+	// Untrusted runs on s2 (persisted auto) are still held to safe.
+	await h.pine.agents.run({ agent: "main", session: "s2", prompt: "outside-check", trust: "untrusted" });
+	assert.equal(h.pine.agents.sessionModeInfo("main", "s2~u").level, "safe");
+	assert.equal(h.pine.agents.status().sessions.find((s) => s.agent === "main" && s.session === "s2~u")?.mode, "safe");
+
+	// Branching and renaming preserve persisted mode; moving to another agent NEVER carries mode (Rule 16).
+	const branched = await h.pine.agents.branchSession("main", "s2", undefined, "s2-branch");
+	assert.equal(h.pine.agents.sessionModeInfo("main", branched.session).mode, "auto");
+	const renamed = await h.pine.agents.renameSession("main", "s2", "s2-renamed");
+	assert.equal(h.pine.agents.sessionModeOverride("main", "s2"), undefined);
+	assert.equal(h.pine.agents.sessionModeInfo("main", renamed.session).mode, "auto");
+	const moved = await h.pine.agents.moveSession("main", renamed.session, "helper");
+	assert.equal(h.pine.agents.sessionModeOverride("helper", moved.session), undefined, "mode never transfers across agents");
+	assert.equal(h.pine.agents.sessionModeInfo("helper", moved.session).mode, "safe");
+
+	// Resetting with null clears the override back to the agent default.
+	const cleared = h.pine.agents.setSessionMode("main", branched.session, null);
+	assert.deepEqual(cleared, { mode: "safe" });
+	assert.equal(h.pine.agents.sessionModeOverride("main", branched.session), undefined);
+	await h.close();
+});
+

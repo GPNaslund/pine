@@ -165,8 +165,10 @@ text keeps the form's font, items in a row stay apart enough to read as several.
 
 **Quiet over busy.** Nothing draws attention it has not earned: no focus ring where focus is
 always, no thick 3px translucent glow rings on focus (keyboard focus uses a crisp 1px border or
-ring in `--ring`, enforced in `src/index.css` so stock `components/ui/` stays untouched), and what
-runs all the time costs nearly nothing to draw
+ring in `--ring`, enforced in `src/index.css` so stock `components/ui/` stays untouched), no
+solid accent-filled badges shouting beside titles or log lines (badges sit on `--secondary` with
+`--primary` or `--muted-foreground` text like the sidebar's `merged` pill, keeping `StatusMark`'s
+unread dot solid), and what runs all the time costs nearly nothing to draw
 (a stepped fade rather than a shimmer that repaints every frame: measure it).
 
 **Content is not chrome.** The theme colours the app, not what the app shows: a QR code, a web
@@ -186,7 +188,7 @@ changes them everywhere at once.
 | A click on a line with a chevron (an agent, a folder, a worktree, a group, a title) | It folds what is under it. It never opens or starts anything |
 | An agent with only its own conversation | One line, without a chevron: there is nothing to fold, so the line is that conversation and a click opens it |
 | A click on a row | It opens that conversation, or that automation |
-| A plus | A new conversation in that place: with that agent, in that group, in that folder. Never a menu, never "add to" |
+| A plus | A new conversation in that place: with that agent, in that group, in that folder (on a git repository folder, with an "As worktree" option checked by default per Settings > General; never "add to") |
 | More (`⋯`), shown with the pointer or the keyboard on a line or a row | That thing's menu, and the same menu as its right click. Nothing is reachable by right click alone |
 | A thing's menu | The same wherever the thing shows (an agent on its line, in the picker, as the picker), and never missing in one grouping or scope |
 | A star | Pinned by the owner. Nothing else carries one |

@@ -77,11 +77,12 @@ export interface Prefs {
 	storage?: Record<string, string>;
 }
 
+export type { NotifyAction, NotifyOptions } from "../electron/notifications.ts";
 export type { Update, UpdaterState } from "../electron/updates.ts";
 export type { WindowAppearance, WindowAppearanceSupport, WindowMaterial } from "../electron/window-appearance.ts";
-export type { ChromeLayout, NewWindowOptions, WindowAttachment, WindowDraft, WindowLayout, WindowQuote, WindowTabRef, WindowWidths } from "../electron/window-layout.ts";
+export type { ChromeLayout, EnvSidebar, NewWindowOptions, WindowAttachment, WindowDraft, WindowLayout, WindowQuote, WindowTabRef, WindowWidths } from "../electron/window-layout.ts";
 import type { WindowAppearance, WindowAppearanceSupport } from "../electron/window-appearance.ts";
-import type { ChromeLayout, WindowDraft, WindowLayout, WindowTabRef } from "../electron/window-layout.ts";
+import type { ChromeLayout, EnvSidebar, WindowDraft, WindowLayout, WindowTabRef } from "../electron/window-layout.ts";
 
 /** What the bridge's `state()` answers when the page starts. */
 export interface AppState {
@@ -143,6 +144,8 @@ export interface AppState {
 	windowLayout?: WindowLayout;
 	/** Desktop-only: fallback chrome layout (sidebar, aside, view, order, widths, folded) for a newly opened window. */
 	chromeLayout?: ChromeLayout;
+	/** Desktop-only: saved per-environment sidebar configs (`host ?? ""` -> `EnvSidebar`), restored when switching environments. */
+	envSidebars?: Record<string, EnvSidebar>;
 	/** Desktop-only: open on the NoTab screen instead of loading the daemon's /ui/tabs. */
 	noTab?: boolean;
 	/** Desktop-only: open directly with this single conversation tab. */
@@ -178,7 +181,7 @@ export type WindowCalls = "newWindow" | "closeWindow" | "windowLayout" | "onOpen
  * The bridge as the page sees it: the preload script's, or a stand-in of the same shape (the
  * preview's, the mobile app's, the web client's).
  */
-export type PageBridge = Omit<Bridge, "state" | "mediaBase" | "termFocus" | "localDaemons" | "wslDistros" | "wslInstall" | "appMenu" | "contextMenu" | AccessCalls | UpdateCalls | BrowserCalls | WindowCalls> & Partial<Pick<Bridge, AccessCalls | UpdateCalls | BrowserCalls | WindowCalls>> & {
+export type PageBridge = Omit<Bridge, "state" | "mediaBase" | "termFocus" | "localDaemons" | "wslDistros" | "wslInstall" | "appMenu" | "contextMenu" | "copyImage" | "copyFile" | "download" | AccessCalls | UpdateCalls | BrowserCalls | WindowCalls> & Partial<Pick<Bridge, AccessCalls | UpdateCalls | BrowserCalls | WindowCalls>> & {
 	state: () => Promise<AppState>;
 	onPrefs?: (fn: (prefs: Prefs) => void) => () => void;
 	/** Other running local pine daemons on this computer, discovered via `pine list --json`. The desktop app's only. */
@@ -197,6 +200,10 @@ export type PageBridge = Omit<Bridge, "state" | "mediaBase" | "termFocus" | "loc
 	 */
 	appMenu?: Bridge["appMenu"];
 	contextMenu?: Bridge["contextMenu"];
+	copyImage?: Bridge["copyImage"];
+	copyFile?: Bridge["copyFile"];
+	/** Downloads a file or ZIP archive from an allowed daemon download endpoint (desktop app and web client). */
+	download?: Bridge["download"];
 	/**
 	 * Where the daemon's pictures, video and sound are fetched from, set by a bridge whose page
 	 * fetches them from another address than the app's scheme (the mobile app's, on its own origin; the web client's, whose page asks its bridge for the bytes).
@@ -255,6 +262,13 @@ export type PageBridge = Omit<Bridge, "state" | "mediaBase" | "termFocus" | "loc
 	 * which offers it where it says `canOpenApp`.
 	 */
 	openApp?: () => Promise<void>;
+	/**
+	 * The first `AppState` when the bridge read it before the page mounted (the web client's
+	 * `page-install.ts` and the mobile app's `install.ts`, which read `state()` up front): hydrated
+	 * synchronously on frame 1 so the page never flashes an unpaired skeleton, and consumed once by
+	 * `boot()`.
+	 */
+	readonly initialState?: AppState;
 };
 
 export const bridge = window.pine;

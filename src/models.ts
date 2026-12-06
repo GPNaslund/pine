@@ -347,6 +347,8 @@ export interface NewServer {
 	models: ServerModel[];
 	/** For models whose context the server does not say. */
 	context?: number;
+	/** Overrides what the server says about images. */
+	images?: boolean;
 	/** Overrides what the server says about thinking. */
 	reasoning?: boolean;
 }
@@ -369,15 +371,16 @@ export function checkContext(context: number | undefined): void {
 }
 
 /** A model's entry in models.json, as pine writes it for a model server of the owner's own. */
-function modelEntry(m: ServerModel, context: number, reasoningOverride?: boolean) {
+function modelEntry(m: ServerModel, context: number, reasoningOverride?: boolean, imagesOverride?: boolean) {
 	const reasoning = reasoningOverride ?? m.reasoning;
+	const images = imagesOverride ?? m.images;
 	// Where the server said which levels the model knows, the level chosen in pine is the one it gets.
 	const mapped = reasoning && m.efforts !== undefined;
 	return {
 		id: m.id,
 		contextWindow: context,
 		maxTokens: Math.min(8192, Math.floor(context / 2)),
-		input: m.images ? ["text", "image"] : ["text"],
+		input: images ? ["text", "image"] : ["text"],
 		...(reasoning ? { reasoning: true } : {}),
 		...(mapped ? { thinkingLevelMap: effortMap(m.efforts!) } : {}),
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -396,7 +399,7 @@ export function addModelServer(home: string, server: NewServer): string[] {
 		baseUrl: server.baseUrl,
 		api: "openai-completions",
 		apiKey: server.key ? `$${modelKeyName(server.name)}` : "none",
-		models: server.models.map((m) => modelEntry(m, server.context ?? m.contextWindow!, server.reasoning)),
+		models: server.models.map((m) => modelEntry(m, server.context ?? m.contextWindow!, server.reasoning, server.images)),
 	};
 	// Checked before anything is written: the key of a server that is there must not be touched.
 	const there = read(() => JSON.parse(fs.readFileSync(modelsFile(home), "utf8")).providers, undefined) ?? {};

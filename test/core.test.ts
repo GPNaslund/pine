@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { ConfigError, effectiveMcp, loadConfig } from "../src/config.ts";
 import { Limiter } from "../src/limiter.ts";
-import { openDb, TaskStore } from "../src/store.ts";
+import { Kv, openDb, TaskStore } from "../src/store.ts";
 import { parseCron } from "../src/timers.ts";
 import { callTiming, matchWhen, parseDuration, render, renderDeep, speedOf, speedText, topicMatches } from "../src/util.ts";
 import { harness, sleep } from "./support/harness.ts";
@@ -54,6 +54,43 @@ test("the limiter orders by priority and lends a slot while a run waits for othe
 	assert.equal(lim.stats.active, 1);
 	parent.release();
 	assert.equal(lim.stats.active, 0);
+});
+
+test("the limiter applies a new limit live: raising wakes waiting runs in priority order and lowering holds them until below the new limit", async () => {
+	const lim = new Limiter(1);
+	const order: string[] = [];
+	const first = await lim.acquire(0);
+	const low = lim.acquire(0).then((s) => (order.push("low"), s));
+	const high = lim.acquire(10).then((s) => (order.push("high"), s));
+	const mid = lim.acquire(5).then((s) => (order.push("mid"), s));
+	assert.deepEqual(lim.stats, { active: 1, waiting: 3, max: 1 });
+
+	// Raising from 1 to 3 wakes the two highest-priority waiters immediately.
+	lim.setMax(3);
+	const [sHigh, sMid] = await Promise.all([high, mid]);
+	assert.deepEqual(order, ["high", "mid"]);
+	assert.deepEqual(lim.stats, { active: 3, waiting: 1, max: 3 });
+
+	// Lowering below active holds the remaining waiter until active drops below the new limit.
+	lim.setMax(1);
+	assert.deepEqual(lim.stats, { active: 3, waiting: 1, max: 1 });
+	first.release();
+	assert.deepEqual(lim.stats, { active: 2, waiting: 1, max: 1 });
+	sHigh.release();
+	assert.deepEqual(lim.stats, { active: 1, waiting: 1, max: 1 });
+	sMid.release();
+	const sLow = await low;
+	assert.deepEqual(order, ["high", "mid", "low"]);
+	assert.deepEqual(lim.stats, { active: 1, waiting: 0, max: 1 });
+	sLow.release();
+
+	// Non-positive values clamp to 1; non-finite values are ignored.
+	lim.setMax(0);
+	assert.equal(lim.stats.max, 1);
+	lim.setMax(4);
+	lim.setMax(Number.NaN);
+	lim.setMax(Number.POSITIVE_INFINITY);
+	assert.equal(lim.stats.max, 4);
 });
 
 test("configuration problems are reported together and name the file", async () => {
@@ -213,4 +250,40 @@ test("renaming a conversation or agent updates meta.board on stored tasks", (t) 
 	assert.deepEqual(tasks.get(agentChain.id)!.meta, { board: "scholar:notes", chain: ["scholar", "main"], notify: { agent: "scholar", session: "notes" } });
 	assert.equal(tasks.get(otherAgent.id)!.meta.board, "scholar:work");
 	assert.equal(tasks.get(sessionNamedHelper.id)!.meta.board, "main:helper", "a session named like the renamed agent is untouched");
+});
+
+test("Kv prefix range scans (keys, entries, forget) match exact prefixes across ASCII, adjacent bytes, and Unicode", (t) => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pine-kv-"));
+	const db = openDb(dir);
+	t.after(() => {
+		db.close();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+	const kv = new Kv(db);
+	kv.set("a:1", 1);
+	kv.set("a:2", { ok: true });
+	kv.set("a;other", 3);
+	kv.set("b:1", 4);
+	kv.set("α:1", "greek");
+	kv.set("α;2", "other");
+	kv.set("🚀:1", "emoji");
+	kv.set("🚀;2", "emoji-other");
+
+	assert.deepEqual(kv.keys("a:").sort(), ["a:1", "a:2"]);
+	assert.deepEqual(kv.entries("a:").sort((x, y) => x[0].localeCompare(y[0])), [["a:1", 1], ["a:2", { ok: true }]]);
+	assert.deepEqual(kv.keys("α:"), ["α:1"]);
+	assert.deepEqual(kv.entries("α:"), [["α:1", "greek"]]);
+	assert.deepEqual(kv.keys("🚀:"), ["🚀:1"]);
+	assert.deepEqual(kv.entries("🚀:"), [["🚀:1", "emoji"]]);
+	assert.equal(kv.keys("").length, 8);
+	assert.equal(kv.entries("").length, 8);
+
+	kv.forget("a:");
+	assert.deepEqual(kv.keys("a:"), []);
+	assert.equal(kv.get("a;other"), 3, "adjacent prefix byte is untouched");
+	assert.equal(kv.get("b:1"), 4);
+
+	kv.forget("🚀:");
+	assert.deepEqual(kv.keys("🚀:"), []);
+	assert.equal(kv.get("🚀;2"), "emoji-other");
 });

@@ -6,7 +6,7 @@ import { ConfigError, defaultHome, delegatesText, effectiveMcp, loadConfig, main
 import { audit, levelOf } from "./security.ts";
 import { pineManual, showRead, showSearch } from "./manual.ts";
 import { modelKeys } from "./models.ts";
-import { allSkills, allUnreadSkills, listSkills } from "./skills.ts";
+import { allSkillsWithExtensions, allUnreadSkills, listAllSkills } from "./skills.ts";
 import { whenText } from "./timers.ts";
 import { expandHome, since } from "./util.ts";
 
@@ -24,7 +24,7 @@ Start here
   pine login <provider>           sign in to a model provider (OpenCode, Claude, ChatGPT, ...);
                                   brave or keenable: a key for the agents' web search
   pine logout <provider>
-  pine model add <name> <address> [--context tokens] [--reasoning | --no-reasoning]
+  pine model add <name> <address> [--context tokens] [--images | --no-images] [--reasoning | --no-reasoning]
                                   add a model server of your own (llama.cpp, vLLM, LM Studio, ...): pine asks
                                   the server which models it has, and for a key if it wants one
   pine model list | pine model remove <name>
@@ -140,7 +140,7 @@ function parseArgs(argv: string[]) {
 		const a = argv[i];
 		if (a === "-f") flags.follow = true;
 		else if (a.startsWith("--no-")) flags[a.slice(5)] = false;
-		else if (a.startsWith("--")) flags[a.slice(2)] = argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") && !["follow", "json", "api-key", "oauth", "taints", "offline", "always", "separate", "fresh", "global", "yes", "keep-files", "network", "keep", "detach-stdin", "next", "release", "check"].includes(a.slice(2)) ? argv[++i] : true;
+		else if (a.startsWith("--")) flags[a.slice(2)] = argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") && !["follow", "json", "api-key", "oauth", "taints", "offline", "always", "separate", "fresh", "global", "yes", "keep-files", "network", "keep", "detach-stdin", "next", "release", "check", "images", "reasoning"].includes(a.slice(2)) ? argv[++i] : true;
 		else rest.push(a);
 	}
 	return { flags, rest };
@@ -658,12 +658,8 @@ async function main(): Promise<void> {
 		return runTui(cfg, { folder, worktree: typeof flags.worktree === "string" ? flags.worktree : flags.worktree === true ? true : undefined });
 	}
 
-	if ((cmd === "login" || cmd === "logout") && (rest[0] === "brave" || rest[0] === "keenable")) {
-		// A key for web search (src/search.ts), not a model provider.
+	if ((cmd === "login" || cmd === "logout") && (rest[0] === "brave" || rest[0] === "keenable" || rest[0] === "typesafe")) {
 		const { readSecret } = await import("./login.ts");
-		const { SEARCH, signInSearch, signOutSearch } = await import("./search.ts");
-		const engine = rest[0];
-		const s = SEARCH[engine];
 		const daemon = async (pathname: string, body: unknown) => {
 			try {
 				const api = client(cfg);
@@ -675,41 +671,28 @@ async function main(): Promise<void> {
 				return false;
 			}
 		};
+		if (rest[0] === "typesafe") {
+			const { signInTypesafe, signOutTypesafe, TYPESAFE } = await import("./decisions.ts");
+			if (cmd === "login") {
+				const key = (await readSecret(`TypeSafe API key (from ${TYPESAFE.console})`)).trim();
+				if (!(await daemon("/decisions/typesafe", { key }))) await signInTypesafe(cfg, key);
+				out("Signed in to TypeSafe. Add Jev as a decision model in Settings > Models, or ask the main agent.");
+			} else {
+				if (!(await daemon("/decisions/typesafe/remove", {}))) signOutTypesafe(cfg);
+				out("Signed out of TypeSafe.");
+			}
+			return;
+		}
+		const { SEARCH, signInSearch, signOutSearch } = await import("./search.ts");
+		const engine = rest[0];
+		const s = SEARCH[engine];
 		if (cmd === "login") {
 			const key = (await readSecret(`${s.name} API key (from ${s.console})`)).trim();
-			// A running daemon takes it at once; without one it is written here and read at the next start.
 			if (!(await daemon("/search/key", { engine, key }))) await signInSearch(cfg, engine, key);
 			out(`Web search can use ${s.name} now, for all agents.`);
 		} else {
 			if (!(await daemon("/search/key/remove", { engine }))) signOutSearch(cfg, engine);
 			out(`pine's ${s.name} key is gone; web search goes on without it.`);
-		}
-		return;
-	}
-
-	if ((cmd === "login" || cmd === "logout") && rest[0] === "typesafe") {
-		// TypeSafe is no model provider of pi's: its key is for decision models (src/decisions.ts).
-		const { readSecret } = await import("./login.ts");
-		const { signInTypesafe, signOutTypesafe, TYPESAFE } = await import("./decisions.ts");
-		const daemon = async (pathname: string, body: unknown) => {
-			try {
-				const api = client(cfg);
-				if (!(await fetch(`${api.base}/health`, { signal: AbortSignal.timeout(800) })).ok) return false;
-				await api.post(pathname, body);
-				return true;
-			} catch (e) {
-				if (e instanceof Error && !/fetch failed|ECONNREFUSED|aborted|timeout/i.test(e.message)) throw e;
-				return false;
-			}
-		};
-		if (cmd === "login") {
-			const key = (await readSecret(`TypeSafe API key (from ${TYPESAFE.console})`)).trim();
-			// A running daemon takes it at once; without one it is written here and read at the next start.
-			if (!(await daemon("/decisions/typesafe", { key }))) await signInTypesafe(cfg, key);
-			out("Signed in to TypeSafe. Add Jev as a decision model in Settings > Models, or ask the main agent.");
-		} else {
-			if (!(await daemon("/decisions/typesafe/remove", {}))) signOutTypesafe(cfg);
-			out("Signed out of TypeSafe.");
 		}
 		return;
 	}
@@ -771,7 +754,7 @@ async function main(): Promise<void> {
 		}
 		if (sub === "add") {
 			const [name, address] = rest;
-			if (!name || !address) throw new Error("usage: pine model add <name> <address> [--context tokens] [--reasoning | --no-reasoning]\n       for example: pine model add studio http://127.0.0.1:8080");
+			if (!name || !address) throw new Error("usage: pine model add <name> <address> [--context tokens] [--images | --no-images] [--reasoning | --no-reasoning]\n       for example: pine model add studio http://127.0.0.1:8080");
 			const baseUrl = serverUrl(address);
 			const { knownProviders, readSecret } = await import("./login.ts");
 			checkServerName(name, await knownProviders(cfg));
@@ -785,7 +768,7 @@ async function main(): Promise<void> {
 				if (look.locked) throw new Error("the server did not accept that key; nothing was added");
 			}
 			const context = flags.context === undefined ? undefined : Number(flags.context);
-			const models = addModelServer(cfg.home, { name, baseUrl, key, models: look.models, context, reasoning: typeof flags.reasoning === "boolean" ? flags.reasoning : undefined });
+			const models = addModelServer(cfg.home, { name, baseUrl, key, models: look.models, context, images: typeof flags.images === "boolean" ? flags.images : undefined, reasoning: typeof flags.reasoning === "boolean" ? flags.reasoning : undefined });
 			const live = await refreshed();
 			out(`Added "${name}" at ${baseUrl}`);
 			for (const m of listModelServers(cfg.home).find((s) => s.name === name)?.models ?? []) out(`    ${name}/${m.id}  ${sized(m)}`);
@@ -812,7 +795,7 @@ async function main(): Promise<void> {
 	}
 
 	if (cmd === "skills") {
-		const list = allSkills(cfg);
+		const list = await allSkillsWithExtensions(cfg);
 		const unread = allUnreadSkills(cfg);
 		const cannot = () => {
 			if (!unread.length) return;
@@ -822,7 +805,7 @@ async function main(): Promise<void> {
 		if (!list.length && unread.length) return cannot();
 		if (!list.length) return out("no skills yet. An agent writes one when you ask it to (\"make a skill for this\"), or put a folder with a SKILL.md into the skills folder of pine's home or of an agent; see docs/references/agents.md");
 		for (const s of list) {
-			out(`${s.name}  ${s.scope === "global" ? "all agents" : s.scope === "agent" ? `agent ${s.agent}` : `conversation ${s.session} of ${s.agent}`}${s.managed ? "" : s.own ? "  [in a skill folder of the agent, which it edits itself]" : "  [yours, from the configuration]"}`);
+			out(`${s.name}  ${s.scope === "global" ? "all agents" : s.scope === "agent" ? `agent ${s.agent}` : `conversation ${s.session} of ${s.agent}`}${s.managed ? "" : s.own ? "  [in a skill folder of the agent, which it edits itself]" : s.fromExtension ? `  [from extension ${s.fromExtension}]` : "  [yours, from the configuration]"}`);
 			out(`    ${s.description}`);
 			out(`    ${s.dir}`);
 		}
@@ -880,7 +863,7 @@ async function main(): Promise<void> {
 			if (Object.values(effectiveMcp(cfg, a)).some((s) => s.pine === "computer")) {
 				out(`  apps       ${!(await import("./computer.ts")).hasDesktop() ? (process.platform === "linux" ? "not here: app control works on Linux with an X11 desktop (DISPLAY set, not Wayland)" : "not on this system: app control works on macOS, Windows and Linux with X11") : !unsandboxed(levelOf(a)) ? "no: app control is for an agent in auto or bypass mode, which works with your whole account" : `it can operate the apps on this ${process.platform === "darwin" ? "Mac" : "computer"} in your own conversations; you are asked once per app`}`);
 			}
-			out(`  skills     ${listSkills(cfg, a, "main").map((s) => s.name).join(", ") || "none"}`);
+			out(`  skills     ${(await listAllSkills(cfg, a, "main")).map((s) => s.name).join(", ") || "none"}`);
 			out(`  delegates  ${delegatesText(cfg, a)}; sub-agents ${a.subagents.enabled ? `up to ${a.subagents.maxParallel}` : "off"}`);
 			out(`  mode       ${a.mode}`);
 			// What that means for this agent, so that nobody has to read code to know.

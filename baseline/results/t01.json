@@ -53,7 +53,7 @@
         "value": false
       }
     ],
-    "ms": 721
+    "ms": 714
   },
   {
     "id": "A2",
@@ -73,7 +73,7 @@
         "value": 1
       }
     ],
-    "ms": 118
+    "ms": 115
   },
   {
     "id": "A3",
@@ -90,7 +90,7 @@
         }
       }
     ],
-    "ms": 21
+    "ms": 11
   },
   {
     "id": "A4",
@@ -99,11 +99,11 @@
     "findings": [
       {
         "label": "session file a",
-        "value": "<agentDir>/sessions/2026-11-25T21-48-24-059Z_01a214ae-687b-747d-b1fe-c57ccc293d40.jsonl"
+        "value": "<agentDir>/sessions/2026-12-06T01-50-30-920Z_01a2490b-aa08-7084-9838-bee7a51b468b.jsonl"
       },
       {
         "label": "session file b",
-        "value": "<agentDir>/sessions/2026-11-25T21-48-24-060Z_01a214ae-687c-747d-b1fe-c57e535ba22c.jsonl"
+        "value": "<agentDir>/sessions/2026-12-06T01-50-30-921Z_01a2490b-aa09-7084-9838-bee9fcbaea73.jsonl"
       },
       {
         "label": "jsonl entry types",
@@ -121,13 +121,13 @@
         "value": {
           "type": "session",
           "version": 3,
-          "id": "01a214ae-687b-747d-b1fe-c57ccc293d40",
-          "timestamp": "2026-11-25T21:48:24.059Z",
-          "cwd": "/private/var/folders/p_/7h2d2cr50rzbcy7cntnrpsyr0000gn/T/pi-baseline-W4YQ4n/multicwd/repos/persist-a"
+          "id": "01a2490b-aa08-7084-9838-bee7a51b468b",
+          "timestamp": "2026-12-06T01:50:30.920Z",
+          "cwd": "/private/var/folders/p_/7h2d2cr50rzbcy7cntnrpsyr0000gn/T/pi-baseline-fert6h/multicwd/repos/persist-a"
         }
       }
     ],
-    "ms": 9
+    "ms": 7
   },
   {
     "id": "A5",
@@ -140,23 +140,23 @@
           "1": {
             "ms": 8,
             "rssMB": 0,
-            "heapMB": 0
+            "heapMB": -0.1
           },
           "10": {
-            "ms": 18,
-            "rssMB": 0.2,
-            "heapMB": 0.5
+            "ms": 20,
+            "rssMB": 0,
+            "heapMB": 0.3
           },
           "50": {
-            "ms": 42,
-            "rssMB": 2.4,
-            "heapMB": 2.7
+            "ms": 50,
+            "rssMB": 9.9,
+            "heapMB": 1.8
           }
         }
       },
       {
         "label": "50 concurrent prompts wall ms (model delay 200 ms)",
-        "value": 251
+        "value": 249
       },
       {
         "label": "peak concurrent model requests",
@@ -167,7 +167,7 @@
         "value": true
       }
     ],
-    "ms": 309
+    "ms": 306
   },
   {
     "id": "A6",

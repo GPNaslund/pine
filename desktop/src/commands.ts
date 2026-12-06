@@ -60,6 +60,13 @@ export const COMMANDS: Command[] = [
 	},
 	{ name: "unpin", title: "Unpin conversation", about: "Let pine remove this conversation after it goes unused for a while", chat: true, run: (_a, tab) => (chat(tab) ? store.pin(tab!, false) : undefined) },
 	{ name: "reset", title: "Start over", about: "Forget this conversation and start fresh", chat: true, run: menu("reset") },
+	{
+		name: "untaint", title: "Trust thread", about: "Clear this conversation's outside-content mark without resetting it", chat: true,
+		run: async (_a, tab) => {
+			const t = chat(tab);
+			if (t) await store.untaint(t.agent, t.session);
+		},
+	},
 	{ name: "undo", title: "Undo last message", about: "Restore the files the agent changed and put your message back in the message box", keys: "⇧⌘Z", chat: true, run: menu("undo") },
 	{ name: "branch", title: "Branch conversation", about: "Continue in a new conversation that starts as a copy of this one, which stays unchanged. You can also branch from one of your messages. --worktree puts the new conversation in a separate worktree", hint: "[--worktree]", chat: true, run: (args) => store.command(/(^|\s)(--worktree|-w)(\s|$)/.test(args) ? "branch-worktree" : "branch") },
 	{ name: "worktree", title: "Worktree", about: "Work in a separate checkout of the folder's repository, apart from other conversations. In a worktree, this merges, updates or discards it", chat: true, run: menu("worktree") },
@@ -105,28 +112,26 @@ export const COMMANDS: Command[] = [
 		},
 	},
 	{
-		name: "reasoning", title: "Reasoning", about: "How much this agent's model thinks before answering", hint: `[${REASONING.join("|")}]`, chat: true,
+		name: "reasoning", title: "Reasoning", about: "Show or switch this conversation's reasoning level", hint: `[${REASONING.join("|")}|default]`, chat: true,
 		run: async (args, tab) => {
 			const t = chat(tab);
 			if (!t) return;
 			const level = args.trim().toLowerCase();
 			if (!level) return store.pickReasoning(t);
-			if (!REASONING.includes(level)) return store.flash(`Reasoning must be one of ${REASONING.join(", ")}.`, "bad");
-			if (await store.attempt(() => api.setThinking(t.agent, level))) {
-				const info = store.agent(t.agent);
-				if (info) info.thinking = level;
-				store.touch();
-			}
+			if (level === "default") return store.setReasoning(t, null);
+			if (!REASONING.includes(level)) return store.flash(`Reasoning must be one of ${REASONING.join(", ")}, or default.`, "bad");
+			return store.setReasoning(t, level);
 		},
 	},
 	{
-		name: "mode", title: "Mode", about: "How much this agent may do without asking", hint: "[auto|safe|manual|bypass|plan]", keys: "⇧⌘P", chat: true,
+		name: "mode", title: "Mode", about: "Show or switch this conversation's mode", hint: "[auto|safe|manual|bypass|plan|default]", keys: "⇧⌘P", chat: true,
 		run: (args, tab) => {
 			const t = chat(tab);
 			if (!t) return;
 			const mode = args.trim().toLowerCase();
 			if (!mode) return store.pickMode(t);
-			if (!MODES.some((m) => m.value === mode)) return store.flash("Modes: auto, safe, plan, manual, bypass.", "bad");
+			if (mode === "default") return store.setMode(t, null);
+			if (!MODES.some((m) => m.value === mode)) return store.flash("Modes: auto, safe, plan, manual, bypass, or default.", "bad");
 			return store.setMode(t, mode);
 		},
 	},
@@ -290,6 +295,7 @@ async function answer(args: string, allow: boolean): Promise<void> {
 /** Run what was typed after a slash. */
 export async function runSlash(text: string, tab: Tab | undefined): Promise<void> {
 	const [name, ...rest] = text.trim().split(/\s+/);
+	if (/^skill:(?:[^\s]*:)?$/i.test(name)) return store.flash("Name a skill after /skill:, for example /skill:tdd or /skill:<pack>:<name>.", "warn");
 	const cmd = COMMANDS.find((c) => c.name === name.toLowerCase());
 	if (!cmd) return store.flash(`There is no command /${name}. Type / to see them.`, "bad");
 	try {

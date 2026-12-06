@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { SHARED_FILES } from "./config.ts";
 import { bin, findTools, helperArgv, helperBase, helperPath, isInside, realish } from "./security.ts";
+import type { ZipEntry } from "./zip.ts";
 
 // What a UI shows beside a conversation: the files of the folder it works in, and what changed
 // there according to git. Everything here only reads. None of it reaches a model.
@@ -89,7 +90,7 @@ export interface GitBrief {
 	added?: number;
 	/** Uncommitted deleted lines (tracked diff), present when > 0. */
 	removed?: number;
-	/** Worktree only: nothing remains to merge into its base. */
+	/** Worktree only: had commits of its own that are now merged into its base. */
 	merged?: boolean;
 	/** Worktree only: the checkout folder is gone from disk. */
 	gone?: boolean;
@@ -373,6 +374,7 @@ export interface Entry {
 export function listDir(root: string, rel: string): { entries: Entry[]; more: boolean } | undefined {
 	const dir = inside(root, rel);
 	if (!dir) return undefined;
+	const base = realish(root);
 	let names: fs.Dirent[];
 	try {
 		names = fs.readdirSync(dir, { withFileTypes: true });
@@ -386,7 +388,8 @@ export function listDir(root: string, rel: string): { entries: Entry[]; more: bo
 		try {
 			const stat = fs.statSync(full);
 			// A link that leads out of the folder is not shown as part of it.
-			if (!inside(root, path.relative(realish(root), full))) continue;
+			const target = realish(full);
+			if (target !== base && !isInside(base, target)) continue;
 			entries.push({ name: d.name, dir: stat.isDirectory(), size: stat.isDirectory() ? 0 : stat.size });
 		} catch {
 			// a broken link
@@ -774,4 +777,164 @@ export async function changeFiles(root: string, change: FileChange, keep: string
 		default:
 			throw new Error('op: "folder", "file", "rename", "copy", "move" or "delete"');
 	}
+}
+
+/** Total uncompressed bytes and files allowed in one owner download over the control API. */
+export const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
+export const MAX_DOWNLOAD_FILES = 2000;
+
+export class DownloadError extends Error {
+	status: number;
+	constructor(status: number, message: string) {
+		super(message);
+		this.status = status;
+	}
+}
+
+export type DownloadPlan =
+	| { kind: "file"; path: string; name: string; size: number }
+	| { kind: "zip"; name: string; entries: ZipEntry[]; totalBytes: number };
+
+const formatMb = (bytes: number) => {
+	const mb = bytes / (1024 * 1024);
+	return mb >= 10 ? `${Math.round(mb)} MB` : `${mb.toFixed(1)} MB`;
+};
+
+function cleanRel(raw: unknown): string {
+	if (typeof raw !== "string" || !raw.trim() || raw.includes("\0") || /^[\\/]/.test(raw)) throw new DownloadError(400, "invalid path");
+	const parts = raw.split(/[\\/]+/).filter((p) => p && p !== ".");
+	if (!parts.length || parts.some((p) => p === "..")) throw new DownloadError(400, "invalid path");
+	return parts.join("/");
+}
+
+/**
+ * Resolve one or more selected files/folders inside `root` into either a single-file stream or a
+ * ZIP archive plan. Enforces root containment (`inside`), deduplicates overlapping selections (a
+ * folder plus files inside it), skips `.git` and `.DS_Store`, and enforces size/file caps before
+ * any bytes are streamed.
+ */
+export function prepareDownload(root: string, rawPaths: unknown, opts?: { skip?: (rel: string) => boolean; folderName?: string; maxBytes?: number; maxFiles?: number }): DownloadPlan {
+	if (!Array.isArray(rawPaths) || !rawPaths.length) throw new DownloadError(400, "paths required");
+	const maxBytes = opts?.maxBytes ?? MAX_DOWNLOAD_BYTES;
+	const maxFiles = opts?.maxFiles ?? MAX_DOWNLOAD_FILES;
+	if (rawPaths.length > maxFiles) throw new DownloadError(413, `that selection has more than ${maxFiles} items. Select fewer files or a smaller folder.`);
+
+	const base = realish(root);
+	const byRel = new Map<string, { rel: string; real: string; dir: boolean; size: number; stat: fs.Stats }>();
+	for (const raw of rawPaths) {
+		const rel = cleanRel(raw);
+		if (byRel.has(rel)) continue;
+		const real = inside(root, rel);
+		if (!real || real === base) throw new DownloadError(404, `not found: ${rel}`);
+		const realRel = path.relative(base, real).split(path.sep).join("/");
+		if (opts?.skip?.(rel) || opts?.skip?.(realRel)) throw new DownloadError(403, `${rel} holds secrets and is not downloaded`);
+		let stat: fs.Stats;
+		try {
+			stat = fs.statSync(real);
+		} catch {
+			throw new DownloadError(404, `not found: ${rel}`);
+		}
+		if (!stat.isFile() && !stat.isDirectory()) throw new DownloadError(400, `cannot download ${rel}`);
+		byRel.set(rel, { rel, real, dir: stat.isDirectory(), size: stat.isDirectory() ? 0 : stat.size, stat });
+	}
+
+	// Sort shallower paths first so selecting both `dir` and `dir/file` keeps only `dir`.
+	const ordered = [...byRel.values()].sort((a, b) => a.rel.split("/").length - b.rel.split("/").length || a.rel.localeCompare(b.rel));
+	const selected: typeof ordered = [];
+	for (const item of ordered) {
+		if (selected.some((kept) => kept.dir && item.rel.startsWith(`${kept.rel}/`))) continue;
+		selected.push(item);
+	}
+
+	if (selected.length === 1 && !selected[0].dir) {
+		const one = selected[0];
+		if (one.size > maxBytes) throw new DownloadError(413, `${one.rel} is larger than ${formatMb(maxBytes)} (${formatMb(one.size)}).`);
+		return { kind: "file", path: one.real, name: path.basename(one.rel), size: one.size };
+	}
+
+	// Strip the longest common parent directory so sibling selections extract cleanly without redundant leading folders.
+	let common = selected[0].rel.split("/").slice(0, -1);
+	for (let i = 1; i < selected.length && common.length; i++) {
+		const parts = selected[i].rel.split("/").slice(0, -1);
+		let k = 0;
+		while (k < common.length && k < parts.length && common[k] === parts[k]) k++;
+		common = common.slice(0, k);
+	}
+	const stripPrefix = common.length ? `${common.join("/")}/` : "";
+	const toEntryName = (rel: string) => (stripPrefix && rel.startsWith(stripPrefix) ? rel.slice(stripPrefix.length) : rel);
+	const zipBase = selected.length === 1 ? path.basename(selected[0].rel) : common.length ? common[common.length - 1] : opts?.folderName ? path.basename(opts.folderName) : "files";
+	const zipName = `${zipBase || "files"}.zip`;
+
+	const entries: ZipEntry[] = [];
+	const seenNames = new Set<string>();
+	const visitedDirs = new Set<string>();
+	let files = 0;
+	let totalBytes = 0;
+
+	const addFile = (rel: string, real: string, stat: fs.Stats) => {
+		if (++files > maxFiles) throw new DownloadError(413, `that selection has more than ${maxFiles} files. Select fewer files or a smaller folder.`);
+		if (totalBytes + stat.size > maxBytes) throw new DownloadError(413, `that selection is larger than ${formatMb(maxBytes)}. Select fewer files or a smaller folder.`);
+		totalBytes += stat.size;
+		const name = toEntryName(rel);
+		if (!seenNames.has(name)) {
+			seenNames.add(name);
+			entries.push({ name, filePath: real, mtime: stat.mtime });
+		}
+	};
+
+	const walkDir = (rel: string, real: string, stat: fs.Stats) => {
+		if (visitedDirs.has(real)) return;
+		visitedDirs.add(real);
+		let names: fs.Dirent[];
+		try {
+			names = fs.readdirSync(real, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+		} catch {
+			return;
+		}
+		let added = 0;
+		for (const d of names) {
+			if (d.name === ".git" || d.name === ".DS_Store") continue;
+			const childRel = `${rel}/${d.name}`;
+			const childReal = inside(root, childRel);
+			if (!childReal || childReal === base) continue;
+			const realRel = path.relative(base, childReal).split(path.sep).join("/");
+			if (opts?.skip?.(childRel) || opts?.skip?.(realRel)) continue;
+			let childStat: fs.Stats;
+			try {
+				childStat = fs.statSync(childReal);
+			} catch {
+				continue;
+			}
+			if (childStat.isDirectory()) {
+				walkDir(childRel, childReal, childStat);
+				added++;
+			} else if (childStat.isFile()) {
+				addFile(childRel, childReal, childStat);
+				added++;
+			}
+		}
+		if (added === 0) {
+			const dirName = `${toEntryName(rel)}/`;
+			if (!seenNames.has(dirName)) {
+				seenNames.add(dirName);
+				entries.push({ name: dirName, dir: true, mtime: stat.mtime });
+			}
+		}
+	};
+
+	for (const item of selected) {
+		if (item.dir) walkDir(item.rel, item.real, item.stat);
+		else addFile(item.rel, item.real, item.stat);
+	}
+
+	return { kind: "zip", name: zipName, entries, totalBytes };
+}
+
+/** Resolve a single file of pine's home for download; secret files are always refused. */
+export function prepareHomeDownload(places: HomePlaces, rel: unknown, opts?: { maxBytes?: number }): DownloadPlan {
+	const cleaned = cleanRel(rel);
+	if (secretIn(places.home, cleaned)) throw new DownloadError(403, `${cleaned} holds secrets and is not downloaded`);
+	const plan = prepareDownload(places.home, [cleaned], { skip: (p) => secretIn(places.home, p), maxBytes: opts?.maxBytes });
+	if (plan.kind !== "file") throw new DownloadError(400, "only a single file can be downloaded from pine's home");
+	return plan;
 }

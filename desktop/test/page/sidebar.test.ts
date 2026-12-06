@@ -251,3 +251,50 @@ test("openSearch switches to the search lens, bumps focus on re-click, and track
 	assert.equal(p.store.lens, "search");
 	assert.equal(p.store.searchFocus, before + 2);
 });
+
+test("running sub-agents appear under their parent conversation, open in a task tab, survive status sync, and disappear when done", async (t) => {
+	const p = await openPage({ agents: { main: { agent: { subagents: { maxParallel: 2 } } } } });
+	t.after(() => p.close());
+	const tab = p.tab();
+	await p.until(() => tab.loaded, "conversation loaded");
+
+	let releaseA = false;
+	let releaseB = false;
+	t.after(() => {
+		releaseA = true;
+		releaseB = true;
+	});
+	p.h.mock.state.scripts.subA = [{ until: () => releaseA, text: "sub A done" }];
+	p.h.mock.state.scripts.subB = [{ until: () => releaseB, text: "sub B done" }];
+
+	await p.store.submit(
+		tab,
+		mockMsg(
+			[{ tools: [{ name: "subagent", args: { tasks: ["audit auth @@REF:subA@@", "audit billing @@REF:subB@@"] } }] }, { text: "both audited" }],
+			"Run two parallel audits. ",
+		),
+	);
+
+	await p.until(() => p.store.subtasksOf("main", tab.session).length === 2, "both running sub-agents appear under parent conversation");
+	const active = p.store.subtasksOf("main", tab.session);
+	assert.ok(active.some((s) => s.label.includes("audit auth")));
+	assert.ok(active.some((s) => s.label.includes("audit billing")));
+
+	// Reconciling from GET /status (e.g. fresh window or reconnect) preserves active subtasks with their origin.
+	p.store.subtasks.clear();
+	await p.store.refreshTaints();
+	assert.equal(p.store.subtasksOf("main", tab.session).length, 2, "GET /status restores active subtasks");
+
+	// Opening a running sub-agent from the sidebar opens its live read-only task tab.
+	const picked = p.store.subtasksOf("main", tab.session)[0]!;
+	await p.store.openTask(picked.task);
+	assert.equal(p.store.active?.kind, "task");
+	assert.equal(p.store.active?.task, picked.task);
+
+	// As each sub-agent finishes, it disappears from under the parent conversation.
+	releaseA = true;
+	await p.until(() => p.store.subtasksOf("main", tab.session).length === 1, "first finished sub-agent disappears");
+	releaseB = true;
+	await p.until(() => p.store.subtasksOf("main", tab.session).length === 0, "second finished sub-agent disappears");
+	await p.until(() => p.answers(tab).includes("both audited") && !tab.busy, "parent turn completes");
+});

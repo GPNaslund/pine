@@ -29,7 +29,7 @@ import { bridge, type WindowMaterial } from "./bridge.ts";
 import { MAX_OPACITY, materialsFor, MIN_OPACITY } from "../electron/window-appearance.ts";
 import { AgentFiles, changedFiles, FilesSkeleton, FileTabs, UnsavedBar } from "./AgentFiles.tsx";
 import { Editor } from "./Editor.tsx";
-import { Model, store, type UpdatePhase, useModel, useSignal } from "./model.ts";
+import { DISK, Model, store, type UpdatePhase, useModel, useSignal } from "./model.ts";
 import { SignInRun } from "./sign-in.ts";
 import { AcpPrograms, limitText, progressText, progressValue } from "./acp-programs.ts";
 
@@ -39,11 +39,11 @@ import { ago, commaList, errText, MODES, newApp, plural, REASONING, sameList, SC
 import type { DialogRootActions } from "@base-ui/react/dialog";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "@/components/ui/code-block";
+import { Printed } from "@/components/printed";
 import { ScrollContent } from "@/components/scroll-content";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { ConfirmButton, ConfirmDialog } from "@/components/confirm-dialog";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -215,20 +215,7 @@ function OnlyIn({ session }: { session?: string }) {
 
 /** Remove, on a row or in a dialog's footer: asks first. */
 function RemoveButton({ what, onRemove, size = "sm", className }: { what: string; onRemove: () => unknown; size?: "sm" | "default"; className?: string }) {
-	return (
-		<AlertDialog>
-			<AlertDialogTrigger render={<Button variant="ghost" size={size} className={className} data-action="remove" />}>Remove</AlertDialogTrigger>
-			<AlertDialogContent>
-				<AlertDialogHeader>
-					<AlertDialogTitle>Remove {what}?</AlertDialogTitle>
-				</AlertDialogHeader>
-				<AlertDialogFooter>
-					<AlertDialogCancel>Cancel</AlertDialogCancel>
-					<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void onRemove()}>Remove</AlertDialogPrimitive.Close>
-				</AlertDialogFooter>
-			</AlertDialogContent>
-		</AlertDialog>
-	);
+	return <ConfirmButton label="Remove" size={size} className={className} action="remove" title={`Remove ${what}?`} confirmLabel="Remove" onConfirm={onRemove} />;
 }
 
 /** On a page for all agents: the agents that have their own of what the page lists, each a way to its page. */
@@ -513,7 +500,7 @@ function SettingRow({ s, models, reload }: { s: Setting; models?: string[]; relo
 						<span className="font-mono">{s.key}</span>
 					)}
 					{s.live ? null : <Badge variant="secondary" className="h-4">after a restart</Badge>}
-					{saved ? <Badge variant="outline" className="h-4">after a restart: {saved}</Badge> : null}
+					{saved ? <Badge className="h-4">after a restart: {saved}</Badge> : null}
 					<AboutPopover text={s.about} />
 				</FieldLabel>
 				<FieldDescription>
@@ -623,7 +610,7 @@ function General() {
 						<FieldContent className="min-w-0">
 							<FieldTitle>
 								{service ? `pine ${service.version ?? ""}` : "pine"}
-								<Badge variant={s.connected ? "default" : "outline"} className="h-4">{s.connected ? "connected" : "not connected"}</Badge>
+								<Badge variant={s.connected ? "default" : "secondary"} className="h-4">{s.connected ? "connected" : "not connected"}</Badge>
 							</FieldTitle>
 							{overview.data ? <FieldDescription>{`Main agent: ${overview.data.main} · ${overview.data.sandbox ? "sandbox ready (safe locked-down mode works)" : "no sandbox on this computer"}`}</FieldDescription> : !overview.error ? <Skeleton data-slot="settings-overview-skeleton" className="h-3.5 w-48" /> : null}
 							<FieldDescription>{service?.host && !isLocalHome(service.host) ? `Connected to ${service.host} over SSH (remote connection).` : service ? (service.started ? `Started by this app (${service.mode}).` : isLocalHome(service.host) ? "Already running on this computer." : "Already running when you opened the app.") : "Not running."}</FieldDescription>
@@ -649,7 +636,7 @@ function General() {
 							<FieldContent>
 								<FieldTitle>
 									Pine {s.versions.app}
-									{update ? <Badge variant="outline" className="h-4">{update.version} is available</Badge> : s.update?.status === "latest" ? <Badge className="h-4">latest</Badge> : null}
+									{update ? <Badge className="h-4">{update.version} is available</Badge> : s.update?.status === "latest" ? <Badge className="h-4">latest</Badge> : null}
 								</FieldTitle>
 								<FieldDescription>{update ? UPDATE_TEXT[update.phase](update) : s.selfUpdate ? "Checks GitHub for new versions and installs them next time you restart or quit." : "Checks GitHub for new versions and gives you a link to download them."}</FieldDescription>
 							</FieldContent>
@@ -864,6 +851,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 	useEffect(() => {
 		if (untouched) setRead(s.diskTick);
 	}, [s.diskTick, untouched]);
+	useModel(DISK);
 	useModel(LISTS);
 	const detail = useLoad(() => api.agentDetail(id), [id, read]);
 	const models = useLoad(() => api.models(), [LISTS.v]);
@@ -1304,14 +1292,14 @@ function Agents() {
 	const s = useModel(store);
 	// Which agent's page is open is the app's to say: the side bar and an agent's card open one too.
 	const open = s.settingsAgent;
-	const setOpen = (id?: string) => s.setSettingsPlace(s.section, id);
+	const setOpen = (id?: string) => s.setSettingsPlace(s.settingsSection, id);
 	// The dialog that makes one is the app's (App.tsx), the same one the side bar's agent picker opens.
 	const setAdding = (on: boolean) => ((s.newAgent = on), s.touch());
 	const [tab, setTab] = useSettingsTab(
 		"agents",
-		s.section === "instructions" ? "shared" : "list",
+		s.settingsSection === "instructions" ? "shared" : "list",
 		["list", "shared"],
-		s.settingsFind?.tab ?? (s.section === "instructions" ? "shared" : undefined),
+		s.settingsFind?.tab ?? (s.settingsSection === "instructions" ? "shared" : undefined),
 	);
 	if (open && s.agents.some((a) => a.id === open)) return <AgentPage id={open} back={() => setOpen(undefined)} />;
 	return (
@@ -1342,7 +1330,7 @@ function Agents() {
 										title={<>
 											{a.id}
 											{/* Said as on the agent's card: what makes it the main agent, not a word the owner has to look up. */}
-											{a.main ? <Badge variant="outline">administers pine</Badge> : null}
+											{a.main ? <Badge variant="secondary">administers pine</Badge> : null}
 											{/* A mode is a fact, gray like the mode everywhere else; only bypass, where nothing asks, is marked. */}
 											<Badge variant={a.mode === "bypass" ? "destructive" : "secondary"}>{a.mode}</Badge>
 										</>}
@@ -1579,30 +1567,22 @@ function StoragePage() {
 					)}
 				</PageTabPanel>
 			</PageTabs>
-			<AlertDialog open={Boolean(clearing)} onOpenChange={(now) => now || setClearing(undefined)}>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>Clear {clearing?.what.label.toLowerCase()} for {clearing?.agent}?</AlertDialogTitle>
-						<AlertDialogDescription>{clearing?.what.about}</AlertDialogDescription>
-					</AlertDialogHeader>
-					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void clear()}>Clear</AlertDialogPrimitive.Close>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
-			<AlertDialog open={Boolean(discarding)} onOpenChange={(now) => now || setDiscarding(undefined)}>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>Discard {discarding?.branch}?</AlertDialogTitle>
-						<AlertDialogDescription>This deletes the folder and its git branch, including any unmerged work. You can't undo this.</AlertDialogDescription>
-					</AlertDialogHeader>
-					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => discarding && void settle(discarding, "discard")}>Discard</AlertDialogPrimitive.Close>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
+			<ConfirmDialog
+				open={Boolean(clearing)}
+				onOpenChange={(now) => now || setClearing(undefined)}
+				title={`Clear ${clearing?.what.label.toLowerCase()} for ${clearing?.agent}?`}
+				description={clearing?.what.about}
+				confirmLabel="Clear"
+				onConfirm={clear}
+			/>
+			<ConfirmDialog
+				open={Boolean(discarding)}
+				onOpenChange={(now) => now || setDiscarding(undefined)}
+				title={`Discard ${discarding?.branch}?`}
+				description="This deletes the folder and its git branch, including any unmerged work. You can't undo this."
+				confirmLabel="Discard"
+				onConfirm={() => discarding && settle(discarding, "discard")}
+			/>
 		</Page>
 	);
 }
@@ -1639,11 +1619,7 @@ function SignIn({ provider, type, reload }: { provider: string; type?: "api_key"
 			<ScrollArea className="-mx-4 flex max-h-[50vh] min-w-0 wrap-break-word min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 				<ScrollContent className="flex flex-col gap-3 px-4 select-text">
 					{error || state?.error ? <Alert id={`${field}-error`} variant="destructive"><TriangleAlertIcon /><AlertDescription>{error ?? state?.error}</AlertDescription></Alert> : null}
-					{state?.lines.length ? (
-						<CodeBlock size="sm">
-							<CodeBlockContent wrap className="max-h-60 select-text">{state.lines.join("\n")}</CodeBlockContent>
-						</CodeBlock>
-					) : null}
+					{state?.lines.length ? <Printed sm text={state.lines.join("\n")} /> : null}
 					{state?.url && !state.done ? <div className="flex items-center gap-2"><Button variant="outline" onClick={() => void bridge.open(state.url!)}><ExternalLinkIcon data-icon="inline-start" />Open the sign-in page again</Button>{state.code ? <span>Code: <code className="cursor-auto font-semibold">{state.code}</code></span> : null}</div> : null}
 					{q && !state?.done ? (
 						q.options?.length ? (
@@ -1701,18 +1677,7 @@ function ProviderRow({ p, reload }: { p: Provider; reload: () => void }) {
 			description={about}
 			actions={<>
 				{p.signedIn ? (
-					<AlertDialog>
-						<AlertDialogTrigger render={<Button variant="ghost" size="sm" data-action="sign-out" />}>Sign out</AlertDialogTrigger>
-						<AlertDialogContent>
-							<AlertDialogHeader>
-								<AlertDialogTitle>Sign out of {name}?</AlertDialogTitle>
-							</AlertDialogHeader>
-							<AlertDialogFooter>
-								<AlertDialogCancel>Cancel</AlertDialogCancel>
-								<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void store.attempt(() => api.logout(p.id)).then((r) => r && reload())}>Sign out</AlertDialogPrimitive.Close>
-							</AlertDialogFooter>
-						</AlertDialogContent>
-					</AlertDialog>
+					<ConfirmButton label="Sign out" action="sign-out" title={`Sign out of ${name}?`} confirmLabel="Sign out" onConfirm={() => store.attempt(() => api.logout(p.id)).then((r) => r && reload())} />
 				) : null}
 				{!p.signedIn && p.oauth ? (
 					<Dialog onOpenChange={(open) => open || reload()}>
@@ -1815,18 +1780,12 @@ function ModelServerCard({ server: x, inUse, fallback, reload }: { server: Model
 				title={x.name}
 				description={<span className="font-mono">{x.baseUrl}</span>}
 				actions={
-					<AlertDialog>
-						<AlertDialogTrigger render={<Button variant="ghost" size="sm" />}>Remove</AlertDialogTrigger>
-						<AlertDialogContent>
-							<AlertDialogHeader>
-								<AlertDialogTitle>Remove the model server {x.name}?</AlertDialogTitle>
-							</AlertDialogHeader>
-							<AlertDialogFooter>
-								<AlertDialogCancel>Cancel</AlertDialogCancel>
-								<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void store.attempt(() => api.removeModelServer(x.name)).then((r) => r && (store.flash(`Removed ${x.name}.`), reload()))}>Remove</AlertDialogPrimitive.Close>
-							</AlertDialogFooter>
-						</AlertDialogContent>
-					</AlertDialog>
+					<ConfirmButton
+						label="Remove"
+						title={`Remove the model server ${x.name}?`}
+						confirmLabel="Remove"
+						onConfirm={() => store.attempt(() => api.removeModelServer(x.name)).then((r) => r && (store.flash(`Removed ${x.name}.`), reload()))}
+					/>
 				}
 			>
 				{inUse.length ? <ItemDescription>Used by {inUse.join(", ")}.</ItemDescription> : null}
@@ -2016,19 +1975,15 @@ function AcpProgramRow({ p, acp }: { p: AcpProgram; acp: AcpPrograms }) {
 				<Button variant="outline" size="sm" data-action="ask-again" disabled={Boolean(acp.busy)} onClick={() => void acp.refresh(p.id)}>
 					{busy === "refresh" ? <><Spinner data-icon="inline-start" />Asking</> : "Ask for models again"}
 				</Button>
-				<AlertDialog>
-					<AlertDialogTrigger render={<Button variant="ghost" size="sm" data-action="remove" disabled={inUse || Boolean(acp.busy)} />}>{busy === "remove" ? <><Spinner data-icon="inline-start" />Removing</> : "Remove"}</AlertDialogTrigger>
-					<AlertDialogContent>
-						<AlertDialogHeader>
-							<AlertDialogTitle>Remove {p.name}?</AlertDialogTitle>
-							<AlertDialogDescription>This removes the program and signs you out of it inside Pine. You can always install it again later.</AlertDialogDescription>
-						</AlertDialogHeader>
-						<AlertDialogFooter>
-							<AlertDialogCancel>Cancel</AlertDialogCancel>
-							<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void acp.remove(p.id)}>Remove</AlertDialogPrimitive.Close>
-						</AlertDialogFooter>
-					</AlertDialogContent>
-				</AlertDialog>
+				<ConfirmButton
+					label={busy === "remove" ? <><Spinner data-icon="inline-start" />Removing</> : "Remove"}
+					action="remove"
+					disabled={inUse || Boolean(acp.busy)}
+					title={`Remove ${p.name}?`}
+					description="This removes the program and signs you out of it inside Pine. You can always install it again later."
+					confirmLabel="Remove"
+					onConfirm={() => acp.remove(p.id)}
+				/>
 			</>}
 		>
 			{answer ? <AcpAnswerNote answer={answer} acp={acp} id={p.id} /> : null}
@@ -2282,19 +2237,14 @@ function DecisionModels({ servers }: { servers: string[] }) {
 									</>}
 								description={`${d.where}${d.routes.length ? ` · used by ${d.routes.join(", ")}` : ""}`}
 								actions={
-									<AlertDialog>
-										<AlertDialogTrigger render={<Button variant="ghost" size="sm" aria-label={`Remove the decision model ${d.name}`} />}>Remove</AlertDialogTrigger>
-										<AlertDialogContent>
-											<AlertDialogHeader>
-												<AlertDialogTitle>Remove the decision model {d.name}?</AlertDialogTitle>
-												{d.routes.length ? <AlertDialogDescription>{`Still used by ${d.routes.length === 1 ? "route" : "routes"} ${d.routes.join(", ")}. Remove ${d.routes.length === 1 ? "it" : "them"} under Events first.`}</AlertDialogDescription> : null}
-											</AlertDialogHeader>
-											<AlertDialogFooter>
-												<AlertDialogCancel>Cancel</AlertDialogCancel>
-												{d.routes.length ? null : <AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void store.attempt(() => api.removeDecision(d.name)).then((r) => r && list.reload())}>Remove</AlertDialogPrimitive.Close>}
-											</AlertDialogFooter>
-										</AlertDialogContent>
-									</AlertDialog>
+									<ConfirmButton
+										label="Remove"
+										ariaLabel={`Remove the decision model ${d.name}`}
+										title={`Remove the decision model ${d.name}?`}
+										description={d.routes.length ? `Still used by ${d.routes.length === 1 ? "route" : "routes"} ${d.routes.join(", ")}. Remove ${d.routes.length === 1 ? "it" : "them"} under Events first.` : undefined}
+										confirmLabel="Remove"
+										onConfirm={d.routes.length ? undefined : () => store.attempt(() => api.removeDecision(d.name)).then((r) => r && list.reload())}
+									/>
 								}
 							/>
 						</Fragment>
@@ -2325,31 +2275,36 @@ function TypesafeRow({ decisions, reload }: { decisions: Decisions; reload: () =
 			description={signedIn ? 'You\'re signed in. Click "Add a decision model" and pick TypeSafe to add Jev.' : "Offers the fast Jev decision model. Add an API key from your TypeSafe account to use it."}
 			actions={<>
 				{signedIn ? (
-					<AlertDialog>
-						<AlertDialogTrigger render={<Button variant="ghost" size="sm" data-action="sign-out" />}>Sign out</AlertDialogTrigger>
-						<AlertDialogContent>
-							<AlertDialogHeader>
-								<AlertDialogTitle>Sign out of TypeSafe?</AlertDialogTitle>
-								<AlertDialogDescription>Your TypeSafe decision models will stop working until you sign in again.</AlertDialogDescription>
-							</AlertDialogHeader>
-							<AlertDialogFooter>
-								<AlertDialogCancel>Cancel</AlertDialogCancel>
-								<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void store.attempt(() => api.typesafeSignOut()).then((r) => r && reload())}>Sign out</AlertDialogPrimitive.Close>
-							</AlertDialogFooter>
-						</AlertDialogContent>
-					</AlertDialog>
+					<ConfirmButton
+						label="Sign out"
+						action="sign-out"
+						title="Sign out of TypeSafe?"
+						description="Your TypeSafe decision models will stop working until you sign in again."
+						confirmLabel="Sign out"
+						onConfirm={() => store.attempt(() => api.typesafeSignOut()).then((r) => r && reload())}
+					/>
 				) : null}
 				<Dialog onOpenChange={(open) => open || reload()}>
 					<DialogTrigger render={<Button variant="outline" size="sm" />}>{signedIn ? "New API key" : "API key"}</DialogTrigger>
-					<DialogContent showCloseButton={false} className="sm:max-w-xl"><TypesafeKey console={decisions.typesafe.console} /></DialogContent>
+					<DialogContent showCloseButton={false} className="sm:max-w-xl">
+						<ApiKeyDialog
+							title="Sign in to TypeSafe"
+							description="Paste an API key from your TypeSafe account. Pine checks that it works and saves it in its .env file, where no agent can read it."
+							doneText='Signed in! Click "Add a decision model" and pick TypeSafe to add Jev.'
+							submitLabel="Sign in"
+							busyLabel="Asking TypeSafe…"
+							console={decisions.typesafe.console}
+							onSave={(key) => api.typesafeSignIn(key)}
+						/>
+					</DialogContent>
 				</Dialog>
 			</>}
 		/>
 	);
 }
 
-/** The content of a stock Dialog: a key for TypeSafe, checked with TypeSafe before it is kept. */
-function TypesafeKey({ console: where }: { console: string }) {
+/** Shared Dialog body for verifying and saving an API key into pine's .env file (TypeSafe, web search engines). */
+function ApiKeyDialog({ title, description, doneText, submitLabel, busyLabel, console: where, onSave }: { title: string; description: string; doneText: string; submitLabel: string; busyLabel: string; console: string; onSave: (key: string) => Promise<unknown> }) {
 	const [key, setKey] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [refused, setRefused] = useState("");
@@ -2358,7 +2313,7 @@ function TypesafeKey({ console: where }: { console: string }) {
 	const save = async () => {
 		setBusy(true);
 		try {
-			await api.typesafeSignIn(key.trim());
+			await onSave(key.trim());
 			setDone(true);
 		} catch (e) {
 			setRefused(errText(e));
@@ -2368,19 +2323,19 @@ function TypesafeKey({ console: where }: { console: string }) {
 	return (
 		<>
 			<DialogHeader>
-				<DialogTitle>Sign in to TypeSafe</DialogTitle>
-				<DialogDescription>Paste an API key from your TypeSafe account. Pine checks that it works and saves it in its .env file, where no agent can read it.</DialogDescription>
+				<DialogTitle>{title}</DialogTitle>
+				<DialogDescription>{description}</DialogDescription>
 			</DialogHeader>
 			<FieldGroup>
 				<Field data-invalid={refused ? true : undefined}>
 					<FieldLabel htmlFor={`${field}-key`}>API key</FieldLabel>
 					<Input id={`${field}-key`} autoFocus className="font-mono" type="password" autoComplete="off" aria-invalid={refused ? true : undefined} value={key} disabled={done} onChange={(e) => (setKey(e.target.value), setRefused(""))} onKeyDown={(e) => e.key === "Enter" && key.trim() && !busy && void save()} />
-					<FieldDescription>{done ? 'Signed in! Click "Add a decision model" and pick TypeSafe to add Jev.' : refused || <>Get one at <Button variant="link" className="h-auto p-0" onClick={() => void bridge.open(where)}>{where.replace(/^https:\/\//, "")}</Button>.</>}</FieldDescription>
+					<FieldDescription>{done ? doneText : refused || <>Get one at <Button variant="link" className="h-auto p-0" onClick={() => void bridge.open(where)}>{where.replace(/^https:\/\//, "")}</Button>.</>}</FieldDescription>
 				</Field>
 			</FieldGroup>
 			<DialogFooter>
 				<DialogClose render={<Button variant={done ? "default" : "outline"} />}>{done ? "Done" : "Cancel"}</DialogClose>
-				{done ? null : <Button disabled={!key.trim() || busy} onClick={() => void save()}>{busy ? <><Pulse label="Checking" data-icon="inline-start" />Asking TypeSafe…</> : "Sign in"}</Button>}
+				{done ? null : <Button disabled={!key.trim() || busy} onClick={() => void save()}>{busy ? <><Pulse label="Checking" data-icon="inline-start" />{busyLabel}</> : submitLabel}</Button>}
 			</DialogFooter>
 		</>
 	);
@@ -2545,7 +2500,7 @@ function McpList({ agent }: { agent?: string }) {
 	const compactEmpty = Boolean(agent && list && !list.length && !out);
 	return (
 		<Section
-			title={agent ? "MCP servers" : "MCP servers"}
+			title="MCP servers"
 			data-find={agent ? "agent-mcp" : "mcp-servers"}
 			about={agent ? `Extra tool servers (MCP) that only ${agent} can use.` : "Extra tool servers (MCP) that every agent can use."}
 			flush
@@ -2571,9 +2526,9 @@ function McpList({ agent }: { agent?: string }) {
 									data-tone={tone}
 									title={<>
 											{x.name}
-											{state === undefined ? <Skeleton className="h-5 w-16 rounded-full" /> : <Badge variant={tone === "good" ? "default" : tone === "warn" ? "outline" : "secondary"}>{state}</Badge>}
+											{state === undefined ? <Skeleton className="h-5 w-16 rounded-full" /> : <Badge variant={tone === "good" ? "default" : tone === "warn" ? "destructive" : "secondary"}>{state}</Badge>}
 											<OnlyIn session={x.session} />
-											{x.taints ? <Badge variant="outline">brings in outside content</Badge> : null}
+											{x.taints ? <Badge variant="secondary">brings in outside content</Badge> : null}
 											{x.approve !== "never" ? <Badge variant="secondary">asks first: {x.approve}</Badge> : null}
 										</>}
 									description={<span className="font-mono">{x.target}</span>}
@@ -2587,9 +2542,7 @@ function McpList({ agent }: { agent?: string }) {
 					</Listed>
 					{out ? (
 						<div className="border-t p-4">
-							<CodeBlock size="sm">
-								<CodeBlockContent wrap className="max-h-60 select-text">{out}</CodeBlockContent>
-							</CodeBlock>
+							<Printed sm text={out} />
 						</div>
 					) : null}
 				</>
@@ -2650,64 +2603,31 @@ function SearchKeyRow({ engine: k, state, reload }: { engine: (typeof SEARCH_KEY
 			description={set ? k.with : k.without}
 			actions={<>
 				{set ? (
-					<AlertDialog>
-						<AlertDialogTrigger render={<Button variant="ghost" size="sm" data-action="remove-key" />}>Remove key</AlertDialogTrigger>
-						<AlertDialogContent>
-							<AlertDialogHeader>
-								<AlertDialogTitle>Remove pine's {k.name} key?</AlertDialogTitle>
-								<AlertDialogDescription>Agents will keep searching with the free engines that don't need an API key.</AlertDialogDescription>
-							</AlertDialogHeader>
-							<AlertDialogFooter>
-								<AlertDialogCancel>Cancel</AlertDialogCancel>
-								<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void store.attempt(() => api.searchKeyRemove(k.engine)).then((r) => r && reload())}>Remove key</AlertDialogPrimitive.Close>
-							</AlertDialogFooter>
-						</AlertDialogContent>
-					</AlertDialog>
+					<ConfirmButton
+						label="Remove key"
+						action="remove-key"
+						title={`Remove pine's ${k.name} key?`}
+						description="Agents will keep searching with the free engines that don't need an API key."
+						confirmLabel="Remove key"
+						onConfirm={() => store.attempt(() => api.searchKeyRemove(k.engine)).then((r) => r && reload())}
+					/>
 				) : null}
 				<Dialog onOpenChange={(open) => open || reload()}>
 					<DialogTrigger render={<Button variant="outline" size="sm" data-action="api-key" />}>{set ? "New API key" : "API key"}</DialogTrigger>
-					<DialogContent showCloseButton={false} className="sm:max-w-xl"><SearchKey engine={k.engine} name={k.name} console={state.keys[k.engine].console} /></DialogContent>
+					<DialogContent showCloseButton={false} className="sm:max-w-xl">
+						<ApiKeyDialog
+							title={`${k.name} API key`}
+							description={`Pine tests your key with one quick search and saves it in Pine's .env file, where no agent can read it. Agents can start searching with ${k.name} on their next message.`}
+							doneText={`Saved! Agents can search with ${k.name} now.`}
+							submitLabel="Save key"
+							busyLabel={`Asking ${k.name}…`}
+							console={state.keys[k.engine].console}
+							onSave={(key) => api.searchKey(k.engine, key)}
+						/>
+					</DialogContent>
 				</Dialog>
 			</>}
 		/>
-	);
-}
-
-/** The content of a stock Dialog: a key for a search engine, tried with one search before it is kept. */
-function SearchKey({ engine, name, console: where }: { engine: "brave" | "keenable"; name: string; console: string }) {
-	const [key, setKey] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [refused, setRefused] = useState("");
-	const [done, setDone] = useState(false);
-	const field = useId();
-	const save = async () => {
-		setBusy(true);
-		try {
-			await api.searchKey(engine, key.trim());
-			setDone(true);
-		} catch (e) {
-			setRefused(errText(e));
-		}
-		setBusy(false);
-	};
-	return (
-		<>
-			<DialogHeader>
-				<DialogTitle>{name} API key</DialogTitle>
-				<DialogDescription>Pine tests your key with one quick search and saves it in Pine's .env file, where no agent can read it. Agents can start searching with {name} on their next message.</DialogDescription>
-			</DialogHeader>
-			<FieldGroup>
-				<Field data-invalid={refused ? true : undefined}>
-					<FieldLabel htmlFor={`${field}-key`}>API key</FieldLabel>
-					<Input id={`${field}-key`} autoFocus className="font-mono" type="password" autoComplete="off" aria-invalid={refused ? true : undefined} value={key} disabled={done} onChange={(e) => (setKey(e.target.value), setRefused(""))} onKeyDown={(e) => e.key === "Enter" && key.trim() && !busy && void save()} />
-					<FieldDescription>{done ? `Saved! Agents can search with ${name} now.` : refused || <>Get one at <Button variant="link" className="h-auto p-0" onClick={() => void bridge.open(where)}>{where.replace(/^https:\/\//, "")}</Button>.</>}</FieldDescription>
-				</Field>
-			</FieldGroup>
-			<DialogFooter>
-				<DialogClose render={<Button variant={done ? "default" : "outline"} />}>{done ? "Done" : "Cancel"}</DialogClose>
-				{done ? null : <Button disabled={!key.trim() || busy} onClick={() => void save()}>{busy ? <><Pulse label="Checking" data-icon="inline-start" />Asking {name}…</> : "Save key"}</Button>}
-			</DialogFooter>
-		</>
 	);
 }
 
@@ -2730,14 +2650,10 @@ function BrowserToolsSection() {
 						<FieldContent>
 							<FieldTitle>
 								Browser for the web tools
-								<Badge variant={s.browser ? "default" : "outline"} className="h-4">{`${s.browser ? "on" : "not on"} this ${computerWord(s.platform)}`}</Badge>
+								<Badge variant={s.browser ? "default" : "secondary"} className="h-4">{`${s.browser ? "on" : "not on"} this ${computerWord(s.platform)}`}</Badge>
 							</FieldTitle>
 							<FieldDescription>{s.browser ? "Pine's built-in browser is ready for agents to visit and interact with websites." : "Pine's built-in browser isn't downloaded yet (about 600 MB, downloaded once). Agents can still search the web and read pages without it."}</FieldDescription>
-							{!s.browser && s.initLines.length ? (
-								<CodeBlock size="sm">
-									<CodeBlockContent wrap className="max-h-60 select-text">{s.initLines.slice(-12).join("\n")}</CodeBlockContent>
-								</CodeBlock>
-							) : null}
+							{!s.browser && s.initLines.length ? <Printed sm text={s.initLines.slice(-12).join("\n")} /> : null}
 						</FieldContent>
 						{s.browser ? null : (
 							<Control>
@@ -2795,7 +2711,7 @@ function SkillDialog({ draft, close, lockAgent }: { draft: SkillDraft; close: ()
 			<DialogContent showCloseButton={false} className="sm:max-w-3xl">
 				<DialogHeader>
 					<DialogTitle>{was ? was.name : "New skill"}</DialogTitle>
-					<DialogDescription>{managed ? "A saved checklist for a specific task. The agent always sees the “When to use it” summary and opens the full steps only when needed." : was?.own ? `This skill lives in ${was.agent}'s own skill folder at ${tilde(was.dir)}, where ${was.agent} can edit it itself.` : was?.scope === "local" ? `This skill only exists in ${was.agent}'s chat “${was.session}”. Ask the agent in that chat if you want to change it.` : "This skill comes from a folder you added in pine.json. Edit the files directly in that folder."}</DialogDescription>
+					<DialogDescription>{managed ? "A saved checklist for a specific task. The agent always sees the “When to use it” summary and opens the full steps only when needed." : was?.fromExtension ? `This skill comes from the extension “${was.fromExtension}”. Update or remove that extension under Extensions to change it.` : was?.own ? `This skill lives in ${was.agent}'s own skill folder at ${tilde(was.dir)}, where ${was.agent} can edit it itself.` : was?.scope === "local" ? `This skill only exists in ${was.agent}'s chat “${was.session}”. Ask the agent in that chat if you want to change it.` : "This skill comes from a folder you added in pine.json. Edit the files directly in that folder."}</DialogDescription>
 				</DialogHeader>
 				<ScrollArea className="-mx-4 flex max-h-[65vh] min-w-0 wrap-break-word min-h-0 flex-col *:data-[slot=scroll-area-viewport]:scroll-fade">
 					<ScrollContent>
@@ -2935,7 +2851,7 @@ function SkillList({ agent, workspace }: { agent?: string; workspace?: string })
 								title={<>
 										{x.name}
 										<OnlyIn session={x.session} />
-										{x.managed ? null : <Badge variant="secondary">{x.own ? "in a skill folder" : "in your own folder"}</Badge>}
+										{x.managed ? null : <Badge variant="secondary">{x.own ? "in a skill folder" : x.fromExtension ? `from ${x.fromExtension}` : "in your own folder"}</Badge>}
 									</>}
 								description={short(x.description, 220)}
 								actions={<ChevronRightIcon className="size-4 text-muted-foreground" />}
@@ -3908,7 +3824,10 @@ function RouteAsIs({ route: r, made }: { route: Route; made: () => void }) {
 					<p><span className="font-medium">When</span> {said.when}</p>
 					<p><span className="font-medium">Then</span> {said.then}</p>
 					<CodeBlock size="sm">
-						<CodeBlockContent wrap>{JSON.stringify(rest, null, 2)}</CodeBlockContent>
+						<CodeBlockActions>
+							<CodeBlockCopyButton value={JSON.stringify(rest, null, 2)} />
+						</CodeBlockActions>
+						<CodeBlockContent wrap className="select-text">{JSON.stringify(rest, null, 2)}</CodeBlockContent>
 					</CodeBlock>
 				</ScrollContent>
 			</ScrollArea>
@@ -3951,7 +3870,7 @@ export function Routes({ agent }: { agent?: string }) {
 								onClick={() => openThing({ kind: "route", route: r })}
 								title={<>
 										{r.name}
-										{r.trust === "owner" ? <Badge variant="outline">counts as you</Badge> : null}
+										{r.trust === "owner" ? <Badge>counts as you</Badge> : null}
 									</>}
 								description={[
 									<><span className="font-medium text-foreground">When</span> {said.when}</>,
@@ -4314,24 +4233,17 @@ export function MachineList() {
 				.catch(() => setDistros([]));
 		}
 	}, [s, s.local]);
-	const addLocalHome = async (dir: string) => {
+	const addSpec = async (spec: string) => {
 		setError(undefined);
 		try {
-			s.prefs = await bridge.addHost(`local:${dir}`);
+			s.prefs = await bridge.addHost(spec);
 			s.touch();
 		} catch (e) {
 			setError(errText(e));
 		}
 	};
-	const addWsl = async (d: string) => {
-		setError(undefined);
-		try {
-			s.prefs = await bridge.addHost(`wsl:${d}`);
-			s.touch();
-		} catch (e) {
-			setError(errText(e));
-		}
-	};
+	const addLocalHome = (dir: string) => addSpec(`local:${dir}`);
+	const addWsl = (d: string) => addSpec(`wsl:${d}`);
 	const install = async (d: string) => {
 		setError(undefined);
 		setInstalling(d);
@@ -4366,11 +4278,11 @@ export function MachineList() {
 	const status = (h?: string) => {
 		if (state.host !== h) return null;
 		// Ready, with its agents still being loaded: the event stream may not be up yet, which is no loss.
-		if (state.status === "starting" || (state.status === "ready" && !s.opened && !s.loadError)) return <Badge variant="outline"><Pulse label="Loading" data-icon="inline-start" />connecting</Badge>;
+		if (state.status === "starting" || (state.status === "ready" && !s.opened && !s.loadError)) return <Badge variant="secondary"><Pulse label="Loading" data-icon="inline-start" />connecting</Badge>;
 		// It answered and its agents did not load: no wait to show, the Gate says why and offers Try again.
 		if (state.status === "ready" && s.loadError) return <Badge variant="destructive">not loaded</Badge>;
 		if (state.status === "error") return <Badge variant="destructive">unreachable</Badge>;
-		return <Badge variant={s.connected ? "default" : "outline"} data-state={s.connected ? "in-use" : "not-answering"}>{s.connected ? "in use" : "not answering"}</Badge>;
+		return <Badge variant={s.connected ? "default" : "secondary"} data-state={s.connected ? "in-use" : "not-answering"}>{s.connected ? "in use" : "not answering"}</Badge>;
 	};
 	/** What a row says of its machine when nothing is wrong: a local home by its path, a paired computer by its name (its id says nothing), user@host as written. */
 	const about = (h: string) =>
@@ -4395,8 +4307,8 @@ export function MachineList() {
 					{/* A machine with a name (a local home, a paired computer, one the owner renamed) is shown by it; user@host without one as written, in mono. */}
 					<span className={cn("min-w-0 wrap-anywhere", h && !isLocalHome(h) && !isPaired(h) && !h.startsWith("wsl:") && !s.prefs.names?.[h] && "font-mono")}>{h?.startsWith("wsl:") ? `${h.slice(4)} (WSL)` : h ? isLocalHome(h) || isPaired(h) || s.prefs.names?.[h] ? s.nameOf(h) : <Breakable host={h} /> : here}</span>
 					{status(h)}
-					{h && isLocalHome(h) && state.host !== h && s.isLocalDaemonRunning(h) ? <Badge variant="outline" data-slot="local-running">running</Badge> : null}
-					{h && s.otherWindowsOn(h) > 0 ? <Badge variant="outline" data-slot="in-another-window">in another window</Badge> : null}
+					{h && isLocalHome(h) && state.host !== h && s.isLocalDaemonRunning(h) ? <Badge data-slot="local-running">running</Badge> : null}
+					{h && s.otherWindowsOn(h) > 0 ? <Badge variant="secondary" data-slot="in-another-window">in another window</Badge> : null}
 				</>}
 			description={state.host === h && state.status === "error" ? state.message : h?.startsWith("wsl:") ? `Pine inside ${h.slice(4)} (a Windows Subsystem for Linux environment on this PC), which gives agents a full sandbox.` : h ? about(h) : "Pine running right on this computer, either one you already started or one this app starts for you."}
 			actions={<>
@@ -4443,8 +4355,8 @@ export function MachineList() {
 								title={
 									<>
 										<span className="min-w-0 wrap-anywhere">{s.nameOf(d.host)}</span>
-										{status(d.host) ?? <Badge variant="outline" data-slot="local-running">running</Badge>}
-										{s.otherWindowsOn(d.host) > 0 ? <Badge variant="outline" data-slot="in-another-window">in another window</Badge> : null}
+										{status(d.host) ?? <Badge data-slot="local-running">running</Badge>}
+										{s.otherWindowsOn(d.host) > 0 ? <Badge variant="secondary" data-slot="in-another-window">in another window</Badge> : null}
 									</>
 								}
 								description={state.host === d.host && state.status === "error" ? state.message : <span className="font-mono wrap-anywhere">{tilde(d.home)}</span>}
@@ -4486,11 +4398,16 @@ export function MachineList() {
 				</FieldSet>
 			) : null}
 			{/* The pairing view has no user@host to add, nor a key for one. */}
-			{shown.view === "pair" ? <PairHowTo /> : s.local ? null : <DeviceKey />}
-			{/* The way to the other view closes the column: under the Gate's centred header it is centred too. */}
+			{shown.pairHowTo ? <PairHowTo /> : shown.view === "ssh" && !s.local ? <DeviceKey /> : null}
+			{/* The way to the other view closes the column: under the Gate's centred header it is centred too.
+			    Under a remote bridge without Disconnect (the mobile app), keep a discreet way to pair another computer while connecting so the owner is never trapped offline. */}
 			{shown.toSsh ? (
 				<Button variant="link" size="sm" className="self-start in-data-[slot=gate-machines]:self-center" data-slot="ssh-instead" onClick={() => s.showMachines("ssh")}>
 					Or connect to a server over SSH
+				</Button>
+			) : shown.view === "pair" && !shown.pairHowTo && !s.local && !s.canDisconnect && s.canPair ? (
+				<Button variant="link" size="sm" className="self-start in-data-[slot=gate-machines]:self-center" data-slot="pair-another" onClick={() => s.showMachines("pair")}>
+					Pair another computer
 				</Button>
 			) : null}
 			{shown.view === "ssh" ? <FieldSeparator /> : null}
@@ -4525,22 +4442,14 @@ export function MachineList() {
 				</Section>
 			) : null}
 			{forgetting ? (
-				<AlertDialog open onOpenChange={(open) => open || setForgetting(undefined)}>
-					<AlertDialogContent>
-						<AlertDialogHeader>
-							<AlertDialogTitle>Forget {s.nameOf(forgetting.host)}?</AlertDialogTitle>
-							<AlertDialogDescription>
-								{s.nameOf(forgetting.host)} is currently open in {forgetting.count === 1 ? "another window" : `${forgetting.count} other windows`}. Forgetting it closes {forgetting.count === 1 ? "that window" : "those windows"}, ends the connection, and removes it from your list of environments.
-							</AlertDialogDescription>
-						</AlertDialogHeader>
-						<AlertDialogFooter>
-							<AlertDialogCancel>Cancel</AlertDialogCancel>
-							<AlertDialogPrimitive.Close render={<AlertDialogAction variant="destructive" />} onClick={() => void s.forgetMachine(forgetting.host, { closeWindows: true })}>
-								{forgetting.count === 1 ? "Close the window and forget" : `Close the ${forgetting.count} windows and forget`}
-							</AlertDialogPrimitive.Close>
-						</AlertDialogFooter>
-					</AlertDialogContent>
-				</AlertDialog>
+				<ConfirmDialog
+					open
+					onOpenChange={(open) => open || setForgetting(undefined)}
+					title={`Forget ${s.nameOf(forgetting.host)}?`}
+					description={`${s.nameOf(forgetting.host)} is currently open in ${forgetting.count === 1 ? "another window" : `${forgetting.count} other windows`}. Forgetting it closes ${forgetting.count === 1 ? "that window" : "those windows"}, ends the connection, and removes it from your list of environments.`}
+					confirmLabel={forgetting.count === 1 ? "Close the window and forget" : `Close the ${forgetting.count} windows and forget`}
+					onConfirm={() => s.forgetMachine(forgetting.host, { closeWindows: true })}
+				/>
 			) : null}
 		</>
 	);
@@ -4687,7 +4596,7 @@ function OwnBrowser() {
 			<FieldContent className="min-w-0">
 				<FieldTitle>
 					Your own browser
-					{b.connected ? <Badge className="h-4">{`connected to ${b.connected.browser}`}</Badge> : b.set ? <Badge variant="outline" className="h-4">waiting for the extension</Badge> : null}
+					{b.connected ? <Badge className="h-4">{`connected to ${b.connected.browser}`}</Badge> : b.set ? <Badge variant="secondary" className="h-4">waiting for the extension</Badge> : null}
 				</FieldTitle>
 				<FieldDescription>
 					{b.connected
@@ -4843,16 +4752,17 @@ export function Settings() {
 	const offered = new Set(sections.map((x) => x.id));
 	// A section chosen while it was offered (Browser access, before the app went to another machine's pine) opens General, which the navigation marks.
 	// Legacy section names open where they live now: App → General, Instructions → Agents, Security/Limits → Safety & Limits, Cleanup → Storage.
+	const current = s.settingsSection;
 	const asked =
-		s.section === "app"
+		current === "app"
 			? "general"
-			: s.section === "instructions"
+			: current === "instructions"
 				? "agents"
-				: s.section === "security" || s.section === "limits"
+				: current === "security" || current === "limits"
 					? "safety"
-					: s.section === "cleanup"
+					: current === "cleanup"
 						? "storage"
-						: s.section;
+						: current;
 	const section = offered.has(asked) ? asked : "general";
 	const [query, setQuery] = useState("");
 	const [visited, setVisited] = useState<string[]>([]);
@@ -4992,15 +4902,22 @@ export function Settings() {
 		else if (e.key === "Escape" && query) (e.preventDefault(), e.stopPropagation(), setQuery(""));
 	};
 
+	const SUB_TABS: Record<string, Array<[id: string, label: string]>> = {
+		models: [["providers", "Models & providers"], ["acp", "Coding agents"], ["decisions", "Decision models"]],
+		events: [["sources", "Sources"], ["schedules", "Schedules"], ["routes", "Routes"]],
+		storage: [["usage", "Disk usage"], ["trash", "Trash"], ["cleanup", "Cleanup rules"]],
+	};
 	type SubEntry = { id: string; label: string; active: boolean; onClick: () => void };
 	const subEntries = (id: string): SubEntry[] => {
-		if (id === "models") {
-			const cur = SECTION_TABS.get("models", "providers");
-			return [
-				{ id: "providers", label: "Models & providers", active: section === "models" && cur === "providers", onClick: () => (setQuery(""), SECTION_TABS.set("models", "providers"), s.setSettingsPlace("models", undefined)) },
-				{ id: "acp", label: "Coding agents", active: section === "models" && cur === "acp", onClick: () => (setQuery(""), SECTION_TABS.set("models", "acp"), s.setSettingsPlace("models", undefined)) },
-				{ id: "decisions", label: "Decision models", active: section === "models" && cur === "decisions", onClick: () => (setQuery(""), SECTION_TABS.set("models", "decisions"), s.setSettingsPlace("models", undefined)) },
-			];
+		const tabs = SUB_TABS[id];
+		if (tabs) {
+			const cur = SECTION_TABS.get(id, tabs[0][0]);
+			return tabs.map(([tab, label]) => ({
+				id: tab,
+				label,
+				active: section === id && cur === tab,
+				onClick: () => (setQuery(""), SECTION_TABS.set(id, tab), s.setSettingsPlace(id, undefined)),
+			}));
 		}
 		if (id === "agents") {
 			const cur = SECTION_TABS.get("agents", "list");
@@ -5017,22 +4934,6 @@ export function Settings() {
 					active: section === "agents" && !s.settingsAgent && cur === "shared",
 					onClick: () => (setQuery(""), SECTION_TABS.set("agents", "shared"), s.setSettingsPlace("agents", undefined)),
 				},
-			];
-		}
-		if (id === "events") {
-			const cur = SECTION_TABS.get("events", "sources");
-			return [
-				{ id: "sources", label: "Sources", active: section === "events" && cur === "sources", onClick: () => (setQuery(""), SECTION_TABS.set("events", "sources"), s.setSettingsPlace("events", undefined)) },
-				{ id: "schedules", label: "Schedules", active: section === "events" && cur === "schedules", onClick: () => (setQuery(""), SECTION_TABS.set("events", "schedules"), s.setSettingsPlace("events", undefined)) },
-				{ id: "routes", label: "Routes", active: section === "events" && cur === "routes", onClick: () => (setQuery(""), SECTION_TABS.set("events", "routes"), s.setSettingsPlace("events", undefined)) },
-			];
-		}
-		if (id === "storage") {
-			const cur = SECTION_TABS.get("storage", "usage");
-			return [
-				{ id: "usage", label: "Disk usage", active: section === "storage" && cur === "usage", onClick: () => (setQuery(""), SECTION_TABS.set("storage", "usage"), s.setSettingsPlace("storage", undefined)) },
-				{ id: "trash", label: "Trash", active: section === "storage" && cur === "trash", onClick: () => (setQuery(""), SECTION_TABS.set("storage", "trash"), s.setSettingsPlace("storage", undefined)) },
-				{ id: "cleanup", label: "Cleanup rules", active: section === "storage" && cur === "cleanup", onClick: () => (setQuery(""), SECTION_TABS.set("storage", "cleanup"), s.setSettingsPlace("storage", undefined)) },
 			];
 		}
 		return [];

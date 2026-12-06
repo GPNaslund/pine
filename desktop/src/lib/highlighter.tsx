@@ -5,6 +5,7 @@ import {
   type HighlighterCore,
 } from "shiki/core"
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript"
+import { PINE_CODE_THEME } from "@/lib/code-theme"
 
 // Add the languages you need. Each one loads the first time it is used.
 const languages = {
@@ -39,10 +40,7 @@ let highlighter: Promise<HighlighterCore> | undefined
 
 function getHighlighter() {
   highlighter ??= createHighlighterCore({
-    themes: [
-      import("shiki/themes/github-light.mjs"),
-      import("shiki/themes/github-dark.mjs"),
-    ],
+    themes: [PINE_CODE_THEME],
     langs: [],
     engine: createJavaScriptRegexEngine({ forgiving: true }),
   })
@@ -62,6 +60,26 @@ function getLanguage(language: string) {
   }
 
   return aliases[name] ?? null
+}
+
+function tokenStyle(
+  token: { color?: string; bgColor?: string; fontStyle?: number },
+  ansi: boolean
+): React.CSSProperties | undefined {
+  const style: React.CSSProperties = {}
+  // Leave uncolored ANSI text inheriting the CodeBlock's own text color (so destructive error blocks stay red).
+  if (token.color && (!ansi || (token.color !== PINE_CODE_THEME.fg && token.color !== "var(--term-fg)"))) {
+    style.color = token.color
+  }
+  if (token.bgColor && token.bgColor !== "transparent") {
+    style.backgroundColor = token.bgColor
+  }
+  const bits = token.fontStyle ?? 0
+  if (bits & 1) style.fontStyle = "italic"
+  if (bits & 2) style.fontWeight = 600
+  const decor = [bits & 4 ? "underline" : "", bits & 8 ? "line-through" : ""].filter(Boolean).join(" ")
+  if (decor) style.textDecoration = decor
+  return Object.keys(style).length ? style : undefined
 }
 
 // Loads a language and returns a highlighter for it, or null for a language
@@ -86,8 +104,7 @@ export async function loadHighlighter(language: string) {
       const tokenize = (text: string) =>
         shiki.codeToTokens(text, {
           lang,
-          themes: { light: "github-light", dark: "github-dark" },
-          defaultColor: false,
+          theme: PINE_CODE_THEME.name,
           grammarState: state,
         }).tokens
 
@@ -100,15 +117,16 @@ export async function loadHighlighter(language: string) {
 
       return {
         lines: tokens.map((line) =>
-          line.map((token, index) => (
-            <span
-              key={index}
-              style={token.htmlStyle as React.CSSProperties}
-              className="text-(--shiki-light) dark:text-(--shiki-dark)"
-            >
-              {token.content}
-            </span>
-          ))
+          line.map((token, index) => {
+            const style = tokenStyle(token, lang === "ansi")
+            return style ? (
+              <span key={index} style={style}>
+                {token.content}
+              </span>
+            ) : (
+              <React.Fragment key={index}>{token.content}</React.Fragment>
+            )
+          })
         ),
         state: shiki.getLastGrammarState(tokens),
       }

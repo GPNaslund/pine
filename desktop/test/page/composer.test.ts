@@ -120,21 +120,66 @@ test("a picker closed without a choice leaves the conversation's model as it was
 	assert.equal(kept(p, "main").model, undefined);
 });
 
-test("the reasoning chosen in the composer is the agent's from then on, and pine keeps it", async (t) => {
+test("reasoning chosen in the composer applies only to that conversation, leaves other sessions and agent.json untouched, and default switches back", async (t) => {
 	const p = await openPage({ agents: { main: {} } });
 	t.after(() => p.close());
 	const tab = p.tab();
 	await p.until(() => tab.loaded, "the conversation to be read");
+	await p.store.openTab("main", "s2");
+	const s2 = p.store.tabs.find((x) => x.kind === "chat" && x.agent === "main" && x.session === "s2")!;
+	await p.until(() => s2.loaded, "the second conversation to be read");
+
 	const before = p.store.agent("main")!.thinking;
 	const wanted = before === "high" ? "low" : "high";
 	await p.store.setReasoning(tab, wanted);
-	assert.equal(p.store.agent("main")!.thinking, wanted);
-	assert.equal(kept(p, "main").thinking, wanted);
-	// The conversation says that something about the agent changed.
+	assert.equal(tab.reasoning, wanted);
+	assert.equal(p.store.thinkingOf(tab), wanted);
+	assert.equal(s2.reasoning, undefined);
+	assert.equal(p.store.thinkingOf(s2), before);
+	assert.equal(p.store.agent("main")!.thinking, before);
+	assert.equal(kept(p, "main").thinking, undefined);
+	// The conversation notes the change; choosing the same level again does nothing more.
 	assert.equal(tab.items.filter((i) => i.t === "note").length, 1);
-	// Chosen again, nothing changes and nothing more is said.
 	await p.store.setReasoning(tab, wanted);
 	assert.equal(tab.items.filter((i) => i.t === "note").length, 1);
+
+	// Resetting to "default" clears the conversation override back to the agent default.
+	await p.store.setReasoning(tab, "default");
+	assert.equal(tab.reasoning, undefined);
+	assert.equal(p.store.thinkingOf(tab), before);
+
+	// A reasoning change from another UI or API updates the matching tab via pine/conversation.
+	await p.call("POST", "/agents/main/thinking", { session: "s2", level: wanted });
+	await p.until(() => s2.reasoning === wanted, "s2 to follow the thinking change event");
+	assert.equal(tab.reasoning, undefined, "main tab stays on the default");
+});
+
+test("mode chosen in the composer applies only to that conversation, leaves other sessions and agent.json untouched, and default switches back", async (t) => {
+	const p = await openPage({ agents: { main: { agent: { mode: "safe" } } } });
+	t.after(() => p.close());
+	const tab = p.tab();
+	await p.until(() => tab.loaded, "the conversation to be read");
+	await p.store.openTab("main", "s2");
+	const s2 = p.store.tabs.find((x) => x.kind === "chat" && x.agent === "main" && x.session === "s2")!;
+	await p.until(() => s2.loaded, "the second conversation to be read");
+
+	await p.store.setMode(tab, "manual");
+	assert.equal(tab.mode, "manual");
+	assert.equal(p.store.modeOf(tab), "manual");
+	assert.equal(s2.mode, undefined);
+	assert.equal(p.store.modeOf(s2), "safe");
+	assert.equal(p.store.agent("main")!.mode, "safe");
+	assert.equal(kept(p, "main").mode, "safe");
+
+	// Resetting to "default" clears the conversation override back to the agent default.
+	await p.store.setMode(tab, "default");
+	assert.equal(tab.mode, undefined);
+	assert.equal(p.store.modeOf(tab), "safe");
+
+	// A mode change from another UI or API updates the matching tab via pine/conversation.
+	await p.call("POST", "/agents/main/mode", { session: "s2", mode: "auto" });
+	await p.until(() => s2.mode === "auto", "s2 to follow the mode change event");
+	assert.equal(tab.mode, undefined, "main tab stays on the default");
 });
 
 test("a message put aside keeps its quotes and files and comes back, and one in the input is put aside in its place", async (t) => {
@@ -213,4 +258,23 @@ test("clicking an attached file inserts an @ callout into the draft and sends it
 	assert.ok(sent.includes("Check @foo.png"), sent);
 	assert.ok(sent.includes("foo.png"), sent);
 	assert.ok(!sent.includes("points at this file in your working folder"), sent);
+});
+
+test("store loads skills for /skill: autocomplete and submits /skill:<name> prompts to the daemon", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+	const skillDir = path.join(p.h.home, "skills", "checklist");
+	fs.mkdirSync(skillDir, { recursive: true });
+	fs.writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: checklist\ndescription: Run preflight checks.\nargument-hint: <target>\n---\nVerify all invariants.\n");
+	await p.store.refreshSkills();
+	const found = p.store.skills.find((s) => s.name === "checklist");
+	assert.ok(found, "store caches skills from /skills");
+	assert.equal(found.argumentHint, "<target>");
+
+	const tab = p.tab();
+	await p.until(() => tab.loaded, "the conversation to be read");
+	await p.store.submit(tab, mockMsg([{ text: "checked" }], "/skill:checklist release"));
+	await p.until(() => p.answers().length === 1 && !tab.busy, "the answer");
+	assert.equal(p.answers()[0], "checked");
+	assert.ok(heard(p).some((s) => s.includes("Verify all invariants.") && s.includes("release")), "daemon expanded /skill:checklist");
 });

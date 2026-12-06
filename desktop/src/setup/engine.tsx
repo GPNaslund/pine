@@ -255,6 +255,7 @@ export function SetupScript({ tab }: { tab: Tab }) {
 export function SetupCard({ tab }: { tab: Tab }) {
 	useModel(setup);
 	useModel(store);
+	useModel(tab.draftModel);
 	const facts = setup.facts();
 	const problem = facts?.main.modelProblem;
 	const branch = BRANCHES.find((b) => b.id === setup.picked);

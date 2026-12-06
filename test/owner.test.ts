@@ -332,6 +332,38 @@ test("the owner sets an event source up and takes it out again; a secret it need
 	await h.close();
 });
 
+test("an event source added while a matching route already exists starts right away", async (t) => {
+	const h = await harness({ pine: { http: { port: 0 } }, agents: { main: {}, books: {} } });
+	t.after(() => h.close());
+	const a = api(h);
+	const running = async (name: string, scope: string) => ((await a.get("/sources")).body as any[]).find((s) => s.name === name && s.scope === scope)?.running;
+
+	// Route exists before the global source is added.
+	assert.equal((await a.post("/routes", { name: "door-route", on: "source/door/#", set: '{"seen/door": "{{payload.body.state}}"}' })).status, 200);
+	assert.equal((await a.post("/sources", { name: "door", type: "webhook", description: "Door hook", options: { open: true } })).status, 200);
+	assert.equal(await running("door", "global"), true, "global source starts when a route already names it");
+	assert.equal((await a.post("/hook/door", { state: "open" })).status, 202);
+	await until(() => h.pine.state.get("seen/door") === "open", 2000, "route receives event from newly added global source");
+
+	// Removing and re-adding the source while the route stays in place starts it again.
+	assert.equal((await a.post("/sources/remove", { name: "door" })).status, 200);
+	assert.equal((await a.post("/sources", { name: "door", type: "webhook", description: "Door hook", options: { open: true } })).status, 200);
+	assert.equal(await running("door", "global"), true, "re-added source starts for existing route");
+	assert.equal((await a.post("/hook/door", { state: "closed" })).status, 202);
+	await until(() => h.pine.state.get("seen/door") === "closed", 2000, "route receives event after source re-add");
+
+	// Route exists before an agent's own source is added (topic uses name@agent).
+	assert.equal((await a.post("/routes", { name: "note-route", on: "source/note@books/#", set: '{"seen/note": "{{payload.body.text}}"}' })).status, 200);
+	assert.equal((await a.post("/sources", { name: "note", type: "webhook", description: "Book note", options: { open: true }, agent: "books" })).status, 200);
+	assert.equal(await running("note", "books"), true, "agent source starts when a route already names it");
+	assert.equal((await a.post("/hook/note@books", { text: "hi" })).status, 202);
+	await until(() => h.pine.state.get("seen/note") === "hi", 2000, "route receives event from newly added agent source");
+
+	// A source with no route or subscriber stays stopped.
+	assert.equal((await a.post("/sources", { name: "idle", type: "webhook", description: "Unrouted", options: { open: true } })).status, 200);
+	assert.equal(await running("idle", "global"), false, "unrouted source stays stopped");
+});
+
 test("the owner adds a model server by its address, with its key when it wants one, and removes it", async (t) => {
 	// A server that speaks OpenAI's list of models, and wants a key when started with one.
 	const serve = async (key?: string) => {
@@ -920,4 +952,37 @@ test("diffOf rejects absolute paths, parent traversal, and symlinks outside the 
 	assert.equal(await diffOf(dir, "link.txt"), undefined, "symlink to outside file is rejected");
 	const ok = await diffOf(dir, "inside.txt");
 	assert.ok(ok && ok.diff.includes("hello"), "ordinary untracked file inside repo still diffs");
+});
+
+test("agent detail?brief=1 skips counting workspace files and /open batches conversation metadata", async () => {
+	const h = await harness({
+		pine: { http: { port: 0 } },
+		agents: { main: { files: { "a.txt": "1\n", "sub/b.txt": "2\n" } } },
+	});
+	const a = api(h);
+	try {
+		const brief = await a.get("/agents/main/detail?brief=1");
+		const full = await a.get("/agents/main/detail");
+		assert.equal(brief.status, 200);
+		assert.equal(full.status, 200);
+		assert.equal(brief.body.holdings.files, 0, "brief omits the workspace file count walk");
+		assert.ok(full.body.holdings.files >= 2, "full detail counts workspace files");
+		assert.equal(brief.body.description, full.body.description);
+
+		const open = await a.get("/agents/main/open?session=fresh-chat");
+		assert.equal(open.status, 200);
+		assert.equal(open.body.folder.workspace, h.workspace("main"));
+		assert.equal(open.body.folder.folder, undefined);
+		assert.equal(open.body.model.model, "mock/m");
+		assert.equal(open.body.worktree, null);
+		assert.equal(open.body.goal, undefined);
+		assert.equal(open.body.swarm, undefined);
+		assert.deepEqual(open.body.bookmarks, []);
+		assert.deepEqual(open.body.todos, []);
+		assert.deepEqual(open.body.programs, []);
+		assert.deepEqual(open.body.boards, []);
+		assert.equal((await a.get("/agents/nobody/open?session=main")).status, 404);
+	} finally {
+		await h.close();
+	}
 });

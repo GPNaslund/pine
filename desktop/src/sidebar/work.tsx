@@ -1,8 +1,7 @@
-import { ChevronDownIcon, ClipboardListIcon, ListChecksIcon, type LucideIcon, PlusIcon, TargetIcon, UsersIcon } from "lucide-react";
+import { ClipboardListIcon, ListChecksIcon, type LucideIcon, TargetIcon, UsersIcon } from "lucide-react";
 import { useState } from "react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SidebarGroup, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { contextMenu, type MenuEntry } from "@/components/page-menu";
 import { StatusMark } from "@/components/status-mark";
@@ -13,7 +12,7 @@ import { store, useModel, WORK } from "../model.ts";
 import type { Standing } from "../standing.ts";
 import { oneLine, plural } from "../text.ts";
 import { useLoad } from "../use-load.ts";
-import { AddMenu, ForAgent } from "./add-menu.tsx";
+import { AddButton, AddMenu, ForAgent } from "./add-menu.tsx";
 import { ConversationsSkeleton, INDENT, LensEmpty } from "./rows.tsx";
 import { AgentLabel, LensSection } from "./section.tsx";
 
@@ -38,23 +37,14 @@ export function workEmpty() {
 	return { empty, unfilteredEmpty };
 }
 
-async function startGoal(agent?: string) {
-	const id = agent ?? (await store.whichAgent("New goal with"));
+async function startLoop(kind: "goal" | "swarm", agent?: string) {
+	const id = agent ?? (await store.whichAgent(`New ${kind} with`));
 	if (!id) return;
-	const objective = await store.pick({ title: `New goal for ${id}`, items: [], free: true, placeholder: "What should the agent achieve? It works until a judge says the goal is met" });
+	const placeholder = kind === "goal" ? "What should the agent achieve? It works until a judge says the goal is met" : "What job should sub-agents split and verify?";
+	const objective = await store.pick({ title: `New ${kind} for ${id}`, items: [], free: true, placeholder });
 	if (!objective?.trim()) return;
 	await store.newConversation(id);
-	if (store.active?.kind === "chat") await store.setGoal(store.active, objective.trim());
-	WORK.touch();
-}
-
-async function startSwarm(agent?: string) {
-	const id = agent ?? (await store.whichAgent("New swarm with"));
-	if (!id) return;
-	const objective = await store.pick({ title: `New swarm for ${id}`, items: [], free: true, placeholder: "What job should sub-agents split and verify?" });
-	if (!objective?.trim()) return;
-	await store.newConversation(id);
-	if (store.active?.kind === "chat") await store.setSwarm(store.active, objective.trim());
+	if (store.active?.kind === "chat") await (kind === "goal" ? store.setGoal(store.active, objective.trim()) : store.setSwarm(store.active, objective.trim()));
 	WORK.touch();
 }
 
@@ -72,29 +62,14 @@ async function startBoardTask(agent?: string) {
 function WorkItems() {
 	return (
 		<>
-			<ForAgent action="goal" icon={TargetIcon} label="New goal" asks onPick={(agent) => void startGoal(agent)} />
-			<ForAgent action="swarm" icon={UsersIcon} label="New swarm" asks onPick={(agent) => void startSwarm(agent)} />
+			<ForAgent action="goal" icon={TargetIcon} label="New goal" asks onPick={(agent) => void startLoop("goal", agent)} />
+			<ForAgent action="swarm" icon={UsersIcon} label="New swarm" asks onPick={(agent) => void startLoop("swarm", agent)} />
 			<ForAgent action="board-task" icon={ClipboardListIcon} label="New board task" asks onPick={(agent) => void startBoardTask(agent)} />
 		</>
 	);
 }
 
-function NewWorkButton() {
-	return (
-		<DropdownMenu>
-			<DropdownMenuTrigger render={<Button size="sm" data-empty-action="new-work" />}>
-				<PlusIcon data-icon="inline-start" />
-				New work
-				<ChevronDownIcon data-icon="inline-end" />
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="center" className="w-fit min-w-56">
-				<DropdownMenuGroup>
-					<WorkItems />
-				</DropdownMenuGroup>
-			</DropdownMenuContent>
-		</DropdownMenu>
-	);
-}
+const NewWorkButton = () => <AddButton action="new-work" label="New work"><WorkItems /></AddButton>;
 
 export function WorkNew() {
 	return (
@@ -141,6 +116,12 @@ function WorkRow({ kind, id, title, sub, icon: Icon, about, trail, standing, ins
 }
 
 export function WorkBody() {
+	const s = useModel(store);
+	if (s.waitingForDaemon) return <SidebarGroup className="gap-1 pt-0"><ConversationsSkeleton /></SidebarGroup>;
+	return <WorkBodyLoaded />;
+}
+
+function WorkBodyLoaded() {
 	const s = store;
 	useModel(WORK);
 	const host = s.service.host ?? "";
@@ -191,43 +172,24 @@ export function WorkBody() {
 		}
 	};
 
-	const menuForGoal = async (g: GoalInfo) => {
-		const toggle = g.status === "active" ? { id: "pause", label: "Pause Goal" } : { id: "resume", label: "Resume Goal" };
-		const items: MenuEntry[] = [
+	const menuForLoop = async (kind: "goal" | "swarm", item: GoalInfo | SwarmInfo) => {
+		const title = kind === "goal" ? "Goal" : "Swarm";
+		const act = (action: "pause" | "resume" | "clear") => (kind === "goal" ? api.setGoal(item.agent, item.session, { action }) : api.setSwarm(item.agent, item.session, { action }));
+		const toggle = item.status === "active" ? { id: "pause", label: `Pause ${title}` } : { id: "resume", label: `Resume ${title}` };
+		const picked = await contextMenu([
 			{ id: "open", label: "Open Conversation" },
 			toggle,
 			{ id: "sep", label: "", separator: true },
-			{ id: "clear", label: "Clear Goal…", danger: true },
-		];
-		const picked = await contextMenu(items);
-		if (picked === "open") return void s.openTab(g.agent, g.session);
+			{ id: "clear", label: `Clear ${title}…`, danger: true },
+		]);
+		if (picked === "open") return void s.openTab(item.agent, item.session);
 		if (picked === "pause" || picked === "resume") {
-			if (await s.attempt(() => api.setGoal(g.agent, g.session, { action: picked }))) WORK.touch();
+			if (await s.attempt(() => act(picked))) WORK.touch();
 			return;
 		}
 		if (picked === "clear") {
-			const sure = await s.pick({ title: `Clear goal for ${g.agent}?`, items: [{ value: "yes", label: "Clear goal", tone: "bad" }, { value: "no", label: "Cancel" }] });
-			if (sure === "yes" && (await s.attempt(() => api.setGoal(g.agent, g.session, { action: "clear" })))) WORK.touch();
-		}
-	};
-
-	const menuForSwarm = async (sw: SwarmInfo) => {
-		const toggle = sw.status === "active" ? { id: "pause", label: "Pause Swarm" } : { id: "resume", label: "Resume Swarm" };
-		const items: MenuEntry[] = [
-			{ id: "open", label: "Open Conversation" },
-			toggle,
-			{ id: "sep", label: "", separator: true },
-			{ id: "clear", label: "Clear Swarm…", danger: true },
-		];
-		const picked = await contextMenu(items);
-		if (picked === "open") return void s.openTab(sw.agent, sw.session);
-		if (picked === "pause" || picked === "resume") {
-			if (await s.attempt(() => api.setSwarm(sw.agent, sw.session, { action: picked }))) WORK.touch();
-			return;
-		}
-		if (picked === "clear") {
-			const sure = await s.pick({ title: `Clear swarm for ${sw.agent}?`, items: [{ value: "yes", label: "Clear swarm", tone: "bad" }, { value: "no", label: "Cancel" }] });
-			if (sure === "yes" && (await s.attempt(() => api.setSwarm(sw.agent, sw.session, { action: "clear" })))) WORK.touch();
+			const sure = await s.pick({ title: `Clear ${kind} for ${item.agent}?`, items: [{ value: "yes", label: `Clear ${kind}`, tone: "bad" }, { value: "no", label: "Cancel" }] });
+			if (sure === "yes" && (await s.attempt(() => act("clear")))) WORK.touch();
 		}
 	};
 
@@ -301,7 +263,7 @@ export function WorkBody() {
 					trail={trail}
 					standing={standing}
 					onOpen={() => void s.openTab(g.agent, g.session)}
-					onMenu={() => void menuForGoal(g)}
+					onMenu={() => void menuForLoop("goal", g)}
 				/>
 			);
 		}
@@ -320,7 +282,7 @@ export function WorkBody() {
 				trail={trail}
 				standing={standing}
 				onOpen={() => void s.openTab(sw.agent, sw.session)}
-				onMenu={() => void menuForSwarm(sw)}
+				onMenu={() => void menuForLoop("swarm", sw)}
 			/>
 		);
 	};

@@ -29,14 +29,16 @@ const ZSH: Record<string, string> = {
 ${zshSource(".zshrc")}
 __pine_ran=
 __pine_preexec() { __pine_ran=1; printf '\\033]133;C\\007'; }
-__pine_precmd() {
+__pine_precmd_first() {
 	local c=$?
 	if [ -n "$__pine_ran" ]; then printf '\\033]133;D;%s\\007' "$c"; fi
 	__pine_ran=
+}
+__pine_precmd_last() {
 	printf '\\033]133;A\\007'
 }
-# First, so that the exit code is the command's and not another hook's.
-precmd_functions=(__pine_precmd $precmd_functions)
+# First for the command's exit code, and last so user precmd hooks (Starship, p10k, etc.) finish any terminal queries before 133;A.
+precmd_functions=(__pine_precmd_first $precmd_functions __pine_precmd_last)
 preexec_functions+=(__pine_preexec)
 `,
 	".zlogin": `${zshSource(".zlogin")}

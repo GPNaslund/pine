@@ -18,7 +18,7 @@ export interface GitBrief {
 	added?: number;
 	/** Uncommitted deleted lines (tracked diff), present when > 0. */
 	removed?: number;
-	/** Worktree only: nothing remains to merge into its base. */
+	/** Worktree only: had commits of its own that are now merged into its base. */
 	merged?: boolean;
 	/** Worktree only: the checkout folder is gone from disk. */
 	gone?: boolean;
@@ -62,6 +62,7 @@ export type Trust = "owner" | "untrusted";
 
 export interface PineEvent {
 	id: number;
+	seq?: number;
 	ts: number;
 	topic: string;
 	source: string;
@@ -104,7 +105,7 @@ export interface Task {
 	id: number;
 	agent: string;
 	session: string;
-	kind: "event" | "prompt" | "delegate" | "subagent" | "notify";
+	kind: "event" | "prompt" | "delegate" | "thread" | "subagent" | "notify";
 	prompt: string;
 	status: "pending" | "running" | "done" | "failed" | "cancelled";
 	created: number;
@@ -114,7 +115,7 @@ export interface Task {
 	error?: string;
 	parent?: number;
 	depth: number;
-	meta: { images?: unknown[]; label?: string; steered?: number; read?: number; compact?: boolean; chain?: string[]; stats?: Stats; trust?: string; quotes?: SentQuote[]; body?: string; /** The questions the turn asked its owner (`question`), in call order. */ asked?: AskedQuestion[] };
+	meta: { images?: unknown[]; label?: string; steered?: number; read?: number; compact?: boolean; chain?: string[]; from?: { agent: string; session: string; label?: string }; stats?: Stats; trust?: string; quotes?: SentQuote[]; body?: string; /** The questions the turn asked its owner (`question`), in call order. */ asked?: AskedQuestion[] };
 }
 
 export interface TranscriptEntry {
@@ -167,6 +168,10 @@ export interface Conversation {
 	repo?: boolean;
 	/** The model chosen for this conversation alone, if any. */
 	model?: string;
+	/** The reasoning level chosen for this conversation alone, if any. */
+	thinking?: string;
+	/** The mode chosen for this conversation alone, if any. */
+	mode?: AgentInfo["mode"];
 	/** A branch: the conversation it was made from, and after which message of the owner's. */
 	branch?: { from: string; at?: number };
 	/** The worktree it works in: a checkout of its own of its folder's repository, on a branch pine/<name>. */
@@ -211,6 +216,7 @@ export interface WorktreeMade {
 	branch: string;
 	path: string;
 	base?: string;
+	repo?: string;
 	copied: string[];
 }
 
@@ -375,6 +381,15 @@ export interface UndoResult {
 	withdrawn?: Array<{ prompt: string; quotes?: SentQuote[]; body?: string }>;
 }
 
+export interface WithdrawResult {
+	withdrawn: boolean;
+	task?: number;
+	prompt?: string;
+	quotes?: SentQuote[];
+	body?: string;
+	steered?: number;
+}
+
 export interface SourceInfo {
 	name: string;
 	scope: string;
@@ -535,6 +550,12 @@ export interface Skill {
 	/** In a skill folder of the agent's: a file in the agent's workspace, which the agent edits itself. */
 	own?: boolean;
 	folder?: string;
+	/** The installed extension that brought this skill. */
+	fromExtension?: string;
+	/** Optional argument hint from SKILL.md frontmatter (`argument-hint:`). */
+	argumentHint?: string;
+	/** True when SKILL.md sets `disable-model-invocation: true`. */
+	disableModelInvocation?: boolean;
 	agent?: string;
 	session?: string;
 	instructions?: string;
@@ -784,7 +805,7 @@ export interface UnreadSkill {
 
 export interface Status {
 	limiter: Record<string, unknown>;
-	running: Array<{ task: number; agent: string; session: string; kind: string; started?: number }>;
+	running: Array<{ task: number; agent: string; session: string; kind: string; started?: number; parent?: number; label?: string; origin?: { agent: string; session: string } }>;
 	sessions: Array<{ agent: string; session: string; busy: boolean; tainted?: string; trust: string; mode: string; context?: { percent?: number; window?: number; tokens?: number }; cost?: CostUse; quota?: Quota }>;
 	modes: Record<string, Mode>;
 	agents: string[];
@@ -823,6 +844,20 @@ export interface ManualHit {
 	row: boolean;
 }
 
+export interface OpenConversation {
+	folder: { folder?: string; repo?: boolean; workspace: string };
+	model: { model?: string; override?: string; modelProblem?: string };
+	thinking?: { thinking: string; override?: string };
+	mode?: { mode: AgentInfo["mode"]; override?: AgentInfo["mode"]; level: string };
+	worktree: WorktreeInfo | null;
+	goal?: GoalInfo;
+	swarm?: SwarmInfo;
+	bookmarks: Bookmark[];
+	todos: Todo[];
+	programs: Program[];
+	boards: BoardBrief[];
+}
+
 export const api = {
 	manual: () => get<ManualChapter[]>("/manual"),
 	manualChapter: (id: string) => get<ManualText>(`/manual/chapter${qs({ id })}`),
@@ -855,8 +890,11 @@ export const api = {
 	/** Hands a conversation to another agent: a copy for that agent, and the original removed. Not an agent's own one. */
 	moveSession: (agent: string, session: string, to: string) => post<{ agent: string; session: string; tasks: number; outside?: string; unsubscribed: string[]; sources: string[]; servers: string[] }>(`${a(agent)}/move`, { session, to }),
 	closeSession: (agent: string, session: string) => post<{ unsubscribed: string[] }>(`${a(agent)}/close`, { session }),
+	openConversation: (agent: string, session: string) => get<OpenConversation>(`${a(agent)}/open${s(session)}`),
 	folder: (agent: string, session: string) => get<{ folder?: string; repo?: boolean; workspace: string }>(`${a(agent)}/folder${s(session)}`),
 	sessionModel: (agent: string, session: string) => get<{ model?: string; override?: string; modelProblem?: string }>(`${a(agent)}/model${s(session)}`),
+	sessionThinking: (agent: string, session: string) => get<{ thinking: string; override?: string }>(`${a(agent)}/thinking${s(session)}`),
+	sessionMode: (agent: string, session: string) => get<{ mode: AgentInfo["mode"]; override?: AgentInfo["mode"]; level: string }>(`${a(agent)}/mode${s(session)}`),
 	/** The conversations of an agent that have a folder; with `dir`, those that work in that folder (pine says which, whatever way the path is written). */
 	folders: (agent: string, dir?: string) => get<Array<{ session: string; folder: string }>>(`${a(agent)}/folders${dir ? `?in=${encodeURIComponent(dir)}` : ""}`),
 	setFolder: (agent: string, session: string, folder: string | null) => post<{ folder?: string; repo?: boolean }>(`${a(agent)}/folder`, { session, folder }),
@@ -875,6 +913,7 @@ export const api = {
 	goal: (agent: string, session: string) => get<{ goal?: GoalInfo }>(`${a(agent)}/goal${s(session)}`),
 	setGoal: (agent: string, session: string, what: { objective: string } | { action: "pause" | "resume" | "clear" }) => post<{ goal?: GoalInfo; cleared?: boolean }>(`${a(agent)}/goal`, { session, ...what }),
 	todos: (agent: string, session: string) => get<Todo[]>(`${a(agent)}/todos${s(session)}`),
+	live: (agent: string, session: string) => get<{ events: PineEvent[]; running: number[] }>(`${a(agent)}/live${s(session)}`),
 	/** The usage windows of the conversation's provider: {} for a provider without them. */
 	quota: (agent: string, session: string) => get<{ quota?: Quota }>(`${a(agent)}/quota${s(session)}`),
 	/** Boards: those a conversation can use (its own first), one with everything on it, and the owner's hand on it. */
@@ -905,7 +944,9 @@ export const api = {
 	transcript: (task: number, full = false) => get<{ task: Task; entries: TranscriptEntry[] }>(`/tasks/${task}/transcript${full ? "?full=1" : ""}`),
 	cancel: (task: number) => post<{ cancelled: boolean }>(`/tasks/${task}/cancel`),
 	sendNow: (task: number) => post<{ sent: boolean }>(`/tasks/${task}/now`),
+	withdraw: (task: number) => post<WithdrawResult>(`/tasks/${task}/withdraw`),
 	reset: (agent: string, session: string) => post<{ reset: boolean }>(`${a(agent)}/reset`, { session }),
+	untaint: (agent: string, session?: string) => post<{ untainted: boolean }>(`${a(agent)}/untaint`, session !== undefined ? { session } : {}),
 	compact: (agent: string, session: string) => post<{ task: number }>(`${a(agent)}/compact`, { session }),
 	/** Take back the last message of the owner's; with `to`, that message of theirs and every later one. */
 	undo: (agent: string, session: string, to?: number) => post<UndoResult>(`${a(agent)}/undo`, { session, ...(to !== undefined ? { to } : {}) }),
@@ -926,8 +967,8 @@ export const api = {
 	mergeWorktree: (agent: string, session: string, how: "merge" | "squash" = "merge") => post<{ how: string; commit: string; commits: number; updated?: string }>(`${a(agent)}/worktree/merge`, { session, how }),
 	updateWorktree: (agent: string, session: string) => post<{ merged: number } | { conflicts: string[] }>(`${a(agent)}/worktree/update`, { session }),
 	discardWorktree: (agent: string, session: string, keepBranch = false) => post<{ folder?: string }>(`${a(agent)}/worktree/remove`, { session, keepBranch }),
-	setThinking: (agent: string, level: string) => post<{ level: string }>(`${a(agent)}/thinking`, { level }),
-	setMode: (agent: string, mode: string, anyway?: string) => post<{ mode: string }>(`${a(agent)}/mode`, { mode, session: anyway, anyway: anyway !== undefined }),
+	setThinking: (agent: string, level: string | null, session?: string) => post<{ thinking?: string; level?: string; override?: string }>(`${a(agent)}/thinking`, session ? { session, level } : { level }),
+	setMode: (agent: string, mode: string | null, session?: string, anyway = false) => post<{ mode: AgentInfo["mode"]; override?: AgentInfo["mode"] }>(`${a(agent)}/mode`, { mode, ...(session ? { session } : {}), ...(anyway ? { anyway: true } : {}) }),
 	setModel: (agent: string, model: string | null, session?: string) => post<{ model?: string; override?: string }>(`${a(agent)}/model`, session ? { session, model } : { model }),
 	approvals: () => get<Approval[]>("/approvals"),
 	decide: (id: string, allow: boolean, always = false, values?: Record<string, string>) => post<{ decided: boolean }>(`/approvals/${e(id)}`, { allow, always, values }),
@@ -936,7 +977,6 @@ export const api = {
 	events: (topic?: string, limit = 200) => get<PineEvent[]>(`/events${qs({ topic, limit })}`),
 	emit: (topic: string, payload: unknown) => post<{ id: number }>("/events", { topic, payload }),
 	state: (pattern = "#") => get<Array<{ key: string; value: unknown; ts?: number; source?: string }>>(`/state?key=${e(pattern)}`),
-	setState: (key: string, value: unknown) => post<{ ok: boolean }>("/state", { key, value }),
 
 	// the folder a conversation works in
 	changes: (agent: string, session: string) => get<{ root: string; repo: boolean; branch?: string; /** The repository's top folder: `files` are paths from there. */ top?: string; worktree?: { branch: string; base: string; ahead: number; behind: number; dirty: number; merged: boolean }; files: Change[]; more: boolean }>(`${a(agent)}/view/changes${s(session)}`),
@@ -957,6 +997,16 @@ export const api = {
 	turn: (agent: string, session: string) => get<{ task?: number; prompt?: string; root?: string; files: Change[]; more: boolean; note?: string }>(`${a(agent)}/view/turn${s(session)}`),
 	turnDiff: (agent: string, session: string, file: string) => get<{ diff: string; truncated: boolean }>(`${a(agent)}/view/turndiff${s(session)}&path=${e(file)}`),
 	fetchImage: (url: string) => post<{ mime: string; base64: string }>("/images/fetch", { url }),
+	/** A daemon media endpoint's bytes and MIME type (the paths `media.*` builds). */
+	mediaBytes: (path: string) => get<{ mime: string; base64: string }>(path),
+	/** The file on disk behind a daemon media path (for "Show in Finder / Explorer / Files"), or undefined when none exists. */
+	mediaPath: async (path: string): Promise<string | undefined> => {
+		try {
+			return (await get<{ path: string }>(`/media/path?target=${e(path)}`)).path;
+		} catch {
+			return undefined;
+		}
+	},
 	/** A sound file of an agent's workspace as bytes: what `media.workspace` plays, for the page to measure its levels. */
 	workspaceSound: async (agent: string, file: string, session?: string) => bytesOf((await get<{ mime: string; base64: string }>(`${a(agent)}/image?path=${e(file)}${session ? `&session=${e(session)}` : ""}`)).base64),
 
@@ -1005,7 +1055,7 @@ export const api = {
 	views: () => get<{ view: string | null; chosen: string | null; views: Array<{ id: string; problem?: string }> }>("/views"),
 	/** A view's code, its types taken away: run only in the view frame (View.tsx). */
 	viewCode: (id: string) => get<{ id: string; code: string } | { id: string; problem: string }>(`/views/${encodeURIComponent(id)}`),
-	agentDetail: (agent: string) => get<AgentDetail>(`${a(agent)}/detail`),
+	agentDetail: (agent: string, brief = false) => get<AgentDetail>(`${a(agent)}/detail${brief ? "?brief=1" : ""}`),
 	// What it is for is the first paragraph of `instructions` (the daemon's `purposeOf`).
 	createAgent: (body: { id: string; instructions: string; model?: string; tools?: string[] }) => post<{ id: string; workspace: string }>("/agents", body),
 	updateAgent: (agent: string, change: Record<string, unknown>) => post<{ lines: string[]; warnings: string[] }>(`${a(agent)}/update`, change),

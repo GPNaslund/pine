@@ -175,3 +175,69 @@ test("a question of the agent's opens no dialog: it is a card above the composer
 	assert.equal(p.store.cardAbove(tab), undefined);
 	assert.equal(p.store.waits(tab), false);
 });
+
+test("parallel mixed approvals (inputs + plain) report the full waiting queue and advance cleanly", async (t) => {
+	// Auto mode lets add_mcp_server run on every OS without requiring a sandbox while still asking for secret inputs.
+	const p = await openPage({ agents: { main: { agent: { mode: "auto" } } } });
+	t.after(() => p.close());
+	await p.store.newConversation("main");
+	const tab = p.tab();
+	const skill = (name: string) => call("add_skill", { name, description: `How ${name} works.`, instructions: "1. Read.", scope: "agent" });
+	const keyed = call("add_mcp_server", { name: "keyed", command: "npx -y example-mcp", secrets: ["EXAMPLE_KEY"] });
+	await p.store.submit(tab, mockMsg([{ tools: [keyed, skill("first-skill"), skill("second-skill")] }, { text: "mixed approvals done" }], "mixed approvals "));
+	await p.until(() => open(tab).length === 3, "all three mixed approvals");
+
+	const inputReq = open(tab).find((a) => a.req.tool === "add_mcp_server")!;
+	const plainReqs = open(tab).filter((a) => a.req.tool === "add_skill");
+	assert.equal(plainReqs.length, 2);
+
+	// Focusing the non-plain (inputs) request shows only itself in together(), while waitingQueue() exposes all 3 siblings.
+	p.store.ask(inputReq.req.id);
+	assert.deepEqual(p.store.together().map((r) => r.id), [inputReq.req.id]);
+	assert.equal(p.store.waitingQueue().length, 3);
+	assert.ok(p.store.waitingQueue().some((r) => r.id === inputReq.req.id));
+
+	// Answering the inputs request advances cleanly straight to the remaining plain siblings as one list.
+	await p.store.decide(inputReq.req.id, false);
+	await p.until(() => inputReq.state === "denied", "the inputs approval to be denied");
+	assert.ok(p.store.asking !== undefined && p.store.asking !== inputReq.req.id, "dialog advances to the queued siblings");
+	assert.deepEqual(p.store.together().map((r) => r.id).sort(), plainReqs.map((a) => a.req.id).sort());
+	assert.equal(p.store.waitingQueue().length, 2);
+
+	// Answering the remaining plain list completes the turn with nothing left in the queue.
+	await p.store.decideAll(p.store.together(), true);
+	await p.until(() => p.answers().length === 1 && !tab.busy, "the answer once all mixed approvals are settled");
+	assert.equal(p.store.asking, undefined);
+	assert.deepEqual(p.store.waitingQueue(), []);
+	assert.deepEqual(open(tab), []);
+});
+
+test("answering a list of plain approvals advances cleanly to a queued inputs approval behind it", async (t) => {
+	const p = await openPage({ agents: { main: { agent: { mode: "auto" } } } });
+	t.after(() => p.close());
+	await p.store.newConversation("main");
+	const tab = p.tab();
+	const skill = (name: string) => call("add_skill", { name, description: `How ${name} works.`, instructions: "1. Read.", scope: "agent" });
+	const keyed = call("add_mcp_server", { name: "keyed-after", command: "npx -y example-mcp", secrets: ["EXAMPLE_KEY"] });
+	await p.store.submit(tab, mockMsg([{ tools: [skill("alpha-skill"), skill("beta-skill"), keyed] }, { text: "all settled" }], "plain then inputs "));
+	await p.until(() => open(tab).length === 3, "all three approvals");
+
+	const inputReq = open(tab).find((a) => a.req.tool === "add_mcp_server")!;
+	const plainReqs = open(tab).filter((a) => a.req.tool === "add_skill");
+	// Focus a plain approval first: together() lists both plain ones, while waitingQueue() still sees the inputs approval behind them.
+	p.store.ask(plainReqs[0].req.id);
+	assert.equal(p.store.together().length, 2);
+	assert.equal(p.store.waitingQueue().length, 3);
+
+	// Answering both plain approvals advances directly to the queued inputs request.
+	await p.store.decideAll(p.store.together(), false);
+	await p.until(() => plainReqs.every((a) => a.state === "denied"), "both plain approvals to be denied");
+	assert.equal(p.store.asking, inputReq.req.id);
+	assert.deepEqual(p.store.together().map((r) => r.id), [inputReq.req.id]);
+	assert.deepEqual(p.store.waitingQueue().map((r) => r.id), [inputReq.req.id]);
+
+	await p.store.decide(inputReq.req.id, false);
+	await p.until(() => p.answers().length === 1 && !tab.busy, "the answer after the inputs request");
+	assert.equal(p.store.asking, undefined);
+	assert.deepEqual(p.store.waitingQueue(), []);
+});

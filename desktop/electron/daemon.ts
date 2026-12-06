@@ -39,18 +39,197 @@ export async function callDaemon(daemon: Daemon | undefined, method: string, url
 /** What the page may show straight from the daemon: pictures, videos and sounds. Nothing else is served this way. */
 export const MEDIA = [/^\/media\/tool\/[^/]+$/, /^\/tasks\/\d+\/images\/\d+$/, /^\/agents\/[^/]+\/image$/, /^\/agents\/[^/]+\/browser\/frame$/, /^\/home\/media$/];
 
+/** What the page may download as raw bytes or a ZIP archive from the daemon. Nothing else is downloaded this way. */
+export const DOWNLOAD = [/^\/agents\/[^/]+\/view\/download$/, /^\/home\/download$/];
+
+/** Whether a path is an allowed daemon download endpoint (no traversal, query, or control characters). */
+export const isDownloadPath = (url: unknown): url is string =>
+	typeof url === "string" && url.length <= 4096 && !/[\s\0-\x1f\x7f?#]/.test(url) && !/(?:^|\/)\.\.(?:\/|$)/.test(url) && DOWNLOAD.some((r) => r.test(url));
+
+/** Keep only a safe basename for a downloaded file. */
+export function cleanDownloadName(raw: unknown): string {
+	const text = typeof raw === "string" ? raw.replace(/[\0-\x1f\x7f]/g, "").trim() : "";
+	const base = text.split(/[\\/]/).filter(Boolean).pop() ?? "";
+	if (!base || base === "." || base === "..") return "download";
+	return base.slice(0, 200);
+}
+
+/**
+ * Default filename shown in the save dialog for a remote download: the file's own name for a
+ * single regular file, or `<folder>.zip` / `<common-parent>.zip` / `<root>.zip` for folders and
+ * multi-file selections (deduplicating items nested inside a selected folder).
+ */
+export function suggestedDownloadName(paths: string[], isDir: (path: string) => boolean, root?: string): string {
+	const ordered = [...new Set(paths.filter(Boolean))].sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b));
+	const kept: string[] = [];
+	for (const p of ordered) {
+		if (kept.some((k) => isDir(k) && p.startsWith(`${k}/`))) continue;
+		kept.push(p);
+	}
+	if (!kept.length) return "download";
+	const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+	if (kept.length === 1 && !isDir(kept[0])) return cleanDownloadName(nameOf(kept[0]));
+	if (kept.length === 1) return cleanDownloadName(`${nameOf(kept[0])}.zip`);
+	let common = kept[0].split("/").slice(0, -1);
+	for (let i = 1; i < kept.length && common.length; i++) {
+		const parts = kept[i].split("/").slice(0, -1);
+		let k = 0;
+		while (k < common.length && k < parts.length && common[k] === parts[k]) k++;
+		common = common.slice(0, k);
+	}
+	const base = common.length ? common[common.length - 1] : root ? root.replace(/[/\\]+$/, "").split(/[/\\]/).pop() : "";
+	return cleanDownloadName(`${base || "files"}.zip`);
+}
+
+/** Extract a safe filename from a Content-Disposition header when present. */
+export function dispositionName(header: string | null | undefined): string | undefined {
+	if (!header) return undefined;
+	const star = /filename\*\s*=\s*UTF-8''([^;\s]+)/i.exec(header);
+	if (star) {
+		try {
+			return cleanDownloadName(decodeURIComponent(star[1]));
+		} catch {
+			// fall through to plain filename
+		}
+	}
+	const plain = /filename\s*=\s*"([^"]+)"|filename\s*=\s*([^;\s]+)/i.exec(header);
+	const raw = plain?.[1] ?? plain?.[2];
+	return raw ? cleanDownloadName(raw) : undefined;
+}
+
+const OLDER_DAEMON_DOWNLOAD = "The remote pine daemon is older and does not support this download yet. Update pine on that machine (`pine update`) and reconnect.";
+
+/** Fallback for older remote daemons that predate `/view/download` and `/home/download`: single media or text files still download cleanly. */
+async function fallbackDownload(daemon: Daemon, url: string, body: unknown): Promise<{ response: Response; filename?: string; contentType: string }> {
+	const rec = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+	const auth = { authorization: `Bearer ${daemon.token}` };
+	const agentMatch = /^\/agents\/([^/]+)\/view\/download$/.exec(url);
+	let mediaUrl: string | undefined;
+	let fileUrl: string | undefined;
+	let singlePath: string | undefined;
+
+	if (agentMatch) {
+		const paths = Array.isArray(rec.paths) ? rec.paths.filter((p): p is string => typeof p === "string" && p.length > 0) : [];
+		if (paths.length === 1) {
+			singlePath = paths[0];
+			const session = typeof rec.session === "string" && rec.session ? rec.session : "main";
+			const qs = `path=${encodeURIComponent(singlePath)}&session=${encodeURIComponent(session)}`;
+			mediaUrl = `/agents/${agentMatch[1]}/image?${qs}`;
+			fileUrl = `/agents/${agentMatch[1]}/view/file?${qs}&max=2000000`;
+		}
+	} else if (url === "/home/download" && typeof rec.path === "string" && rec.path) {
+		singlePath = rec.path;
+		const qs = `path=${encodeURIComponent(singlePath)}`;
+		mediaUrl = `/home/media?${qs}`;
+		fileUrl = `/home/file?${qs}&max=2000000`;
+	}
+
+	if (singlePath && mediaUrl && fileUrl) {
+		const filename = cleanDownloadName(singlePath);
+		const mediaRes = await fetch(daemon.base + mediaUrl, { headers: auth });
+		if (mediaRes.ok) {
+			const type = mediaRes.headers.get("content-type") ?? "application/octet-stream";
+			if (/^(image|video|audio)\//.test(type) && !type.startsWith("image/svg")) {
+				return { response: mediaRes, filename, contentType: type };
+			}
+			void mediaRes.body?.cancel().catch(() => {});
+		} else {
+			void mediaRes.body?.cancel().catch(() => {});
+		}
+		const textRes = await fetch(daemon.base + fileUrl, { headers: auth });
+		if (textRes.ok && (textRes.headers.get("content-type") ?? "").startsWith("application/json")) {
+			const data = (await textRes.json().catch(() => ({}))) as { text?: unknown; binary?: boolean; truncated?: boolean; secret?: boolean };
+			if (data.secret) throw new Error(`${singlePath} holds secrets and is not downloaded`);
+			if (!data.binary && !data.truncated && typeof data.text === "string") {
+				return { response: new Response(data.text, { status: 200, headers: { "content-type": "application/octet-stream" } }), filename, contentType: "application/octet-stream" };
+			}
+		} else {
+			void textRes.body?.cancel().catch(() => {});
+		}
+	}
+
+	throw new Error(OLDER_DAEMON_DOWNLOAD);
+}
+
+/** Stream a file or ZIP archive from an allowed daemon download endpoint. */
+export async function downloadFromDaemon(daemon: Daemon | undefined, url: string, body: unknown): Promise<{ response: Response; filename?: string; contentType: string }> {
+	if (!daemon) throw new Error("pine is not running yet");
+	if (!isDownloadPath(url)) throw new Error("not a download endpoint");
+	const res = await fetch(daemon.base + url, {
+		method: "POST",
+		headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
+		body: JSON.stringify(body ?? {}),
+	});
+	const contentType = res.headers.get("content-type") ?? "";
+	if (!res.ok) {
+		let msg = `download failed (HTTP ${res.status})`;
+		if (contentType.startsWith("application/json")) {
+			const data = (await res.json().catch(() => ({}))) as { error?: unknown };
+			if (typeof data.error === "string" && data.error) msg = data.error;
+		}
+		if (res.status === 404 && msg === "not found") return fallbackDownload(daemon, url, body);
+		throw new Error(msg);
+	}
+	if (!contentType.startsWith("application/octet-stream") && !contentType.startsWith("application/zip")) {
+		throw new Error("the daemon did not return a downloadable file");
+	}
+	return { response: res, filename: dispositionName(res.headers.get("content-disposition")), contentType };
+}
+
 /** One of the daemon's media, by its path on the daemon (and the query that goes with it). */
-export async function mediaFromDaemon(daemon: Daemon | undefined, method: string, pathname: string, search: string): Promise<Response> {
-	if (!daemon || method !== "GET" || !MEDIA.some((m) => m.test(pathname))) return new Response("not found", { status: 404 });
+export async function mediaFromDaemon(
+	daemon: Daemon | undefined,
+	method: string,
+	pathname: string,
+	search: string,
+	range?: string,
+	signal?: AbortSignal,
+): Promise<Response> {
+	if (!daemon || (method !== "GET" && method !== "HEAD") || !MEDIA.some((m) => m.test(pathname))) return new Response("not found", { status: 404 });
 	try {
-		const res = await fetch(daemon.base + pathname + search, { headers: { authorization: `Bearer ${daemon.token}` } });
+		const headers: Record<string, string> = { authorization: `Bearer ${daemon.token}` };
+		if (range) headers.range = range;
+		const res = await fetch(daemon.base + pathname + search, { headers, ...(signal ? { signal } : {}) });
+		if (res.status === 416) {
+			const contentRange = res.headers.get("content-range");
+			void res.body?.cancel().catch(() => {});
+			return new Response(null, {
+				status: 416,
+				headers: {
+					"accept-ranges": "bytes",
+					...(contentRange ? { "content-range": contentRange } : {}),
+					"cache-control": "no-store",
+					"x-content-type-options": "nosniff",
+				},
+			});
+		}
 		if (!res.ok) return new Response("not found", { status: 404 });
 		const type = res.headers.get("content-type") ?? "application/octet-stream";
 		// Only what is drawn or played. A page of HTML or a script under this name would be content from outside.
-		if (!/^(image|video|audio)\//.test(type) || type.startsWith("image/svg")) return new Response("not shown", { status: 415 });
-		// With its size: a player is told by it how long a video or a sound runs.
+		if (!/^(image|video|audio)\//.test(type) || type.startsWith("image/svg")) {
+			void res.body?.cancel().catch(() => {});
+			return new Response("not shown", { status: 415 });
+		}
+		// Forward byte-range headers (`206`, `Accept-Ranges`, `Content-Range`, `Content-Length`) so `<video>`
+		// and `<audio>` play and seek cleanly over `pine-media://` (`stream: true`) without re-fetching from 0.
+		const outHeaders: Record<string, string> = {
+			"content-type": type,
+			"cache-control": "no-store",
+			"x-content-type-options": "nosniff",
+		};
+		const acceptRanges = res.headers.get("accept-ranges");
+		if (acceptRanges) outHeaders["accept-ranges"] = acceptRanges;
+		const contentRange = res.headers.get("content-range");
+		const partial = res.status === 206 && Boolean(contentRange);
+		if (partial && contentRange) outHeaders["content-range"] = contentRange;
 		const size = res.headers.get("content-length");
-		return new Response(res.body, { status: 200, headers: { "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff", ...(size ? { "content-length": size } : {}) } });
+		if (size) outHeaders["content-length"] = size;
+		const status = partial ? 206 : 200;
+		if (method === "HEAD") {
+			void res.body?.cancel().catch(() => {});
+			return new Response(null, { status, headers: outHeaders });
+		}
+		return new Response(res.body, { status, headers: outHeaders });
 	} catch {
 		return new Response("not found", { status: 404 });
 	}
@@ -164,3 +343,22 @@ export const VIEW_CSP = [
 	"frame-src 'none'",
 	"object-src 'none'",
 ].join("; ");
+
+/**
+ * What the system lets a page do. Two things, for the app's own main frame at its own origin alone:
+ * - `clipboard-sanitized-write`: writing text via `navigator.clipboard` (Copy buttons, Copy Last Answer, terminal).
+ * - `fullscreen`: entering HTML fullscreen on a user gesture (the fullscreen button on `<video>` players).
+ * Neither reads system data, and the page runs no script but the app's own. A view's frame (`isMainFrame` false),
+ * a tab of the agent's browser (`appWindow` false), any other origin, `automatic-fullscreen`, and every other
+ * permission (camera, microphone, geolocation, reading the clipboard, notifications, etc.) are refused.
+ */
+export function pagePermits(permission: string, opts: { appWindow: boolean; isMainFrame?: boolean; requestingUrl?: string; origin: string }): boolean {
+	if (permission !== "clipboard-sanitized-write" && permission !== "fullscreen") return false;
+	if (!opts.appWindow || !opts.isMainFrame || !opts.origin) return false;
+	try {
+		const u = new URL(opts.requestingUrl ?? "");
+		return `${u.protocol}//${u.host}` === opts.origin;
+	} catch {
+		return false;
+	}
+}

@@ -1,10 +1,12 @@
 // The app's main process. It owns three things the page must not: the daemon's token, the
 // operating system (windows, menus, dialogs, notifications), and the child that is the daemon
 // when this app had to start one. The page gets a narrow bridge (preload.ts) and nothing else.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, nativeImage, nativeTheme, Notification, protocol, safeStorage, screen, session, shell } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, type MenuItemConstructorOptions, nativeImage, nativeTheme, Notification, protocol, safeStorage, screen, session, shell } from "electron";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { csc } from "../../src/csharp.ts";
 import { buildVoice, buildVoiceWindows, Listening, NO_CSC, NOT_HERE, voiceTools } from "../../src/tui/voice.ts";
@@ -13,8 +15,10 @@ import { type AccessChange, type AccessControl, type AccessPrefs, type AccessSta
 import type { Cipher } from "./access/host.ts";
 import { createAnnouncer, pairAddress } from "./access/nearby.ts";
 import { startStandIn } from "./access/stand-in.ts";
+import { fileClipboardEntries } from "./clipboard-file.ts";
 import { type Command, install, look, remove, said } from "./command.ts";
-import { callDaemon, followEvents, mediaFromDaemon, pageCsp, VIEW_CSP } from "./daemon.ts";
+import { callDaemon, cleanDownloadName, downloadFromDaemon, followEvents, isDownloadPath, mediaFromDaemon, pageCsp, pagePermits, VIEW_CSP } from "./daemon.ts";
+import { NotificationCenter, type NotifyOptions } from "./notifications.ts";
 import { droppedHosts, notePrefs, readPrefsFile, setAside, writePrefsFile } from "./prefs-file.ts";
 import { connect, connectSsh, expandHomePath, findPine, hostOf, type Launch, listLocalDaemons, type LocalDaemon, loginEnv, onPath, pineRoot, pineVersion, readHosts, runPine, samePath, type Service, ServiceError } from "./service.ts";
 import { localHomeLabel, localHomeOf } from "../src/machines.ts";
@@ -25,7 +29,7 @@ import { makeUpdater } from "./updater.ts";
 import { ahead, DOWNLOADS, LATEST, lookForUpdate, type Update } from "./updates.ts";
 import { cleanLook, type Look } from "../src/theme.ts";
 import { applyLiveAppearance, cleanAppearance, defaultAppearance, isTranslucentMaterial, windowInitAppearance, type WindowAppearance } from "./window-appearance.ts";
-import { cascadeBounds, chromeOf, cleanBounds, cleanChromeLayout, cleanNewWindowOptions, cleanTabDrag, cleanTabDragEnd, cleanWindowLayout, cleanWindows, fitBounds, insideRect, MAX_WINDOWS, tearOffBounds, type ChromeLayout, type TabDrag, type NewWindowOptions, type WindowBounds, type WindowDraft, type WindowLayout, type WindowSnapshot, type WindowTabRef } from "./window-layout.ts";
+import { cascadeBounds, chromeOf, cleanBounds, cleanChromeLayout, cleanEnvSidebars, cleanNewWindowOptions, cleanTabDrag, cleanTabDragEnd, cleanWindowLayout, cleanWindows, fitBounds, insideRect, MAX_WINDOWS, sidebarOf, tearOffBounds, withEnvSidebar, type ChromeLayout, type EnvSidebar, type TabDrag, type NewWindowOptions, type WindowBounds, type WindowDraft, type WindowLayout, type WindowSnapshot, type WindowTabRef } from "./window-layout.ts";
 
 // `pine` in a terminal, from an AppImage (command.ts): the link in the PATH leads to the AppImage
 // itself, whose folder under /tmp is another one at every start, and its runtime says by which name
@@ -115,6 +119,8 @@ interface Prefs {
 	bounds?: WindowBounds;
 	/** Fallback chrome layout (sidebar, aside, view, order, widths, folded) used when reopening from zero windows. */
 	layout?: ChromeLayout;
+	/** Per-environment sidebar configuration (`host ?? ""` -> `EnvSidebar`), kept across environment switches and restarts. */
+	envSidebars?: Record<string, EnvSidebar>;
 	/** Open desktop windows persisted on quit and during normal operation, restored on next launch. */
 	windows?: WindowSnapshot[];
 	/** Browser access: on or off, the service's address, open at login (access/control.ts). The host key and the devices are a file of their own beside this one. */
@@ -125,7 +131,7 @@ const prefsFile = () => path.join(app.getPath("userData"), "prefs.json");
 let prefs: Prefs = { keepRunning: false, hosts: [], notify: true, questionCards: true, worktreeByDefault: true, updates: true, autoUpdate: true, commandTried: false, appearance: defaultAppearance(process.platform), access: readAccessPrefs(undefined) };
 
 /** Preferences shape exposed to renderer pages (omits main-process window geometry and snapshots). */
-const publicPrefs = () => ({ ...prefs, bounds: undefined, layout: undefined, windows: undefined });
+const publicPrefs = () => ({ ...prefs, bounds: undefined, layout: undefined, envSidebars: undefined, windows: undefined });
 
 /**
  * Whether prefs.json may be written: not before it was read (what is in memory then is the defaults,
@@ -159,6 +165,7 @@ function loadPrefs(): void {
 			appearance: cleanAppearance(raw.appearance, process.platform),
 			bounds: cleanBounds(raw.bounds),
 			layout: cleanChromeLayout(raw.layout),
+			envSidebars: cleanEnvSidebars(raw.envSidebars, hosts),
 			windows: cleanWindows(raw.windows, hosts),
 			access: readAccessPrefs(raw.access),
 		};
@@ -192,7 +199,7 @@ function windowControls(zoom = 1, look?: Look, transparent?: boolean): { color: 
 	const colors = (look ?? prefs.look)?.colors;
 	return {
 		color: isWindowTranslucent(transparent) ? "#00000000" : (colors?.sunk ?? "#171922").slice(0, 7),
-		symbolColor: (colors?.["text-muted"] ?? colors?.text ?? "#a6accd").slice(0, 7),
+		symbolColor: (colors?.["text-muted"] ?? colors?.text ?? "#9ca2c2").slice(0, 7),
 		height: Math.round(TITLE_BAR * zoom),
 	};
 }
@@ -284,6 +291,14 @@ function focusedWindow(): ManagedWindow | undefined {
 		if (!best || w.focusedAt > best.focusedAt) best = w;
 	}
 	return best;
+}
+
+/** True when the user is currently in the Pine app (any open window is visible and focused). */
+function anyWindowFocused(): boolean {
+	for (const w of windows.values()) {
+		if (!w.win.isDestroyed() && w.win.isVisible() && w.win.isFocused()) return true;
+	}
+	return false;
 }
 
 /** All open non-destroyed windows currently viewing `host` (`undefined` = this computer). */
@@ -528,10 +543,13 @@ async function letGo(s: Service | undefined): Promise<void> {
 async function useInWindow(w: ManagedWindow, host: string | undefined): Promise<void> {
 	if (!isKnownHost(host)) throw new Error("That environment is not in the list. Add it in Settings > Environments.");
 	if (host === w.host && w.service) return;
+	const prevHost = w.host;
 	const wasPrimary = !w.host;
 	const wasLocal = isLocalEnv(w.host);
+	if (w.layout) prefs.envSidebars = { ...prefs.envSidebars, [prevHost ?? ""]: sidebarOf(w.layout) };
 	w.host = host;
 	w.layout = undefined;
+	if (w.chromeLayout) w.chromeLayout = withEnvSidebar(w.chromeLayout, prefs.envSidebars?.[host ?? ""]);
 	w.tabKeys.clear();
 	w.badgeCount = 0;
 	if (!host || prefs.hosts.includes(host)) prefs.use = host;
@@ -582,6 +600,7 @@ function ensureStream(envKey: string, s: Service): ServiceStream {
 					}
 				} else if (topic === "approval/decided" && typeof p.id === "string") {
 					if (entry.approvals.delete(p.id)) badgeChanged = true;
+					notifications.dismissApproval(envKey, p.id);
 				}
 				let recipients: ManagedWindow[];
 				if (topic === "approval/requested") {
@@ -653,6 +672,8 @@ function pruneStreams(): void {
 	refreshBadges();
 }
 
+const lastSyncedTabs = new Map<string, string>();
+
 /** Writes the deduplicated union of chat tabs open across all windows on `host` to that daemon's `/ui/tabs`. */
 async function syncDaemonTabs(host: string | undefined, preferred: ManagedWindow): Promise<void> {
 	const viewers = windowsForHost(host).filter((w) => w.service);
@@ -670,7 +691,15 @@ async function syncDaemonTabs(host: string | undefined, preferred: ManagedWindow
 	}
 	const frontTab = preferred.layout?.tabs[preferred.layout.active];
 	const active = frontTab ? Math.max(0, union.findIndex((t) => t.agent === frontTab.agent && t.session === frontTab.session)) : 0;
-	await callDaemon(s, "POST", "/ui/tabs", { tabs: union, active, code: preferred.layout?.code === true }).catch(() => {});
+	const payload = { tabs: union, active, code: preferred.layout?.code === true };
+	const daemonKey = `${s.base}\0${s.token}`;
+	const serialized = JSON.stringify(payload);
+	if (lastSyncedTabs.get(daemonKey) === serialized) return;
+	try {
+		await callDaemon(s, "POST", "/ui/tabs", payload);
+		if (lastSyncedTabs.size >= 32 && !lastSyncedTabs.has(daemonKey)) lastSyncedTabs.clear();
+		lastSyncedTabs.set(daemonKey, serialized);
+	} catch {}
 }
 
 /** Recomputes OS Dock/taskbar badges from what waits for the owner (approvals, open questions) across all connected environments. */
@@ -701,7 +730,7 @@ async function media(request: Request): Promise<Response> {
 	const url = new URL(request.url);
 	const m = /^window-(.+)$/.exec(url.host);
 	const w = m ? windows.get(m[1]) : focusedWindow();
-	return mediaFromDaemon(w?.service, request.method, url.pathname, url.search);
+	return mediaFromDaemon(w?.service, request.method, url.pathname, url.search, request.headers.get("range") ?? undefined, request.signal);
 }
 
 // ---- browser access ----------------------------------------------------------------------------
@@ -883,14 +912,14 @@ function windowFromEvent(e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent)
 }
 
 /**
- * What the system lets a page do. One thing, for the app's own page alone: write text to the clipboard,
- * which its Copy buttons and Copy Last Answer do through `navigator.clipboard` (Chromium asks for
- * `clipboard-sanitized-write`, and refuses the write without it). Writing reads nothing, and the page
- * runs no script but the app's own. A view's frame, a tab of the agent's browser and every other
- * permission (the camera, the microphone, the place, reading the clipboard) are refused.
+ * What the system lets a page do (`pagePermits`): writing text to the clipboard (`clipboard-sanitized-write`,
+ * for Copy buttons, Copy Last Answer and the terminal) and user-initiated HTML fullscreen (`fullscreen`, for
+ * `<video>` players), both for the app's own main frame at its own origin alone. A view's frame, a tab of the
+ * agent's browser and every other permission (the camera, the microphone, the place, reading the clipboard,
+ * `automatic-fullscreen`) are refused.
  */
 function permits(contents: Electron.WebContents | null, permission: string, details: { isMainFrame?: boolean; requestingUrl?: string }): boolean {
-	return permission === "clipboard-sanitized-write" && Boolean(contents && byContents.has(contents.id) && details.isMainFrame) && originOf(details.requestingUrl ?? "") === ORIGIN;
+	return pagePermits(permission, { appWindow: Boolean(contents && byContents.has(contents.id)), isMainFrame: details.isMainFrame, requestingUrl: details.requestingUrl, origin: ORIGIN });
 }
 
 /** Only pages on the web open outside the app; a link in an answer never starts a program or opens a file. */
@@ -1036,8 +1065,10 @@ function createWindow(opts: CreateWindowOptions = {}): ManagedWindow {
 			captureBounds(w);
 			if (!w.host || prefs.hosts.includes(w.host)) prefs.use = w.host;
 			if (w.bounds) prefs.bounds = w.bounds;
-			if (w.layout) prefs.layout = chromeOf(w.layout);
-			else if (w.chromeLayout) prefs.layout = w.chromeLayout;
+			if (w.layout) {
+				prefs.layout = chromeOf(w.layout);
+				prefs.envSidebars = { ...prefs.envSidebars, [w.host ?? ""]: sidebarOf(w.layout) };
+			} else if (w.chromeLayout) prefs.layout = w.chromeLayout;
 			const wasLast = windows.size === 1 && windows.has(w.id);
 			const lastSnap = wasLast ? snapshotWindow(w) : undefined;
 			windows.delete(w.id);
@@ -1060,9 +1091,14 @@ function createWindow(opts: CreateWindowOptions = {}): ManagedWindow {
 		const themeKind = (w.look ?? prefs.look)?.kind ?? "dark";
 		if (nativeTheme.themeSource !== themeKind) nativeTheme.themeSource = themeKind;
 		sendTo(w, "pine:focus", true);
+		// Defer slightly so a notification click that brought this window forward still fires its click handler first.
+		setTimeout(() => {
+			if (!w.win.isDestroyed() && w.win.isFocused()) notifications.dismissWindow(w.id, w.host ?? "", w.tabKeys);
+		}, 150).unref?.();
 	});
 	win.on("blur", () => sendTo(w, "pine:focus", false));
 	win.on("closed", () => {
+		notifications.dismissWindow(w.id);
 		if (tabDrag?.from === w) ((tabDrag = undefined), broadcast("pine:tab-drag", false));
 		browsers.detach(win);
 		windows.delete(w.id);
@@ -1092,7 +1128,16 @@ function openNewWindow(options?: NewWindowOptions, caller?: ManagedWindow, bound
 	if (!isKnownHost(host)) throw new Error("That environment is not in the list. Add it in Settings > Environments.");
 	const envAlreadyOpen = windowsForHost(host).length > 0;
 	const hasTab = Boolean(options?.tab);
-	const chrome = caller?.layout ? chromeOf(caller.layout) : caller?.chromeLayout ?? prefs.layout;
+	const baseChrome = caller?.layout ? chromeOf(caller.layout) : caller?.chromeLayout ?? prefs.layout;
+	const sameEnv = caller !== undefined && (caller.host ?? "") === (host ?? "");
+	const envSidebar = prefs.envSidebars?.[host ?? ""];
+	const chrome = baseChrome
+		? sameEnv
+			? baseChrome
+			: withEnvSidebar(baseChrome, envSidebar)
+		: envSidebar
+			? withEnvSidebar({ sidebar: true, aside: false, view: false, widths: {}, folded: [] }, envSidebar)
+			: undefined;
 	const created = createWindow({
 		host,
 		bounds,
@@ -1125,7 +1170,7 @@ function reopenSavedWindows(): ManagedWindow {
 	return createWindow({
 		host: prefs.use,
 		bounds: prefs.bounds,
-		chromeLayout: prefs.layout,
+		chromeLayout: prefs.layout ? withEnvSidebar(prefs.layout, prefs.envSidebars?.[prefs.use ?? ""]) : undefined,
 	});
 }
 
@@ -1152,7 +1197,7 @@ function ensureLocalWindow(): ManagedWindow {
 		const savedLocal = (prefs.windows ?? []).find((snap) => !snap.host);
 		if (savedLocal) return showWindow(createWindow({ host: undefined, bounds: savedLocal.bounds, layout: savedLocal.layout }));
 	}
-	const w = createWindow({ host: undefined, cascadeFrom: focusedWindow(), chromeLayout: prefs.layout });
+	const w = createWindow({ host: undefined, cascadeFrom: focusedWindow(), chromeLayout: prefs.layout ? withEnvSidebar(prefs.layout, prefs.envSidebars?.[""]) : undefined });
 	return showWindow(w);
 }
 
@@ -1508,8 +1553,16 @@ function handle<T extends unknown[]>(channel: string, fn: (w: ManagedWindow, ...
 	});
 }
 
-/** Recent notification timestamps keyed by (host, tab, title, body) to suppress duplicates across windows. */
-const recentNotifs = new Map<string, number>();
+/** Live desktop notifications: tracks instances, suppresses when Pine is focused, routes approval actions, and auto-dismisses. */
+const notifications = new NotificationCenter<Notification>({
+	platform: process.platform,
+	isSupported: () => Notification.isSupported(),
+	isEnabled: () => prefs.notify,
+	isAppFocused: anyWindowFocused,
+	isApprovalPending: (envKey, approvalId) => Boolean(streams.get(envKey)?.approvals.has(approvalId)),
+	create: (spec) => new Notification(spec),
+	removeDelivered: isMac ? (id) => Notification.remove(id) : undefined,
+});
 
 function wire(): void {
 	handle("pine:state", (w) => {
@@ -1537,6 +1590,7 @@ function wire(): void {
 			windowId: w.id,
 			windowLayout: w.layout,
 			chromeLayout: w.chromeLayout,
+			...(prefs.envSidebars ? { envSidebars: { ...prefs.envSidebars } } : {}),
 			noTab,
 			initialTab,
 			initialDraft,
@@ -1644,8 +1698,12 @@ function wire(): void {
 		if ((layout.host ?? "") !== (w.host ?? "")) return;
 		w.layout = layout;
 		w.chromeLayout = chromeOf(layout);
+		prefs.envSidebars = { ...prefs.envSidebars, [w.host ?? ""]: sidebarOf(layout) };
 		w.tabKeys = new Set(layout.tabs.map((t) => `${t.agent}:${t.session}`));
-		if (!quitting) persistOpenWindows();
+		if (!quitting) {
+			prefs.windows = snapshotOpenWindows();
+			scheduleSaveWindows();
+		}
 		await syncDaemonTabs(w.host, w);
 	});
 	// A machine or local home is added by its name/path alone; it is connected to when it is picked.
@@ -1671,6 +1729,10 @@ function wire(): void {
 		if (prefs.hosts.includes(host)) notePrefs(prefsFile(), `machine ${host} left the list: forgotten in Settings > Environments`);
 		prefs.hosts = prefs.hosts.filter((h) => h !== host);
 		if (prefs.use === host) prefs.use = undefined;
+		if (prefs.envSidebars && host in prefs.envSidebars) {
+			const { [host]: _, ...rest } = prefs.envSidebars;
+			prefs.envSidebars = Object.keys(rest).length ? rest : undefined;
+		}
 		for (const other of using) if (!other.win.isDestroyed()) other.win.close();
 		savePrefs();
 		// Its connection ends, and a pine it started there with it.
@@ -1828,6 +1890,25 @@ function wire(): void {
 		fs.writeFileSync(r.filePath, String(text));
 		return r.filePath;
 	});
+	handle("pine:download", async (w, url: string, body: unknown, suggestedName?: string) => {
+		if (!w.service) throw new Error("pine is not running yet");
+		if (!isDownloadPath(url)) throw new Error("not a download endpoint");
+		const safeName = cleanDownloadName(suggestedName);
+		const r = await dialog.showSaveDialog(w.win, { defaultPath: path.join(app.getPath("downloads"), safeName) });
+		if (r.canceled || !r.filePath) return undefined;
+		const { response } = await downloadFromDaemon(w.service, url, body);
+		if (!response.body) {
+			fs.writeFileSync(r.filePath, Buffer.alloc(0));
+			return r.filePath;
+		}
+		try {
+			await pipeline(Readable.fromWeb(response.body as any), fs.createWriteStream(r.filePath));
+		} catch (e) {
+			fs.promises.unlink(r.filePath).catch(() => {});
+			throw e;
+		}
+		return r.filePath;
+	});
 	handle("pine:open", (_w, url: string) => openOutside(String(url)));
 	handle("pine:reveal", (w, file: string) => {
 		// Shown in the Finder, never opened: opening would start whatever the file is. A path of WSL's is Windows' first.
@@ -1835,23 +1916,35 @@ function wire(): void {
 		const here = typeof file === "string" && d && file.startsWith("/") ? fromWsl(file, d) : file;
 		if (typeof here === "string" && path.isAbsolute(here) && fs.existsSync(here)) shell.showItemInFolder(here);
 	});
-	handle("pine:notify", (w, title: string, body: string, tab?: string) => {
-		if (!prefs.notify || !Notification.isSupported()) return;
-		// Suppress if the calling window is focused, or if any focused window on the same environment already shows this conversation.
-		if (w.win.isFocused()) return;
-		if (tab && windowsForHost(w.host).some((other) => other.win.isFocused() && other.tabKeys.has(tab))) return;
-		const now = Date.now();
-		const dedupeKey = `${w.host ?? ""}|${tab ?? ""}|${String(title).slice(0, 80)}|${String(body).slice(0, 160)}`;
-		const last = recentNotifs.get(dedupeKey);
-		if (last && now - last < 2000) return;
-		recentNotifs.set(dedupeKey, now);
-		if (recentNotifs.size > 100) for (const [k, ts] of recentNotifs) if (now - ts > 10_000) recentNotifs.delete(k);
-		const n = new Notification({ title: String(title).slice(0, 80), body: String(body).slice(0, 160), silent: false });
-		n.on("click", () => {
+	handle("pine:notify", (w, title: string, body: string, tab?: string, options?: NotifyOptions) => {
+		const envKey = w.host ?? "";
+		const approvalId = typeof options?.approvalId === "string" && options.approvalId.trim() ? options.approvalId.trim() : undefined;
+		const focusTab = () => {
 			showWindow(w);
-			if (tab) sendTo(w, "pine:menu", `focus:${tab}`);
+			if (approvalId && streams.get(envKey)?.approvals.has(approvalId)) sendTo(w, "pine:menu", `approval:${approvalId}`);
+			else if (tab) sendTo(w, "pine:menu", `focus:${tab}`);
+		};
+		notifications.show({
+			envKey,
+			windowId: w.id,
+			title: String(title ?? ""),
+			body: String(body ?? ""),
+			tab: typeof tab === "string" ? tab : undefined,
+			options,
+			onClick: focusTab,
+			onAction: (id, action) => {
+				const s = w.service ?? held.get(envKey);
+				if (!s) return focusTab();
+				void callDaemon(s, "POST", `/approvals/${encodeURIComponent(id)}`, { allow: action.allow, always: action.always === true })
+					.then((res) => {
+						const decided = Boolean((res as { decided?: unknown } | undefined)?.decided);
+						if (!decided && streams.get(envKey)?.approvals.has(id)) focusTab();
+					})
+					.catch(() => {
+						if (streams.get(envKey)?.approvals.has(id)) focusTab();
+					});
+			},
 		});
-		n.show();
 	});
 	handle("pine:badge", (w, count: number) => {
 		w.badgeCount = Math.max(0, Number(count) || 0);
@@ -1944,6 +2037,28 @@ function wire(): void {
 			const menu = Menu.buildFromTemplate(items.slice(0, 30).map((i) => entry(i, false)));
 			menu.popup({ window: w.win, callback: () => resolve(picked) });
 		});
+	});
+	// Copies a PNG picture to the system clipboard for the image context menu (avoids renderer focus races after a native menu closes).
+	const MAX_CLIPBOARD_IMAGE = 25 * 1024 * 1024;
+	handle("pine:copy-image", async (_w, png: unknown) => {
+		const bytes = png instanceof Uint8Array ? png : png instanceof ArrayBuffer ? new Uint8Array(png) : undefined;
+		if (!bytes || !bytes.byteLength || bytes.byteLength > MAX_CLIPBOARD_IMAGE) throw new Error("not an image");
+		const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+		if (nativeImage.createFromBuffer(buf).isEmpty()) throw new Error("not a valid image");
+		await clipboard.write([new ClipboardItem({ "image/png": new Blob([Uint8Array.from(buf)], { type: "image/png" }) })]);
+	});
+	// Copies a local file reference to the system clipboard (like ⌘C in Finder / Ctrl+C in Explorer)
+	// so video and audio from conversations can be pasted into other apps or the composer.
+	handle("pine:copy-file", async (w, file: unknown) => {
+		const d = wslOf(w.host);
+		const here = typeof file === "string" && d && file.startsWith("/") ? fromWsl(file, d) : file;
+		if (typeof here !== "string" || !path.isAbsolute(here) || !fs.existsSync(here) || !fs.statSync(here).isFile()) {
+			throw new Error("file not found");
+		}
+		const entries = fileClipboardEntries(process.platform, here);
+		const item: Record<string, Blob> = {};
+		for (const [type, bytes] of Object.entries(entries)) item[type] = new Blob([bytes]);
+		await clipboard.write([new ClipboardItem(item)]);
 	});
 }
 
@@ -2092,6 +2207,7 @@ else {
 		if (windows.size > 0) persistOpenWindows();
 		quitting = true;
 		updater?.quitting();
+		notifications.dismissAll();
 		terminals.closeAll();
 		browsers.close();
 		// Browser access closes its sockets; its daemon is one of those held, and follows them.

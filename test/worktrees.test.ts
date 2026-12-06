@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { sandboxAvailable } from "../src/security.ts";
-import { Conflict, finish, inRepo, inspect, listed, make, merge, remove, status, update, worktreeName } from "../src/worktrees.ts";
+import { Conflict, finish, gitRights, inRepo, inspect, listed, make, merge, remove, status, update, worktreeName } from "../src/worktrees.ts";
 import { gitBrief, parsePorcelainV2, parseShortStat } from "../src/workspace-view.ts";
 import { harness, mockMsg, refused } from "./support/harness.ts";
 
@@ -299,6 +299,31 @@ test("worktrees: the owner merges one into main, renaming keeps it, and a remove
 	assert.doesNotMatch(git("branch", "--list", "pine/*"), /pine\/d\b/);
 });
 
+test("worktrees: moving a conversation into a worktree and back keeps its history", boxed, async (t) => {
+	const { dir } = repository(t);
+	fs.writeFileSync(path.join(dir, "AGENTS.md"), "REPO-RULES\n");
+	const h = await harness({ agents: { main: {} } });
+	t.after(() => h.close());
+	const seen = () => JSON.stringify(h.mock.state.requests.at(-1).body.messages);
+
+	await h.pine.agents.setFolder("main", "s", dir);
+	await h.pine.agents.run({ agent: "main", prompt: `QUESTION-BEFORE-WORKTREE ${mockMsg([{ text: "SUGGESTED-FIX" }])}`, session: "s", trust: "owner" });
+
+	const made = await h.pine.agents.makeWorktree("main", "s");
+	await h.pine.agents.run({ agent: "main", prompt: `let's do it ${mockMsg([{ tools: [bash("pwd")] }, { text: "done" }])}`, session: "s", trust: "owner" });
+	assert.match(seen(), /QUESTION-BEFORE-WORKTREE/, "keeps the earlier question after moving into a worktree");
+	assert.match(seen(), /SUGGESTED-FIX/, "keeps the earlier answer after moving into a worktree");
+	assert.ok(h.toolResults().at(-1)!.includes(made.path), `tools run in the worktree: ${h.toolResults().at(-1)}`);
+	const sessionFiles = fs.readdirSync(path.join(h.pine.cfg.agents.main.dir, "sessions", "s")).filter((f) => f.endsWith(".jsonl"));
+	assert.equal(sessionFiles.length, 1, "continues the same session file instead of creating a fresh one");
+
+	await h.pine.agents.discardWorktree("main", "s");
+	await h.pine.agents.run({ agent: "main", prompt: `BACK-IN-REPO ${mockMsg([{ tools: [bash("pwd")] }, { text: "back" }])}`, session: "s", trust: "owner" });
+	assert.match(seen(), /QUESTION-BEFORE-WORKTREE/, "still keeps earlier history after discarding the worktree");
+	assert.match(seen(), /let's do it/, "keeps worktree-turn history after discarding the worktree");
+	assert.ok(h.toolResults().at(-1)!.includes(dir) && !h.toolResults().at(-1)!.includes(made.path), `tools run back in the repo: ${h.toolResults().at(-1)}`);
+});
+
 test("worktrees: a conversation is branched into a worktree of its own", boxed, async (t) => {
 	const { dir } = repository(t);
 	const h = await harness({ agents: { main: {} } });
@@ -310,9 +335,72 @@ test("worktrees: a conversation is branched into a worktree of its own", boxed, 
 	assert.equal(b.worktree?.branch, "pine/s-branch");
 	assert.equal(h.pine.agents.folderOf("main", "s-branch"), b.worktree!.path);
 	assert.equal(h.pine.agents.folderOf("main", "s"), dir, "the original stays where it was");
+
+	await h.pine.agents.run({ agent: "main", prompt: `continue-branch ${mockMsg([{ tools: [bash("pwd")] }, { text: "branched-done" }])}`, session: b.session, trust: "owner" });
+	const seen = JSON.stringify(h.mock.state.requests.at(-1).body.messages);
+	assert.match(seen, /start/, "branched worktree conversation keeps history from before the branch");
+	assert.match(seen, /ok/, "branched worktree conversation keeps earlier answers");
+	assert.ok(h.toolResults().at(-1)!.includes(b.worktree!.path), `branched worktree runs in its worktree: ${h.toolResults().at(-1)}`);
 });
 
-test("worktrees: sub-agents with worktree:true change the same file apart, and their work comes back as branches", boxed, async (t) => {
+test("worktrees: .worktreeinclude links ignored directories read-only with clean git status, and finish() skips untracked symlinks and folds detached HEAD", boxed, async (t) => {
+	const { dir, git } = repository(t);
+	fs.mkdirSync(path.join(dir, "node_modules", "pkg"), { recursive: true });
+	fs.writeFileSync(path.join(dir, "node_modules", "pkg", "index.js"), "export const v = 7;\n");
+	fs.writeFileSync(path.join(dir, ".env"), "KEY=1\n");
+	// Also a symlink pointing outside the repo that must never be linked.
+	fs.symlinkSync("/etc", path.join(dir, "outside_link"));
+	fs.appendFileSync(path.join(dir, ".gitignore"), "outside_link\n");
+	fs.writeFileSync(path.join(dir, ".worktreeinclude"), ".env\nnode_modules/\noutside_link/\n");
+
+	const w = await make({ folder: dir, name: "linked-deps", kind: "task" });
+	assert.deepEqual(w.copied, [".env"]);
+	assert.deepEqual(w.linked, ["node_modules"]);
+	assert.ok(fs.lstatSync(path.join(w.path, "node_modules")).isSymbolicLink(), "node_modules is symlinked into the worktree");
+	assert.equal(fs.readFileSync(path.join(w.path, "node_modules", "pkg", "index.js"), "utf8"), "export const v = 7;\n");
+	assert.ok(!fs.existsSync(path.join(w.path, "outside_link")), "a symlink directory is never followed or linked");
+	// Even though .gitignore uses `node_modules/` (trailing slash), git status in the worktree stays clean.
+	assert.equal((await status(w)).dirty, 0, "linked ignored dir does not dirty git status");
+	const rights = gitRights(w);
+	assert.ok(rights.read.includes(path.join(dir, "node_modules")), "linked dir is granted read access in sandbox");
+	assert.ok(!rights.write.includes(path.join(dir, "node_modules")), "linked dir is never writable in sandbox");
+
+	// In safe mode, a sandboxed run inside the worktree can read the linked dir but cannot write into it.
+	const h = await harness({ agents: { main: { agent: { mode: "safe" } } } });
+	t.after(() => h.close());
+	await h.pine.agents.setFolder("main", "s", dir);
+	await h.pine.agents.openTaskWorktree({ agent: "main", session: "s" }, dir, "ro-check");
+	h.mock.state.scripts.ro = [
+		{ tools: [bash("cat node_modules/pkg/index.js > ro-result.txt && (touch node_modules/pkg/pwn 2>/dev/null && echo WROTE || echo DENIED) >> ro-result.txt")] },
+		{ text: "checked" },
+	];
+	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("subagent", { tasks: ["@@REF:ro@@"], worktree: "ro-check" })] }]), session: "s", trust: "owner" });
+	const roOut = fs.readFileSync(path.join(dir, ".pine", "worktrees", "ro-check", "ro-result.txt"), "utf8");
+	assert.ok(!fs.existsSync(path.join(dir, "node_modules", "pkg", "pwn")), `sandbox blocked writing into linked node_modules (${roOut})`);
+	assert.match(roOut, /export const v = 7;/, "sandbox allowed reading linked node_modules");
+	assert.match(roOut, /DENIED/, "sandbox denied writing into linked node_modules");
+	await h.pine.agents.dropTaskWorktree({ agent: "main", session: "s" }, "ro-check");
+
+	// finish() never auto-stages untracked symlinks (even if not gitignored) and preserves detached HEAD commits.
+	fs.symlinkSync(path.join(dir, "node_modules"), path.join(w.path, "manual_link"));
+	fs.writeFileSync(path.join(w.path, "real.txt"), "keep me\n");
+	const f = await finish(w, "fold check");
+	assert.equal(f.branch, "pine/linked-deps");
+	assert.equal(git("show", "pine/linked-deps:real.txt"), "keep me\n");
+	assert.doesNotMatch(git("ls-tree", "-r", "--name-only", "pine/linked-deps"), /manual_link/, "untracked symlink is never committed");
+
+	// Detached HEAD commit is preserved onto w.branch when folded.
+	const wDet = await make({ folder: dir, name: "detached-fold", kind: "task" });
+	execFileSync("git", ["-C", wDet.path, "checkout", "--detach", "-q", "HEAD"], { stdio: "pipe" });
+	fs.writeFileSync(path.join(wDet.path, "det.txt"), "detached\n");
+	execFileSync("git", ["-C", wDet.path, "add", "det.txt"], { stdio: "pipe" });
+	commitIn(wDet.path, "detached commit");
+	const fd = await finish(wDet, "fold detached");
+	assert.equal(fd.branch, "pine/detached-fold");
+	assert.equal(git("show", "pine/detached-fold:det.txt"), "detached\n");
+});
+
+test("worktrees: sub-agents with worktree:true stay open without auto-commit, can be re-entered, merged, or removed", boxed, async (t) => {
 	const { dir, git } = repository(t);
 	const h = await harness({ agents: { main: {} } });
 	t.after(() => h.close());
@@ -322,26 +410,157 @@ test("worktrees: sub-agents with worktree:true change the same file apart, and t
 	h.mock.state.scripts.idle = [{ tools: [bash("cat a.txt")] }, { text: "looked" }];
 	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("subagent", { tasks: ["@@REF:one@@", "@@REF:two@@", "@@REF:idle@@"], worktree: true })] }]), session: "w", trust: "owner" });
 	const said = h.toolResults().at(-1)!;
-	assert.match(said, /Sub-task 1: done[\s\S]*branch pine\/w-sub \(1 commit; a\.txt\)[\s\S]*git merge pine\/w-sub/, said);
-	assert.match(said, /Sub-task 2: done[\s\S]*branch pine\/w-sub-2 \(1 commit; a\.txt, two\.txt\)/, said);
-	assert.match(said, /Sub-task 3: done[\s\S]*changed no file/, said);
+	assert.match(said, /Sub-task 1: done[\s\S]*Worktree "w-sub" \(branch pine\/w-sub[\s\S]*stays open: 1 uncommitted file \(a\.txt\)/, said);
+	assert.match(said, /Sub-task 2: done[\s\S]*Worktree "w-sub-2" \(branch pine\/w-sub-2[\s\S]*stays open: 2 uncommitted files \(a\.txt, two\.txt\)/, said);
+	assert.match(said, /Sub-task 3: done[\s\S]*changed no file in the worktree \(worktree removed\)/, said);
 	assert.equal(fs.readFileSync(path.join(dir, "a.txt"), "utf8"), "one\ntwo\nthree\n", "the conversation's folder is as it was");
-	assert.equal(git("show", "pine/w-sub:a.txt"), "ONE\n");
-	assert.equal(git("show", "pine/w-sub-2:a.txt"), "TWO\n");
-	assert.deepEqual(fs.readdirSync(path.join(dir, ".pine", "worktrees")), [], "their folders are gone");
+	// No synthetic auto-commits on the branches; folders stay on disk for inspection/re-entry.
+	assert.equal(git("rev-list", "--count", "main..pine/w-sub").trim(), "0", "no auto-commit while open");
+	assert.deepEqual(fs.readdirSync(path.join(dir, ".pine", "worktrees")).sort(), ["w-sub", "w-sub-2"], "changed worktrees stay open; untouched one removed");
 	assert.doesNotMatch(git("branch", "--list", "pine/*"), /pine\/w-sub-3/);
+	// GET /worktrees lists them as owned task worktrees (not orphans).
+	const listedNow = await h.pine.agents.listWorktrees();
+	assert.deepEqual(
+		listedNow.filter((x) => x.kind === "task").map((x) => [x.agent, x.session, x.branch, x.orphan]).sort(),
+		[
+			["main", "w", "pine/w-sub", undefined],
+			["main", "w", "pine/w-sub-2", undefined],
+		],
+	);
 
-	// The conversation brings one in with its own git.
-	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [bash(`${agentGit} merge -q pine/w-sub && ${agentGit} branch -d pine/w-sub && cat a.txt`)] }]), session: "w", trust: "owner" });
-	assert.match(h.toolResults().at(-1)!, /ONE/, h.toolResults().at(-1)!);
-	assert.doesNotMatch(git("branch", "--list", "pine/*"), /pine\/w-sub\n/);
+	// Re-enter "w-sub" to apply a fix and commit, then merge it in the conversation's folder.
+	h.mock.state.scripts.fix1 = [{ tools: [bash(`echo ONE-FIXED > a.txt && ${agentGit} commit -qam "fix one"`)] }, { text: "fixed and committed" }];
+	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("subagent", { tasks: ["@@REF:fix1@@"], worktree: "w-sub" })] }]), session: "w", trust: "owner" });
+	// The conversation's contextNote reminded it of the open sub-task worktrees.
+	const parentReqs = h.mock.state.requests.map((r: any) => JSON.stringify(r.body.messages));
+	assert.ok(parentReqs.some((s: string) => /Open sub-task worktrees of this conversation[\s\S]*w-sub[\s\S]*w-sub-2/.test(s)), "contextNote lists open sub-task worktrees");
+	const reenterSaid = h.toolResults().at(-1)!;
+	assert.match(reenterSaid, /Worktree "w-sub" \(branch pine\/w-sub[\s\S]*1 commit \(a\.txt\)[\s\S]*git merge pine\/w-sub/, reenterSaid);
+	assert.equal(git("show", "pine/w-sub:a.txt"), "ONE-FIXED\n");
 
-	// Without a folder there is nothing to make one of; and a run from outside is not offered it.
+	// Merge pine/w-sub in main checkout, list open worktrees, remove w-sub-2, and let tidyWorktrees auto-clean merged w-sub.
+	await h.pine.agents.run({
+		agent: "main",
+		prompt: mockMsg([
+			{
+				tools: [
+					bash(`${agentGit} merge -q pine/w-sub && cat a.txt`),
+					call("remove_worktree", {}),
+					call("remove_worktree", { name: "w-sub-2" }),
+				],
+			},
+		]),
+		session: "w",
+		trust: "owner",
+	});
+	const [mergedOut, listOut, dropOut] = h.toolResults().slice(-3);
+	assert.match(mergedOut, /ONE-FIXED/);
+	assert.match(listOut, /w-sub[\s\S]*w-sub-2/);
+	assert.match(dropOut, /Removed sub-task worktree "w-sub-2"/);
+	assert.ok(!fs.existsSync(path.join(dir, ".pine", "worktrees", "w-sub-2")));
+	assert.deepEqual(await h.pine.agents.tidyWorktrees(), { removed: 1, folded: 0 }, "merged clean sub-task worktree is removed on tidy");
+	assert.deepEqual(fs.readdirSync(path.join(dir, ".pine", "worktrees")), []);
+
+	// Rule 11: remove_worktree refuses to touch a conversation's own worktree.
+	await h.pine.agents.makeWorktree("main", "w", { name: "own-conv" });
+	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("remove_worktree", { name: "own-conv" })] }]), session: "w", trust: "owner" });
+	assert.match(h.toolResults().at(-1)!, /conversation's own worktree/);
+	await h.pine.agents.discardWorktree("main", "w");
+
+	// Without a folder there is nothing to make one of; and a run from outside is not offered worktree or remove_worktree.
 	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ tools: [call("subagent", { tasks: ["x"], worktree: true })] }]), session: "nofolder", trust: "owner" });
 	assert.match(h.toolResults().at(-1)!, /has no folder/);
 	await h.pine.agents.run({ agent: "main", prompt: mockMsg([{ text: "hi" }]), session: "out", trust: "untrusted" });
-	const offered = h.mock.state.requests.at(-1).body.tools.find((x: any) => x.function?.name === "subagent");
-	assert.ok(!JSON.stringify(offered ?? {}).includes("worktree"), "no worktree for a run from outside");
+	const offered = h.mock.state.requests.at(-1).body.tools;
+	assert.ok(!JSON.stringify(offered.find((x: any) => x.function?.name === "subagent") ?? {}).includes("worktree"), "no worktree for a run from outside");
+	assert.ok(!offered.some((x: any) => x.function?.name === "remove_worktree"), "no remove_worktree for a run from outside");
+});
+
+test("worktrees: named worktrees work with pool (>maxParallel), check runs in the same worktree, and delegate supports named re-entry", boxed, async (t) => {
+	const { dir, git } = repository(t);
+	const h = await harness({ agents: { main: { agent: { subagents: { maxParallel: 2 } } }, helper: {} } });
+	t.after(() => h.close());
+	await h.pine.agents.setFolder("main", "prs", dir);
+
+	// 3 tasks (> maxParallel: 2, so automatically pooled!) with named worktrees.
+	for (const n of [1, 2, 3]) {
+		h.mock.state.scripts[`rev${n}`] = [{ tools: [bash(`echo PR-${n} > pr-${n}.txt`)] }, { text: `reviewed pr-${n}` }];
+	}
+	await h.pine.agents.run({
+		agent: "main",
+		prompt: mockMsg([
+			{
+				tools: [
+					call("subagent", {
+						tasks: ["@@REF:rev1@@", "@@REF:rev2@@", "@@REF:rev3@@"],
+						worktree: ["pr-1", "pr-2", "pr-3"],
+						note: "Inspect each PR in its own worktree.",
+					}),
+				],
+			},
+		]),
+		session: "prs",
+		trust: "owner",
+	});
+	const poolOut = h.toolResults().at(-1)!;
+	assert.match(poolOut, /Worktree "pr-1" \(branch pine\/pr-1/);
+	assert.match(poolOut, /Worktree "pr-2" \(branch pine\/pr-2/);
+	assert.match(poolOut, /Worktree "pr-3" \(branch pine\/pr-3/);
+	assert.deepEqual(fs.readdirSync(path.join(dir, ".pine", "worktrees")).sort(), ["pr-1", "pr-2", "pr-3"]);
+
+	// Re-enter pr-1 with `check`: the checker runs inside pr-1 and sees the file the fix wrote!
+	h.mock.state.scripts.apply1 = [{ tools: [bash(`echo FIXED-1 > pr-1.txt && ${agentGit} add pr-1.txt && ${agentGit} commit -qm "fix 1"`)] }, { text: "applied fix 1" }];
+	const prevCheck = h.mock.state.scripts;
+	// For the checker, match via a mock response that checks pr-1.txt in its cwd.
+	h.mock.state.scripts.chk = [{ tools: [bash("grep -q FIXED-1 pr-1.txt && echo OK || echo MISS")] }, { text: "Verified FIXED-1 in pr-1.txt.\nPASS" }];
+	await h.pine.agents.run({
+		agent: "main",
+		prompt: mockMsg([
+			{
+				tools: [
+					call("subagent", {
+						tasks: ["@@REF:apply1@@"],
+						worktree: ["pr-1"],
+						check: "@@REF:chk@@",
+					}),
+				],
+			},
+		]),
+		session: "prs",
+		trust: "owner",
+	});
+	assert.equal(prevCheck, h.mock.state.scripts);
+	const fixOut = h.toolResults().at(-1)!;
+	assert.match(fixOut, /PASS/, fixOut);
+	assert.equal(git("show", "pine/pr-1:pr-1.txt"), "FIXED-1\n");
+
+	// Duplicate worktree names in the same parallel call are refused.
+	await h.pine.agents.run({
+		agent: "main",
+		prompt: mockMsg([{ tools: [call("subagent", { tasks: ["a", "b"], worktree: ["pr-2", "pr-2"] })] }]),
+		session: "prs",
+		trust: "owner",
+	});
+	assert.match(h.toolResults().at(-1)!, /cannot share the same worktree/);
+
+	// Delegate with named worktree creates/re-enters and stays open.
+	h.mock.state.scripts.del1 = [{ tools: [bash("echo FROM-HELPER > helper.txt")] }, { text: "helper step 1" }];
+	h.mock.state.scripts.del2 = [{ tools: [bash("cat helper.txt && echo STEP-2 >> helper.txt")] }, { text: "helper step 2" }];
+	await h.pine.agents.run({
+		agent: "main",
+		prompt: mockMsg([
+			{ tools: [call("delegate", { agent: "helper", task: "@@REF:del1@@", worktree: "del-wt" })] },
+			{ tools: [call("delegate", { agent: "helper", task: "@@REF:del2@@", worktree: "del-wt" })] },
+		]),
+		session: "prs",
+		trust: "owner",
+	});
+	assert.equal(fs.readFileSync(path.join(dir, ".pine", "worktrees", "del-wt", "helper.txt"), "utf8"), "FROM-HELPER\nSTEP-2\n");
+
+	// Removing the conversation orphans its unmerged sub-task worktrees (Rule 17: never silently dropped).
+	const removed = await h.pine.agents.removeSession("main", "prs");
+	assert.ok(removed.worktree, "unmerged sub-task worktree stays as orphan when conversation is removed");
+	assert.ok((await h.pine.agents.storage()).orphans.some((o) => o.branch === "pine/pr-2"));
 });
 
 test("tui: /worktree moves a conversation into one, the bar names its branch, and the owner merges it from there", boxed, async (t) => {
@@ -481,15 +700,43 @@ test("gitBrief and GET /git/status report branch, dirty line counts, and worktre
 	t.after(() => h.close());
 	await h.pine.agents.setFolder("main", "wt", dir);
 	const made = await h.pine.agents.makeWorktree("main", "wt");
+
+	const fetchGit = async () => {
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}/git/status?fresh=1`, { headers: { authorization: `Bearer ${h.pine.token}` } });
+		assert.equal(res.status, 200);
+		return (await res.json()) as { folders: Record<string, any>; worktrees: Record<string, any> };
+	};
+
+	// A brand-new untouched worktree is at its base commit and has nothing merged yet: never marked "merged".
+	const fresh = await fetchGit();
+	assert.deepEqual(fresh.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 0, behind: 0, dirty: 0 });
+
+	// Advancing main makes the untouched worktree behind (not merged); updating it keeps it clean and unmerged.
+	fs.writeFileSync(path.join(dir, "base-only.txt"), "base\n");
+	git("add", "base-only.txt");
+	git("commit", "-qm", "base advance");
+	const behind = await fetchGit();
+	assert.deepEqual(behind.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 0, behind: 1, dirty: 0 });
+	assert.deepEqual(await h.pine.agents.updateWorktree("main", "wt"), { merged: 1 });
+	const updated = await fetchGit();
+	assert.deepEqual(updated.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 0, behind: 0, dirty: 0 });
+
 	fs.writeFileSync(path.join(made.path, "src", "app.ts"), "export const answer = 42;\n");
 	commitIn(made.path, "wt commit");
 	fs.writeFileSync(path.join(made.path, "src", "app.ts"), "export const answer = 99;\nexport const extra = true;\n");
 	fs.writeFileSync(path.join(made.path, "untracked.txt"), "draft\n");
 
-	const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}/git/status?fresh=1`, { headers: { authorization: `Bearer ${h.pine.token}` } });
-	assert.equal(res.status, 200);
-	const body = (await res.json()) as { folders: Record<string, any>; worktrees: Record<string, any> };
-	assert.deepEqual(body.folders[dir], { branch: "main", base: "origin/main", ahead: 1, behind: 0, dirty: 2, added: 3, removed: 3 });
+	const body = await fetchGit();
+	assert.deepEqual(body.folders[dir], { branch: "main", base: "origin/main", ahead: 2, behind: 0, dirty: 2, added: 3, removed: 3 });
 	// src/app.ts: -1 +2, untracked.txt: +1 -> added: 3, removed: 1
 	assert.deepEqual(body.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 1, behind: 0, dirty: 2, added: 3, removed: 1 });
+
+	// Once its own commit is actually merged back into main, merged becomes true.
+	fs.rmSync(path.join(made.path, "untracked.txt"));
+	execFileSync("git", ["checkout", "--", "src/app.ts"], { cwd: made.path, stdio: "pipe" });
+	execFileSync("git", ["checkout", "--", "a.txt"], { cwd: dir, stdio: "pipe" });
+	fs.rmSync(path.join(dir, "dirty.txt"));
+	await h.pine.agents.mergeWorktree("main", "wt", "merge");
+	const mergedBody = await fetchGit();
+	assert.deepEqual(mergedBody.worktrees["main:wt"], { branch: "pine/wt", base: "main", ahead: 0, behind: 0, dirty: 0, merged: true });
 });
