@@ -37,7 +37,7 @@ export async function callDaemon(daemon: Daemon | undefined, method: string, url
 }
 
 /** What the page may show straight from the daemon: pictures, videos and sounds. Nothing else is served this way. */
-export const MEDIA = [/^\/media\/tool\/[^/]+$/, /^\/tasks\/\d+\/images\/\d+$/, /^\/agents\/[^/]+\/image$/, /^\/agents\/[^/]+\/browser\/frame$/, /^\/home\/media$/];
+export const MEDIA = [/^\/media\/tool\/[^/]+$/, /^\/tasks\/\d+\/images\/\d+$/, /^\/agents\/[^/]+\/image$/, /^\/agents\/[^/]+\/browser\/frame$/, /^\/agents\/[^/]+\/design\/asset$/, /^\/home\/media$/];
 
 /** What the page may download as raw bytes or a ZIP archive from the daemon. Nothing else is downloaded this way. */
 export const DOWNLOAD = [/^\/agents\/[^/]+\/view\/download$/, /^\/home\/download$/];

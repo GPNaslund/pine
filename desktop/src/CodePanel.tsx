@@ -3,7 +3,7 @@
 // agent itself (AgentView.tsx), and, while there is something in them, what its commands left
 // running and the board it shares with its sub-agents (Board.tsx). Everything is read through the control API; a file is written through it too, by
 // the daemon, inside a sandbox that reaches only this folder.
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon, ExternalLinkIcon, FileIcon, FolderIcon, GitBranchIcon, GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestDraftIcon, GitPullRequestIcon, LockIcon, PaletteIcon, PencilIcon, PlayIcon, RotateCwIcon, SaveIcon, SearchIcon, SquareTerminalIcon, TextSearchIcon, Undo2Icon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon, ExternalLinkIcon, FileIcon, FolderIcon, GitBranchIcon, GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestDraftIcon, GitPullRequestIcon, LockIcon, PencilIcon, PlayIcon, RotateCwIcon, SaveIcon, SearchIcon, SquareTerminalIcon, TextSearchIcon, Undo2Icon, XIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
@@ -543,8 +543,6 @@ export interface FileSource {
 	tick: number;
 	/** After a save: whatever else shows the place reads it again. */
 	saved(): void;
-	/** Open this HTML file in the interactive Design pane. */
-	onDesign?: (file: string) => void;
 	/** A picture or a video takes the room of the pane, where the pane has a height of its own. */
 	fill?: boolean;
 }
@@ -565,7 +563,6 @@ const conversationFiles = (tab: Tab): FileSource => ({
 	download: (file) => downloadFromView(`/agents/${encodeURIComponent(tab.agent)}/view/download`, { session: tab.session, paths: [file] }, file.slice(file.lastIndexOf("/") + 1)),
 	tick: tab.codeTick,
 	saved: () => (tab.codeTick++, tab.touch()),
-	onDesign: (file) => void store.openDesign(tab, file),
 });
 
 /**
@@ -636,15 +633,6 @@ export function FileView({ source, at, file, close }: { source: FileSource; at: 
 				{kind && disk.data ? <Badge variant="secondary">{size(disk.data.size)}</Badge> : null}
 				{root && local ? <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={() => void bridge.reveal(`${root}/${file}`)} aria-label={SHOW_IN[store.platform] ?? SHOW_IN.darwin}><ExternalLinkIcon /></Button>} /><TooltipContent>{SHOW_IN[store.platform] ?? SHOW_IN.darwin}</TooltipContent></HoverTooltip> : null}
 				{canDownload ? <HoverTooltip><TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="download" disabled={downloading} onClick={() => void doDownload()} aria-label="Download"><DownloadIcon /></Button>} /><TooltipContent>Download</TooltipContent></HoverTooltip> : null}
-				{shown && !locked && source.onDesign && /\.html?$/i.test(file) ? (
-					<HoverTooltip>
-						<TooltipTrigger render={<Button variant="ghost" size="xs" data-action="design" onClick={() => source.onDesign!(file)} />}>
-							<PaletteIcon data-icon="inline-start" />
-							Design
-						</TooltipTrigger>
-						<TooltipContent>Open in Design to inspect, edit and annotate visually</TooltipContent>
-					</HoverTooltip>
-				) : null}
 				{!shown || locked ? null : <Button variant={dirty ? "default" : "ghost"} size="xs" data-action="save" disabled={!dirty || saving} onClick={() => void save()}><SaveIcon data-icon="inline-start" />Save</Button>}
 			</div>
 			{changedOnDisk ? (

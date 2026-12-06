@@ -71,24 +71,58 @@ export interface DesignPin {
 	at: number;
 }
 
+export type DesignFrameKind = "html" | "image";
+
+export const DESIGN_IMAGE_RE = /\.(?:png|jpe?g|webp|gif|svg|avif|bmp|ico)$/i;
+export const DESIGN_HTML_RE = /\.html?$/i;
+
+export const isDesignImageFile = (file: string): boolean => DESIGN_IMAGE_RE.test(file);
+export const isDesignHtmlFile = (file: string): boolean => DESIGN_HTML_RE.test(file);
+export const designFrameKind = (file: string): DesignFrameKind | undefined =>
+	isDesignHtmlFile(file) ? "html" : isDesignImageFile(file) ? "image" : undefined;
+
+/** A single frame (HTML artboard or reference image) positioned on a workspace's infinite canvas. */
+export interface DesignFrameLayout {
+	/** Relative POSIX path inside the workspace folder (e.g. "index.html", "landscape.html", "ref.png"). */
+	file: string;
+	kind: DesignFrameKind;
+	label?: string;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+	preset?: DesignPreset;
+}
+
+/** Manifest saved as `workspace.json` inside `agents/<agent>/designs/<slug>/`. */
+export interface DesignWorkspaceManifest {
+	name: string;
+	createdAt: number;
+	updatedAt: number;
+	/** True when created by importing a folder indexed through `index.html` (don't auto-pull sibling files as frames). */
+	indexed?: boolean;
+	frames: DesignFrameLayout[];
+}
+
+/** Workspace summary returned to the UI and agent. */
+export interface DesignWorkspaceInfo {
+	slug: string;
+	name: string;
+	createdAt: number;
+	updatedAt: number;
+	frames: DesignFrameLayout[];
+}
+
 export interface DesignState {
 	open: boolean;
+	/** Active workspace slug inside `agents/<agent>/designs/<workspace>/`. */
+	workspace?: string;
 	files: string[];
 	activeFile?: string;
 	preset?: DesignPreset;
 	selection?: DesignSelection;
 	pins: DesignPin[];
 	updatedAt: number;
-}
-
-/** One deliberately opened/created/loaded design recorded in an agent's persistent Design registry. */
-export interface DesignRegistryEntry {
-	/** Relative POSIX path inside `folder` (or inside the agent's workspace when `folder` is omitted). */
-	file: string;
-	/** Absolute folder path when the design lives in an opened folder outside the agent's workspace. */
-	folder?: string;
-	/** Unix ms timestamp of when this design was last deliberately opened. */
-	openedAt: number;
 }
 
 export interface DesignToken {
@@ -259,9 +293,83 @@ export function sanitizePin(raw: unknown): DesignPin | undefined {
 	return { id, file, ...(nodeId ? { nodeId } : {}), tag, selector, ...(lines ? { lines } : {}), ...(text ? { text } : {}), ...(html ? { html } : {}), ...(styles ? { styles } : {}), note, x, y, ...(rect ? { rect } : {}), source, at };
 }
 
+/** Validates a workspace folder slug under `agents/<agent>/designs/`. No slashes, dots-only, or leading dot. */
+export function cleanWorkspaceSlug(raw: unknown): string | undefined {
+	if (typeof raw !== "string") return undefined;
+	const s = raw.trim();
+	if (!s || s.length > 80 || s.startsWith(".") || s.includes("/") || s.includes("\\") || s.includes("..") || /[\u0000-\u001f\u007f]/.test(s)) return undefined;
+	return s;
+}
+
+/** Turns a human workspace title into a clean directory slug. */
+export function slugifyWorkspaceName(raw: string, fallback = "design"): string {
+	const cleaned = raw
+		.trim()
+		.toLowerCase()
+		.replace(/\.html?$/i, "")
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "")
+		.slice(0, 64);
+	return cleaned || fallback;
+}
+
+/** Places a new frame neatly to the right of existing frames on the canvas. */
+export function nextFramePosition(frames: ReadonlyArray<Pick<DesignFrameLayout, "x" | "y" | "width" | "height">>, gap = 80): { x: number; y: number } {
+	if (!frames.length) return { x: 0, y: 0 };
+	let right = -Infinity;
+	let top = 0;
+	for (const f of frames) {
+		const edge = f.x + f.width;
+		if (edge > right) {
+			right = edge;
+			top = f.y;
+		}
+	}
+	return { x: Math.round(right + gap), y: Math.round(top) };
+}
+
+export function sanitizeFrameLayout(raw: unknown): DesignFrameLayout | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const r = raw as Record<string, unknown>;
+	const file = cleanDesignFile(r.file);
+	if (!file) return undefined;
+	const detected = designFrameKind(file);
+	const kind: DesignFrameKind | undefined = r.kind === "html" || r.kind === "image" ? r.kind : detected;
+	if (!kind) return undefined;
+	const x = cleanNum(r.x, -50_000, 50_000) ?? 0;
+	const y = cleanNum(r.y, -50_000, 50_000) ?? 0;
+	const width = Math.max(80, Math.min(8000, cleanNum(r.width, 80, 8000) ?? (kind === "image" ? 640 : 1280)));
+	const height = Math.max(80, Math.min(8000, cleanNum(r.height, 80, 8000) ?? (kind === "image" ? 480 : 900)));
+	const label = cleanLine(r.label, 120) || undefined;
+	const preset = isDesignPreset(r.preset) ? r.preset : undefined;
+	return { file, kind, ...(label ? { label } : {}), x, y, width, height, ...(preset ? { preset } : {}) };
+}
+
+export function sanitizeWorkspaceManifest(raw: unknown, fallbackName: string): DesignWorkspaceManifest {
+	const now = Date.now();
+	const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+	const name = cleanLine(r.name, 120) || fallbackName;
+	const createdAt = typeof r.createdAt === "number" && Number.isFinite(r.createdAt) && r.createdAt > 0 ? Math.round(r.createdAt) : now;
+	const updatedAt = typeof r.updatedAt === "number" && Number.isFinite(r.updatedAt) && r.updatedAt > 0 ? Math.round(r.updatedAt) : now;
+	const indexed = r.indexed === true ? true : undefined;
+	const seen = new Set<string>();
+	const frames: DesignFrameLayout[] = [];
+	if (Array.isArray(r.frames)) {
+		for (const item of r.frames) {
+			const f = sanitizeFrameLayout(item);
+			if (!f || seen.has(f.file)) continue;
+			seen.add(f.file);
+			frames.push(f);
+			if (frames.length >= MAX_FILES) break;
+		}
+	}
+	return { name, createdAt, updatedAt, ...(indexed ? { indexed } : {}), frames };
+}
+
 export function sanitizeDesignState(raw: unknown, base: DesignState = EMPTY_DESIGN): DesignState {
 	if (!raw || typeof raw !== "object") return { ...base };
 	const r = raw as Record<string, unknown>;
+	const workspace = r.workspace === null ? undefined : r.workspace !== undefined ? cleanWorkspaceSlug(r.workspace) : base.workspace;
 	const files = Array.isArray(r.files)
 		? [...new Set(r.files.map(cleanDesignFile).filter((f): f is string => Boolean(f)))].slice(0, MAX_FILES)
 		: [...base.files];
@@ -274,29 +382,7 @@ export function sanitizeDesignState(raw: unknown, base: DesignState = EMPTY_DESI
 		? r.pins.map(sanitizePin).filter((p): p is DesignPin => Boolean(p)).slice(0, MAX_PINS)
 		: [...base.pins];
 	const open = typeof r.open === "boolean" ? r.open : base.open;
-	return { open, files, ...(activeFile ? { activeFile } : {}), ...(preset ? { preset } : {}), ...(selection ? { selection } : {}), pins, updatedAt: Date.now() };
-}
-
-const MAX_REGISTRY = 40;
-
-export function sanitizeDesignRegistry(raw: unknown): DesignRegistryEntry[] {
-	if (!Array.isArray(raw)) return [];
-	const out: DesignRegistryEntry[] = [];
-	const seen = new Set<string>();
-	for (const item of raw) {
-		if (!item || typeof item !== "object") continue;
-		const r = item as Record<string, unknown>;
-		const file = cleanDesignFile(r.file);
-		if (!file) continue;
-		const folder = typeof r.folder === "string" && r.folder.trim() && !r.folder.includes("\0") ? r.folder.trim() : undefined;
-		const key = `${folder ?? ""}\0${file}`;
-		if (seen.has(key)) continue;
-		seen.add(key);
-		const openedAt = typeof r.openedAt === "number" && Number.isFinite(r.openedAt) && r.openedAt > 0 ? Math.round(r.openedAt) : Date.now();
-		out.push({ file, ...(folder ? { folder } : {}), openedAt });
-		if (out.length >= MAX_REGISTRY) break;
-	}
-	return out;
+	return { open, ...(workspace ? { workspace } : {}), files, ...(activeFile ? { activeFile } : {}), ...(preset ? { preset } : {}), ...(selection ? { selection } : {}), pins, updatedAt: Date.now() };
 }
 
 // ---- Source-mapped HTML parser -----------------------------------------------------------------
@@ -942,15 +1028,16 @@ export function patchHtml(html: string, op: DesignPatchOp): { html: string; chan
 // ---- Context & Prompt Formatters ---------------------------------------------------------------
 
 /** Concise lines appended to `<pine-note>` (contextNote) when the Design pane is active or has selection/pins. */
-export function formatDesignNote(state: DesignState | undefined): string | undefined {
+export function formatDesignNote(state: DesignState | undefined, workspaceDir?: string): string | undefined {
 	if (!state) return undefined;
 	if (!state.open && !state.selection && !state.pins.length) return undefined;
 	const lines: string[] = [];
 	if (state.open) {
-		const active = state.activeFile ? ` on ${state.activeFile}` : "";
+		const ws = state.workspace ? ` on workspace "${state.workspace}"${workspaceDir ? ` (${workspaceDir})` : ""}` : "";
+		const active = state.activeFile ? `, focused frame: ${state.activeFile}` : "";
 		const others = state.files.filter((f) => f !== state.activeFile);
-		const more = others.length ? ` (other artboards: ${others.slice(0, 6).join(", ")}${others.length > 6 ? ` +${others.length - 6}` : ""})` : "";
-		lines.push(`Design pane is open${active}${more}.`);
+		const more = others.length ? ` (other frames on canvas: ${others.slice(0, 6).join(", ")}${others.length > 6 ? ` +${others.length - 6}` : ""})` : "";
+		lines.push(`Design pane is open${ws}${active}${more}.`);
 	}
 	if (state.selection) {
 		const s = state.selection;
@@ -965,12 +1052,13 @@ export function formatDesignNote(state: DesignState | undefined): string | undef
 }
 
 /** Detailed structured summary returned by the agent's `design` tool (`action: "status"`). */
-export function formatDesignStatus(state: DesignState): string {
+export function formatDesignStatus(state: DesignState, workspaceDir?: string): string {
 	const out: string[] = [];
 	out.push(`Design pane: ${state.open ? "open" : "closed"}`);
-	if (state.activeFile) out.push(`Active file: ${state.activeFile}`);
+	if (state.workspace) out.push(`Workspace: ${state.workspace}${workspaceDir ? ` (${workspaceDir})` : ""}`);
+	if (state.activeFile) out.push(`Focused frame: ${state.activeFile}`);
 	if (state.preset) out.push(`Viewport preset: ${state.preset}`);
-	if (state.files.length) out.push(`Artboards: ${state.files.join(", ")}`);
+	if (state.files.length) out.push(`Frames on canvas: ${state.files.join(", ")}`);
 	if (state.selection) {
 		const s = state.selection;
 		out.push("");

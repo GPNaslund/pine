@@ -2,7 +2,7 @@
 import { bridge, MEDIA_BASE } from "./bridge.ts";
 import type { ThemeEntry } from "./theme.ts";
 import type { SentQuote } from "../../src/quotes.ts";
-import type { DesignRegistryEntry, DesignSelection, DesignState } from "../../src/design.ts";
+import type { DesignFrameLayout, DesignPreset, DesignSelection, DesignState, DesignWorkspaceInfo } from "../../src/design.ts";
 import type { Bookmark, NewBookmark } from "../../src/bookmarks.ts";
 export interface GitPrBrief {
 	/** Pull request number on GitHub. */
@@ -485,6 +485,7 @@ export interface AgentDetail {
 	initials?: string;
 	scroll?: Scroll;
 	workspace: string;
+	designsDir?: string;
 	dir: string;
 	model?: string;
 	defaultModel?: string;
@@ -502,10 +503,10 @@ export interface AgentDetail {
 	read: string[];
 	write: string[];
 	/** What pine removes by itself that this agent sets differently, and the folders of its workspace swept by age. */
-	cleanup?: { conversationDays?: number; runDays?: number; scratchDays?: number; cacheMb?: number; trashDays?: number; idleDays?: number; receivedDays?: number; tidy?: Tidy; folders: Record<string, number>; protect?: string[] };
+	cleanup?: { conversationDays?: number; runDays?: number; scratchDays?: number; cacheMb?: number; trashDays?: number; idleDays?: number; receivedDays?: number; designDays?: number; tidy?: Tidy; folders: Record<string, number>; protect?: string[] };
 	/** The settings for all agents, which hold where it sets nothing. */
-	defaultCleanup?: { conversationDays: number; runDays: number; scratchDays: number; cacheMb: number; trashDays: number; idleDays: number; receivedDays: number; tidy: Tidy };
-	holdings: { conversations: string[]; sources: string[]; servers: string[]; schedules: string[]; skills: string[]; routes: string[]; files: number; outside: boolean };
+	defaultCleanup?: { conversationDays: number; runDays: number; scratchDays: number; cacheMb: number; trashDays: number; idleDays: number; receivedDays: number; designDays: number; tidy: Tidy };
+	holdings: { conversations: string[]; sources: string[]; servers: string[]; schedules: string[]; skills: string[]; designs?: string[]; routes: string[]; files: number; outside: boolean };
 	files: { instructions?: string; soul?: string; tooling?: string; memory?: string; rules?: string };
 }
 
@@ -516,7 +517,7 @@ export type Tidy = "auto" | "ask" | "off";
 export interface Storage {
 	total: number;
 	pine: { database: number; log: number; media: number; snapshots: number; sources: number };
-	agents: Array<{ id: string; conversations: number; runs: number; workspace: number; trash: number; scratch: number; caches: number; home: number }>;
+	agents: Array<{ id: string; conversations: number; runs: number; workspace: number; designs: number; trash: number; scratch: number; caches: number; home: number }>;
 	/** Worktrees no conversation works in any more. */
 	orphans: Array<{ path: string; branch: string; repo: string; bytes: number; left?: number }>;
 }
@@ -941,16 +942,47 @@ export const api = {
 	browserOpen: (agent: string, session: string, url: string) => post<BrowserState>(`${a(agent)}/browser/open`, { session, url }),
 	browserInspect: (agent: string, session: string, x: number, y: number) => post<{ element: (Omit<DesignSelection, "file"> & { url: string }) | null }>(`${a(agent)}/browser/inspect`, { session, x, y }),
 	design: (agent: string, session: string) => get<DesignState>(`${a(agent)}/design${s(session)}`),
-	setDesign: (agent: string, session: string, patch: Omit<Partial<DesignState>, "activeFile" | "preset" | "selection"> & { activeFile?: string | null; preset?: DesignState["preset"] | null; selection?: DesignState["selection"] | null }) => post<DesignState>(`${a(agent)}/design`, { session, ...patch }),
-	designRegistry: (agent: string, session: string) => get<{ entries: Array<DesignRegistryEntry & { inCurrentFolder: boolean }>; folder: string }>(`${a(agent)}/view/design/registry${s(session)}`),
-	updateDesignRegistry: (
+	setDesign: (
 		agent: string,
 		session: string,
-		op: { action: "remove"; file: string; folder?: string } | { action: "rename"; file: string; to: string; folder?: string },
-	) => post<{ entries: Array<DesignRegistryEntry & { inCurrentFolder: boolean }> }>(`${a(agent)}/design/registry`, { session, ...op }),
-	designList: (agent: string, session: string) => get<{ files: string[] }>(`${a(agent)}/view/design/list${s(session)}`),
-	designBundle: (agent: string, session: string, file: string) => get<{ file: string; html: string; assets: Record<string, { mime: string; data: string }>; truncated?: boolean }>(`${a(agent)}/view/design/bundle${s(session)}&file=${e(file)}`),
-	designExport: (agent: string, session: string, file: string) => get<{ name: string; html: string }>(`${a(agent)}/view/design/export${s(session)}&file=${e(file)}`),
+		patch: Omit<Partial<DesignState>, "workspace" | "activeFile" | "preset" | "selection"> & {
+			workspace?: string | null;
+			activeFile?: string | null;
+			preset?: DesignState["preset"] | null;
+			selection?: DesignState["selection"] | null;
+		},
+	) => post<DesignState>(`${a(agent)}/design`, { session, ...patch }),
+	designWorkspaces: (agent: string) => get<{ root: string; workspaces: DesignWorkspaceInfo[] }>(`${a(agent)}/design/workspaces`),
+	designWorkspace: (agent: string, workspace: string) => get<{ workspace: DesignWorkspaceInfo }>(`${a(agent)}/design/workspace?name=${e(workspace)}`),
+	createDesignWorkspace: (agent: string, body: { name?: string; slug?: string; preset?: DesignPreset; blank?: boolean }) =>
+		post<{ workspace: DesignWorkspaceInfo }>(`${a(agent)}/design/workspace`, body),
+	renameDesignWorkspace: (agent: string, workspace: string, name: string) =>
+		post<{ workspace: DesignWorkspaceInfo }>(`${a(agent)}/design/workspace/rename`, { workspace, name }),
+	deleteDesignWorkspace: (agent: string, workspace: string) => post<{ ok: boolean }>(`${a(agent)}/design/workspace/delete`, { workspace }),
+	updateDesignLayout: (agent: string, workspace: string, frames: DesignFrameLayout[]) =>
+		post<{ workspace: DesignWorkspaceInfo }>(`${a(agent)}/design/workspace/layout`, { workspace, frames }),
+	createDesignFrame: (agent: string, body: { workspace: string; title?: string; preset?: DesignPreset; file?: string }) =>
+		post<{ workspace: DesignWorkspaceInfo; frame: DesignFrameLayout }>(`${a(agent)}/design/frame/create`, body),
+	writeDesignFrame: (agent: string, workspace: string, file: string, text: string) =>
+		post<{ size: number }>(`${a(agent)}/design/frame/write`, { workspace, file, text }),
+	duplicateDesignFrame: (agent: string, workspace: string, file: string) =>
+		post<{ workspace: DesignWorkspaceInfo; frame: DesignFrameLayout }>(`${a(agent)}/design/frame/duplicate`, { workspace, file }),
+	renameDesignFrame: (agent: string, workspace: string, file: string, to: string) =>
+		post<{ workspace: DesignWorkspaceInfo; file: string }>(`${a(agent)}/design/frame/rename`, { workspace, file, to }),
+	deleteDesignFrame: (agent: string, workspace: string, file: string) =>
+		post<{ workspace: DesignWorkspaceInfo }>(`${a(agent)}/design/frame/delete`, { workspace, file }),
+	importDesignFile: (
+		agent: string,
+		body: { workspace?: string; name: string; data: string; encoding: "utf8" | "base64"; width?: number; height?: number },
+	) => post<{ workspace: DesignWorkspaceInfo; frame: DesignFrameLayout }>(`${a(agent)}/design/import-file`, body),
+	importDesignFolder: (agent: string, sourceDir: string, name?: string) =>
+		post<{ workspace: DesignWorkspaceInfo }>(`${a(agent)}/design/import-folder`, { sourceDir, ...(name ? { name } : {}) }),
+	designBundle: (agent: string, workspace: string, file: string) =>
+		get<{ file: string; html: string; assets: Record<string, { mime: string; data: string }>; truncated?: boolean }>(
+			`${a(agent)}/design/bundle?workspace=${e(workspace)}&file=${e(file)}`,
+		),
+	designExport: (agent: string, workspace: string, file: string) =>
+		get<{ name: string; html: string }>(`${a(agent)}/design/export?workspace=${e(workspace)}&file=${e(file)}`),
 	/** This app shows the browser itself: said again and again, so that the agent's browser opens no window of its own. */
 	browserEmbedded: () => post<{ ok: boolean }>("/browser/embedded"),
 	/** A command of an answer that the owner ran in the app's terminal is still running, or has ended: the conversation is told. */
@@ -1094,7 +1126,7 @@ export const api = {
 	emptyTrash: (agent?: string) => post<{ freed: number; removed: number }>("/storage/trash/empty", agent ? { agent } : {}),
 	tidy: () => post<Record<string, number | boolean>>("/storage/tidy"),
 	reviewWorkspaces: () => post<{ started: boolean; task?: number }>("/storage/review"),
-	clearStorage: (agent: string, what: "caches" | "scratch" | "trash") => post<{ freed: number }>("/storage/clear", { agent, what }),
+	clearStorage: (agent: string, what: "caches" | "scratch" | "trash" | "designs") => post<{ freed: number }>("/storage/clear", { agent, what }),
 	removeOrphan: (path: string, how: "fold" | "discard") => post<{ branch?: string }>("/worktrees/remove", { path, how }),
 	setSetting: (key: string, value: unknown) => post<{ key: string; now: string; live: boolean }>("/settings", { key, value }),
 	// The themes of pine's home, as colors (theme.ts), and the one in force. A pine older than themes has none: an empty list.
@@ -1189,4 +1221,7 @@ export const media = {
 	workspace: (agent: string, file: string, session?: string) => `${MEDIA_BASE}${a(agent)}/image?path=${e(file)}${session ? `&session=${e(session)}` : ""}`,
 	/** A picture, a video or a sound in pine's home, for the Files tab. */
 	home: (file: string) => `${MEDIA_BASE}/home/media?path=${e(file)}`,
+	/** An image frame inside an agent's design workspace (`agents/<agent>/designs/<workspace>/<file>`). */
+	designAsset: (agent: string, workspace: string, file: string, v?: number) =>
+		`${MEDIA_BASE}${a(agent)}/design/asset?workspace=${e(workspace)}&file=${e(file)}${v ? `&v=${v}` : ""}`,
 };

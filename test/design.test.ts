@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { agentDesignsDir } from "../src/config.ts";
 import {
 	blankDesignHtml,
 	extractArtboardMeta,
@@ -15,6 +16,7 @@ import {
 	patchHtml,
 	sanitizeDesignState,
 } from "../src/design.ts";
+import { rootsFor } from "../src/security.ts";
 import { bundleDesignFile, exportStandaloneHtml, listDesignFiles } from "../src/workspace-view.ts";
 import { harness, mockMsg, notesOf } from "./support/harness.ts";
 
@@ -216,7 +218,7 @@ test("workspace-view: listDesignFiles, bundleDesignFile (with traversal/symlink 
 	}
 });
 
-test("daemon end-to-end: design tool, HTTP endpoints, contextNote selection awareness, and untrusted exclusion", async (t) => {
+test("daemon end-to-end: design workspaces, design tool, HTTP endpoints, contextNote selection awareness, and untrusted exclusion", async (t) => {
 	const h = await harness({
 		pine: { main: "main", http: { port: 0 } },
 		agents: { main: {} },
@@ -237,12 +239,11 @@ test("daemon end-to-end: design tool, HTTP endpoints, contextNote selection awar
 		return { status: res.status, body: (await res.json()) as any };
 	};
 
-	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "pine-design-conv-"));
-	t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
-	fs.writeFileSync(path.join(folder, "poster.html"), SAMPLE_HTML);
+	const wsDir = path.join(h.pine.agents.designsDir("main")!, "meetup");
+	fs.mkdirSync(wsDir, { recursive: true });
+	fs.writeFileSync(path.join(wsDir, "poster.html"), SAMPLE_HTML);
 
 	const session = "design-e2e";
-	h.pine.agents.setFolder("main", session, folder);
 
 	// Listen for pine/design bus event when agent opens design mode.
 	const events: unknown[] = [];
@@ -255,30 +256,33 @@ test("daemon end-to-end: design tool, HTTP endpoints, contextNote selection awar
 		session,
 		trust: "owner",
 		prompt: mockMsg([
-			{ tools: [{ name: "design", args: { action: "list" } }, { name: "design", args: { action: "open", file: "poster.html", preset: "flyer-a4" } }] },
+			{ tools: [{ name: "design", args: { action: "list" } }, { name: "design", args: { action: "open", workspace: "meetup", file: "poster.html", preset: "flyer-a4" } }] },
 			{ text: "OPENED-DESIGN" },
 		]),
 	});
 	assert.equal(r1.text, "OPENED-DESIGN");
-	assert.ok(events.some((p: any) => p.agent === "main" && p.session === session && p.source === "agent" && p.state?.open === true && p.state?.activeFile === "poster.html"));
+	assert.ok(events.some((p: any) => p.agent === "main" && p.session === session && p.source === "agent" && p.state?.open === true && p.state?.workspace === "meetup" && p.state?.activeFile === "poster.html"));
 
-	// 2. HTTP GET /agents/:id/design and view/design endpoints return live state, list, bundle, export.
+	// 2. HTTP GET /agents/:id/design and /design/* endpoints return live state, workspaces, bundle, export.
 	const getRes = await get(`/agents/main/design?session=${session}`);
 	assert.equal(getRes.status, 200);
 	assert.equal(getRes.body.open, true);
+	assert.equal(getRes.body.workspace, "meetup");
 	assert.equal(getRes.body.activeFile, "poster.html");
 	assert.equal(getRes.body.preset, "flyer-a4");
 
-	const listRes = await get(`/agents/main/view/design/list?session=${session}`);
+	const listRes = await get("/agents/main/design/workspaces");
 	assert.equal(listRes.status, 200);
-	assert.deepEqual(listRes.body.files, ["poster.html"]);
+	assert.equal(listRes.body.workspaces.length, 1);
+	assert.equal(listRes.body.workspaces[0].slug, "meetup");
+	assert.equal(listRes.body.workspaces[0].frames[0].file, "poster.html");
 
-	const bundleRes = await get(`/agents/main/view/design/bundle?session=${session}&file=poster.html`);
+	const bundleRes = await get("/agents/main/design/bundle?workspace=meetup&file=poster.html");
 	assert.equal(bundleRes.status, 200);
 	assert.equal(bundleRes.body.file, "poster.html");
 	assert.ok(bundleRes.body.html.includes("Spring Meetup"));
 
-	const exportRes = await get(`/agents/main/view/design/export?session=${session}&file=poster.html`);
+	const exportRes = await get("/agents/main/design/export?workspace=meetup&file=poster.html");
 	assert.equal(exportRes.status, 200);
 	assert.equal(exportRes.body.name, "poster.html");
 
@@ -314,7 +318,7 @@ test("daemon end-to-end: design tool, HTTP endpoints, contextNote selection awar
 	assert.equal(postRes.body.selection?.selector, "main#flyer > h1.hero");
 	assert.equal(postRes.body.pins.length, 1);
 
-	// 4. Next agent turn receives the selection in <pine-note> AND can read full details via design({ action: "status" }).
+	// 4. Next agent turn receives the workspace path & selection in <pine-note> AND can read full details via design({ action: "status" }).
 	const reqBefore = h.mock.state.requests.length;
 	const r2 = await h.pine.agents.run({
 		agent: "main",
@@ -329,6 +333,7 @@ test("daemon end-to-end: design tool, HTTP endpoints, contextNote selection awar
 	const turnReq = h.mock.state.requests[reqBefore];
 	const notes = notesOf(turnReq).join("\n");
 	assert.match(notes, /Design pane is open/, "agent prompt includes design pane note");
+	assert.match(notes, /meetup/, "agent prompt includes workspace slug");
 	assert.match(notes, /main#flyer > h1\.hero/, "agent prompt includes currently selected element");
 	assert.match(notes, /1 pinned annotation/, "agent prompt includes pin count");
 
@@ -386,9 +391,9 @@ test("design JS bundling, stripScripts: false instrumentation, and dyn* nodeId s
 	}
 });
 
-test("per-agent deliberate Design registry isolates agents, ignores untracked HTML, and supports large HTML writes", async (t) => {
+test("per-agent designs/: file/folder import rules, multi-frame canvas, cross-agent isolation, storage clear, and auto cleanup", async (t) => {
 	const h = await harness({
-		pine: { main: "main", http: { port: 0 } },
+		pine: { main: "main", http: { port: 0 }, cleanup: { designDays: 7 } },
 		agents: { main: {}, coder: {} },
 	});
 	t.after(() => h.close());
@@ -407,46 +412,104 @@ test("per-agent deliberate Design registry isolates agents, ignores untracked HT
 		return { status: res.status, body: (await res.json()) as any };
 	};
 
-	// Untracked index.html files sit in both workspaces.
-	fs.writeFileSync(path.join(h.workspace("main"), "index.html"), "<html><body>main index</body></html>");
-	fs.writeFileSync(path.join(h.workspace("coder"), "index.html"), "<html><body>coder index</body></html>");
+	const mainAgent = h.pine.cfg.agents.main;
+	const coderAgent = h.pine.cfg.agents.coder;
 
-	// Neither agent has anything in its Design registry yet.
-	const mainEmpty = await get("/agents/main/view/design/registry?session=main");
-	assert.equal(mainEmpty.status, 200);
-	assert.deepEqual(mainEmpty.body.entries, []);
-	const coderEmpty = await get("/agents/coder/view/design/registry?session=main");
-	assert.deepEqual(coderEmpty.body.entries, []);
+	// Sandbox roots: each agent owns its own designs/ and blocks other agents' designs/ (Rule 15).
+	const mainRoots = rootsFor(h.pine.cfg, mainAgent);
+	const coderRoots = rootsFor(h.pine.cfg, coderAgent);
+	assert.ok(mainRoots.ownedWrite.includes(agentDesignsDir(mainAgent)), "main can write own designs/");
+	assert.ok(coderRoots.others.includes(agentDesignsDir(mainAgent)), "coder is blocked from main's designs/");
 
-	// Import a >2 MB self-contained HTML design into main's workspace via the owner write endpoint.
-	await post("/agents/main/view/files", { session: "main", op: "file", path: "designs/large-export.html" });
-	const largeHtml = `<!doctype html><html><body><h1>Big</h1><!-- ${"a".repeat(3_000_000)} --></body></html>`;
-	const writeRes = await post("/agents/main/view/write", { session: "main", path: "designs/large-export.html", text: largeHtml });
-	assert.equal(writeRes.status, 200, "accepts HTML files larger than 2 MB");
+	// Untracked index.html in regular workspace/ does NOT appear in agents/<id>/designs/.
+	fs.writeFileSync(path.join(h.workspace("main"), "index.html"), "<html><body>workspace index</body></html>");
+	assert.deepEqual((await get("/agents/main/design/workspaces")).body.workspaces, []);
+	assert.deepEqual((await get("/agents/coder/design/workspaces")).body.workspaces, []);
 
-	// Opening it deliberately registers it ONLY for main (never coder).
-	await post("/agents/main/design", { session: "main", open: true, activeFile: "designs/large-export.html", files: ["designs/large-export.html"] });
-	const mainReg = await get("/agents/main/view/design/registry?session=main");
-	assert.equal(mainReg.body.entries.length, 1);
-	assert.equal(mainReg.body.entries[0].file, "designs/large-export.html");
-	assert.equal(mainReg.body.entries[0].inCurrentFolder, true);
+	// Single-file import: HTML (>2 MB) + binary PNG image copied into agents/main/designs/<workspace>/.
+	const largeHtml = `<!doctype html><html><head><meta name="pine-artboard" content="794x1123" data-label="Portrait"></head><body><h1>Big</h1><!-- ${"a".repeat(2_500_000)} --></body></html>`;
+	const htmlImp = await post("/agents/main/design/import-file", { name: "large-flyer.html", data: largeHtml, encoding: "utf8" });
+	assert.equal(htmlImp.status, 200, "accepts large HTML import");
+	const slug = htmlImp.body.workspace.slug;
+	assert.equal(htmlImp.body.frame.kind, "html");
+	assert.equal(htmlImp.body.frame.width, 794);
+	assert.equal(htmlImp.body.frame.height, 1123);
 
-	const coderStillEmpty = await get("/agents/coder/view/design/registry?session=main");
-	assert.deepEqual(coderStillEmpty.body.entries, [], "coder agent registry stays untouched");
+	// 1x1 valid PNG (base64)
+	const png1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+	const imgImp = await post("/agents/main/design/import-file", { workspace: slug, name: "mood.png", data: png1x1, encoding: "base64" });
+	assert.equal(imgImp.status, 200);
+	assert.equal(imgImp.body.frame.kind, "image");
+	assert.equal(imgImp.body.workspace.frames.length, 2, "HTML and image sit side-by-side in the same workspace");
+	assert.ok(imgImp.body.workspace.frames[1].x > 0, "second frame auto-placed beside first");
 
-	// Bundling the >2 MB file succeeds without truncation.
-	const bundleRes = await get("/agents/main/view/design/bundle?session=main&file=designs/large-export.html");
+	// Serve image asset via /agents/:id/design/asset.
+	const assetRes = await fetch(`${base}/agents/main/design/asset?workspace=${encodeURIComponent(slug)}&file=mood.png`, {
+		headers: { authorization: `Bearer ${h.pine.token}` },
+	});
+	assert.equal(assetRes.status, 200);
+	assert.equal(assetRes.headers.get("content-type"), "image/png");
+
+	// Bundling >2 MB HTML works without truncation.
+	const bundleRes = await get(`/agents/main/design/bundle?workspace=${encodeURIComponent(slug)}&file=large-flyer.html`);
 	assert.equal(bundleRes.status, 200);
 	assert.equal(bundleRes.body.truncated, undefined);
 	assert.equal(bundleRes.body.html.length, largeHtml.length);
 
-	// Rename & remove via registry endpoint.
-	fs.renameSync(path.join(h.workspace("main"), "designs/large-export.html"), path.join(h.workspace("main"), "designs/renamed.html"));
-	const ren = await post("/agents/main/design/registry", { session: "main", action: "rename", file: "designs/large-export.html", to: "designs/renamed.html" });
-	assert.equal(ren.status, 200);
-	assert.equal(ren.body.entries[0]?.file, "designs/renamed.html");
+	// Coder's workspaces stay isolated.
+	assert.deepEqual((await get("/agents/coder/design/workspaces")).body.workspaces, []);
 
-	const rem = await post("/agents/main/design/registry", { session: "main", action: "remove", file: "designs/renamed.html" });
-	assert.equal(rem.status, 200);
-	assert.deepEqual(rem.body.entries, []);
+	// Folder import WITHOUT index.html at root MUST fail with a sensible error and copy NOTHING.
+	const badFolder = fs.mkdtempSync(path.join(os.tmpdir(), "pine-design-noindex-"));
+	t.after(() => fs.rmSync(badFolder, { recursive: true, force: true }));
+	fs.writeFileSync(path.join(badFolder, "other.html"), "<h1>No index here</h1>");
+	const badRes = await post("/agents/main/design/import-folder", { sourceDir: badFolder });
+	assert.equal(badRes.status, 400);
+	assert.match(badRes.body.error, /index\.html/i);
+	assert.equal((await get("/agents/main/design/workspaces")).body.workspaces.length, 1, "failed folder import copied nothing");
+
+	// Folder import WITH index.html copies the folder and indexes index.html.
+	const goodFolder = fs.mkdtempSync(path.join(os.tmpdir(), "pine-design-withindex-"));
+	t.after(() => fs.rmSync(goodFolder, { recursive: true, force: true }));
+	fs.mkdirSync(path.join(goodFolder, "assets"));
+	fs.writeFileSync(path.join(goodFolder, "index.html"), `<!doctype html><html><body><img src="assets/logo.svg"><h1>Indexed</h1></body></html>`);
+	fs.writeFileSync(path.join(goodFolder, "assets/logo.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"></svg>`);
+	const goodRes = await post("/agents/main/design/import-folder", { sourceDir: goodFolder, name: "Brand Site" });
+	assert.equal(goodRes.status, 200);
+	assert.equal(goodRes.body.workspace.slug, "brand-site");
+	assert.deepEqual(
+		goodRes.body.workspace.frames.map((f: any) => f.file),
+		["index.html"],
+	);
+	assert.equal(fs.existsSync(path.join(agentDesignsDir(mainAgent), "brand-site/assets/logo.svg")), true);
+
+	// Storage reports main's designs bytes.
+	const st = await h.pine.agents.storage();
+	const mainStorage = st.agents.find((a) => a.id === "main")!;
+	assert.ok(mainStorage.designs > 2_000_000, "storage() accounts for designs/");
+
+	// Auto cleanup: mark brand-site as 20 days old and large-flyer as 20 days old, open large-flyer in a conversation.
+	const oldTime = new Date(Date.now() - 20 * 86_400_000);
+	const backdateTree = (dir: string) => {
+		for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+			const full = path.join(dir, e.name);
+			if (e.isDirectory()) backdateTree(full);
+			fs.utimesSync(full, oldTime, oldTime);
+		}
+		fs.utimesSync(dir, oldTime, oldTime);
+	};
+	backdateTree(path.join(agentDesignsDir(mainAgent), slug));
+	backdateTree(path.join(agentDesignsDir(mainAgent), "brand-site"));
+	h.pine.agents.setDesign("main", "active-sess", { open: true, workspace: slug }, "owner");
+
+	const tidy = await h.pine.agents.tidyNow("main");
+	assert.equal(tidy.designs, 1, "pruned stale unreferenced brand-site workspace");
+	assert.equal(fs.existsSync(path.join(agentDesignsDir(mainAgent), "brand-site")), false);
+	assert.equal(fs.existsSync(path.join(agentDesignsDir(mainAgent), slug)), true, "active open workspace is never pruned");
+
+	// clearStorage("main", "designs") clears all remaining designs and resets open design state.
+	const freed = await h.pine.agents.clearStorage("main", "designs");
+	assert.ok(freed > 2_000_000);
+	assert.deepEqual((await get("/agents/main/design/workspaces")).body.workspaces, []);
+	assert.equal(h.pine.agents.designOf("main", "active-sess").workspace, undefined);
 });

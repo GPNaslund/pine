@@ -351,12 +351,14 @@ export interface Cleanup {
 	idleDays: number;
 	/** A file an event source of the agent's received (a mail's attachment, a picture sent on Telegram) is kept this many days. A source's own `keepDays`, where it has one, comes first. */
 	receivedDays: number;
+	/** A design workspace in the agent's designs folder (`agents/<id>/designs`) is removed this many days after it was last changed. 0: keep forever. */
+	designDays: number;
 }
 export type Tidy = "auto" | "ask" | "off";
 export const TIDY: Tidy[] = ["auto", "ask", "off"];
 /** The numbers among them: days and megabytes. */
-export const CLEANUP_KEYS = ["conversationDays", "runDays", "scratchDays", "cacheMb", "trashDays", "idleDays", "receivedDays"] as const;
-export const CLEANUP_DEFAULTS: Cleanup = { conversationDays: 7, runDays: 7, scratchDays: 7, cacheMb: 1024, trashDays: 7, tidy: "auto", idleDays: 14, receivedDays: 7 };
+export const CLEANUP_KEYS = ["conversationDays", "runDays", "scratchDays", "cacheMb", "trashDays", "idleDays", "receivedDays", "designDays"] as const;
+export const CLEANUP_DEFAULTS: Cleanup = { conversationDays: 7, runDays: 7, scratchDays: 7, cacheMb: 1024, trashDays: 7, tidy: "auto", idleDays: 14, receivedDays: 7, designDays: 30 };
 /** What is pine's own to say, for all agents at once. */
 const CLEANUP_OWN = ["eventDays", "logMb", "worktreeDays", "reviewDays"] as const;
 /** The folder in pine's home where tidied workspace files wait (`Cleanup.trashDays`), under `<agent>/...`. */
@@ -1125,6 +1127,7 @@ export function purposeFrom(text: string): string {
 }
 
 export const agentSkillsDir = (agent: Pick<AgentConfig, "dir">) => path.join(agent.dir, "skills");
+export const agentDesignsDir = (agent: Pick<AgentConfig, "dir">) => path.join(agent.dir, "designs");
 export const conversationsDir = (agent: Pick<AgentConfig, "dir">) => path.join(agent.dir, "conversations");
 
 export function mainAgentId(cfg: PineConfig): string {

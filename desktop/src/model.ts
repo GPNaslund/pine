@@ -5404,11 +5404,27 @@ export class Store extends Model {
 		this.touch();
 	}
 
-	/** Opens the Design view in the code panel for `tab`, optionally focusing a specific HTML file in its folder. */
-	async openDesign(tab: Tab, file?: string): Promise<void> {
+	/** Opens the Design view in the code panel for `tab`, optionally focusing a workspace (and frame). */
+	async openDesign(tab: Tab, workspace?: string, file?: string): Promise<void> {
 		if (tab.kind !== "chat") return;
-		const patch: Omit<Partial<DesignState>, "selection"> & { selection?: DesignSelection | null } = { open: true };
-		if (file) {
+		const patch: Omit<Partial<DesignState>, "workspace" | "activeFile" | "preset" | "selection"> & {
+			workspace?: string | null;
+			activeFile?: string | null;
+			preset?: DesignState["preset"] | null;
+			selection?: DesignSelection | null;
+		} = { open: true };
+		if (workspace) {
+			if (workspace !== tab.design.workspace) {
+				patch.workspace = workspace;
+				patch.selection = null;
+				patch.files = file ? [file] : [];
+				patch.activeFile = file ?? null;
+			} else if (file) {
+				if (file !== tab.design.activeFile) patch.selection = null;
+				patch.activeFile = file;
+				patch.files = [file, ...tab.design.files.filter((f) => f !== file)];
+			}
+		} else if (file) {
 			if (file !== tab.design.activeFile) patch.selection = null;
 			patch.activeFile = file;
 			patch.files = [file, ...tab.design.files.filter((f) => f !== file)];
@@ -5420,7 +5436,15 @@ export class Store extends Model {
 	}
 
 	/** Updates a conversation's Design pane state locally and syncs it to the daemon so the agent sees it. */
-	async updateDesign(tab: Tab, patch: Omit<Partial<DesignState>, "activeFile" | "preset" | "selection"> & { activeFile?: string | null; preset?: DesignState["preset"] | null; selection?: DesignSelection | null }): Promise<void> {
+	async updateDesign(
+		tab: Tab,
+		patch: Omit<Partial<DesignState>, "workspace" | "activeFile" | "preset" | "selection"> & {
+			workspace?: string | null;
+			activeFile?: string | null;
+			preset?: DesignState["preset"] | null;
+			selection?: DesignSelection | null;
+		},
+	): Promise<void> {
 		if (tab.kind !== "chat") return;
 		tab.design = sanitizeDesignState(patch, tab.design);
 		tab.touch();

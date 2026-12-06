@@ -944,7 +944,7 @@ export function routesText(cfg: PineConfig): string {
 }
 
 /** What an agent has, as its files say it: what goes with it when it is removed. */
-export function holdingsOf(cfg: PineConfig, id: string): { conversations: string[]; sources: string[]; servers: string[]; schedules: string[]; skills: string[]; routes: string[]; files: number; outside: boolean } {
+export function holdingsOf(cfg: PineConfig, id: string): { conversations: string[]; sources: string[]; servers: string[]; schedules: string[]; skills: string[]; designs: string[]; routes: string[]; files: number; outside: boolean } {
 	const agent = cfg.agents[id];
 	if (!agent) throw new Error(`there is no agent "${id}"`);
 	const names = (dir: string) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => !n.startsWith(".")) : []);
@@ -954,6 +954,7 @@ export function holdingsOf(cfg: PineConfig, id: string): { conversations: string
 		servers: Object.keys(agent.mcp),
 		schedules: agent.schedules.map((s) => s.name),
 		skills: names(path.join(agent.dir, "skills")),
+		designs: names(path.join(agent.dir, "designs")),
 		routes: cfg.routes.filter((r) => r.agent === id || r.of === id || r.run?.agent === id).map((r) => r.name),
 		files: countFiles(agent.workspace),
 		outside: !isInside(realish(agent.dir), realish(agent.workspace)),
@@ -1007,18 +1008,19 @@ export const CLEANUP_TITLES: Record<(typeof CLEANUP_KEYS)[number], string> = {
 	trashDays: "Empty trash after",
 	idleDays: "Unused for at least",
 	receivedDays: "Delete received files",
+	designDays: "Delete unused designs",
 };
 /** How a value of each reads, with its unit, and what 0 means. */
 export const cleanupValue = (k: (typeof CLEANUP_KEYS)[number], v: number): string =>
 	v === 0
-		? ({ conversationDays: "0 (keep forever)", runDays: "0 (keep as long as the conversation)", scratchDays: "0 (keep forever)", cacheMb: "0 (no limit)", trashDays: "0 (delete immediately)", idleDays: "0 (no wait)", receivedDays: "0 (keep forever)" } as const)[k]
+		? ({ conversationDays: "0 (keep forever)", runDays: "0 (keep as long as the conversation)", scratchDays: "0 (keep forever)", cacheMb: "0 (no limit)", trashDays: "0 (delete immediately)", idleDays: "0 (no wait)", receivedDays: "0 (keep forever)", designDays: "0 (keep forever)" } as const)[k]
 		: k === "cacheMb"
 			? `${v} MB`
 			: `${v} ${v === 1 ? "day" : "days"}`;
 /** What each way of tidying a workspace means, in a few words. */
 export const TIDY_TEXT: Record<Tidy, string> = { auto: "automatic (no confirmation; only files the agent released and nothing used for a while)", ask: "ask first (each list needs confirmation)", off: "off (workspace files are never removed)" };
 /** The largest value each takes. */
-export const CLEANUP_MOST: Record<(typeof CLEANUP_KEYS)[number], number> = { conversationDays: 3650, runDays: 3650, scratchDays: 3650, cacheMb: 1_000_000, trashDays: 365, idleDays: 3650, receivedDays: 3650 };
+export const CLEANUP_MOST: Record<(typeof CLEANUP_KEYS)[number], number> = { conversationDays: 3650, runDays: 3650, scratchDays: 3650, cacheMb: 1_000_000, trashDays: 365, idleDays: 3650, receivedDays: 3650, designDays: 3650 };
 
 const ms = (n: number) => (n % 60_000 === 0 ? `${n / 60_000}m` : n % 1000 === 0 ? `${n / 1000}s` : `${n}ms`);
 
@@ -1094,6 +1096,7 @@ export const SETTINGS: Record<string, Setting> = {
 	"cleanup.idleDays": { title: CLEANUP_TITLES.idleDays, about: "With automatic tidying on, how many days a marked file must sit unused before Pine can remove it. A file counts as used when it changes, when a program opens it (if your computer tracks that), or when the agent mentions it. Set to 0 for no waiting period. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.idleDays }, now: (c) => String(c.cleanup.idleDays), live: true },
 	"cleanup.reviewDays": { title: "Workspace review interval", about: "How many days between automatic workspace cleanups, where the main agent checks each agent's workspace with that agent and clears out unneeded files. If Pine was off when a review was due, it runs on the next startup. Set to 0 to turn automatic reviews off (you can still ask the main agent to run one manually).", kind: { from: 0, to: 3650 }, now: (c) => String(c.cleanup.reviewDays), live: true },
 	"cleanup.receivedDays": { title: CLEANUP_TITLES.receivedDays, about: "How many days to keep incoming files from event sources, like email attachments, Telegram photos, and uploads. Set to 0 to keep them forever. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.receivedDays }, now: (c) => String(c.cleanup.receivedDays), live: true },
+	"cleanup.designDays": { title: CLEANUP_TITLES.designDays, about: "How many days an untouched design workspace in an agent's designs folder (agents/<agent>/designs) stays before Pine removes it automatically. Set to 0 to keep designs forever. Each agent can override this.", kind: { from: 0, to: CLEANUP_MOST.designDays }, now: (c) => String(c.cleanup.designDays), live: true },
 	"cleanup.worktreeDays": { title: "Clean up abandoned worktrees", about: "How many days to keep an abandoned git worktree (a separate working folder made for a conversation that was deleted while it still had unmerged changes). After this many days, Pine saves any uncommitted changes to its branch, keeps the branch, and removes the folder. Worktrees that are already merged are cleaned up on the next sweep anyway. Set to 0 to leave abandoned worktrees until you remove them manually.", kind: { from: 0, to: 3650 }, now: (c) => String(c.cleanup.worktreeDays), live: true },
 	"cleanup.eventDays": { title: "Keep event log", about: "How many days of activity events to keep. Older events are deleted automatically, along with old pictures returned by tools and backup copies of reset conversations.", kind: { from: 1, to: 3650 }, now: (c) => String(c.cleanup.eventDays), live: true },
 	"cleanup.logMb": { title: "Log file size limit", about: "Maximum size of Pine's log file, in megabytes. When the log gets bigger than this, Pine deletes the older half to make room.", kind: { from: 1, to: 10_000 }, now: (c) => String(c.cleanup.logMb), live: true },

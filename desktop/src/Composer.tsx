@@ -227,30 +227,29 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 		const designArg = /^\/design\s+([^\s@]*)$/i.exec(before);
 		if (designArg) {
 			const q = designArg[1].toLowerCase();
-			const buildDesignItems = (files: string[]): Suggestion[] => {
+			const buildDesignItems = (workspaces: Array<{ slug: string; name: string; frames: unknown[] }>): Suggestion[] => {
 				const out: Suggestion[] = [];
-				for (const f of files) {
-					if (q && !f.toLowerCase().includes(q)) continue;
+				for (const w of workspaces) {
+					if (q && !w.slug.toLowerCase().includes(q) && !w.name.toLowerCase().includes(q)) continue;
+					const frames = w.frames.length === 1 ? "1 frame" : `${w.frames.length} frames`;
 					out.push({
-						value: `design ${f}`,
-						label: f,
-						about: f === tab.design.activeFile ? "open in Design" : "HTML design in this folder",
+						value: `design ${w.slug}`,
+						label: w.slug,
+						about: w.slug === tab.design.workspace ? `${w.name} · open in Design` : `${w.name} · ${frames}`,
 					});
 				}
-				if (!q || "folder".includes(q)) out.push({ value: "design folder", label: "folder", about: "Choose a folder to load designs from" });
 				if (!q || "off".includes(q)) out.push({ value: "design off", label: "off", about: "Close Design in the code panel" });
 				return out.slice(0, 12);
 			};
-			const known = [...new Set([...tab.design.files, ...(tab.design.activeFile ? [tab.design.activeFile] : [])])];
+			const known = tab.design.workspace ? [{ slug: tab.design.workspace, name: tab.design.workspace, frames: tab.design.files }] : [];
 			setKind("slash");
 			setItems(buildDesignItems(known));
 			clearTimeout(findTimer.current);
 			findTimer.current = setTimeout(async () => {
-				const res = await api.designList(tab.agent, tab.session).catch(() => ({ files: [] as string[] }));
+				const res = await api.designWorkspaces(tab.agent).catch(() => ({ workspaces: [] }));
 				if (area.current && area.current.value.slice(0, area.current.selectionStart) !== before) return;
-				const merged = [...new Set([...known, ...res.files])];
 				setKind("slash");
-				setItems(buildDesignItems(merged));
+				setItems(buildDesignItems(res.workspaces));
 			}, 60);
 			return;
 		}

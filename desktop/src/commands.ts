@@ -97,7 +97,7 @@ export const COMMANDS: Command[] = [
 		name: "design",
 		title: "Design",
 		about: "Visual HTML design canvas, in the code panel (`file`, `folder`, `~/path`, `off`)",
-		hint: "[file|folder|off]",
+		hint: "[workspace|off]",
 		keys: "⇧⌘U",
 		chat: true,
 		run: async (args, tab) => {
@@ -111,26 +111,7 @@ export const COMMANDS: Command[] = [
 				void store.updateDesign(t, { open: false });
 				return;
 			}
-			if (lower === "folder") {
-				await store.pickFolder(t);
-				await store.openDesign(t);
-				return;
-			}
-			if (lower.startsWith("folder ")) {
-				const dir = raw.slice(7).trim().replace(/^["']|["']$/g, "");
-				if (dir) await store.setFolder(t, /^(none|off|-)$/i.test(dir) ? null : dir);
-				await store.openDesign(t);
-				return;
-			}
-			// Support both `/design designs/flyer.html` and `/design @designs/flyer.html` (from @ file autocomplete).
 			const cleaned = raw.replace(/^@/, "");
-			const looksLikeHtml = /\.html?$/i.test(cleaned);
-			// A path starting with `/` or `~` (or ending with `/`) that isn't an HTML file switches the folder.
-			if (!looksLikeHtml && (/^(?:~|\/)/.test(cleaned) || cleaned.endsWith("/"))) {
-				await store.setFolder(t, cleaned.replace(/\/+$/, "") || "/");
-				await store.openDesign(t);
-				return;
-			}
 			await store.openDesign(t, cleaned);
 		},
 	},

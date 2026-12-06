@@ -1,5 +1,6 @@
-// Design mode in the desktop store (no window): opening/closing via /design or agent tool call,
-// syncing element selection and annotation pins, and attaching pins to submitted prompts.
+// Design mode in the desktop store (no window): opening/closing workspaces via /design or agent
+// tool calls, multi-frame workspace CRUD, folder import validation, syncing element selection and
+// annotation pins, and attaching pins to submitted prompts.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,26 +17,25 @@ function lastUserPrompt(p: Page, needle: string): string | undefined {
 	return undefined;
 }
 
-test("design pane opens via /design, syncs pins into submitted prompt, and clears pins", async (t) => {
+test("design pane opens a workspace via /design, syncs pins into submitted prompt, and clears pins", async (t) => {
 	const p = await openPage({ agents: { main: {} } });
 	t.after(() => p.close());
 
-	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "pine-page-design-"));
-	t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
-	fs.writeFileSync(path.join(folder, "flyer.html"), `<!doctype html><html><body><h1 class="title">Hello</h1></body></html>`);
-
 	const tab = p.tab();
 	await p.until(() => tab.loaded, "tab loaded");
-	p.h.pine.agents.setFolder(tab.agent, tab.session, folder);
-	tab.folder = folder;
 
-	// Open Design in the code panel via /design flyer.html
+	const wsDir = path.join(p.h.pine.agents.designsDir("main")!, "spring-flyer");
+	fs.mkdirSync(wsDir, { recursive: true });
+	fs.writeFileSync(path.join(wsDir, "flyer.html"), `<!doctype html><html><body><h1 class="title">Hello</h1></body></html>`);
+
+	// Open Design in the code panel via /design spring-flyer
 	const { runSlash } = await p.load<typeof import("../../src/commands.ts")>("commands.ts");
-	await runSlash("design flyer.html", tab);
-	await p.until(() => p.store.shown("code") && p.store.codeView === "design" && tab.design.open && tab.design.activeFile === "flyer.html", "design opened in code panel on flyer.html");
+	await runSlash("design spring-flyer", tab);
+	await p.until(() => p.store.shown("code") && p.store.codeView === "design" && tab.design.open && tab.design.workspace === "spring-flyer", "design opened in code panel on spring-flyer");
 
 	// Select an element and add an annotation pin.
 	await p.store.updateDesign(tab, {
+		activeFile: "flyer.html",
 		selection: {
 			file: "flyer.html",
 			nodeId: "n2",
@@ -74,18 +74,17 @@ test("design pane opens via /design, syncs pins into submitted prompt, and clear
 	await p.until(() => !p.store.shown("code") && !tab.design.open, "design closed");
 });
 
-test("agent calling design tool automatically opens the Design pane in the UI over SSE", async (t) => {
+test("agent calling design tool automatically opens the multi-frame Design workspace over SSE", async (t) => {
 	const p = await openPage({ agents: { main: {} } });
 	t.after(() => p.close());
 
-	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "pine-page-design-agent-"));
-	t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
-	fs.writeFileSync(path.join(folder, "poster.html"), `<!doctype html><html><body><h1>Poster</h1></body></html>`);
-
 	const tab = p.tab();
 	await p.until(() => tab.loaded, "tab loaded");
-	p.h.pine.agents.setFolder(tab.agent, tab.session, folder);
-	tab.folder = folder;
+
+	const wsDir = path.join(p.h.pine.agents.designsDir("main")!, "campaign");
+	fs.mkdirSync(wsDir, { recursive: true });
+	fs.writeFileSync(path.join(wsDir, "poster.html"), `<!doctype html><html><body><h1>Poster</h1></body></html>`);
+	fs.writeFileSync(path.join(wsDir, "landscape.html"), `<!doctype html><html><body><h1>Landscape</h1></body></html>`);
 
 	assert.equal(p.store.shown("code") && p.store.codeView === "design", false);
 
@@ -93,95 +92,73 @@ test("agent calling design tool automatically opens the Design pane in the UI ov
 		tab,
 		mockMsg(
 			[
-				{ tools: [{ name: "design", args: { action: "open", file: "poster.html", preset: "square" } }] },
+				{ tools: [{ name: "design", args: { action: "open", workspace: "campaign", files: ["poster.html", "landscape.html"], preset: "square" } }] },
 				{ text: "OPENED-BY-AGENT" },
 			],
-			"design a square poster ",
+			"design a campaign ",
 		),
 	);
 	await p.until(() => p.answers().includes("OPENED-BY-AGENT") && !tab.busy, "agent turn finished");
-	await p.until(() => p.store.shown("code") && p.store.codeView === "design" && tab.design.activeFile === "poster.html" && tab.design.preset === "square", "design tab auto-opened in code panel from agent tool call");
+	await p.until(
+		() =>
+			p.store.shown("code") &&
+			p.store.codeView === "design" &&
+			tab.design.workspace === "campaign" &&
+			tab.design.files.includes("poster.html") &&
+			tab.design.files.includes("landscape.html"),
+		"design tab auto-opened in code panel with both frames from agent tool call",
+	);
 });
 
-test("creating a blank flyer in an empty folder creates designs/ and opens it cleanly", async (t) => {
+test("workspace and frame CRUD, folder import validation, and clearing stale selection on workspace switch", async (t) => {
 	const p = await openPage({ agents: { main: {} } });
 	t.after(() => p.close());
 
-	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "pine-page-design-blank-"));
-	t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
-
 	const tab = p.tab();
 	await p.until(() => tab.loaded, "tab loaded");
-	p.h.pine.agents.setFolder(tab.agent, tab.session, folder);
-	tab.folder = folder;
-
-	assert.equal(fs.existsSync(path.join(folder, "designs")), false);
 
 	const { api } = await p.load<typeof import("../../src/api.ts")>("api.ts");
-	const { blankDesignHtml } = await import("../../../src/design.ts");
-	const html = blankDesignHtml("Untitled Flyer", "flyer-a4");
-
-	// Matches Design.tsx createBlank: create file (and missing parent `designs/`) then write HTML.
-	await api.changeFiles(tab.agent, tab.session, { op: "file", path: "designs/flyer.html" });
-	await api.writeFile(tab.agent, tab.session, "designs/flyer.html", html);
-	await p.store.openDesign(tab, "designs/flyer.html");
-
-	assert.equal(fs.existsSync(path.join(folder, "designs/flyer.html")), true);
-	const bundle = await api.designBundle(tab.agent, tab.session, "designs/flyer.html");
-	assert.match(bundle.html, /794x1123/);
-	assert.equal(tab.design.activeFile, "designs/flyer.html");
-});
-
-test("/design supports @file syntax, folder paths, and file rename/duplicate/delete", async (t) => {
-	const p = await openPage({ agents: { main: {} } });
-	t.after(() => p.close());
-
-	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "pine-page-design-files-"));
-	t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
-	fs.mkdirSync(path.join(folder, "designs"));
-	fs.writeFileSync(path.join(folder, "designs/hero.html"), `<!doctype html><html><body><h1>Hero</h1></body></html>`);
-
-	const tab = p.tab();
-	await p.until(() => tab.loaded, "tab loaded");
-
 	const { runSlash } = await p.load<typeof import("../../src/commands.ts")>("commands.ts");
-	const { api } = await p.load<typeof import("../../src/api.ts")>("api.ts");
 
-	// `/design <folder-path>` switches the conversation folder and opens Design in the code panel.
-	await runSlash(`design ${folder}`, tab);
-	await p.until(() => tab.folder === folder && p.store.shown("code") && p.store.codeView === "design", "design opened folder in code panel");
+	// Create a blank workspace with an A4 flyer frame.
+	const created = await api.createDesignWorkspace(tab.agent, { name: "Launch Kit", preset: "flyer-a4" });
+	assert.equal(created.workspace.slug, "launch-kit");
+	assert.equal(created.workspace.frames.length, 1);
+	const firstFile = created.workspace.frames[0].file;
 
-	// `/code files` switches tabs within the same code panel, `/code design` switches back.
+	await p.store.openDesign(tab, created.workspace.slug, firstFile);
+	const bundle = await api.designBundle(tab.agent, created.workspace.slug, firstFile);
+	assert.match(bundle.html, /794x1123/);
+
+	// Rename, duplicate, and delete a frame via workspace frame endpoints.
+	const renamed = await api.renameDesignFrame(tab.agent, created.workspace.slug, firstFile, "hero.html");
+	assert.equal(renamed.file, "hero.html");
+
+	const dup = await api.duplicateDesignFrame(tab.agent, created.workspace.slug, "hero.html");
+	assert.equal(dup.workspace.frames.length, 2);
+
+	const afterDel = await api.deleteDesignFrame(tab.agent, created.workspace.slug, dup.frame.file);
+	assert.equal(afterDel.workspace.frames.length, 1);
+
+	// `/code files` and `/code design` switch views inside the same code panel.
 	await runSlash("code files", tab);
 	assert.equal(p.store.codeView, "files");
-	assert.equal(p.store.shown("code"), true);
 	await runSlash("code design", tab);
 	assert.equal(p.store.codeView, "design");
-	assert.equal(tab.design.open, true);
 
-	// `/design @designs/hero.html` strips leading `@` and opens the file.
-	await runSlash("design @designs/hero.html", tab);
-	await p.until(() => tab.design.activeFile === "designs/hero.html", "design opened @file");
+	// Folder import without index.html rejects with clear error.
+	const badDir = fs.mkdtempSync(path.join(os.tmpdir(), "pine-page-bad-dir-"));
+	t.after(() => fs.rmSync(badDir, { recursive: true, force: true }));
+	fs.writeFileSync(path.join(badDir, "notes.html"), "<h1>Not index</h1>");
+	await assert.rejects(() => api.importDesignFolder(tab.agent, badDir), /index\.html/i);
 
-	// Rename, duplicate, and delete through changeFiles.
-	await api.changeFiles(tab.agent, tab.session, { op: "rename", path: "designs/hero.html", to: "designs/launch.html" });
-	assert.equal(fs.existsSync(path.join(folder, "designs/launch.html")), true);
-	assert.equal(fs.existsSync(path.join(folder, "designs/hero.html")), false);
-
-	const copied = await api.changeFiles(tab.agent, tab.session, { op: "copy", paths: ["designs/launch.html"], into: "designs" });
-	assert.equal(copied.paths.length, 1);
-	assert.equal(fs.existsSync(path.join(folder, copied.paths[0])), true);
-
-	await api.changeFiles(tab.agent, tab.session, { op: "delete", paths: [copied.paths[0]] });
-	assert.equal(fs.existsSync(path.join(folder, copied.paths[0])), false);
-
-	// Switching to a different design file clears stale element selection from the previous file.
-	fs.writeFileSync(path.join(folder, "designs/second.html"), `<!doctype html><html><body><h1>Second</h1></body></html>`);
+	// Switching to a second workspace clears stale element selection from the first workspace.
+	const second = await api.createDesignWorkspace(tab.agent, { name: "Second Board", preset: "slide" });
 	await p.store.updateDesign(tab, {
-		selection: { file: "designs/launch.html", nodeId: "dyn1", tag: "h1", classes: [], selector: "#title" },
+		selection: { file: "hero.html", nodeId: "dyn1", tag: "h1", classes: [], selector: "#title" },
 	});
 	assert.equal(tab.design.selection?.nodeId, "dyn1");
-	await p.store.openDesign(tab, "designs/second.html");
-	assert.equal(tab.design.activeFile, "designs/second.html");
-	assert.equal(tab.design.selection, undefined, "stale selection cleared when switching design files");
+	await p.store.openDesign(tab, second.workspace.slug);
+	assert.equal(tab.design.workspace, second.workspace.slug);
+	assert.equal(tab.design.selection, undefined, "stale selection cleared when switching workspaces");
 });
