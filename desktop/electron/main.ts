@@ -196,7 +196,7 @@ function windowControls(zoom = 1, look?: Look, transparent?: boolean): { color: 
 	const colors = (look ?? prefs.look)?.colors;
 	return {
 		color: isWindowTranslucent(transparent) ? "#00000000" : (colors?.sunk ?? "#171922").slice(0, 7),
-		symbolColor: (colors?.["text-muted"] ?? colors?.text ?? "#a6accd").slice(0, 7),
+		symbolColor: (colors?.["text-muted"] ?? colors?.text ?? "#9ca2c2").slice(0, 7),
 		height: Math.round(TITLE_BAR * zoom),
 	};
 }

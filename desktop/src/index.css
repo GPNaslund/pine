@@ -19,13 +19,13 @@
 	--raised: #232633;
 	--sunk: #171922;
 	--side: #13151de0;
-	--hover: #a6accd12;
-	--press: #a6accd1f;
+	--hover: #9ca2c212;
+	--press: #9ca2c21f;
 	--line: #2b2e3c;
 	--line-soft: #242734;
-	--text: #e4f0fb;
-	--text-muted: #a6accd;
-	--faint: #767c9d;
+	--text: #d4e0ec;
+	--text-muted: #9ca2c2;
+	--faint: #707695;
 	--brand: #5de4c7;
 	--on-accent: #171922;
 	--warn: #fffac2;
@@ -38,17 +38,17 @@
 	--select: #717cb44d;
 	/* The colors of code: the code editor's (CodePanel.tsx: its CodeMirror theme and highlight style read only these) and
 	   the answers' (markdown.tsx: the highlighter's theme reads them too). */
-	--code-text: #a6accd;
-	--code-gutter: #767c9d8c;
-	--code-gutter-active: #a6accd;
+	--code-text: #9ca2c2;
+	--code-gutter: #7076958c;
+	--code-gutter-active: #9ca2c2;
 	--code-active-line: #717cb413;
-	--code-cursor: #a6accd;
+	--code-cursor: #9ca2c2;
 	--code-match: #add7ff40;
 	--code-match-line: #add7ff80;
-	--code-comment: #767c9db3;
-	--code-meta: #a6accd;
+	--code-comment: #707695b3;
+	--code-meta: #9ca2c2;
 	--code-meta-style: normal;
-	--code-keyword: #a6accd;
+	--code-keyword: #9ca2c2;
 	--code-definition: #91b4d5;
 	--code-control: #5de4c7bf;
 	--code-modifier: #5de4c7;
@@ -56,12 +56,12 @@
 	--code-regexp: #5fb3a1;
 	--code-literal: #5de4c7;
 	--code-null: #d0679d;
-	--code-name: #e4f0fb;
+	--code-name: #d4e0ec;
 	--code-attribute: #91b4d5;
 	--code-attribute-style: italic;
-	--code-call: #e4f0fbcc;
+	--code-call: #d4e0eccc;
 	--code-function: #add7ff;
-	--code-type: #a6accdbf;
+	--code-type: #9ca2c2bf;
 	--code-namespace: #91b4d5;
 	--code-tag: #5de4c7;
 	--code-heading: #5de4c7;
@@ -69,7 +69,7 @@
 	--code-link: #add7ff;
 	--code-inserted: #5de4c7;
 	--code-deleted: #d0679d;
-	--code-punctuation: #a6accd;
+	--code-punctuation: #9ca2c2;
 	--code-operator: #91b4d5;
 	/* The terminal beside a conversation (Terminal.tsx): its sixteen colors, then its page, text, cursor and selection. */
 	--term-0: #1b1e28;
@@ -79,18 +79,18 @@
 	--term-4: #89ddff;
 	--term-5: #f087bd;
 	--term-6: #89ddff;
-	--term-7: #ffffff;
-	--term-8: #a6accd;
+	--term-7: #d4e0ec;
+	--term-8: #9ca2c2;
 	--term-9: #d0679d;
 	--term-10: #5de4c7;
 	--term-11: #fffac2;
 	--term-12: #add7ff;
 	--term-13: #f087bd;
 	--term-14: #add7ff;
-	--term-15: #ffffff;
+	--term-15: #e4ecf5;
 	--term-bg: #1b1e28;
-	--term-fg: #a6accd;
-	--term-cursor: #a6accd;
+	--term-fg: #9ca2c2;
+	--term-cursor: #9ca2c2;
 	--term-select: #717cb425;
 }
 

@@ -45,8 +45,8 @@ function theme(): ITheme {
 	return {
 		...colors,
 		background: "rgba(0, 0, 0, 0)",
-		foreground: token("--term-fg", token("--foreground", "#e4f0fb")),
-		cursor: token("--term-cursor", token("--code-cursor", "#e4f0fb")),
+		foreground: token("--term-fg", token("--foreground", "#d4e0ec")),
+		cursor: token("--term-cursor", token("--code-cursor", "#d4e0ec")),
 		cursorAccent: token("--term-bg", token("--background", "#1b1e28")),
 		selectionBackground: token("--term-select", "rgba(113, 124, 180, 0.3)"),
 	};
