@@ -971,8 +971,8 @@ function createWindow(opts: CreateWindowOptions = {}): ManagedWindow {
 		height: b?.height ?? 820,
 		x: b?.x,
 		y: b?.y,
-		// As narrow as a phone: below the page's breakpoint the side bar and the panel beside a conversation lie over it.
-		minWidth: 360,
+		// Room for a conversation's composer and all of its toolbar buttons on one row at full icon size.
+		minWidth: 440,
 		minHeight: 480,
 		show: false,
 		title: "Pine",
