@@ -1687,7 +1687,10 @@ function wire(): void {
 		w.chromeLayout = chromeOf(layout);
 		prefs.envSidebars = { ...prefs.envSidebars, [w.host ?? ""]: sidebarOf(layout) };
 		w.tabKeys = new Set(layout.tabs.map((t) => `${t.agent}:${t.session}`));
-		if (!quitting) persistOpenWindows();
+		if (!quitting) {
+			prefs.windows = snapshotOpenWindows();
+			scheduleSaveWindows();
+		}
 		await syncDaemonTabs(w.host, w);
 	});
 	// A machine or local home is added by its name/path alone; it is connected to when it is picked.

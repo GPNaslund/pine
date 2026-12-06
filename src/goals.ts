@@ -140,8 +140,7 @@ export class Goals {
 	/** Every goal currently kept across agents, newest first. */
 	list(): Goal[] {
 		const out: Goal[] = [];
-		for (const key of this.m.kv.keys("goal:")) {
-			const goal = this.m.kv.get<Goal>(key);
+		for (const [, goal] of this.m.kv.entries<Goal>("goal:")) {
 			if (goal && this.m.cfg.agents[goal.agent]) out.push(goal);
 		}
 		return out.sort((x, y) => y.set - x.set);

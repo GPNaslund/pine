@@ -21,7 +21,7 @@ import { BoardTab } from "./Board.tsx";
 import { bridge } from "./bridge.ts";
 import { onMediaContextMenu } from "./media-menu.ts";
 import { Steps } from "./Conversation.tsx";
-import { type CodeView, mediaKind, ROOM, store, type Tab, useModel, useSignal } from "./model.ts";
+import { type CodeView, DISK, mediaKind, ROOM, store, type Tab, useModel, useSignal } from "./model.ts";
 import { clock, errText, oneLine, plural, short, size, tilde, took } from "./text.ts";
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
@@ -370,6 +370,7 @@ const conversationFiles = (tab: Tab): FileSource => ({
  * read again when its place says so (`tick`) and whenever anything may have changed on disk (`store.diskTick`).
  */
 export function FileView({ source, at, file, close }: { source: FileSource; at: string; file: string; close?: () => void }) {
+	useModel(DISK);
 	const disk = useLoad(() => source.read(file), [at, file, source.tick, store.diskTick]);
 	const edits = source.edits;
 	const [, redraw] = useState(0);

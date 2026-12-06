@@ -387,19 +387,37 @@ export function OwnerTurn({ text, from, files, images, menu, skeleton, footer, a
 	);
 }
 
+/** Shared 60-second clock for relative timestamps ("just now"): one timer app-wide, active only while subscribed. */
+let minuteTick = 0;
+let minuteTimer: number | undefined;
+const minuteListeners = new Set<() => void>();
+const subscribeMinute = (fn: () => void) => {
+	minuteListeners.add(fn);
+	if (minuteTimer === undefined && typeof window !== "undefined") {
+		minuteTimer = window.setInterval(() => {
+			minuteTick++;
+			for (const l of minuteListeners) l();
+		}, 60_000);
+	}
+	return () => {
+		minuteListeners.delete(fn);
+		if (minuteListeners.size === 0 && minuteTimer !== undefined) {
+			window.clearInterval(minuteTimer);
+			minuteTimer = undefined;
+		}
+	};
+};
+const noopMinuteSubscribe = () => () => {};
+const getMinuteTick = () => minuteTick;
+
 /**
  * Under a message of the owner's that the daemon can take back: when it was sent, going back to before it (it and
  * everything after it are taken back, and it returns to the message box), and copying it. `last`: the owner's last
  * message, which the shortcut takes back.
  */
 export function OwnerActions({ at, text, last, onRewind, onBranch }: { at?: number; text?: string; last?: boolean; onRewind: () => void; onBranch?: () => void }) {
-	// How long ago, said again each minute: "just now" must not stay so.
-	const [, tick] = useState(0);
-	useEffect(() => {
-		if (!at) return;
-		const t = window.setInterval(() => tick((n) => n + 1), 60_000);
-		return () => window.clearInterval(t);
-	}, [at]);
+	// How long ago, said again each minute: "just now" must not stay so (shares one timer across all messages).
+	useSyncExternalStore(at ? subscribeMinute : noopMinuteSubscribe, getMinuteTick);
 	const [copied, setCopied] = useState(false);
 	// "Copied" stands for two seconds, as stock's copy button does.
 	useEffect(() => {
@@ -593,7 +611,14 @@ function ApprovalCard({ item }: { item: Extract<Item, { t: "approval" }> }) {
  * turn closed them. Each is numbered in its turn ("Q2"), whichever of those it is in, and the text
  * is quoted as an answer's is (`data-quote-part="questions"`).
  */
-function Questions({ item, tab }: { item: Extract<Item, { t: "questions" }>; tab: Tab }) {
+function Questions({ item, tab, open }: { item: Extract<Item, { t: "questions" }>; tab: Tab; open?: boolean }) {
+	if (open) return <LiveQuestions item={item} tab={tab} />;
+	const all = item.asked.filter(Boolean);
+	return <AskedLines data-item="questions" data-state="closed" data-quote-task={item.task} data-quote-part="questions" questions={all} numbers={questionNumbers(item.asked, all)} />;
+}
+
+/** Subscribes to `tab` and `store` only while this turn's questions are actually open (avoids subscriptions on historical turns). */
+function LiveQuestions({ item, tab }: { item: Extract<Item, { t: "questions" }>; tab: Tab }) {
 	useModel(tab);
 	// The card turned on or off in Settings (`questionCards`) changes how they show.
 	useModel(store);
@@ -801,7 +826,7 @@ async function branchMenu(tab: Tab, task: number): Promise<void> {
 }
 
 /** One item of a conversation, drawn as what it is. */
-export const Row = memo(function Row({ item, tab, last }: { item: Item; v: number; tab: Tab; /** The owner's last message that can be taken back: the one the shortcut takes back. */ last?: boolean }) {
+export const Row = memo(function Row({ item, tab, last, openQuestions }: { item: Item; v: number; tab: Tab; /** The owner's last message that can be taken back: the one the shortcut takes back. */ last?: boolean; openQuestions?: boolean }) {
 	switch (item.t) {
 		case "user": {
 			const task = tab.kind === "chat" ? item.task : undefined;
@@ -853,7 +878,7 @@ export const Row = memo(function Row({ item, tab, last }: { item: Item; v: numbe
 		case "approval":
 			return <ApprovalCard item={item} />;
 		case "questions":
-			return <Questions item={item} tab={tab} />;
+			return <Questions item={item} tab={tab} open={openQuestions} />;
 		case "steps":
 			return <Steps items={item.items} live={item === tab.steps && tab.busy} />;
 		case "media":
@@ -901,6 +926,25 @@ export const Row = memo(function Row({ item, tab, last }: { item: Item; v: numbe
 			return <Entry entry={item.entry} agent={tab.agent} />;
 	}
 });
+
+/** Memoized wrapper around `MessageScrollerItem` + `Row` so unchanged messages skip reconciliation entirely. */
+const TranscriptRow = memo(function TranscriptRow({ item, v, tab, scrollAnchor, last, openQuestions }: { item: Item; v: number; tab: Tab; scrollAnchor: boolean; last: boolean; openQuestions: boolean }) {
+	return (
+		<MessageScrollerItem messageId={String(item.id)} scrollAnchor={scrollAnchor}>
+			<Row item={item} v={v} tab={tab} last={last} openQuestions={openQuestions} />
+		</MessageScrollerItem>
+	);
+});
+
+/** Subscribes to `tab.streamModel` for the single active streaming answer or work block so token deltas re-render only this row. */
+function LiveTranscriptRow({ item, tab, scrollAnchor, last }: { item: Item; tab: Tab; scrollAnchor: boolean; last: boolean }) {
+	useModel(tab.streamModel);
+	return (
+		<MessageScrollerItem messageId={String(item.id)} scrollAnchor={scrollAnchor}>
+			<Row item={item} v={item.v} tab={tab} last={last} />
+		</MessageScrollerItem>
+	);
+}
 
 /**
  * What undoing a message does, said the same way by both buttons that do it: the wavy line's and a message's own.
@@ -951,7 +995,7 @@ function Letter({ tab }: { tab: Tab }) {
 			reveal={() => home && void bridge.reveal(home)}
 			say={(text) => {
 				tab.draft = text;
-				tab.touch();
+				tab.touchDraft();
 				store.ask_("focus-input");
 			}}
 		/>
@@ -995,8 +1039,8 @@ function WelcomeCard({ tab }: { tab: Tab }) {
 	const [asked, setAsked] = useState<string>();
 	useEffect(() => {
 		let live = true;
-		// (An older pine does not say; the line is then left out.)
-		api.agentDetail(tab.agent).then((d) => live && (setHas(d), setAsked(tab.agent)), () => live && setAsked(tab.agent));
+		// Brief detail skips the synchronous 5000-file workspace walk and is cached across empty tabs.
+		store.agentBrief(tab.agent).then((d) => live && (setHas(d), setAsked(tab.agent)), () => live && setAsked(tab.agent));
 		return () => {
 			live = false;
 		};
@@ -1634,7 +1678,7 @@ export function Conversation({ tab }: { tab: Tab }) {
 		let it = tab.quotes.find((q) => q.text === text && sameSource(q.source, source));
 		if (!it) tab.quotes.push((it = { id: quoteId(), text, tab: tab.key, ...(source ? { source } : {}) }));
 		if (reply) tab.replying = it.id;
-		tab.touch();
+		tab.touchDraft();
 		window.getSelection()?.removeAllRanges();
 		unselect();
 		store.ask_(reply ? "focus-reply" : "focus-input");
@@ -1676,7 +1720,7 @@ export function Conversation({ tab }: { tab: Tab }) {
 	useEffect(() => {
 		if (!loaded || !anchored.current) return;
 		for (const item of tab.items) anchored.current.add(item.id);
-	});
+	}, [loaded, tab.id, tab.items.length]);
 	// The owner's latest message, when it came after this view was opened. While the view goes to it (or, with
 	// "follow", to the end below it) the viewport scrolls smoothly: Message Scroller scrolls at once, and the
 	// viewport's own smooth scrolling turns that scroll into an animation without taking its place.
@@ -1702,11 +1746,28 @@ export function Conversation({ tab }: { tab: Tab }) {
 	const savedScroll = initialScroll.current ?? 0;
 	const setupTab = store.isSetup(tab);
 	const above = store.cardAbove(tab);
+	const openQTask = chat ? store.openQuestions(tab)?.task : undefined;
 	// What the card above the composer tells the composer (`HostedCard`): one for this view of the conversation.
 	const [slot] = useState(() => new ComposerCardSlot());
 	// The wavy line before the owner's last message, always shown, so that taking it back is in view without a
 	// hover; any earlier message is gone back to from its own actions.
-	const checkpoint = chat && !tab.busy ? lastOwnerMessage(tab.items) : -1;
+	const checkpoint = chat && !tab.busy ? owner : -1;
+	// For very long conversations opened at the bottom, paint the latest tail first and mount earlier chunks across
+	// animation frames so switching tabs stays responsive; flush immediately on FindBar, saved scroll, or jumps.
+	const wantAll = finding || savedScroll > 0 || store.pendingQuote?.key === tab.key || store.pendingBookmark?.key === tab.key;
+	const [shownCount, setShownCount] = useState(() => (wantAll || tab.items.length <= 60 ? Infinity : 40));
+	if (wantAll && shownCount !== Infinity) setShownCount(Infinity);
+	useSignal("show-quote", () => setShownCount(Infinity));
+	useSignal("show-bookmark", () => setShownCount(Infinity));
+	useEffect(() => {
+		if (!loaded || shownCount >= tab.items.length) return;
+		const id = window.requestAnimationFrame(() => {
+			setShownCount((n) => (n + 60 >= tab.items.length ? Infinity : n + 60));
+		});
+		return () => window.cancelAnimationFrame(id);
+	}, [loaded, shownCount, tab.items.length]);
+	const visibleStart = shownCount >= tab.items.length ? 0 : Math.max(0, tab.items.length - shownCount);
+	const visibleItems = visibleStart === 0 ? tab.items : tab.items.slice(visibleStart);
 	return (
 		<div data-slot="conversation" className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background text-sm">
 			<ConvHead tab={tab} />
@@ -1759,18 +1820,25 @@ export function Conversation({ tab }: { tab: Tab }) {
 										</MessageScrollerItem>
 									)
 								) : (
-									tab.items.map((item, i) => (
-										<Fragment key={item.id}>
-											{i === checkpoint ? (
-												<MessageScrollerItem>
-													<Checkpoint tab={tab} />
-												</MessageScrollerItem>
-											) : null}
-											<MessageScrollerItem messageId={String(item.id)} scrollAnchor={item.id === anchorId}>
-												<Row item={item} v={item.v} tab={tab} last={item.id === lastOwner} />
-											</MessageScrollerItem>
-										</Fragment>
-									))
+									visibleItems.map((item, idx) => {
+										const i = visibleStart + idx;
+										const isLive = (item.t === "answer" && item.live) || (item.t === "work" && !item.done);
+										const openQ = item.t === "questions" && item.task === openQTask;
+										return (
+											<Fragment key={item.id}>
+												{i === checkpoint ? (
+													<MessageScrollerItem>
+														<Checkpoint tab={tab} />
+													</MessageScrollerItem>
+												) : null}
+												{isLive ? (
+													<LiveTranscriptRow item={item} tab={tab} scrollAnchor={item.id === anchorId} last={item.id === lastOwner} />
+												) : (
+													<TranscriptRow item={item} v={item.v} tab={tab} scrollAnchor={item.id === anchorId} last={item.id === lastOwner} openQuestions={openQ} />
+												)}
+											</Fragment>
+										);
+									})
 								)}
 							</MessageScrollContent>
 						</MessageScrollViewport>

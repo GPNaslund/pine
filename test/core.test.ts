@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { ConfigError, effectiveMcp, loadConfig } from "../src/config.ts";
 import { Limiter } from "../src/limiter.ts";
-import { openDb, TaskStore } from "../src/store.ts";
+import { Kv, openDb, TaskStore } from "../src/store.ts";
 import { parseCron } from "../src/timers.ts";
 import { callTiming, matchWhen, parseDuration, render, renderDeep, speedOf, speedText, topicMatches } from "../src/util.ts";
 import { harness, sleep } from "./support/harness.ts";
@@ -213,4 +213,40 @@ test("renaming a conversation or agent updates meta.board on stored tasks", (t) 
 	assert.deepEqual(tasks.get(agentChain.id)!.meta, { board: "scholar:notes", chain: ["scholar", "main"], notify: { agent: "scholar", session: "notes" } });
 	assert.equal(tasks.get(otherAgent.id)!.meta.board, "scholar:work");
 	assert.equal(tasks.get(sessionNamedHelper.id)!.meta.board, "main:helper", "a session named like the renamed agent is untouched");
+});
+
+test("Kv prefix range scans (keys, entries, forget) match exact prefixes across ASCII, adjacent bytes, and Unicode", (t) => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pine-kv-"));
+	const db = openDb(dir);
+	t.after(() => {
+		db.close();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+	const kv = new Kv(db);
+	kv.set("a:1", 1);
+	kv.set("a:2", { ok: true });
+	kv.set("a;other", 3);
+	kv.set("b:1", 4);
+	kv.set("α:1", "greek");
+	kv.set("α;2", "other");
+	kv.set("🚀:1", "emoji");
+	kv.set("🚀;2", "emoji-other");
+
+	assert.deepEqual(kv.keys("a:").sort(), ["a:1", "a:2"]);
+	assert.deepEqual(kv.entries("a:").sort((x, y) => x[0].localeCompare(y[0])), [["a:1", 1], ["a:2", { ok: true }]]);
+	assert.deepEqual(kv.keys("α:"), ["α:1"]);
+	assert.deepEqual(kv.entries("α:"), [["α:1", "greek"]]);
+	assert.deepEqual(kv.keys("🚀:"), ["🚀:1"]);
+	assert.deepEqual(kv.entries("🚀:"), [["🚀:1", "emoji"]]);
+	assert.equal(kv.keys("").length, 8);
+	assert.equal(kv.entries("").length, 8);
+
+	kv.forget("a:");
+	assert.deepEqual(kv.keys("a:"), []);
+	assert.equal(kv.get("a;other"), 3, "adjacent prefix byte is untouched");
+	assert.equal(kv.get("b:1"), 4);
+
+	kv.forget("🚀:");
+	assert.deepEqual(kv.keys("🚀:"), []);
+	assert.equal(kv.get("🚀;2"), "emoji-other");
 });

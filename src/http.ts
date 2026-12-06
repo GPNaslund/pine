@@ -301,6 +301,11 @@ export class HttpServer {
 				if (parts[0] === "media" && parts[1] === "tool" && parts.length === 3) return sendPicture(this.manager.toolImage(parts[2]));
 				if (parts[0] === "tasks" && parts[2] === "images" && parts.length === 4) return sendPicture(this.manager.taskImage(Number(parts[1]), Number(parts[3])));
 				if (parts[0] === "agents" && parts[2] === "image" && parts.length === 3) return sendPicture(this.manager.workspaceImage(parts[1], q.get("path") ?? "", q.get("session") ?? undefined));
+				// Everything a UI needs to open a conversation besides its history, in one round-trip.
+				if (parts[0] === "agents" && parts[2] === "open" && parts.length === 3) {
+					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+					return send(200, await this.manager.openConversation(parts[1], q.get("session") ?? "main"));
+				}
 				// The folder a conversation works in, and what a UI shows of it: files, and what git says changed.
 				if (parts[0] === "agents" && parts[2] === "folder" && parts.length === 3) {
 					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");

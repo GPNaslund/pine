@@ -157,8 +157,7 @@ export class Swarms {
 	/** Every swarm currently kept across agents, newest first. */
 	list(): Swarm[] {
 		const out: Swarm[] = [];
-		for (const key of this.m.kv.keys("swarm:")) {
-			const swarm = this.m.kv.get<Swarm>(key);
+		for (const [, swarm] of this.m.kv.entries<Swarm>("swarm:")) {
 			if (swarm && this.m.cfg.agents[swarm.agent]) out.push(swarm);
 		}
 		return out.sort((x, y) => y.set - x.set);

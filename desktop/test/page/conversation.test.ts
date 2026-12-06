@@ -190,3 +190,50 @@ test("a queued message (⌥↩) can be cancelled or pulled back into the compose
 	const all = JSON.stringify(p.h.mock.state.requests);
 	assert.ok(!all.includes("cancel-queued") && !all.includes("edit-queued"), "neither withdrawn queued message ran");
 });
+
+test("fresh conversation opens immediately without history fetch, and draft/stream/disk updates stay isolated", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+
+	let historyCalls = 0;
+	const origHistory = p.api.history;
+	p.api.history = async (...args: Parameters<typeof origHistory>) => {
+		historyCalls++;
+		return origHistory(...args);
+	};
+
+	await p.store.newConversation("main");
+	const tab = p.tab();
+	assert.equal(tab.loaded, true, "new conversation is ready immediately with no skeleton");
+	assert.equal(historyCalls, 0, "new conversation skips empty history fetch");
+
+	// Draft changes only bump draftModel, not tab.v.
+	const tabVBeforeDraft = tab.v;
+	const draftVBefore = tab.draftModel.v;
+	tab.draft = "typing";
+	tab.touchDraft();
+	assert.equal(tab.v, tabVBeforeDraft, "typing does not re-render the conversation transcript");
+	assert.equal(tab.draftModel.v, draftVBefore + 1, "typing notifies composer subscribers");
+
+	// Disk change notifications bump DISK and diskTick, not root store.v.
+	await p.until(() => p.store.browserChecked, "startup browser check");
+	const { DISK } = await p.load<typeof import("../../src/model.ts")>("model.ts");
+	const storeVBeforeDisk = p.store.v;
+	const diskVBefore = DISK.v;
+	const tickBefore = p.store.diskTick;
+	p.store.diskChanged();
+	await p.until(() => p.store.diskTick > tickBefore, "diskTick to advance");
+	assert.equal(p.store.v, storeVBeforeDisk, "diskChanged does not re-render root store subscribers");
+	assert.equal(DISK.v, diskVBefore + 1);
+	assert.equal(p.store.diskTick, tickBefore + 1);
+
+	// First delta creates the answer row (touching tab.v); steady-state deltas touch only tab.streamModel.
+	tab.roots.add(999);
+	p.store.onEvents([{ id: 0, topic: `agent/${tab.agent}/delta`, ts: Date.now(), payload: { agent: tab.agent, session: tab.session, task: 999, root: 999, depth: 0, text: "Hello" } } as any]);
+	const vBeforeStream = tab.v;
+	const streamVBefore = tab.streamModel.v;
+	p.store.onEvents([{ id: 1, topic: `agent/${tab.agent}/delta`, ts: Date.now(), payload: { agent: tab.agent, session: tab.session, task: 999, root: 999, depth: 0, text: " world" } } as any]);
+	assert.equal(tab.v, vBeforeStream, "steady-state delta does not bump tab.v");
+	assert.equal(tab.streamModel.v, streamVBefore + 1, "steady-state delta bumps tab.streamModel");
+	assert.equal((tab.items.at(-1) as any).text, "Hello world");
+});

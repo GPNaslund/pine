@@ -212,26 +212,61 @@ export class State {
 	}
 }
 
+/** Exclusive upper bound for an indexed UTF-8 text prefix range scan, or undefined if not representable safely. */
+function prefixBound(prefix: string): string | undefined {
+	if (!prefix) return undefined;
+	const last = prefix.charCodeAt(prefix.length - 1);
+	// Surrogates (0xD800..0xDFFF) and 0xFFFF could cross UTF-8 ordering boundaries; fall back to substr for those.
+	if (last >= 0xd7ff) return undefined;
+	return prefix.slice(0, -1) + String.fromCharCode(last + 1);
+}
+
 /** Private key-value storage for sources and the daemon (cursors, last-run times). No events. */
 export class Kv {
 	private db: DatabaseSync;
+	private getStmt: ReturnType<DatabaseSync["prepare"]>;
+	private setStmt: ReturnType<DatabaseSync["prepare"]>;
+	private forgetRangeStmt: ReturnType<DatabaseSync["prepare"]>;
+	private forgetSubstrStmt: ReturnType<DatabaseSync["prepare"]>;
+	private keysRangeStmt: ReturnType<DatabaseSync["prepare"]>;
+	private keysSubstrStmt: ReturnType<DatabaseSync["prepare"]>;
+	private entriesRangeStmt: ReturnType<DatabaseSync["prepare"]>;
+	private entriesSubstrStmt: ReturnType<DatabaseSync["prepare"]>;
 	constructor(db: DatabaseSync) {
 		this.db = db;
+		this.getStmt = db.prepare("SELECT value FROM kv WHERE key = ?");
+		this.setStmt = db.prepare("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+		this.forgetRangeStmt = db.prepare("DELETE FROM kv WHERE key >= ? AND key < ?");
+		this.forgetSubstrStmt = db.prepare("DELETE FROM kv WHERE substr(key, 1, ?) = ?");
+		this.keysRangeStmt = db.prepare("SELECT key FROM kv WHERE key >= ? AND key < ? ORDER BY key");
+		this.keysSubstrStmt = db.prepare("SELECT key FROM kv WHERE substr(key, 1, ?) = ? ORDER BY key");
+		this.entriesRangeStmt = db.prepare("SELECT key, value FROM kv WHERE key >= ? AND key < ? ORDER BY key");
+		this.entriesSubstrStmt = db.prepare("SELECT key, value FROM kv WHERE substr(key, 1, ?) = ? ORDER BY key");
 	}
 	get<T = unknown>(key: string): T | undefined {
-		const row = this.db.prepare("SELECT value FROM kv WHERE key = ?").get(key) as any;
+		const row = this.getStmt.get(key) as any;
 		return row ? (parse(row.value) as T) : undefined;
 	}
 	set(key: string, value: unknown): void {
-		this.db.prepare("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, JSON.stringify(value));
+		this.setStmt.run(key, JSON.stringify(value));
 	}
 	/** Remove every entry whose key starts with a prefix. */
 	forget(prefix: string): void {
-		this.db.prepare("DELETE FROM kv WHERE substr(key, 1, ?) = ?").run(prefix.length, prefix);
+		const bound = prefixBound(prefix);
+		if (bound !== undefined) this.forgetRangeStmt.run(prefix, bound);
+		else this.forgetSubstrStmt.run(prefix.length, prefix);
 	}
 	/** The keys that start with a prefix. */
 	keys(prefix: string): string[] {
-		return (this.db.prepare("SELECT key FROM kv WHERE substr(key, 1, ?) = ? ORDER BY key").all(prefix.length, prefix) as any[]).map((r) => r.key);
+		const bound = prefixBound(prefix);
+		const rows = (bound !== undefined ? this.keysRangeStmt.all(prefix, bound) : this.keysSubstrStmt.all(prefix.length, prefix)) as any[];
+		return rows.map((r) => r.key);
+	}
+	/** Every [key, value] entry whose key starts with a prefix, in key order. */
+	entries<T = unknown>(prefix: string): Array<[string, T]> {
+		const bound = prefixBound(prefix);
+		const rows = (bound !== undefined ? this.entriesRangeStmt.all(prefix, bound) : this.entriesSubstrStmt.all(prefix.length, prefix)) as any[];
+		return rows.map((r) => [r.key as string, parse(r.value) as T]);
 	}
 }
 

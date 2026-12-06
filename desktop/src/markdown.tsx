@@ -25,7 +25,7 @@
 // it draws, its controls) and run the desktop suite: its markdown test fails without each of the three.
 import { createCodePlugin } from "@streamdown/code";
 import { ArrowRightIcon, ChevronRightIcon, FileCodeIcon, PlayIcon } from "lucide-react";
-import { Children, createContext, createElement, isValidElement, memo, useContext, useEffect, useState, type ReactNode } from "react";
+import { Children, createContext, createElement, isValidElement, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import { CLEAN } from "./markdown-clean.ts";
@@ -323,34 +323,85 @@ function Code(props: React.ComponentProps<"code"> & ExtraProps) {
 	return <AnswerCode code={textOf(props.node).replace(/\n$/, "")} language={language} file={(title?.[1] ?? title?.[2] ?? title?.[3])?.trim() || undefined} />;
 }
 
+/** Bounded cache of Shiki highlight results keyed by `language\0code` so re-renders and tab switches skip re-tokenizing. */
+const CODE_HIGHLIGHT_CACHE = new Map<string, HighlightResult>();
+const CODE_HIGHLIGHT_MAX = 400;
+function cacheCodeTokens(key: string, tokens: HighlightResult): void {
+	if (CODE_HIGHLIGHT_CACHE.size >= CODE_HIGHLIGHT_MAX) {
+		const first = CODE_HIGHLIGHT_CACHE.keys().next().value;
+		if (first !== undefined) CODE_HIGHLIGHT_CACHE.delete(first);
+	}
+	CODE_HIGHLIGHT_CACHE.set(key, tokens);
+}
+
 /** The lines of a block, colored by Streamdown's highlighter in pine's code colors (CODE_THEME), or plain
  *  while the highlighter loads and for a language it does not know. */
 function useCodeLines(code: string, language: string, incomplete: boolean): ReactNode[] {
-	const [late, setLate] = useState<{ code: string; tokens: HighlightResult } | undefined>();
 	const known = language !== "" && PLUGINS.code.supportsLanguage(language as never);
-	const now = known ? PLUGINS.code.highlight({ code, language: language as never, themes: CODE_THEMES, isIncomplete: incomplete }, (tokens) => setLate({ code, tokens })) : null;
-	const tokens = now ?? (late?.code === code ? late.tokens : undefined);
-	if (!tokens) return code.split("\n");
-	// With two themes, a token's look is in its htmlStyle: its color, and its font style/weight as
-	// variables, which are read here since both themes are pine's.
-	return tokens.tokens.map((line) =>
-		line.map((token, i) => {
-			const style = (token.htmlStyle ?? {}) as Record<string, string>;
-			return (
-				<span
-					key={i}
-					style={{
-						color: style.color,
-						fontStyle: style["--shiki-dark-font-style"] ?? style["font-style"],
-						fontWeight: style["--shiki-dark-font-weight"] ?? style["font-weight"],
-						textDecoration: style["--shiki-dark-text-decoration"] ?? style["text-decoration"],
-					}}
-				>
-					{token.content}
-				</span>
-			);
-		}),
-	);
+	const key = known ? `${language}\0${code}` : "";
+	const [late, setLate] = useState<{ key: string; tokens: HighlightResult } | undefined>();
+	const cached = known ? CODE_HIGHLIGHT_CACHE.get(key) : undefined;
+	// Try synchronous highlight only for complete blocks not yet cached, without calling setState during render.
+	const syncTokens = useMemo(() => {
+		if (!known || incomplete) return undefined;
+		const hit = CODE_HIGHLIGHT_CACHE.get(key);
+		if (hit) return hit;
+		const now = PLUGINS.code.highlight({ code, language: language as never, themes: CODE_THEMES, isIncomplete: false }, () => {});
+		if (now) cacheCodeTokens(key, now);
+		return now ?? undefined;
+	}, [known, incomplete, key, code, language]);
+
+	useEffect(() => {
+		if (!known || syncTokens || cached) return;
+		let alive = true;
+		const run = () => {
+			const now = PLUGINS.code.highlight({ code, language: language as never, themes: CODE_THEMES, isIncomplete: incomplete }, (tokens) => {
+				if (!incomplete) cacheCodeTokens(key, tokens);
+				if (alive) setLate({ key, tokens });
+			});
+			if (now) {
+				if (!incomplete) cacheCodeTokens(key, now);
+				if (alive) setLate({ key, tokens: now });
+			}
+		};
+		// While a code fence is actively streaming, throttle Shiki re-highlighting instead of tokenizing every delta.
+		if (incomplete) {
+			const timer = window.setTimeout(run, 150);
+			return () => {
+				alive = false;
+				window.clearTimeout(timer);
+			};
+		}
+		run();
+		return () => {
+			alive = false;
+		};
+	}, [known, syncTokens, cached, key, code, language, incomplete]);
+
+	const tokens = syncTokens ?? cached ?? (late?.key === key ? late.tokens : undefined);
+	return useMemo(() => {
+		if (!tokens) return code.split("\n");
+		// With two themes, a token's look is in its htmlStyle: its color, and its font style/weight as
+		// variables, which are read here since both themes are pine's.
+		return tokens.tokens.map((line) =>
+			line.map((token, i) => {
+				const style = (token.htmlStyle ?? {}) as Record<string, string>;
+				return (
+					<span
+						key={i}
+						style={{
+							color: style.color,
+							fontStyle: style["--shiki-dark-font-style"] ?? style["font-style"],
+							fontWeight: style["--shiki-dark-font-weight"] ?? style["font-weight"],
+							textDecoration: style["--shiki-dark-text-decoration"] ?? style["text-decoration"],
+						}}
+					>
+						{token.content}
+					</span>
+				);
+			}),
+		);
+	}, [tokens, code]);
 }
 
 /**
@@ -535,6 +586,7 @@ const COMPONENTS: Components = {
 const CODE_THEMES: [typeof PINE_CODE_THEME, typeof PINE_CODE_THEME] = [PINE_CODE_THEME, PINE_CODE_THEME];
 const PLUGINS = { code: createCodePlugin({ themes: CODE_THEMES }) };
 const CONTROLS: ControlsConfig = { code: { copy: true, download: false }, table: false, mermaid: false, image: false };
+const LINK_SAFETY = { enabled: false } as const;
 
 // Streamdown draws every element with its own look, and a folded part written as raw HTML is
 // Details above. `data-slot="markdown"` and `data-live` are what the tests look for.
@@ -542,14 +594,28 @@ const LOOK = "cursor-auto select-text wrap-anywhere";
 
 /** Markdown, drawn into the page. While `live`, the text grows; what the reader opened stays open. `follow` takes the
  *  links that are not web addresses, for text of pine's own: an answer has none, and its such links stay words. */
-export const Markdown = memo(function Markdown({ text, where, live, follow }: { text: string; where?: Where; live?: boolean; follow?: Follow }): ReactNode {
-	return (
-		<WhereContext.Provider value={where}>
-			<FollowContext.Provider value={follow}>
-			<Streamdown data-slot="markdown" data-live={live || undefined} className={LOOK} caret="block" rehypePlugins={REHYPE as never} components={COMPONENTS} plugins={PLUGINS} controls={CONTROLS} linkSafety={{ enabled: false }} shikiTheme={CODE_THEMES} isAnimating={!!live} lineNumbers={false}>
-				{text}
-			</Streamdown>
-			</FollowContext.Provider>
-		</WhereContext.Provider>
-	);
-});
+export const Markdown = memo(
+	function Markdown({ text, where, live, follow }: { text: string; where?: Where; live?: boolean; follow?: Follow }): ReactNode {
+		const stableWhere = useMemo(
+			() => (where ? { agent: where.agent, session: where.session, id: where.id, arrived: where.arrived } : undefined),
+			[where?.agent, where?.session, where?.id, where?.arrived],
+		);
+		return (
+			<WhereContext.Provider value={stableWhere}>
+				<FollowContext.Provider value={follow}>
+					<Streamdown data-slot="markdown" data-live={live || undefined} className={LOOK} caret="block" rehypePlugins={REHYPE as never} components={COMPONENTS} plugins={PLUGINS} controls={CONTROLS} linkSafety={LINK_SAFETY} shikiTheme={CODE_THEMES} isAnimating={!!live} lineNumbers={false}>
+						{text}
+					</Streamdown>
+				</FollowContext.Provider>
+			</WhereContext.Provider>
+		);
+	},
+	(a, b) =>
+		a.text === b.text &&
+		a.live === b.live &&
+		a.follow === b.follow &&
+		a.where?.agent === b.where?.agent &&
+		a.where?.session === b.where?.session &&
+		a.where?.id === b.where?.id &&
+		a.where?.arrived === b.where?.arrived,
+);

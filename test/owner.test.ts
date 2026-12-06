@@ -953,3 +953,36 @@ test("diffOf rejects absolute paths, parent traversal, and symlinks outside the 
 	const ok = await diffOf(dir, "inside.txt");
 	assert.ok(ok && ok.diff.includes("hello"), "ordinary untracked file inside repo still diffs");
 });
+
+test("agent detail?brief=1 skips counting workspace files and /open batches conversation metadata", async () => {
+	const h = await harness({
+		pine: { http: { port: 0 } },
+		agents: { main: { files: { "a.txt": "1\n", "sub/b.txt": "2\n" } } },
+	});
+	const a = api(h);
+	try {
+		const brief = await a.get("/agents/main/detail?brief=1");
+		const full = await a.get("/agents/main/detail");
+		assert.equal(brief.status, 200);
+		assert.equal(full.status, 200);
+		assert.equal(brief.body.holdings.files, 0, "brief omits the workspace file count walk");
+		assert.ok(full.body.holdings.files >= 2, "full detail counts workspace files");
+		assert.equal(brief.body.description, full.body.description);
+
+		const open = await a.get("/agents/main/open?session=fresh-chat");
+		assert.equal(open.status, 200);
+		assert.equal(open.body.folder.workspace, h.workspace("main"));
+		assert.equal(open.body.folder.folder, undefined);
+		assert.equal(open.body.model.model, "mock/m");
+		assert.equal(open.body.worktree, null);
+		assert.equal(open.body.goal, undefined);
+		assert.equal(open.body.swarm, undefined);
+		assert.deepEqual(open.body.bookmarks, []);
+		assert.deepEqual(open.body.todos, []);
+		assert.deepEqual(open.body.programs, []);
+		assert.deepEqual(open.body.boards, []);
+		assert.equal((await a.get("/agents/nobody/open?session=main")).status, 404);
+	} finally {
+		await h.close();
+	}
+});

@@ -844,6 +844,20 @@ export interface ManualHit {
 	row: boolean;
 }
 
+export interface OpenConversation {
+	folder: { folder?: string; repo?: boolean; workspace: string };
+	model: { model?: string; override?: string; modelProblem?: string };
+	thinking?: { thinking: string; override?: string };
+	mode?: { mode: Mode; override?: Mode; level: Level };
+	worktree: WorktreeInfo | null;
+	goal?: GoalInfo;
+	swarm?: SwarmInfo;
+	bookmarks: Bookmark[];
+	todos: Todo[];
+	programs: Program[];
+	boards: BoardBrief[];
+}
+
 export const api = {
 	manual: () => get<ManualChapter[]>("/manual"),
 	manualChapter: (id: string) => get<ManualText>(`/manual/chapter${qs({ id })}`),
@@ -876,6 +890,7 @@ export const api = {
 	/** Hands a conversation to another agent: a copy for that agent, and the original removed. Not an agent's own one. */
 	moveSession: (agent: string, session: string, to: string) => post<{ agent: string; session: string; tasks: number; outside?: string; unsubscribed: string[]; sources: string[]; servers: string[] }>(`${a(agent)}/move`, { session, to }),
 	closeSession: (agent: string, session: string) => post<{ unsubscribed: string[] }>(`${a(agent)}/close`, { session }),
+	openConversation: (agent: string, session: string) => get<OpenConversation>(`${a(agent)}/open${s(session)}`),
 	folder: (agent: string, session: string) => get<{ folder?: string; repo?: boolean; workspace: string }>(`${a(agent)}/folder${s(session)}`),
 	sessionModel: (agent: string, session: string) => get<{ model?: string; override?: string; modelProblem?: string }>(`${a(agent)}/model${s(session)}`),
 	sessionThinking: (agent: string, session: string) => get<{ thinking: string; override?: string }>(`${a(agent)}/thinking${s(session)}`),
@@ -1041,7 +1056,7 @@ export const api = {
 	views: () => get<{ view: string | null; chosen: string | null; views: Array<{ id: string; problem?: string }> }>("/views"),
 	/** A view's code, its types taken away: run only in the view frame (View.tsx). */
 	viewCode: (id: string) => get<{ id: string; code: string } | { id: string; problem: string }>(`/views/${encodeURIComponent(id)}`),
-	agentDetail: (agent: string) => get<AgentDetail>(`${a(agent)}/detail`),
+	agentDetail: (agent: string, brief = false) => get<AgentDetail>(`${a(agent)}/detail${brief ? "?brief=1" : ""}`),
 	// What it is for is the first paragraph of `instructions` (the daemon's `purposeOf`).
 	createAgent: (body: { id: string; instructions: string; model?: string; tools?: string[] }) => post<{ id: string; workspace: string }>("/agents", body),
 	updateAgent: (agent: string, change: Record<string, unknown>) => post<{ lines: string[]; warnings: string[] }>(`${a(agent)}/update`, change),

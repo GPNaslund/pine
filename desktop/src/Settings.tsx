@@ -29,7 +29,7 @@ import { bridge, type WindowMaterial } from "./bridge.ts";
 import { MAX_OPACITY, materialsFor, MIN_OPACITY } from "../electron/window-appearance.ts";
 import { AgentFiles, changedFiles, FilesSkeleton, FileTabs, UnsavedBar } from "./AgentFiles.tsx";
 import { Editor } from "./Editor.tsx";
-import { Model, store, type UpdatePhase, useModel, useSignal } from "./model.ts";
+import { DISK, Model, store, type UpdatePhase, useModel, useSignal } from "./model.ts";
 import { SignInRun } from "./sign-in.ts";
 import { AcpPrograms, limitText, progressText, progressValue } from "./acp-programs.ts";
 
@@ -858,6 +858,7 @@ function AgentPage({ id, back }: { id: string; back: () => void }) {
 	useEffect(() => {
 		if (untouched) setRead(s.diskTick);
 	}, [s.diskTick, untouched]);
+	useModel(DISK);
 	useModel(LISTS);
 	const detail = useLoad(() => api.agentDetail(id), [id, read]);
 	const models = useLoad(() => api.models(), [LISTS.v]);

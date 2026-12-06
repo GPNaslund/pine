@@ -22,7 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { type AgentFileKey, AgentFiles, changedFiles, FilesSkeleton, UnsavedBar } from "./AgentFiles.tsx";
 import { api } from "./api.ts";
 import { bridge } from "./bridge.ts";
-import { store, type Tab, useModel } from "./model.ts";
+import { DISK, store, type Tab, useModel } from "./model.ts";
 import { childKind, oneLine, plural, tilde } from "./text.ts";
 import { goTo, LISTS, openThing, routeOf, routeSaid, whenShort } from "./things.ts";
 import { useLoad } from "./use-load.ts";
@@ -97,6 +97,7 @@ function state(load: { data?: unknown; error?: string }) {
 
 export function AgentView({ tab }: { tab: Tab }) {
 	useModel(tab);
+	useModel(DISK);
 	useModel(LISTS);
 	const s = useModel(store);
 	const info = s.agent(tab.agent);

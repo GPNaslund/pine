@@ -1321,7 +1321,7 @@ export class AgentManager {
 	}
 
 	/** Why a model cannot answer, as `modelProblems` says it; nothing when it can. */
-	modelProblem(ref: string | undefined, available: Set<string>, claude = onPath("claude")): string | undefined {
+	modelProblem(ref: string | undefined, available: Set<string>, claude?: string | boolean): string | undefined {
 		const provider = ref?.slice(0, Math.max(0, ref.indexOf("/")));
 		return !ref
 			? NO_MODEL
@@ -1333,7 +1333,7 @@ export class AgentManager {
 						? `${ref} is an ACP program, and ${acpCannotRun()}.`
 						: provider.startsWith(ACP_PREFIX) && this.acp.installed.harnesses[provider.slice(ACP_PREFIX.length)]?.signIn
 							? `${ref} needs a sign-in (${this.acp.installed.harnesses[provider.slice(ACP_PREFIX.length)]!.signIn}).`
-							: provider === "dev" && !claude
+							: provider === "dev" && !(claude === undefined ? onPath("claude") : claude)
 						? `${ref} is Claude through the "claude" command of Claude Code, and this computer has no such command.`
 						: undefined;
 	}
@@ -2219,10 +2219,15 @@ export class AgentManager {
 	folders(agentId: string, of?: string): Array<{ session: string; folder: string }> {
 		const prefix = `folder:${agentId}:`;
 		const wanted = of ? realish(of) : undefined;
-		return this.kv.keys(prefix).flatMap((key) => {
+		const exists = new Map<string, boolean>();
+		const dirExists = (d: string) => {
+			let v = exists.get(d);
+			if (v === undefined) exists.set(d, (v = fs.existsSync(d)));
+			return v;
+		};
+		return this.kv.entries<string>(prefix).flatMap(([key, folder]) => {
+			if (typeof folder !== "string" || !folder || !dirExists(folder)) return [];
 			const session = key.slice(prefix.length);
-			const folder = this.folderOf(agentId, session);
-			if (!folder) return [];
 			if (wanted !== undefined) {
 				const here = realish(folder);
 				if (!isInside(wanted, here) || !isInside(here, wanted)) return [];
@@ -2283,10 +2288,10 @@ export class AgentManager {
 
 	/** Every worktree of pine's that a conversation has, with whose it is. */
 	private worktreeRecords(): Array<{ agent: string; session: string; tree: worktrees.Worktree }> {
-		return this.kv.keys("worktree:").flatMap((key) => {
+		return this.kv.entries<worktrees.Worktree>("worktree:").flatMap(([key, tree]) => {
+			if (!tree) return [];
 			const [, agent, ...rest] = key.split(":");
-			const tree = this.kv.get<worktrees.Worktree>(key);
-			return tree ? [{ agent, session: rest.join(":"), tree }] : [];
+			return [{ agent, session: rest.join(":"), tree }];
 		});
 	}
 
@@ -2465,7 +2470,7 @@ export class AgentManager {
 	 * refreshes share one batch of read-only git calls.
 	 */
 	async gitStatus(fresh = false): Promise<{ folders: Record<string, GitBrief>; worktrees: Record<string, GitBrief> }> {
-		if (!fresh && this.gitCache && Date.now() - this.gitCache.at < 2000) return this.gitCache.value;
+		if (!fresh && this.gitCache && Date.now() - this.gitCache.at < 5000) return this.gitCache.value;
 		if (!fresh && this.gitPending) return this.gitPending;
 		if (fresh) this.gitCache = undefined;
 		const run = this.collectGitStatus();
@@ -2486,12 +2491,15 @@ export class AgentManager {
 		const treeKeys = new Set(records.map((r) => `${r.agent}:${r.session}`));
 		const repoFolders = new Set<string>();
 		for (const r of records) if (fs.existsSync(r.tree.repo)) repoFolders.add(r.tree.repo);
-		for (const key of this.kv.keys("folder:")) {
+		const checkedDirs = new Map<string, boolean>();
+		for (const [key, dir] of this.kv.entries<string>("folder:")) {
+			if (typeof dir !== "string" || !dir) continue;
 			const [, agent, ...rest] = key.split(":");
 			const session = rest.join(":");
 			if (!this.cfg.agents[agent] || treeKeys.has(`${agent}:${session}`)) continue;
-			const dir = this.folderOf(agent, session);
-			if (dir && worktrees.inRepo(dir)) repoFolders.add(dir);
+			let ok = checkedDirs.get(dir);
+			if (ok === undefined) checkedDirs.set(dir, (ok = fs.existsSync(dir) && worktrees.inRepo(dir)));
+			if (ok) repoFolders.add(dir);
 		}
 		const jobs: Array<() => Promise<void>> = [
 			...[...repoFolders].slice(0, 30).map((dir) => async () => {
@@ -2553,6 +2561,31 @@ export class AgentManager {
 		this.kv.set("ui:tabs", { tabs: list.map((t: any) => ({ agent: t.agent, session: String(t.session).slice(0, 80) })), active: Number.isInteger(active) ? active : 0, code: typeof code === "boolean" ? code : this.uiTabs().code, notify: typeof notify === "boolean" ? notify : this.uiTabs().notify });
 	}
 
+	/** Everything a UI needs to open a conversation besides its task history, gathered in one round-trip. */
+	async openConversation(agentId: string, session: string) {
+		const agent = this.cfg.agents[agentId];
+		if (!agent) throw new Error(`unknown agent "${agentId}"`);
+		const folder = this.folderOf(agentId, session);
+		const repo = Boolean(folder && worktrees.inRepo(folder));
+		const [modelInfo, worktree] = await Promise.all([
+			this.sessionModelInfo(agentId, session),
+			this.worktreeStatus(agentId, session),
+		]);
+		return {
+			folder: { folder, ...(repo ? { repo: true } : {}), workspace: agent.workspace },
+			model: modelInfo,
+			thinking: this.sessionThinkingInfo(agentId, session),
+			mode: this.sessionModeInfo(agentId, session),
+			worktree: worktree ?? null,
+			goal: this.goals.get(agentId, session),
+			swarm: this.swarms.get(agentId, session),
+			bookmarks: this.bookmarksOf(agentId, session),
+			todos: this.todosOf(agentId, session),
+			programs: this.programsOf(agentId, session),
+			boards: this.boardsFor(agentId, session),
+		};
+	}
+
 	/**
 	 * An agent's conversations: pinned ones first, then the most recently used. `expires` is when
 	 * one is removed by itself if nothing more is said in it; one without it stays.
@@ -2560,9 +2593,41 @@ export class AgentManager {
 	conversations(agentId: string): Array<{ session: string; name?: string; topic?: string; tasks: number; last: number; pinned: boolean; open: boolean; working: boolean; outside?: string; expires?: number; folder?: string; repo?: boolean; model?: string; thinking?: string; mode?: Mode; group?: string; branch?: { from: string; at?: number }; worktree?: { branch: string; base: string; path: string; repo: string } }> {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
-		const pinned = this.pinned();
-		const open = this.uiTabs().tabs.filter((t) => t.agent === agentId).map((t) => t.session);
+		const pinned = new Set(this.pinned());
+		const open = new Set(this.uiTabs().tabs.filter((t) => t.agent === agentId).map((t) => t.session));
 		const days = cleanupOf(this.cfg, agent).conversationDays;
+		const validGroups = new Set(this.groups(agentId).names);
+		const routedSessions = new Set(this.cfg.routes.filter((r) => (r.agent ?? (r.prompt ? r.of : undefined)) === agentId && r.session).map((r) => r.session!));
+		const subSessions = new Set(agent.subscribe.map((x) => x.session).filter(Boolean));
+		const schedSessions = new Set(agent.schedules.map((x) => x.session).filter(Boolean));
+		const workingSessions = new Set<string>();
+		for (const r of this.running.values()) if (r.task.agent === agentId) workingSessions.add(r.task.session);
+
+		// Bulk-load every per-session kv namespace for this agent in 9 indexed range scans instead of O(10 * N) point gets.
+		const loadMap = <T>(ns: string): Map<string, T> => {
+			const prefix = `${ns}:${agentId}:`;
+			const out = new Map<string, T>();
+			for (const [k, v] of this.kv.entries<T>(prefix)) out.set(k.slice(prefix.length), v);
+			return out;
+		};
+		const namesMap = loadMap<string>("name");
+		const modelsMap = loadMap<string>("model");
+		const thinkingsMap = loadMap<string>("thinking");
+		const modesMap = loadMap<string>("mode");
+		const foldersMap = loadMap<string>("folder");
+		const worktreesMap = loadMap<worktrees.Worktree>("worktree");
+		const groupsMap = loadMap<string>("group");
+		const taintsMap = loadMap<string>("taint");
+		const branchesMap = loadMap<{ from: string; at?: number }>("branch");
+		const goalsMap = loadMap<{ status?: string }>("goal");
+		const swarmsMap = loadMap<{ status?: string }>("swarm");
+
+		const exists = new Map<string, boolean>();
+		const dirExists = (d: string) => {
+			let v = exists.get(d);
+			if (v === undefined) exists.set(d, (v = fs.existsSync(d)));
+			return v;
+		};
 		const repos = new Map<string, boolean>();
 		const isRepo = (dir?: string) => {
 			if (!dir) return false;
@@ -2570,37 +2635,79 @@ export class AgentManager {
 			if (v === undefined) repos.set(dir, (v = worktrees.inRepo(dir)));
 			return v;
 		};
+
+		const folderFor = (baseKey: string) => {
+			const f = foldersMap.get(baseKey);
+			return typeof f === "string" && f && dirExists(f) ? f : undefined;
+		};
+		const groupFor = (baseKey: string) => {
+			const g = groupsMap.get(baseKey);
+			return typeof g === "string" && validGroups.has(g) ? g : undefined;
+		};
+		const nameFor = (baseKey: string) => {
+			const n = namesMap.get(baseKey);
+			return typeof n === "string" && n ? n : undefined;
+		};
+		const modelFor = (session: string) => {
+			if (session.endsWith("~u")) return undefined;
+			const ref = modelsMap.get(sessionKey(session.replace(/~[^~]+$/, "")));
+			return typeof ref === "string" && ref ? ref : undefined;
+		};
+		const thinkingFor = (session: string) => {
+			if (session.endsWith("~u")) return undefined;
+			const level = thinkingsMap.get(sessionKey(session.replace(/~[^~]+$/, "")));
+			return typeof level === "string" && THINKING_LEVELS.includes(level) ? level : undefined;
+		};
+		const modeFor = (session: string): Mode | undefined => {
+			if (session.endsWith("~u")) return undefined;
+			const key = sessionKey(session.replace(/~[^~]+$/, ""));
+			const eph = this.sessionEphemeralMode.get(`${agentId}:${key}`);
+			if (eph) return eph;
+			const saved = modesMap.get(key);
+			return saved === "auto" || saved === "safe" || saved === "manual" ? saved : undefined;
+		};
+		const outsideFor = (session: string) => {
+			if (session.endsWith("~u")) return "outside content started what was done in it";
+			return this.lives.get(`${agentId}:${session}`)?.tainted ?? taintsMap.get(session) ?? undefined;
+		};
+
 		const list = this.tasks.sessions(agentId).map((s) => {
-			const base = s.session.replace(/~u$/, "");
-			const group = this.groupOf(agentId, s.session);
-			const routed = this.cfg.routes.some((r) => (r.agent ?? (r.prompt ? r.of : undefined)) === agentId && r.session === base);
-			const hasGoal = ["active", "paused"].includes(this.goals.get(agentId, base)?.status ?? "");
-			const hasSwarm = ["active", "waiting", "paused"].includes(this.swarms.get(agentId, base)?.status ?? "");
-			const stays = base === "main" || pinned.includes(`${agentId}:${s.session}`) || open.includes(s.session) || group !== undefined || routed || hasGoal || hasSwarm || agent.subscribe.some((x) => x.session === base) || agent.schedules.some((x) => x.session === base) || !(days > 0);
-			const working = [...this.running.values()].some((r) => r.task.agent === agentId && r.task.session === s.session);
-			const name = s.session.endsWith("~u") ? undefined : this.nameOf(agentId, s.session);
-			const topic = s.session.endsWith("~u") ? undefined : s.topic;
-			const model = this.sessionModel(agentId, s.session);
-			const thinking = this.sessionThinking(agentId, s.session);
-			const mode = this.sessionModeOverride(agentId, s.session);
-			const folder = this.folderOf(agentId, s.session);
-			const worktree = s.session.endsWith("~u") ? undefined : worktreeBrief(this.worktreeOf(agentId, s.session));
-			const repo = !s.session.endsWith("~u") && (Boolean(worktree) || isRepo(folder));
-			return { session: s.session, tasks: s.tasks, last: s.last, ...(name ? { name } : {}), ...(topic ? { topic } : {}), pinned: pinned.includes(`${agentId}:${s.session}`), open: open.includes(s.session), working, outside: this.outsideMark(agentId, s.session), expires: stays ? undefined : s.last + days * 86_400_000, folder, ...(repo ? { repo: true } : {}), ...(model ? { model } : {}), ...(thinking ? { thinking } : {}), ...(mode ? { mode } : {}), ...(group ? { group } : {}), branch: s.session.endsWith("~u") ? undefined : this.branchOf(agentId, s.session), worktree };
+			const untrusted = s.session.endsWith("~u");
+			const base = untrusted ? s.session.slice(0, -2) : s.session;
+			const baseKey = sessionKey(base);
+			const group = groupFor(baseKey);
+			const goalStatus = untrusted ? undefined : goalsMap.get(baseKey)?.status;
+			const swarmStatus = untrusted ? undefined : swarmsMap.get(baseKey)?.status;
+			const hasGoal = goalStatus === "active" || goalStatus === "paused";
+			const hasSwarm = swarmStatus === "active" || swarmStatus === "waiting" || swarmStatus === "paused";
+			const isPinned = pinned.has(`${agentId}:${s.session}`);
+			const isOpen = open.has(s.session);
+			const stays = base === "main" || isPinned || isOpen || group !== undefined || routedSessions.has(base) || hasGoal || hasSwarm || subSessions.has(base) || schedSessions.has(base) || !(days > 0);
+			const working = workingSessions.has(s.session);
+			const name = untrusted ? undefined : nameFor(baseKey);
+			const topic = untrusted ? undefined : s.topic;
+			const model = modelFor(s.session);
+			const thinking = thinkingFor(s.session);
+			const mode = modeFor(s.session);
+			const folder = folderFor(baseKey);
+			const worktree = untrusted ? undefined : worktreeBrief(worktreesMap.get(baseKey) ?? undefined);
+			const repo = !untrusted && (Boolean(worktree) || isRepo(folder));
+			const branch = untrusted ? undefined : (branchesMap.get(baseKey) ?? undefined);
+			return { session: s.session, tasks: s.tasks, last: s.last, ...(name ? { name } : {}), ...(topic ? { topic } : {}), pinned: isPinned, open: isOpen, working, outside: outsideFor(s.session), expires: stays ? undefined : s.last + days * 86_400_000, folder, ...(repo ? { repo: true } : {}), ...(model ? { model } : {}), ...(thinking ? { thinking } : {}), ...(mode ? { mode } : {}), ...(group ? { group } : {}), branch, worktree };
 		});
 		// An untouched "main" conversation with a user-set name, pin, model, reasoning or mode still appears so UIs keep that state across reloads.
 		if (!list.some((s) => s.session === "main")) {
-			const name = this.nameOf(agentId, "main");
-			const isPinned = pinned.includes(`${agentId}:main`);
-			const model = this.sessionModel(agentId, "main");
-			const thinking = this.sessionThinking(agentId, "main");
-			const mode = this.sessionModeOverride(agentId, "main");
+			const name = nameFor("main");
+			const isPinned = pinned.has(`${agentId}:main`);
+			const model = modelFor("main");
+			const thinking = thinkingFor("main");
+			const mode = modeFor("main");
 			if (name || isPinned || model || thinking || mode) {
-				const group = this.groupOf(agentId, "main");
-				const folder = this.folderOf(agentId, "main");
-				const worktree = worktreeBrief(this.worktreeOf(agentId, "main"));
+				const group = groupFor("main");
+				const folder = folderFor("main");
+				const worktree = worktreeBrief(worktreesMap.get("main") ?? undefined);
 				const repo = Boolean(worktree) || isRepo(folder);
-				list.push({ session: "main", tasks: 0, last: 0, ...(name ? { name } : {}), pinned: isPinned, open: open.includes("main"), working: [...this.running.values()].some((r) => r.task.agent === agentId && r.task.session === "main"), outside: this.outsideMark(agentId, "main"), expires: undefined, folder, ...(repo ? { repo: true } : {}), ...(model ? { model } : {}), ...(thinking ? { thinking } : {}), ...(mode ? { mode } : {}), ...(group ? { group } : {}), branch: undefined, worktree });
+				list.push({ session: "main", tasks: 0, last: 0, ...(name ? { name } : {}), pinned: isPinned, open: open.has("main"), working: workingSessions.has("main"), outside: outsideFor("main"), expires: undefined, folder, ...(repo ? { repo: true } : {}), ...(model ? { model } : {}), ...(thinking ? { thinking } : {}), ...(mode ? { mode } : {}), ...(group ? { group } : {}), branch: undefined, worktree });
 			}
 		}
 		// A branch whose conversation is gone is a conversation like any other.
@@ -2663,8 +2770,11 @@ export class AgentManager {
 	/** The groups with how many conversations each holds, for a UI and the main agent's list. */
 	groupList(agentId: string): { order: GroupOrder; groups: Array<{ name: string; conversations: number }> } {
 		const g = this.groups(agentId);
-		const members = this.kv.keys(`group:${agentId}:`).filter((k) => !k.endsWith("~u")).map((k) => this.kv.get(k));
-		return { order: g.order, groups: g.names.map((name) => ({ name, conversations: members.filter((m) => m === name).length })) };
+		const counts = new Map<string, number>();
+		for (const [k, v] of this.kv.entries<string>(`group:${agentId}:`)) {
+			if (!k.endsWith("~u") && typeof v === "string") counts.set(v, (counts.get(v) ?? 0) + 1);
+		}
+		return { order: g.order, groups: g.names.map((name) => ({ name, conversations: counts.get(name) ?? 0 })) };
 	}
 
 	/** The group a conversation is in, if any. The one outside content started is where its conversation is. */
@@ -3064,7 +3174,7 @@ export class AgentManager {
 	}
 
 	/** What an agent has, for telling the owner what goes with it. */
-	holdings(agentId: string): { conversations: string[]; sources: string[]; servers: string[]; schedules: string[]; skills: string[]; files: number; outside: boolean; working: boolean } {
+	holdings(agentId: string, opts?: { files?: boolean }): { conversations: string[]; sources: string[]; servers: string[]; schedules: string[]; skills: string[]; files: number; outside: boolean; working: boolean } {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`there is no agent "${agentId}"`);
 		const names = (dir: string) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => !n.startsWith(".")) : []);
@@ -3074,7 +3184,7 @@ export class AgentManager {
 			servers: Object.keys(agent.mcp),
 			schedules: (this.schedules?.available(agentId) ?? []).filter((s) => s.scope === agentId).map((s) => s.name),
 			skills: names(agentSkillsDir(agent)),
-			files: countFiles(agent.workspace),
+			files: opts?.files === false ? 0 : countFiles(agent.workspace),
 			outside: !isInside(realish(agent.dir), realish(agent.workspace)),
 			working: [...this.running.values()].some((r) => r.task.agent === agentId),
 		};

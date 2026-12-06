@@ -59,7 +59,7 @@ export async function attach(tab: Tab, files: File[]): Promise<void> {
 		if (/^image\/(png|jpeg|gif|webp)$/.test(file.type)) item.preview = URL.createObjectURL(file);
 		tab.attachments.push(item);
 	}
-	tab.touch();
+	tab.touchDraft();
 }
 
 interface Suggestion {
@@ -76,6 +76,7 @@ type ListKeyEvent = React.KeyboardEvent<HTMLTextAreaElement> & { preventBaseUIHa
 /** `host`: what the card above the composer says (`HostedCard`): whether it takes what is typed, and how. */
 export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 	useModel(tab);
+	useModel(tab.draftModel);
 	useModel(store);
 	const area = useRef<HTMLTextAreaElement>(null);
 	const anchor = useComboboxAnchor();
@@ -97,7 +98,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 
 	const set = (value: string) => {
 		tab.draft = value;
-		tab.touch();
+		tab.touchDraft();
 	};
 
 	const close = () => {
@@ -181,11 +182,11 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 	const openReply = (id: number) => {
 		if (tab.replying === id) return replyArea.current?.focus();
 		tab.replying = id;
-		tab.touch();
+		tab.touchDraft();
 	};
 	const doneReply = () => {
 		tab.replying = undefined;
-		tab.touch();
+		tab.touchDraft();
 		area.current?.focus();
 	};
 
@@ -512,7 +513,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 									onRemove={() => {
 										tab.quotes.splice(i, 1);
 										if (tab.replying === q.id) tab.replying = undefined;
-										tab.touch();
+										tab.touchDraft();
 									}}
 								/>
 							))}
@@ -531,7 +532,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 										</AttachmentContent>
 										<AttachmentActions>
 											<HoverTooltip>
-												<TooltipTrigger render={<AttachmentAction onClick={() => (tab.attachments.splice(i, 1), tab.touch())} aria-label={`Remove ${f.name}`} />}><XIcon /></TooltipTrigger>
+												<TooltipTrigger render={<AttachmentAction onClick={() => (tab.attachments.splice(i, 1), tab.touchDraft())} aria-label={`Remove ${f.name}`} />}><XIcon /></TooltipTrigger>
 												<TooltipContent>Remove {f.name}</TooltipContent>
 											</HoverTooltip>
 										</AttachmentActions>
@@ -556,7 +557,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 									inputRef={replyArea}
 									text={replying.text}
 									value={replying.reply ?? ""}
-									onChange={(value) => ((replying.reply = value), tab.touch())}
+									onChange={(value) => ((replying.reply = value), tab.touchDraft())}
 									onDone={doneReply}
 								/>
 							) : null}
