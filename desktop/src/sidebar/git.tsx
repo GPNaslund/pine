@@ -95,10 +95,11 @@ export function gitTitle(git: GitBrief, kind: "folder" | "worktree"): string {
 }
 
 /**
- * Calm unified git chip for a folder header (`ProjectLine`): checked-out branch, optional `#PR` + CI dot,
- * upstream sync (`↑↓`), and a quiet dirty dot (`•`). Right-aligned on the same vertical rail as worktree
- * `GitCounts`, capped so folder names never starve, with `justify-start` and `shrink-0` whenever the
- * branch label is hidden so icons and counters never clip inside `Badge`'s `overflow-hidden`.
+ * Git indicator for a folder header (`ProjectLine`):
+ * - With a PR: secondary `<Badge>` pill (`[⎇ #312 ●]`, matching worktree PR chips) so pills stay reserved for PRs and worktrees.
+ * - Without a PR: calm bare metadata (`⎇ next`, `⎇ main ↓71 ●`) in `text-faint` without a pill background (matching `location-menu`),
+ *   hiding completely below `@[240px]/row` when the folder is clean with no sync so no orphan branch icon remains.
+ * Right-aligned on the exact same vertical rail as worktree `GitCounts`.
  */
 export function FolderGitChip({ git, className }: { git: GitBrief; className?: string }) {
 	if (!git.branch) return null;
@@ -106,39 +107,62 @@ export function FolderGitChip({ git, className }: { git: GitBrief; className?: s
 	const hasSync = hasPr ? git.behind > 0 : git.ahead > 0 || git.behind > 0;
 	const ciTone = ciDotTone(git.pr?.ci);
 	const collapsedSyncTone = !git.dirty && !ciTone && hasSync ? (git.behind > 0 ? "bg-warn" : "bg-add") : undefined;
-	return (
-		<Badge
-			variant="secondary"
-			data-slot="project-branch"
-			className={cn(
-				"shrink-0 justify-start",
-				hasPr ? "@[340px]/row:min-w-0 @[340px]/row:max-w-[65%] @[340px]/row:shrink" : "@[240px]/row:min-w-0 @[240px]/row:max-w-[65%] @[240px]/row:shrink",
-				className,
-			)}
-		>
-			<GitBranchIcon data-icon="inline-start" className={cn("shrink-0", hasPr && "@[212px]/row:hidden @[264px]/row:block")} />
-			<span data-slot="git-branch" className={cn(hasPr ? SHOW_BRANCH_LATE : SHOW_BRANCH, "min-w-0 truncate font-mono")}>{git.branch}</span>
-			{git.pr ? (
+	if (hasPr && git.pr) {
+		return (
+			<Badge
+				variant="secondary"
+				data-slot="project-branch"
+				className={cn(
+					"shrink-0 justify-start @[340px]/row:min-w-0 @[340px]/row:max-w-[65%] @[340px]/row:shrink",
+					className,
+				)}
+			>
+				<GitBranchIcon data-icon="inline-start" className="shrink-0 @[212px]/row:hidden @[264px]/row:block" />
+				<span data-slot="git-branch" className={cn(SHOW_BRANCH_LATE, "min-w-0 truncate font-mono")}>{git.branch}</span>
 				<span data-slot="git-pr" className={cn(SHOW_PR, "shrink-0 items-center gap-0.5 font-mono tabular-nums")}>
 					<span className={prTone(git.pr.state)}>#{git.pr.number}</span>
 					{ciTone ? <span data-slot="git-ci" className={cn("size-1.5 shrink-0 rounded-full", ciTone)} aria-label={ciLabel(git.pr.ci!)} /> : null}
 				</span>
-			) : null}
+				{hasSync ? (
+					<span data-slot="git-sync" className={cn(SHOW_SYNC_LATE, "shrink-0 items-center gap-1 font-mono tabular-nums")}>
+						{git.behind > 0 ? <span className="text-warn">↓{count(git.behind)}</span> : null}
+					</span>
+				) : null}
+				{ciTone ? (
+					<span data-slot="git-ci-dot" className={cn("size-1.5 shrink-0 rounded-full @[212px]/row:hidden", ciTone)} aria-label={ciLabel(git.pr.ci!)} />
+				) : null}
+				{git.dirty > 0 ? (
+					<span data-slot="git-dirty" className="size-1.5 shrink-0 rounded-full bg-warn" aria-label={plural(git.dirty, "uncommitted change")} />
+				) : collapsedSyncTone ? (
+					<span data-slot="git-sync-dot" className={cn("size-1.5 shrink-0 rounded-full @[340px]/row:hidden", collapsedSyncTone)} />
+				) : null}
+			</Badge>
+		);
+	}
+	const hasSignal = git.dirty > 0 || hasSync;
+	return (
+		<span
+			data-slot="project-branch"
+			className={cn(
+				hasSignal ? "inline-flex" : "hidden @[240px]/row:inline-flex",
+				"shrink-0 items-center justify-start gap-1 overflow-hidden text-xs font-medium whitespace-nowrap text-faint @[240px]/row:min-w-0 @[240px]/row:max-w-[65%] @[240px]/row:shrink [&>svg]:size-3",
+				className,
+			)}
+		>
+			<GitBranchIcon className="shrink-0" />
+			<span data-slot="git-branch" className={cn(SHOW_BRANCH, "min-w-0 truncate font-mono")}>{git.branch}</span>
 			{hasSync ? (
-				<span data-slot="git-sync" className={cn(hasPr ? SHOW_SYNC_LATE : SHOW_FOLDER_SYNC, "shrink-0 items-center gap-1 font-mono tabular-nums")}>
-					{!hasPr && git.ahead > 0 ? <span className="text-add">↑{count(git.ahead)}</span> : null}
+				<span data-slot="git-sync" className={cn(SHOW_FOLDER_SYNC, "shrink-0 items-center gap-1 font-mono tabular-nums")}>
+					{git.ahead > 0 ? <span className="text-add">↑{count(git.ahead)}</span> : null}
 					{git.behind > 0 ? <span className="text-warn">↓{count(git.behind)}</span> : null}
 				</span>
-			) : null}
-			{ciTone ? (
-				<span data-slot="git-ci-dot" className={cn("size-1.5 shrink-0 rounded-full @[212px]/row:hidden", ciTone)} aria-label={ciLabel(git.pr!.ci!)} />
 			) : null}
 			{git.dirty > 0 ? (
 				<span data-slot="git-dirty" className="size-1.5 shrink-0 rounded-full bg-warn" aria-label={plural(git.dirty, "uncommitted change")} />
 			) : collapsedSyncTone ? (
-				<span data-slot="git-sync-dot" className={cn("size-1.5 shrink-0 rounded-full", hasPr ? "@[340px]/row:hidden" : "@[280px]/row:hidden", collapsedSyncTone)} />
+				<span data-slot="git-sync-dot" className={cn("size-1.5 shrink-0 rounded-full @[280px]/row:hidden", collapsedSyncTone)} />
 			) : null}
-		</Badge>
+		</span>
 	);
 }
 
