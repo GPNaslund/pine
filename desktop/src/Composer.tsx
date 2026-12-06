@@ -224,6 +224,36 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 			}
 			return;
 		}
+		const designArg = /^\/design\s+([^\s@]*)$/i.exec(before);
+		if (designArg) {
+			const q = designArg[1].toLowerCase();
+			const buildDesignItems = (files: string[]): Suggestion[] => {
+				const out: Suggestion[] = [];
+				for (const f of files) {
+					if (q && !f.toLowerCase().includes(q)) continue;
+					out.push({
+						value: `design ${f}`,
+						label: f,
+						about: f === tab.design.activeFile ? "open in Design" : "HTML design in this folder",
+					});
+				}
+				if (!q || "folder".includes(q)) out.push({ value: "design folder", label: "folder", about: "Choose a folder to load designs from" });
+				if (!q || "off".includes(q)) out.push({ value: "design off", label: "off", about: "Close the Design pane" });
+				return out.slice(0, 12);
+			};
+			const known = [...new Set([...tab.design.files, ...(tab.design.activeFile ? [tab.design.activeFile] : [])])];
+			setKind("slash");
+			setItems(buildDesignItems(known));
+			clearTimeout(findTimer.current);
+			findTimer.current = setTimeout(async () => {
+				const res = await api.designList(tab.agent, tab.session).catch(() => ({ files: [] as string[] }));
+				if (area.current && area.current.value.slice(0, area.current.selectionStart) !== before) return;
+				const merged = [...new Set([...known, ...res.files])];
+				setKind("slash");
+				setItems(buildDesignItems(merged));
+			}, 60);
+			return;
+		}
 		const mention = /(?:^|\s)@([^\s@]*)$/.exec(before);
 		if (mention) {
 			const query = mention[1].split("#")[0];
@@ -288,6 +318,14 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 		const activeKind = forcedKind ?? kind;
 		if (activeKind === "slash" && s.submenu) {
 			const whole = `/${s.value}`;
+			set(whole);
+			highlighted.current = undefined;
+			focusAt(el, whole, whole.length);
+			void suggest(whole, whole.length);
+			return;
+		}
+		if (activeKind === "slash" && s.value === "design") {
+			const whole = "/design ";
 			set(whole);
 			highlighted.current = undefined;
 			focusAt(el, whole, whole.length);

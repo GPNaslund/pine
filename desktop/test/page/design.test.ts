@@ -131,3 +131,39 @@ test("creating a blank flyer in an empty folder creates designs/ and opens it cl
 	assert.match(bundle.html, /794x1123/);
 	assert.equal(tab.design.activeFile, "designs/flyer.html");
 });
+
+test("/design supports @file syntax, folder paths, and file rename/duplicate/delete", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "pine-page-design-files-"));
+	t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+	fs.mkdirSync(path.join(folder, "designs"));
+	fs.writeFileSync(path.join(folder, "designs/hero.html"), `<!doctype html><html><body><h1>Hero</h1></body></html>`);
+
+	const tab = p.tab();
+	await p.until(() => tab.loaded, "tab loaded");
+
+	const { runSlash } = await p.load<typeof import("../../src/commands.ts")>("commands.ts");
+	const { api } = await p.load<typeof import("../../src/api.ts")>("api.ts");
+
+	// `/design <folder-path>` switches the conversation folder and opens Design.
+	await runSlash(`design ${folder}`, tab);
+	await p.until(() => tab.folder === folder && p.store.shown("design"), "design opened folder");
+
+	// `/design @designs/hero.html` strips leading `@` and opens the file.
+	await runSlash("design @designs/hero.html", tab);
+	await p.until(() => tab.design.activeFile === "designs/hero.html", "design opened @file");
+
+	// Rename, duplicate, and delete through changeFiles.
+	await api.changeFiles(tab.agent, tab.session, { op: "rename", path: "designs/hero.html", to: "designs/launch.html" });
+	assert.equal(fs.existsSync(path.join(folder, "designs/launch.html")), true);
+	assert.equal(fs.existsSync(path.join(folder, "designs/hero.html")), false);
+
+	const copied = await api.changeFiles(tab.agent, tab.session, { op: "copy", paths: ["designs/launch.html"], into: "designs" });
+	assert.equal(copied.paths.length, 1);
+	assert.equal(fs.existsSync(path.join(folder, copied.paths[0])), true);
+
+	await api.changeFiles(tab.agent, tab.session, { op: "delete", paths: [copied.paths[0]] });
+	assert.equal(fs.existsSync(path.join(folder, copied.paths[0])), false);
+});

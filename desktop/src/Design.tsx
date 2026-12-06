@@ -13,12 +13,16 @@ import {
 	CodeXmlIcon,
 	CopyIcon,
 	DownloadIcon,
+	EllipsisIcon,
 	EyeIcon,
+	FilePlus2Icon,
+	FolderOpenIcon,
 	LayersIcon,
 	MessageSquarePlusIcon,
 	MousePointer2Icon,
 	PaletteIcon,
 	PanelRightIcon,
+	PencilIcon,
 	PlusIcon,
 	Redo2Icon,
 	RotateCwIcon,
@@ -27,15 +31,24 @@ import {
 	SparklesIcon,
 	Trash2Icon,
 	Undo2Icon,
+	UploadIcon,
 	XIcon,
 	ZoomInIcon,
 	ZoomOutIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMediaQuery } from "usehooks-ts";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -68,7 +81,7 @@ import {
 } from "../../src/design.ts";
 import { api } from "./api.ts";
 import { DISK, ROOM, store, type Tab, useModel } from "./model.ts";
-import { errText } from "./text.ts";
+import { errText, tilde } from "./text.ts";
 
 type ToolMode = "select" | "annotate" | "preview";
 type InspectorTab = "style" | "layers" | "tokens" | "notes";
@@ -156,8 +169,8 @@ function PropInput({ label, value, placeholder, onCommit }: { label: string; val
 	);
 }
 
-/** Recursive DOM layer row for the Layers tab. */
-function LayerRows({
+/** Recursive DOM layer row for the Layers tab (memoized so canvas interactions never re-walk the DOM tree). */
+const LayerRows = memo(function LayerRows({
 	nodes,
 	depth,
 	selectedId,
@@ -199,12 +212,43 @@ function LayerRows({
 			})}
 		</>
 	);
-}
+});
 
 const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 4;
 
+interface BoxRect {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+
+interface OverlayBox {
+	nodeId: string;
+	rect: BoxRect;
+	label: string;
+}
+
 const normalizeWheel = (delta: number, deltaMode: number): number => (deltaMode === 1 ? delta * 16 : deltaMode === 2 ? delta * 100 : delta);
+
+const basenameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+const dirnameOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+
+function sameAssets(
+	a: Record<string, { mime: string; data: string }>,
+	b: Record<string, { mime: string; data: string }>,
+): boolean {
+	const ka = Object.keys(a);
+	const kb = Object.keys(b);
+	if (ka.length !== kb.length) return false;
+	for (const k of ka) {
+		const va = a[k];
+		const vb = b[k];
+		if (!vb || va.mime !== vb.mime || va.data !== vb.data) return false;
+	}
+	return true;
+}
 
 export function DesignPanel({ tab }: { tab: Tab }) {
 	useModel(tab);
@@ -213,6 +257,16 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 
 	const sheet = !useMediaQuery(ROOM);
 	const frameRef = useRef<HTMLIFrameElement>(null);
+	const fileInputRef = useRef<HTMLInputElement>(null);
+	const stageRef = useRef<HTMLDivElement>(null);
+	const labelRef = useRef<HTMLDivElement>(null);
+	const zoomReadoutRef = useRef<HTMLButtonElement>(null);
+	const hoverBoxRef = useRef<HTMLDivElement>(null);
+	const hoverTagRef = useRef<HTMLDivElement>(null);
+	const selectBoxRef = useRef<HTMLDivElement>(null);
+	const selectTagRef = useRef<HTMLDivElement>(null);
+	const pinElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+
 	const [canvasEl, setCanvasEl] = useState<HTMLDivElement | null>(null);
 	const canvasRef = useRef<HTMLDivElement | null>(null);
 	canvasRef.current = canvasEl;
@@ -226,18 +280,15 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	const [loadingBundle, setLoadingBundle] = useState(false);
 	const [loadError, setLoadError] = useState<string>();
 
-	// Tool, camera (pan + zoom), inspector, undo/redo, pin popover state.
+	// Tool, inspector, undo/redo, pin popover, file-management dialogs.
 	const [mode, setMode] = useState<ToolMode>("select");
 	const [inspectorOpen, setInspectorOpen] = useState(true);
 	const [inspectorTab, setInspectorTab] = useState<InspectorTab>("style");
-	const [zoom, setZoom] = useState(1);
-	const [pan, setPan] = useState({ x: 24, y: 44 });
-	const zoomRef = useRef(zoom);
-	const panRef = useRef(pan);
-	zoomRef.current = zoom;
-	panRef.current = pan;
+	const [inlineEditing, setInlineEditing] = useState(false);
 	const [spaceHeld, setSpaceHeld] = useState(false);
 	const [draggingPan, setDraggingPan] = useState(false);
+	const [droppingFile, setDroppingFile] = useState(false);
+	const [deletingFile, setDeletingFile] = useState<string>();
 	const [contentHeight, setContentHeight] = useState(900);
 	const [history, setHistory] = useState<{ past: string[]; future: string[] }>({ past: [], future: [] });
 	const [pendingPin, setPendingPin] = useState<PendingPin>();
@@ -245,9 +296,21 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	const [quickNote, setQuickNote] = useState("");
 	const [saving, setSaving] = useState(false);
 
+	// Imperative camera & 1× screen-space overlay state — updated in requestAnimationFrame with
+	// ZERO React re-renders during pan, pinch-zoom, hover, or drag-resize.
+	const cameraRef = useRef({ x: 24, y: 44, zoom: 1 });
+	const hoverOverlayRef = useRef<OverlayBox | null>(null);
+	const selectOverlayRef = useRef<OverlayBox | null>(null);
+	const pinRectsRef = useRef<Record<string, BoxRect>>({});
+	const rafRef = useRef<number | undefined>(undefined);
+	const hoverRafRef = useRef<number | undefined>(undefined);
+	const pendingHoverPtRef = useRef<{ x: number; y: number } | null>(null);
+
 	// Ref tracking our latest saved HTML so our own writes don't trigger redundant reloads or wipe undo history.
 	const lastWrittenRef = useRef<{ file: string; html: string } | undefined>(undefined);
 	const activeFileRef = useRef<string | undefined>(undefined);
+	const modeRef = useRef<ToolMode>(mode);
+	modeRef.current = mode;
 
 	const allFiles = useMemo(() => {
 		const merged = [...tab.design.files, ...discovered];
@@ -260,6 +323,12 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	const preset: DesignPreset = tab.design.preset ?? "auto";
 	const selection = tab.design.selection?.file === activeFile ? tab.design.selection : undefined;
 	const filePins = useMemo(() => tab.design.pins.filter((p) => p.file === activeFile), [tab.design.pins, activeFile]);
+	const filePinsRef = useRef(filePins);
+	filePinsRef.current = filePins;
+	const selectionRef = useRef(selection);
+	selectionRef.current = selection;
+
+	const folderLabel = tab.folder ? tilde(tab.folder) : `${tab.agent} workspace`;
 
 	const parsed = useMemo(() => (bundle ? parseHtmlSource(bundle.html) : undefined), [bundle]);
 	const tokens = useMemo(() => (bundle ? extractTokens(bundle.html) : []), [bundle]);
@@ -272,6 +341,90 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		if (meta.width && meta.height) return { width: meta.width, height: meta.height, fixed: true };
 		return { width: 1024, height: Math.max(680, contentHeight), fixed: false };
 	}, [preset, meta.width, meta.height, contentHeight]);
+	const artboardSizeRef = useRef(artboardSize);
+	artboardSizeRef.current = artboardSize;
+
+	// Paint the artboard stage + all crisp 1× screen-space overlays in one GPU-composited frame.
+	const paintCamera = useCallback(() => {
+		rafRef.current = undefined;
+		const { x, y, zoom } = cameraRef.current;
+		const size = artboardSizeRef.current;
+		if (stageRef.current) {
+			stageRef.current.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${zoom})`;
+		}
+		if (labelRef.current) {
+			labelRef.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+			labelRef.current.style.width = `${Math.max(140, Math.round(size.width * zoom))}px`;
+		}
+		if (zoomReadoutRef.current) {
+			const txt = `${Math.round(zoom * 100)}%`;
+			if (zoomReadoutRef.current.textContent !== txt) zoomReadoutRef.current.textContent = txt;
+		}
+		const showOverlays = modeRef.current !== "preview";
+		const placeScreenBox = (box: HTMLDivElement | null, tag: HTMLDivElement | null, data: OverlayBox | null, hide: boolean) => {
+			if (!box) return;
+			if (!data || hide || (data.rect.width <= 0 && data.rect.height <= 0)) {
+				box.style.display = "none";
+				return;
+			}
+			const sx = x + data.rect.x * zoom;
+			const sy = y + data.rect.y * zoom;
+			const sw = Math.max(1, data.rect.width * zoom);
+			const sh = Math.max(1, data.rect.height * zoom);
+			box.style.display = "block";
+			box.style.transform = `translate3d(${sx}px, ${sy}px, 0)`;
+			box.style.width = `${sw}px`;
+			box.style.height = `${sh}px`;
+			if (tag) {
+				if (tag.textContent !== data.label) tag.textContent = data.label;
+				tag.style.top = sy < 28 ? `${sh + 4}px` : "-22px";
+			}
+		};
+		const sel = selectOverlayRef.current;
+		const hov = hoverOverlayRef.current;
+		placeScreenBox(selectBoxRef.current, selectTagRef.current, sel, !showOverlays || inlineEditing);
+		placeScreenBox(hoverBoxRef.current, hoverTagRef.current, hov && hov.nodeId !== sel?.nodeId ? hov : null, !showOverlays || inlineEditing);
+
+		// Position 1× screen-space numbered annotation pins.
+		const rects = pinRectsRef.current;
+		for (const pin of filePinsRef.current) {
+			const btn = pinElsRef.current.get(pin.id);
+			if (!btn) continue;
+			if (!showOverlays) {
+				btn.style.display = "none";
+				continue;
+			}
+			const elRect = pin.nodeId ? rects[pin.nodeId] : undefined;
+			const ax = elRect ? elRect.x + elRect.width - 4 : pin.x;
+			const ay = elRect ? elRect.y + 4 : pin.y;
+			btn.style.display = "flex";
+			btn.style.transform = `translate3d(${x + ax * zoom}px, ${y + ay * zoom}px, 0) translate(-50%, -50%)`;
+		}
+	}, [inlineEditing]);
+
+	const schedulePaint = useCallback(() => {
+		if (rafRef.current === undefined) {
+			rafRef.current = requestAnimationFrame(paintCamera);
+		}
+	}, [paintCamera]);
+
+	useEffect(() => () => {
+		if (rafRef.current !== undefined) cancelAnimationFrame(rafRef.current);
+		if (hoverRafRef.current !== undefined) cancelAnimationFrame(hoverRafRef.current);
+	}, []);
+
+	// Re-apply imperative DOM transforms right after mount/re-render when canvas/pins/mode change.
+	useLayoutEffect(() => {
+		paintCamera();
+	}, [canvasEl, bundle?.file, artboardSize.width, artboardSize.height, mode, inlineEditing, filePins, paintCamera]);
+
+	// Keep selectOverlayRef synced when selection is cleared from outside (e.g. Escape/Delete).
+	useEffect(() => {
+		if (!selection) {
+			selectOverlayRef.current = null;
+			schedulePaint();
+		}
+	}, [selection, schedulePaint]);
 
 	// Discover HTML design files in the conversation's folder.
 	const refreshList = useCallback(async () => {
@@ -279,7 +432,9 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		try {
 			const res = await api.designList(tab.agent, tab.session);
 			setDiscovered(res.files);
-			if (!tab.design.activeFile && res.files.length) {
+			if (tab.design.activeFile && !res.files.includes(tab.design.activeFile) && res.files.length) {
+				void store.updateDesign(tab, { open: true, files: res.files, activeFile: res.files[0], selection: null });
+			} else if (!tab.design.activeFile && res.files.length) {
 				void store.updateDesign(tab, { open: true, files: res.files, activeFile: res.files[0] });
 			}
 		} catch {
@@ -291,24 +446,28 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 
 	useEffect(() => {
 		void refreshList();
-	}, [refreshList, tab.codeTick, store.diskTick]);
+	}, [refreshList, tab.codeTick, tab.folder, store.diskTick]);
 
-	// Load active HTML file + local relative assets bundle.
+	// Load active HTML file + local relative assets bundle (skip state update when unchanged to prevent flicker).
 	const loadBundle = useCallback(
 		async (file: string, resetHistory = false) => {
-			setLoadingBundle(true);
+			if (resetHistory) setLoadingBundle(true);
 			setLoadError(undefined);
 			try {
 				const next = await api.designBundle(tab.agent, tab.session, file);
-				// Skip wiping local undo history if this reload matches our own just-written content.
 				const isOwnWrite = lastWrittenRef.current?.file === file && lastWrittenRef.current.html === next.html;
-				setBundle(next);
+				setBundle((prev) => {
+					if (prev && prev.file === next.file && prev.html === next.html && sameAssets(prev.assets, next.assets)) {
+						return prev;
+					}
+					return next;
+				});
 				if (resetHistory && !isOwnWrite) setHistory({ past: [], future: [] });
 			} catch (e) {
 				setLoadError(errText(e));
 				setBundle(undefined);
 			} finally {
-				setLoadingBundle(false);
+				if (resetHistory) setLoadingBundle(false);
 			}
 		},
 		[tab.agent, tab.session],
@@ -317,10 +476,12 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	useEffect(() => {
 		if (!activeFile) {
 			setBundle(undefined);
+			selectOverlayRef.current = null;
+			hoverOverlayRef.current = null;
 			return;
 		}
 		void loadBundle(activeFile, true);
-	}, [activeFile, loadBundle]);
+	}, [activeFile, tab.folder, loadBundle]);
 
 	// Hot-reload when the agent modifies files on disk (`tab.codeTick` / `store.diskTick`).
 	useEffect(() => {
@@ -341,23 +502,15 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		if (!frameBootSeq || !instrumented || !bundle) return;
 		const win = frameRef.current?.contentWindow;
 		if (!win) return;
-		const pinMarkers = filePins.map((p, i) => ({
-			id: p.id,
-			num: i + 1,
-			nodeId: p.nodeId,
-			x: p.x,
-			y: p.y,
-			note: p.note,
-		}));
 		win.postMessage(
 			{
 				type: "render",
 				file: bundle.file,
 				html: instrumented.html,
 				assets: bundle.assets,
-				selectedId: selection?.nodeId,
-				mode,
-				pins: pinMarkers,
+				selectedId: selectionRef.current?.nodeId,
+				mode: modeRef.current,
+				pinNodeIds: filePinsRef.current.map((p) => p.nodeId).filter((id): id is string => Boolean(id)),
 			},
 			"*",
 		);
@@ -367,21 +520,19 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	useEffect(() => {
 		if (!frameReady) return;
 		frameRef.current?.contentWindow?.postMessage({ type: "mode", mode }, "*");
-	}, [frameReady, mode]);
+		if (mode === "preview") {
+			hoverOverlayRef.current = null;
+			setInlineEditing(false);
+		}
+		schedulePaint();
+	}, [frameReady, mode, schedulePaint]);
 
-	// Sync pins live without re-rendering DOM.
+	// Re-measure pin anchor elements whenever pins change.
 	useEffect(() => {
 		if (!frameReady) return;
-		const pinMarkers = filePins.map((p, i) => ({
-			id: p.id,
-			num: i + 1,
-			nodeId: p.nodeId,
-			x: p.x,
-			y: p.y,
-			note: p.note,
-		}));
-		frameRef.current?.contentWindow?.postMessage({ type: "pins", pins: pinMarkers }, "*");
-	}, [frameReady, filePins]);
+		const ids = filePins.map((p) => p.nodeId).filter((id): id is string => Boolean(id));
+		frameRef.current?.contentWindow?.postMessage({ type: "measure", selectedId: selection?.nodeId, pinNodeIds: ids }, "*");
+	}, [frameReady, filePins, selection?.nodeId]);
 
 	// Jump to & pulse an element when clicked in Composer chips or Notes tab.
 	useEffect(() => {
@@ -445,44 +596,50 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		void commitHtml(next, false);
 	}, [bundle, history.future, commitHtml]);
 
-	// Camera helpers: synced refs + state so 120Hz trackpad gestures never drop deltas between renders.
-	const setCamera = useCallback((nextZoom: number, nextPan: { x: number; y: number }) => {
-		const z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
-		zoomRef.current = z;
-		panRef.current = nextPan;
-		setZoom(z);
-		setPan(nextPan);
-	}, []);
+	// Camera helpers: pure imperative mutations painted in a single rAF — zero React re-renders during gestures.
+	const setCamera = useCallback(
+		(nextZoom: number, nextPan: { x: number; y: number }) => {
+			cameraRef.current = {
+				x: nextPan.x,
+				y: nextPan.y,
+				zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom)),
+			};
+			schedulePaint();
+		},
+		[schedulePaint],
+	);
 
-	const panBy = useCallback((dx: number, dy: number) => {
-		const p = panRef.current;
-		const next = { x: p.x + dx, y: p.y + dy };
-		panRef.current = next;
-		setPan(next);
-	}, []);
+	const panBy = useCallback(
+		(dx: number, dy: number) => {
+			const c = cameraRef.current;
+			cameraRef.current = { x: c.x + dx, y: c.y + dy, zoom: c.zoom };
+			schedulePaint();
+		},
+		[schedulePaint],
+	);
 
 	const zoomByFactor = useCallback(
 		(factor: number, focal: { x: number; y: number; space: "viewport" | "artboard" }) => {
-			const z = zoomRef.current;
-			const p = panRef.current;
-			const nextZ = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z * factor));
-			if (Math.abs(nextZ - z) < 1e-5) return;
+			const c = cameraRef.current;
+			const nextZ = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, c.zoom * factor));
+			if (Math.abs(nextZ - c.zoom) < 1e-5) return;
 			const nextPan =
 				focal.space === "artboard"
-					? { x: p.x + focal.x * (z - nextZ), y: p.y + focal.y * (z - nextZ) }
-					: { x: focal.x - (focal.x - p.x) * (nextZ / z), y: focal.y - (focal.y - p.y) * (nextZ / z) };
-			setCamera(nextZ, nextPan);
+					? { x: c.x + focal.x * (c.zoom - nextZ), y: c.y + focal.y * (c.zoom - nextZ) }
+					: { x: focal.x - (focal.x - c.x) * (nextZ / c.zoom), y: focal.y - (focal.y - c.y) * (nextZ / c.zoom) };
+			cameraRef.current = { x: nextPan.x, y: nextPan.y, zoom: nextZ };
+			schedulePaint();
 		},
-		[setCamera],
+		[schedulePaint],
 	);
 
 	const zoomToCenter = useCallback(
 		(nextZoom: number) => {
 			const el = canvasRef.current;
-			const z = zoomRef.current;
+			const c = cameraRef.current;
 			const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
-			if (!el) return setCamera(clamped, panRef.current);
-			zoomByFactor(clamped / z, { x: el.clientWidth / 2, y: el.clientHeight / 2, space: "viewport" });
+			if (!el) return setCamera(clamped, { x: c.x, y: c.y });
+			zoomByFactor(clamped / c.zoom, { x: el.clientWidth / 2, y: el.clientHeight / 2, space: "viewport" });
 		},
 		[setCamera, zoomByFactor],
 	);
@@ -517,6 +674,47 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 				if (typeof m.scrollHeight === "number" && m.scrollHeight > 100) {
 					setContentHeight(Math.min(4000, Math.max(400, Math.round(m.scrollHeight))));
 				}
+				if (m.selected && typeof m.selected === "object") {
+					selectOverlayRef.current = m.selected as OverlayBox;
+				} else if (!selectionRef.current) {
+					selectOverlayRef.current = null;
+				}
+				if (m.pinRects && typeof m.pinRects === "object") {
+					pinRectsRef.current = m.pinRects as Record<string, BoxRect>;
+				}
+				schedulePaint();
+				return;
+			}
+			if (m.type === "rects") {
+				if (m.selected && typeof m.selected === "object") {
+					selectOverlayRef.current = m.selected as OverlayBox;
+				} else if (m.selected === null) {
+					selectOverlayRef.current = null;
+				}
+				if (m.pinRects && typeof m.pinRects === "object") {
+					pinRectsRef.current = m.pinRects as Record<string, BoxRect>;
+				}
+				schedulePaint();
+				return;
+			}
+			if (m.type === "hovered") {
+				hoverOverlayRef.current = m.target && typeof m.target === "object" ? (m.target as OverlayBox) : null;
+				schedulePaint();
+				return;
+			}
+			if (m.type === "selected-rect" && m.rect && typeof m.nodeId === "string") {
+				selectOverlayRef.current = {
+					nodeId: m.nodeId,
+					rect: m.rect as BoxRect,
+					label: typeof m.label === "string" ? m.label : selectOverlayRef.current?.label ?? "",
+				};
+				schedulePaint();
+				return;
+			}
+			if (m.type === "editing") {
+				setInlineEditing(Boolean(m.active));
+				if (m.active) hoverOverlayRef.current = null;
+				schedulePaint();
 				return;
 			}
 			if (m.type === "wheel") {
@@ -548,12 +746,23 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			if (m.type === "selected") {
 				const file = activeFileRef.current;
 				if (!m.selection || !file) {
+					selectOverlayRef.current = null;
+					schedulePaint();
 					void store.updateDesign(tab, { selection: null });
 					return;
 				}
 				const raw = m.selection as Record<string, unknown>;
 				const nodeId = typeof raw.nodeId === "string" ? raw.nodeId : undefined;
 				const parsedNode = nodeId ? parsed?.byId.get(nodeId) : undefined;
+				const rect = typeof raw.rect === "object" && raw.rect ? (raw.rect as BoxRect) : undefined;
+				if (nodeId && rect) {
+					selectOverlayRef.current = {
+						nodeId,
+						rect,
+						label: typeof raw.label === "string" ? raw.label : `${String(raw.tag ?? "div")} · ${Math.round(rect.width)}×${Math.round(rect.height)}`,
+					};
+					schedulePaint();
+				}
 				const nextSel: DesignSelection = {
 					file,
 					nodeId,
@@ -566,7 +775,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 					html: typeof raw.html === "string" ? raw.html : undefined,
 					attrs: typeof raw.attrs === "object" && raw.attrs ? (raw.attrs as Record<string, string>) : undefined,
 					styles: typeof raw.styles === "object" && raw.styles ? (raw.styles as Record<string, string>) : undefined,
-					rect: typeof raw.rect === "object" && raw.rect ? (raw.rect as DesignSelection["rect"]) : undefined,
+					rect,
 					source: "canvas",
 				};
 				void store.updateDesign(tab, { open: true, selection: nextSel });
@@ -592,6 +801,15 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 				const raw = m.selection as Record<string, unknown>;
 				const nodeId = typeof raw.nodeId === "string" ? raw.nodeId : undefined;
 				const parsedNode = nodeId ? parsed?.byId.get(nodeId) : undefined;
+				const rect = typeof raw.rect === "object" && raw.rect ? (raw.rect as BoxRect) : undefined;
+				if (nodeId && rect) {
+					selectOverlayRef.current = {
+						nodeId,
+						rect,
+						label: typeof raw.label === "string" ? raw.label : `${String(raw.tag ?? "div")}`,
+					};
+					schedulePaint();
+				}
 				const sel: DesignSelection = {
 					file,
 					nodeId,
@@ -603,7 +821,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 					text: typeof raw.text === "string" ? raw.text : undefined,
 					html: typeof raw.html === "string" ? raw.html : undefined,
 					styles: typeof raw.styles === "object" && raw.styles ? (raw.styles as Record<string, string>) : undefined,
-					rect: typeof raw.rect === "object" && raw.rect ? (raw.rect as DesignSelection["rect"]) : undefined,
+					rect,
 					source: "canvas",
 				};
 				void store.updateDesign(tab, { open: true, selection: sel });
@@ -623,9 +841,9 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		};
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
-	}, [applyPatch, applyWheel, panBy, parsed, tab, zoomByFactor]);
+	}, [applyPatch, applyWheel, panBy, parsed, schedulePaint, tab, zoomByFactor]);
 
-	// Attach non-passive trackpad wheel, WebKit gesture pinch, and drag-to-pan listeners to the canvas.
+	// Attach non-passive trackpad wheel & WebKit gesture pinch listeners directly to the canvas.
 	useEffect(() => {
 		if (!canvasEl) return;
 		const onWheel = (e: WheelEvent) => {
@@ -677,7 +895,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		};
 	}, [canvasEl, applyWheel, zoomByFactor]);
 
-	// Hold Space (when not typing in a text input) to drag-pan the canvas with the left button.
+	// Hold Space (when not typing) to drag-pan with left button; Delete/Duplicate/Escape on selected canvas node.
 	useEffect(() => {
 		const isEditable = (t: EventTarget | null) => {
 			if (!(t instanceof HTMLElement)) return false;
@@ -685,8 +903,24 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			return tag === "input" || tag === "textarea" || tag === "select" || t.isContentEditable;
 		};
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.code === "Space" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !isEditable(e.target)) {
+			if (inlineEditing || isEditable(e.target)) return;
+			if (e.code === "Space" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
 				setSpaceHeld(true);
+				return;
+			}
+			const insideDesign = canvasRef.current && (e.target === canvasRef.current || canvasRef.current.contains(e.target as Node));
+			if (!insideDesign) return;
+			const selId = selectionRef.current?.nodeId;
+			if (e.key === "Escape" && selId) {
+				selectOverlayRef.current = null;
+				schedulePaint();
+				void store.updateDesign(tab, { selection: null });
+			} else if ((e.key === "Backspace" || e.key === "Delete") && selId) {
+				e.preventDefault();
+				applyPatch({ op: "delete", nodeId: selId });
+			} else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d" && selId) {
+				e.preventDefault();
+				applyPatch({ op: "duplicate", nodeId: selId });
 			}
 		};
 		const onKeyUp = (e: KeyboardEvent) => {
@@ -701,7 +935,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			window.removeEventListener("keyup", onKeyUp);
 			window.removeEventListener("blur", onBlur);
 		};
-	}, []);
+	}, [applyPatch, inlineEditing, schedulePaint, tab]);
 
 	// Fit & center artboard inside the available canvas viewport.
 	const fitZoom = useCallback(() => {
@@ -712,14 +946,15 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		const padBottom = 32;
 		const availW = Math.max(160, el.clientWidth - padX);
 		const availH = Math.max(160, el.clientHeight - padTop - padBottom);
-		const scaleW = availW / artboardSize.width;
-		const scaleH = availH / artboardSize.height;
-		const raw = artboardSize.fixed ? Math.min(scaleW, scaleH, 1) : Math.min(scaleW, 1);
+		const size = artboardSizeRef.current;
+		const scaleW = availW / size.width;
+		const scaleH = availH / size.height;
+		const raw = size.fixed ? Math.min(scaleW, scaleH, 1) : Math.min(scaleW, 1);
 		const z = Math.max(MIN_ZOOM, Math.min(1, Math.round(raw * 100) / 100));
-		const x = Math.round((el.clientWidth - artboardSize.width * z) / 2);
-		const y = artboardSize.fixed ? Math.round(padTop + Math.max(0, (availH - artboardSize.height * z) / 2)) : padTop;
+		const x = Math.round((el.clientWidth - size.width * z) / 2);
+		const y = size.fixed ? Math.round(padTop + Math.max(0, (availH - size.height * z) / 2)) : padTop;
 		setCamera(z, { x, y });
-	}, [artboardSize.width, artboardSize.height, artboardSize.fixed, setCamera]);
+	}, [setCamera]);
 
 	// Auto-fit when opening a file or switching presets, without resetting user pan/zoom during edits.
 	const fitKey = bundle ? `${bundle.file}|${preset}|${artboardSize.fixed ? `${artboardSize.width}x${artboardSize.height}` : "flow"}` : undefined;
@@ -743,37 +978,207 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		return () => ro.disconnect();
 	}, [canvasEl, fitKey, fitZoom]);
 
-	// Pointer drag-to-pan (Space + left-drag, middle-mouse drag, or dragging empty canvas background).
-	const dragPanRef = useRef<{ pointerId: number; lastX: number; lastY: number } | undefined>(undefined);
-	const onCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+	// Convert screen pointer coords to artboard CSS coords.
+	const toArtboard = useCallback((clientX: number, clientY: number) => {
+		const el = canvasRef.current;
+		if (!el) return null;
+		const rect = el.getBoundingClientRect();
+		const c = cameraRef.current;
+		const ax = (clientX - rect.left - c.x) / c.zoom;
+		const ay = (clientY - rect.top - c.y) / c.zoom;
+		const size = artboardSizeRef.current;
+		const inside = ax >= 0 && ay >= 0 && ax <= size.width && ay <= size.height;
+		return { ax, ay, inside };
+	}, []);
+
+	// Unified canvas interaction shield handlers: drag-to-pan, rAF-throttled hover, click-to-select/pin, dblclick-to-edit.
+	const pointerSessionRef = useRef<
+		| {
+				pointerId: number;
+				kind: "pan" | "pick";
+				startX: number;
+				startY: number;
+				lastX: number;
+				lastY: number;
+				moved: boolean;
+		  }
+		| undefined
+	>(undefined);
+
+	const onShieldPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+		canvasRef.current?.focus({ preventScroll: true });
 		const isMiddle = e.button === 1;
 		const isSpaceDrag = e.button === 0 && spaceHeld;
-		const isBgDrag = e.button === 0 && e.target === e.currentTarget;
-		if (!isMiddle && !isSpaceDrag && !isBgDrag) return;
-		e.preventDefault();
-		dragPanRef.current = { pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY };
-		setDraggingPan(true);
+		if (isMiddle || isSpaceDrag) {
+			e.preventDefault();
+			pointerSessionRef.current = { pointerId: e.pointerId, kind: "pan", startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: true };
+			setDraggingPan(true);
+			try {
+				e.currentTarget.setPointerCapture(e.pointerId);
+			} catch {}
+			return;
+		}
+		if (e.button !== 0) return;
+		const pt = toArtboard(e.clientX, e.clientY);
+		pointerSessionRef.current = {
+			pointerId: e.pointerId,
+			kind: pt?.inside ? "pick" : "pan",
+			startX: e.clientX,
+			startY: e.clientY,
+			lastX: e.clientX,
+			lastY: e.clientY,
+			moved: false,
+		};
 		try {
 			e.currentTarget.setPointerCapture(e.pointerId);
 		} catch {}
 	};
-	const onCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-		const d = dragPanRef.current;
-		if (!d || d.pointerId !== e.pointerId) return;
-		const dx = e.clientX - d.lastX;
-		const dy = e.clientY - d.lastY;
-		d.lastX = e.clientX;
-		d.lastY = e.clientY;
-		if (dx || dy) panBy(dx, dy);
+
+	const onShieldPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+		const sess = pointerSessionRef.current;
+		if (sess && sess.pointerId === e.pointerId) {
+			const dx = e.clientX - sess.lastX;
+			const dy = e.clientY - sess.lastY;
+			sess.lastX = e.clientX;
+			sess.lastY = e.clientY;
+			if (!sess.moved && Math.hypot(e.clientX - sess.startX, e.clientY - sess.startY) >= 4) {
+				sess.moved = true;
+				if (sess.kind === "pan") setDraggingPan(true);
+			}
+			if (sess.kind === "pan" && sess.moved && (dx || dy)) panBy(dx, dy);
+			return;
+		}
+		if (modeRef.current === "preview" || inlineEditing) return;
+		const pt = toArtboard(e.clientX, e.clientY);
+		if (!pt || !pt.inside) {
+			if (hoverOverlayRef.current) {
+				hoverOverlayRef.current = null;
+				schedulePaint();
+				frameRef.current?.contentWindow?.postMessage({ type: "hover-clear" }, "*");
+			}
+			pendingHoverPtRef.current = null;
+			return;
+		}
+		pendingHoverPtRef.current = { x: pt.ax, y: pt.ay };
+		if (hoverRafRef.current === undefined) {
+			hoverRafRef.current = requestAnimationFrame(() => {
+				hoverRafRef.current = undefined;
+				const next = pendingHoverPtRef.current;
+				if (next) frameRef.current?.contentWindow?.postMessage({ type: "hover", x: next.x, y: next.y }, "*");
+			});
+		}
 	};
-	const endCanvasPan = (e: React.PointerEvent<HTMLDivElement>) => {
-		const d = dragPanRef.current;
-		if (!d || d.pointerId !== e.pointerId) return;
-		dragPanRef.current = undefined;
+
+	const onShieldPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+		const sess = pointerSessionRef.current;
+		if (!sess || sess.pointerId !== e.pointerId) return;
+		pointerSessionRef.current = undefined;
 		setDraggingPan(false);
 		try {
 			e.currentTarget.releasePointerCapture(e.pointerId);
 		} catch {}
+		if (sess.moved) return;
+		const pt = toArtboard(e.clientX, e.clientY);
+		if (pt?.inside) {
+			frameRef.current?.contentWindow?.postMessage({ type: "pick", x: pt.ax, y: pt.ay, annotate: modeRef.current === "annotate" }, "*");
+		} else if (selectionRef.current) {
+			selectOverlayRef.current = null;
+			schedulePaint();
+			void store.updateDesign(tab, { selection: null });
+		}
+	};
+
+	const onShieldPointerLeave = () => {
+		pendingHoverPtRef.current = null;
+		if (hoverOverlayRef.current) {
+			hoverOverlayRef.current = null;
+			schedulePaint();
+			frameRef.current?.contentWindow?.postMessage({ type: "hover-clear" }, "*");
+		}
+	};
+
+	const onShieldDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+		if (modeRef.current !== "select") return;
+		const pt = toArtboard(e.clientX, e.clientY);
+		if (!pt?.inside) return;
+		frameRef.current?.contentWindow?.postMessage({ type: "dblclick", x: pt.ax, y: pt.ay }, "*");
+	};
+
+	// Crisp 1× screen-space resize handle drag (works identically at 15% or 400% zoom).
+	const resizeDragRef = useRef<
+		| { pointerId: number; dir: "e" | "s" | "se"; nodeId: string; startX: number; startY: number; startW: number; startH: number; lastW?: string; lastH?: string }
+		| undefined
+	>(undefined);
+
+	const onHandlePointerDown = (dir: "e" | "s" | "se") => (e: React.PointerEvent<HTMLDivElement>) => {
+		const sel = selectOverlayRef.current;
+		if (!sel || modeRef.current !== "select") return;
+		e.preventDefault();
+		e.stopPropagation();
+		resizeDragRef.current = {
+			pointerId: e.pointerId,
+			dir,
+			nodeId: sel.nodeId,
+			startX: e.clientX,
+			startY: e.clientY,
+			startW: sel.rect.width,
+			startH: sel.rect.height,
+		};
+		try {
+			e.currentTarget.setPointerCapture(e.pointerId);
+		} catch {}
+	};
+
+	const onHandlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+		const r = resizeDragRef.current;
+		if (!r || r.pointerId !== e.pointerId) return;
+		e.stopPropagation();
+		const z = cameraRef.current.zoom || 1;
+		const dx = (e.clientX - r.startX) / z;
+		const dy = (e.clientY - r.startY) / z;
+		const width = r.dir === "e" || r.dir === "se" ? `${Math.max(16, Math.round(r.startW + dx))}px` : undefined;
+		const height = r.dir === "s" || r.dir === "se" ? `${Math.max(16, Math.round(r.startH + dy))}px` : undefined;
+		r.lastW = width;
+		r.lastH = height;
+		frameRef.current?.contentWindow?.postMessage({ type: "resize-preview", nodeId: r.nodeId, width, height }, "*");
+	};
+
+	const onHandlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+		const r = resizeDragRef.current;
+		if (!r || r.pointerId !== e.pointerId) return;
+		e.stopPropagation();
+		resizeDragRef.current = undefined;
+		try {
+			e.currentTarget.releasePointerCapture(e.pointerId);
+		} catch {}
+		if (r.lastW !== undefined || r.lastH !== undefined) {
+			frameRef.current?.contentWindow?.postMessage({ type: "resize-commit", nodeId: r.nodeId, width: r.lastW, height: r.lastH }, "*");
+		}
+	};
+
+	// Helper: create a new HTML file in `designs/` (auto-incrementing if taken) and write its content.
+	const writeNewDesignFile = async (preferredPath: string, html: string): Promise<string> => {
+		const existing = new Set(allFiles);
+		const dot = preferredPath.lastIndexOf(".");
+		const stem = dot > 0 ? preferredPath.slice(0, dot) : preferredPath;
+		const ext = dot > 0 ? preferredPath.slice(dot) : ".html";
+		let name = preferredPath;
+		let i = 2;
+		while (existing.has(name)) name = `${stem}-${i++}${ext}`;
+		for (let attempt = 0; attempt < 20; attempt++) {
+			try {
+				await api.changeFiles(tab.agent, tab.session, { op: "file", path: name });
+				break;
+			} catch (e) {
+				if (attempt < 19 && errText(e).includes("already something named")) {
+					name = `${stem}-${i++}${ext}`;
+					continue;
+				}
+				throw e;
+			}
+		}
+		await api.writeFile(tab.agent, tab.session, name, html);
+		return name;
 	};
 
 	// Create a new blank HTML artboard in `designs/`.
@@ -791,34 +1196,125 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 				? "Untitled Flyer"
 				: chosenPreset === "slide"
 					? "Untitled Slide"
-					: "Untitled Design";
-		const existing = new Set(allFiles);
-		let name = `designs/${base}.html`;
-		let i = 2;
-		while (existing.has(name)) name = `designs/${base}-${i++}.html`;
+					: chosenPreset === "square" || chosenPreset === "story"
+						? "Untitled Post"
+						: "Untitled Design";
 		const html = blankDesignHtml(title, chosenPreset);
 		try {
-			// `writeFile` only writes into folders that already exist, so create the file (and `designs/`)
-			// via `changeFiles` first; if an unlisted file already took that name, bump the number.
-			for (let attempt = 0; attempt < 20; attempt++) {
-				try {
-					await api.changeFiles(tab.agent, tab.session, { op: "file", path: name });
-					break;
-				} catch (e) {
-					if (attempt < 19 && errText(e).includes("already something named")) {
-						name = `designs/${base}-${i++}.html`;
-						continue;
-					}
-					throw e;
-				}
-			}
-			await api.writeFile(tab.agent, tab.session, name, html);
+			const name = await writeNewDesignFile(`designs/${base}.html`, html);
 			tab.codeTick++;
 			await refreshList();
 			await store.openDesign(tab, name);
-			store.flash(`Created ${name}`, "good", 2000);
+			store.flash(`Created ${basenameOf(name)}`, "good", 2000);
 		} catch (e) {
 			store.flash(`Could not create design: ${errText(e)}`, "bad");
+		}
+	};
+
+	// Import one or more local `.html` files into the conversation's `designs/` folder and open the first.
+	const importHtmlFiles = async (files: FileList | File[]) => {
+		const htmlFiles = [...files].filter((f) => /\.html?$/i.test(f.name) || f.type === "text/html");
+		if (!htmlFiles.length) {
+			store.flash("Pick an .html file to load into Design.", "warn", 3000);
+			return;
+		}
+		try {
+			let firstOpened: string | undefined;
+			for (const file of htmlFiles) {
+				const rawName = file.name.replace(/[/\\:\0]/g, "-").trim() || "imported.html";
+				const safeName = /\.html?$/i.test(rawName) ? rawName : `${rawName}.html`;
+				const html = await file.text();
+				const saved = await writeNewDesignFile(`designs/${safeName}`, html);
+				if (!firstOpened) firstOpened = saved;
+			}
+			tab.codeTick++;
+			await refreshList();
+			if (firstOpened) {
+				await store.openDesign(tab, firstOpened);
+				store.flash(`Loaded ${htmlFiles.length === 1 ? basenameOf(firstOpened) : `${htmlFiles.length} designs`}`, "good", 2200);
+			}
+		} catch (e) {
+			store.flash(`Could not load HTML file: ${errText(e)}`, "bad");
+		}
+	};
+
+	// Rename the currently active design file.
+	const renameActive = async () => {
+		if (!activeFile) return;
+		const dir = dirnameOf(activeFile);
+		const was = basenameOf(activeFile);
+		const dot = was.lastIndexOf(".");
+		const typed = await store.pick({
+			title: `Rename ${was}`,
+			items: [],
+			free: true,
+			placeholder: "New file name (e.g. launch-flyer.html)",
+			initial: was,
+			selected: dot > 0 ? dot : was.length,
+		});
+		if (!typed) return;
+		const clean = typed.trim().replace(/^\/+|\/+$/g, "");
+		if (!clean || clean.includes("/") || clean.includes("\0") || clean === "." || clean === "..") {
+			store.flash("Enter a valid file name without “/”.", "bad");
+			return;
+		}
+		const nextName = /\.html?$/i.test(clean) ? clean : `${clean}.html`;
+		const nextPath = dir ? `${dir}/${nextName}` : nextName;
+		if (nextPath === activeFile) return;
+		try {
+			await api.changeFiles(tab.agent, tab.session, { op: "rename", path: activeFile, to: nextPath });
+			const nextFiles = allFiles.map((f) => (f === activeFile ? nextPath : f));
+			const nextPins = tab.design.pins.map((p) => (p.file === activeFile ? { ...p, file: nextPath } : p));
+			tab.codeTick++;
+			await store.updateDesign(tab, { open: true, files: nextFiles, activeFile: nextPath, pins: nextPins, selection: null });
+			await refreshList();
+			store.flash(`Renamed to ${nextName}`, "good", 2000);
+		} catch (e) {
+			store.flash(`Could not rename: ${errText(e)}`, "bad");
+		}
+	};
+
+	// Duplicate the currently active design file alongside itself.
+	const duplicateActive = async () => {
+		if (!activeFile) return;
+		const dir = dirnameOf(activeFile);
+		try {
+			const res = await api.changeFiles(tab.agent, tab.session, { op: "copy", paths: [activeFile], into: dir });
+			const copyPath = res.paths[0];
+			tab.codeTick++;
+			await refreshList();
+			if (copyPath) {
+				await store.openDesign(tab, copyPath);
+				store.flash(`Duplicated as ${basenameOf(copyPath)}`, "good", 2000);
+			}
+		} catch (e) {
+			store.flash(`Could not duplicate: ${errText(e)}`, "bad");
+		}
+	};
+
+	// Delete a design file after confirmation.
+	const confirmDeleteFile = async (filePath: string) => {
+		try {
+			await api.changeFiles(tab.agent, tab.session, { op: "delete", paths: [filePath] });
+			const remaining = allFiles.filter((f) => f !== filePath);
+			const nextPins = tab.design.pins.filter((p) => p.file !== filePath);
+			const nextActive = activeFile === filePath ? (remaining[0] ?? null) : activeFile;
+			if (activeFile === filePath) {
+				selectOverlayRef.current = null;
+				hoverOverlayRef.current = null;
+			}
+			tab.codeTick++;
+			await store.updateDesign(tab, {
+				open: true,
+				files: remaining,
+				activeFile: nextActive,
+				pins: nextPins,
+				selection: tab.design.selection?.file === filePath ? null : tab.design.selection,
+			});
+			await refreshList();
+			store.flash(`Deleted ${basenameOf(filePath)}`, "good", 2000);
+		} catch (e) {
+			store.flash(`Could not delete: ${errText(e)}`, "bad");
 		}
 	};
 
@@ -914,7 +1410,10 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	};
 
 	const fileItems = useMemo(
-		() => (allFiles.length ? allFiles.map((f) => ({ label: f, value: f })) : [{ label: "No HTML files", value: "" }]),
+		() =>
+			allFiles.length
+				? allFiles.map((f) => ({ label: basenameOf(f), folder: dirnameOf(f), value: f }))
+				: [{ label: "No designs yet", folder: "", value: "" }],
 		[allFiles],
 	);
 	const presetItems = useMemo(
@@ -939,29 +1438,110 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			}}
 			bar={
 				<>
+					{/* Active design selector */}
 					<Select
 						items={fileItems}
 						value={activeFile ?? ""}
 						onValueChange={(v) => v && void store.openDesign(tab, String(v))}
 					>
-						<SelectTrigger size="sm" className="h-7 max-w-52 min-w-28 font-mono text-xs" aria-label="Design file">
+						<SelectTrigger size="sm" className="h-7 max-w-40 min-w-24 font-mono text-xs" aria-label="Design file">
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent alignItemWithTrigger={false}>
 							<SelectGroup>
 								{fileItems.map((it) => (
 									<SelectItem key={it.value || "__none"} value={it.value} disabled={!it.value}>
-										{it.label}
+										<span className="truncate">{it.label}</span>
+										{it.folder ? <span className="ml-2 font-mono text-[10px] text-muted-foreground">{it.folder}/</span> : null}
 									</SelectItem>
 								))}
 							</SelectGroup>
 						</SelectContent>
 					</Select>
 
-					<HoverTooltip>
-						<TooltipTrigger render={<Button variant="ghost" size="icon-xs" data-action="design-new" aria-label="New blank design" onClick={() => void createBlank()} />}><PlusIcon /></TooltipTrigger>
-						<TooltipContent>New blank design</TooltipContent>
-					</HoverTooltip>
+					{/* New / Load menu */}
+					<DropdownMenu>
+						<HoverTooltip>
+							<TooltipTrigger
+								render={
+									<DropdownMenuTrigger
+										render={<Button variant="ghost" size="icon-xs" data-action="design-new" aria-label="New or load design" />}
+									/>
+								}
+							>
+								<PlusIcon />
+							</TooltipTrigger>
+							<TooltipContent>New or load design</TooltipContent>
+						</HoverTooltip>
+						<DropdownMenuContent align="start">
+							<DropdownMenuItem onClick={() => void createBlank("flyer-a4")}>
+								<FilePlus2Icon />
+								New A4 Flyer
+							</DropdownMenuItem>
+							<DropdownMenuItem onClick={() => void createBlank("desktop")}>
+								<FilePlus2Icon />
+								New Webpage
+							</DropdownMenuItem>
+							<DropdownMenuItem onClick={() => void createBlank("slide")}>
+								<FilePlus2Icon />
+								New Slide (16:9)
+							</DropdownMenuItem>
+							<DropdownMenuItem onClick={() => void createBlank("square")}>
+								<FilePlus2Icon />
+								New Social Post
+							</DropdownMenuItem>
+							<DropdownMenuSeparator />
+							<DropdownMenuItem onClick={() => fileInputRef.current?.click()}>
+								<UploadIcon />
+								Load HTML file…
+							</DropdownMenuItem>
+							<DropdownMenuItem onClick={() => void store.pickFolder(tab)}>
+								<FolderOpenIcon />
+								Open folder…
+							</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
+
+					{/* File actions menu (Rename, Duplicate, Edit HTML, Export, Delete) */}
+					{activeFile ? (
+						<DropdownMenu>
+							<HoverTooltip>
+								<TooltipTrigger
+									render={
+										<DropdownMenuTrigger
+											render={<Button variant="ghost" size="icon-xs" data-action="design-file-menu" aria-label="Design file actions" />}
+										/>
+									}
+								>
+									<EllipsisIcon />
+								</TooltipTrigger>
+								<TooltipContent>Rename, duplicate, or delete {basenameOf(activeFile)}</TooltipContent>
+							</HoverTooltip>
+							<DropdownMenuContent align="start">
+								<DropdownMenuItem onClick={() => void renameActive()}>
+									<PencilIcon />
+									Rename…
+								</DropdownMenuItem>
+								<DropdownMenuItem onClick={() => void duplicateActive()}>
+									<CopyIcon />
+									Duplicate
+								</DropdownMenuItem>
+								<DropdownMenuItem onClick={() => openInCode(activeFile)}>
+									<CodeXmlIcon />
+									Edit HTML in Files
+								</DropdownMenuItem>
+								<DropdownMenuItem onClick={() => void exportHtml()}>
+									<DownloadIcon />
+									Export standalone HTML
+								</DropdownMenuItem>
+								<DropdownMenuSeparator />
+								<DropdownMenuItem variant="destructive" onClick={() => setDeletingFile(activeFile)}>
+									<Trash2Icon />
+									Delete {basenameOf(activeFile)}…
+								</DropdownMenuItem>
+							</DropdownMenuContent>
+						</DropdownMenu>
+					) : null}
 
 					<ToggleGroup
 						aria-label="Design tool"
@@ -984,38 +1564,19 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 						</HoverTooltip>
 					</ToggleGroup>
 
-					<Select
-						items={presetItems}
-						value={preset}
-						onValueChange={(v) => v && void store.updateDesign(tab, { preset: v as DesignPreset })}
-					>
-						<SelectTrigger size="sm" className="h-7 w-36 text-xs" aria-label="Artboard size preset">
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent alignItemWithTrigger={false}>
-							<SelectGroup>
-								{presetItems.map((p) => (
-									<SelectItem key={p.value} value={p.value}>
-										{p.label}
-									</SelectItem>
-								))}
-							</SelectGroup>
-						</SelectContent>
-					</Select>
-
 					<ButtonGroup>
 						<HoverTooltip>
-							<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Zoom out" onClick={() => zoomToCenter(Math.round((zoomRef.current / 1.15) * 100) / 100)} />}><ZoomOutIcon /></TooltipTrigger>
+							<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Zoom out" onClick={() => zoomToCenter(Math.round((cameraRef.current.zoom / 1.15) * 100) / 100)} />}><ZoomOutIcon /></TooltipTrigger>
 							<TooltipContent>Zoom out</TooltipContent>
 						</HoverTooltip>
 						<HoverTooltip>
-							<TooltipTrigger render={<Button variant="ghost" size="xs" data-slot="design-zoom" className="px-1.5 font-mono text-xs" onClick={fitZoom} />}>
-								{Math.round(zoom * 100)}%
+							<TooltipTrigger render={<Button ref={zoomReadoutRef} variant="ghost" size="xs" data-slot="design-zoom" className="px-1.5 font-mono text-xs" onClick={fitZoom} />}>
+								{Math.round(cameraRef.current.zoom * 100)}%
 							</TooltipTrigger>
 							<TooltipContent>Fit to view (two-finger pan & pinch to zoom)</TooltipContent>
 						</HoverTooltip>
 						<HoverTooltip>
-							<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Zoom in" onClick={() => zoomToCenter(Math.round(zoomRef.current * 1.15 * 100) / 100)} />}><ZoomInIcon /></TooltipTrigger>
+							<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Zoom in" onClick={() => zoomToCenter(Math.round(cameraRef.current.zoom * 1.15 * 100) / 100)} />}><ZoomInIcon /></TooltipTrigger>
 							<TooltipContent>Zoom in</TooltipContent>
 						</HoverTooltip>
 					</ButtonGroup>
@@ -1041,22 +1602,6 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 					) : null}
 
 					<HoverTooltip>
-						<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Refresh design" onClick={() => (void refreshList(), activeFile && void loadBundle(activeFile, false))} />}><RotateCwIcon /></TooltipTrigger>
-						<TooltipContent>Refresh</TooltipContent>
-					</HoverTooltip>
-					{activeFile ? (
-						<>
-							<HoverTooltip>
-								<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Open HTML in Files" onClick={() => openInCode(activeFile)} />}><CodeXmlIcon /></TooltipTrigger>
-								<TooltipContent>Edit HTML in Files</TooltipContent>
-							</HoverTooltip>
-							<HoverTooltip>
-								<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Export standalone HTML" onClick={() => void exportHtml()} />}><DownloadIcon /></TooltipTrigger>
-								<TooltipContent>Export standalone HTML</TooltipContent>
-							</HoverTooltip>
-						</>
-					) : null}
-					<HoverTooltip>
 						<TooltipTrigger
 							render={
 								<Button
@@ -1080,29 +1625,119 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 				</>
 			}
 		>
-			{/* Multi-artboard strip when several HTML designs exist */}
-			{allFiles.length > 1 ? (
-				<div className="flex flex-none items-center gap-1 overflow-x-auto border-b border-line-soft px-2.5 py-1">
-					{allFiles.map((f) => {
-						const count = tab.design.pins.filter((p) => p.file === f).length;
-						return (
+			{/* Hidden file input for "Load HTML file…" */}
+			<input
+				ref={fileInputRef}
+				type="file"
+				accept=".html,.htm,text/html"
+				multiple
+				className="hidden"
+				onChange={(e) => {
+					if (e.target.files?.length) void importHtmlFiles(e.target.files);
+					e.target.value = "";
+				}}
+			/>
+
+			{/* Slim context sub-bar: folder switcher, artboard tabs, size preset & refresh */}
+			<div className="flex flex-none items-center gap-1.5 border-b border-line-soft px-2.5 py-1">
+				<HoverTooltip>
+					<TooltipTrigger
+						render={
 							<Button
-								key={f}
-								variant={f === activeFile ? "secondary" : "ghost"}
+								variant="ghost"
 								size="xs"
-								className="shrink-0 font-mono text-xs"
-								onClick={() => void store.openDesign(tab, f)}
-							>
-								{f.split("/").pop()}
-								{count ? <Badge variant="outline" className="ml-1 px-1 py-0 text-[10px]">{count}</Badge> : null}
-							</Button>
-						);
-					})}
-				</div>
-			) : null}
+								data-action="design-folder"
+								className="h-6 max-w-44 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground"
+								onClick={() => void store.pickFolder(tab)}
+							/>
+						}
+					>
+						<FolderOpenIcon className="size-3.5 shrink-0" />
+						<span className="truncate">{folderLabel}</span>
+					</TooltipTrigger>
+					<TooltipContent>Designs live in {folderLabel}. Click to open or switch folders.</TooltipContent>
+				</HoverTooltip>
+
+				{allFiles.length > 1 ? (
+					<>
+						<Separator orientation="vertical" className="h-3.5" />
+						<div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+							{allFiles.map((f) => {
+								const count = tab.design.pins.filter((p) => p.file === f).length;
+								const active = f === activeFile;
+								return (
+									<Button
+										key={f}
+										variant={active ? "secondary" : "ghost"}
+										size="xs"
+										title={f}
+										className="h-6 shrink-0 font-mono text-xs"
+										onClick={() => void store.openDesign(tab, f)}
+									>
+										{basenameOf(f)}
+										{count ? <Badge variant="outline" className="ml-1 px-1 py-0 text-[10px]">{count}</Badge> : null}
+									</Button>
+								);
+							})}
+						</div>
+					</>
+				) : (
+					<span className="min-w-0 flex-1" />
+				)}
+
+				<Select
+					items={presetItems}
+					value={preset}
+					onValueChange={(v) => v && void store.updateDesign(tab, { preset: v as DesignPreset })}
+				>
+					<SelectTrigger size="sm" className="h-6 w-32 shrink-0 text-xs" aria-label="Artboard size preset">
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent alignItemWithTrigger={false}>
+						<SelectGroup>
+							{presetItems.map((p) => (
+								<SelectItem key={p.value} value={p.value}>
+									{p.label}
+								</SelectItem>
+							))}
+						</SelectGroup>
+					</SelectContent>
+				</Select>
+
+				<HoverTooltip>
+					<TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Refresh design" onClick={() => (void refreshList(), activeFile && void loadBundle(activeFile, false))} />}><RotateCwIcon /></TooltipTrigger>
+					<TooltipContent>Refresh</TooltipContent>
+				</HoverTooltip>
+			</div>
 
 			{/* Main split: Canvas + Inspector */}
-			<div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+			<div
+				className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+				onDragOver={(e) => {
+					if ([...e.dataTransfer.types].includes("Files")) {
+						e.preventDefault();
+						if (!droppingFile) setDroppingFile(true);
+					}
+				}}
+				onDragLeave={(e) => {
+					if (e.currentTarget === e.target) setDroppingFile(false);
+				}}
+				onDrop={(e) => {
+					e.preventDefault();
+					setDroppingFile(false);
+					if (e.dataTransfer.files?.length) void importHtmlFiles(e.dataTransfer.files);
+				}}
+			>
+				{droppingFile ? (
+					<div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-background/80 backdrop-blur-xs">
+						<div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-primary px-8 py-6 text-center">
+							<UploadIcon className="size-6 text-primary" />
+							<span className="text-sm font-medium">Drop HTML file to load into Design</span>
+							<span className="text-xs text-muted-foreground">Saves into {folderLabel}</span>
+						</div>
+					</div>
+				) : null}
+
 				{/* Canvas Area */}
 				<div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-muted/40">
 					{/* Inline annotation note bar when dropping a pin */}
@@ -1140,14 +1775,35 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 					) : null}
 
 					{!activeFile && !loadingList ? (
-						<Empty className="m-auto max-w-md">
+						<Empty className="m-auto max-w-lg px-6">
 							<EmptyHeader>
 								<EmptyMedia variant="icon"><PaletteIcon /></EmptyMedia>
-								<EmptyTitle>Design canvas</EmptyTitle>
+								<EmptyTitle>Design with {tab.agent}</EmptyTitle>
 								<EmptyDescription>
-									Create an HTML flyer, poster, slide, or webpage here—or ask the agent to design one and open it automatically.
+									A live canvas for HTML flyers, posters, slides, and webpages in{" "}
+									<span className="font-mono text-foreground">{folderLabel}</span>. You and {tab.agent} edit the same file together.
 								</EmptyDescription>
 							</EmptyHeader>
+							<div className="my-1 grid w-full gap-2 rounded-lg border border-line-soft bg-background/70 p-3 text-left text-xs text-muted-foreground">
+								<div className="flex items-start gap-2">
+									<MousePointer2Icon className="mt-0.5 size-3.5 shrink-0 text-primary" />
+									<span>
+										<strong className="font-medium text-foreground">Click to edit</strong> colors, fonts, and spacing — or double-click any text to rewrite it directly.
+									</span>
+								</div>
+								<div className="flex items-start gap-2">
+									<MessageSquarePlusIcon className="mt-0.5 size-3.5 shrink-0 text-primary" />
+									<span>
+										<strong className="font-medium text-foreground">Point & ask {tab.agent}</strong> by selecting an element or dropping pins, then typing in chat.
+									</span>
+								</div>
+								<div className="flex items-start gap-2">
+									<FolderOpenIcon className="mt-0.5 size-3.5 shrink-0 text-primary" />
+									<span>
+										<strong className="font-medium text-foreground">Files stay plain HTML</strong> — create a new one, drop an <span className="font-mono">.html</span> file here, or open any folder.
+									</span>
+								</div>
+							</div>
 							<EmptyContent className="flex flex-wrap justify-center gap-2">
 								<Button size="sm" onClick={() => void createBlank("flyer-a4")}>
 									<PlusIcon data-icon="inline-start" />
@@ -1156,13 +1812,21 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 								<Button size="sm" variant="outline" onClick={() => void createBlank("desktop")}>
 									New Webpage
 								</Button>
+								<Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
+									<UploadIcon data-icon="inline-start" />
+									Load HTML file
+								</Button>
+								<Button size="sm" variant="outline" onClick={() => void store.pickFolder(tab)}>
+									<FolderOpenIcon data-icon="inline-start" />
+									Open folder
+								</Button>
 								<Button
 									size="sm"
-									variant="outline"
+									variant="ghost"
 									onClick={() => void store.submit(tab, "Design a clean modern launch flyer in designs/flyer.html (A4 format with :root CSS theme tokens) and open it in the design pane.")}
 								>
 									<SparklesIcon data-icon="inline-start" />
-									Ask agent for a flyer
+									Ask {tab.agent} for a flyer
 								</Button>
 							</EmptyContent>
 						</Empty>
@@ -1175,67 +1839,160 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 						<Empty className="m-auto max-w-md">
 							<EmptyHeader>
 								<EmptyMedia variant="icon"><PaletteIcon /></EmptyMedia>
-								<EmptyTitle>Could not load {activeFile}</EmptyTitle>
+								<EmptyTitle>Could not load {activeFile ? basenameOf(activeFile) : "design"}</EmptyTitle>
 								<EmptyDescription>{loadError}</EmptyDescription>
 							</EmptyHeader>
-							<EmptyContent>
+							<EmptyContent className="flex flex-wrap justify-center gap-2">
 								<Button size="sm" variant="outline" onClick={() => activeFile && void loadBundle(activeFile, true)}>
 									Try again
+								</Button>
+								<Button size="sm" variant="outline" onClick={() => void store.pickFolder(tab)}>
+									Open folder
 								</Button>
 							</EmptyContent>
 						</Empty>
 					) : (
 						<div
 							ref={setCanvasEl}
+							tabIndex={-1}
 							data-slot="design-canvas"
-							onPointerDown={onCanvasPointerDown}
-							onPointerMove={onCanvasPointerMove}
-							onPointerUp={endCanvasPan}
-							onPointerCancel={endCanvasPan}
-							className={cn(
-								"relative min-h-0 min-w-0 flex-1 overflow-hidden select-none touch-none",
-								draggingPan ? "cursor-grabbing" : spaceHeld ? "cursor-grab" : "",
-							)}
+							className="relative min-h-0 min-w-0 flex-1 overflow-hidden select-none touch-none outline-none"
 						>
+							{/* Crisp 1× artboard header label (never scales with zoom) */}
 							<div
+								ref={labelRef}
+								data-slot="design-label"
+								className="pointer-events-none absolute top-0 left-0 z-10 -mt-6 flex items-center justify-between gap-2 px-0.5 text-xs text-muted-foreground"
+							>
+								<span className="truncate font-mono">
+									{meta.label ? `${meta.label} · ${activeFile ? basenameOf(activeFile) : ""}` : activeFile ? basenameOf(activeFile) : ""}
+								</span>
+								<span className="shrink-0 font-mono">
+									{artboardSize.width}×{artboardSize.height}
+								</span>
+							</div>
+
+							{/* GPU-composited artboard stage: fixed-size iframe, transformed imperatively via stageRef */}
+							<div
+								ref={stageRef}
 								data-slot="design-stage"
 								style={{
-									transform: `translate3d(${pan.x}px, ${pan.y}px, 0)`,
+									width: `${artboardSize.width}px`,
+									height: `${artboardSize.height}px`,
 									transformOrigin: "0 0",
 								}}
-								className="absolute top-0 left-0 will-change-transform"
+								className="absolute top-0 left-0 bg-white shadow-md ring-1 ring-black/10 dark:ring-white/15"
 							>
-								<div
-									style={{ width: `${Math.round(artboardSize.width * zoom)}px` }}
-									className="pointer-events-none absolute bottom-full left-0 mb-2 flex items-center justify-between gap-2 px-0.5 text-xs text-muted-foreground"
-								>
-									<span className="truncate font-mono">{meta.label ? `${meta.label} · ${activeFile}` : activeFile}</span>
-									<span className="shrink-0 font-mono">
-										{artboardSize.width}×{artboardSize.height}
-									</span>
-								</div>
-								<div
+								<iframe
+									ref={frameRef}
+									src="design.html"
+									title={activeFile ?? "Design artboard"}
+									sandbox="allow-scripts"
 									style={{
-										width: `${Math.round(artboardSize.width * zoom)}px`,
-										height: `${Math.round(artboardSize.height * zoom)}px`,
+										width: `${artboardSize.width}px`,
+										height: `${artboardSize.height}px`,
 									}}
-									className="relative overflow-hidden rounded-lg border bg-white shadow-sm"
+									className="block border-0 bg-white"
+								/>
+							</div>
+
+							{/* Transparent canvas interaction shield: keeps ALL wheel/pinch/pan gestures on the parent
+							    so panning across the artboard edge never breaks trackpad latching. Steps aside only
+							    during Preview mode or active inline text editing. */}
+							<div
+								data-slot="design-shield"
+								onPointerDown={onShieldPointerDown}
+								onPointerMove={onShieldPointerMove}
+								onPointerUp={onShieldPointerUp}
+								onPointerCancel={onShieldPointerUp}
+								onPointerLeave={onShieldPointerLeave}
+								onDoubleClick={onShieldDoubleClick}
+								className={cn(
+									"absolute inset-0 z-10",
+									(mode === "preview" && !spaceHeld && !draggingPan) || inlineEditing ? "pointer-events-none" : "pointer-events-auto",
+									draggingPan ? "cursor-grabbing" : spaceHeld ? "cursor-grab" : mode === "annotate" ? "cursor-crosshair" : "",
+								)}
+							/>
+
+							{/* Crisp 1× screen-space overlays: hover box, selection ring + handles, annotation pins.
+							    Always stay exact screen pixel sizes regardless of zoom level. */}
+							<div data-slot="design-overlays" className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+								{/* Hover outline */}
+								<div
+									ref={hoverBoxRef}
+									data-slot="design-hover-box"
+									style={{ display: "none" }}
+									className="pointer-events-none absolute top-0 left-0 box-border border-[1.5px] border-dashed border-sky-500 bg-sky-500/5"
 								>
-									<iframe
-										ref={frameRef}
-										src="design.html"
-										title={activeFile ?? "Design artboard"}
-										sandbox="allow-scripts"
-										style={{
-											width: `${artboardSize.width}px`,
-											height: `${artboardSize.height}px`,
-											transform: `scale(${zoom})`,
-											transformOrigin: "top left",
-										}}
-										className="block border-0 bg-white"
+									<div
+										ref={hoverTagRef}
+										className="pointer-events-none absolute -top-5 left-0 rounded bg-sky-600 px-1.5 py-0.5 font-mono text-[11px] leading-tight font-semibold whitespace-nowrap text-white shadow-xs"
 									/>
-									{draggingPan || spaceHeld ? <div className="absolute inset-0 z-10" /> : null}
 								</div>
+
+								{/* Selection ring + 1× tag pill + 1× resize handles */}
+								<div
+									ref={selectBoxRef}
+									data-slot="design-select-box"
+									style={{ display: "none" }}
+									className="pointer-events-none absolute top-0 left-0 box-border border-2 border-blue-600 bg-blue-600/5"
+								>
+									<div
+										ref={selectTagRef}
+										className="pointer-events-none absolute -top-6 -left-0.5 rounded bg-blue-600 px-1.5 py-0.5 font-mono text-[11px] leading-tight font-semibold whitespace-nowrap text-white shadow-xs"
+									/>
+									{mode === "select" && !inlineEditing ? (
+										<>
+											<div
+												data-handle="e"
+												onPointerDown={onHandlePointerDown("e")}
+												onPointerMove={onHandlePointerMove}
+												onPointerUp={onHandlePointerUp}
+												onPointerCancel={onHandlePointerUp}
+												className="pointer-events-auto absolute top-1/2 -right-1.5 size-2.5 -translate-y-1/2 cursor-ew-resize rounded-[2px] border-[1.5px] border-blue-600 bg-white shadow-xs"
+											/>
+											<div
+												data-handle="s"
+												onPointerDown={onHandlePointerDown("s")}
+												onPointerMove={onHandlePointerMove}
+												onPointerUp={onHandlePointerUp}
+												onPointerCancel={onHandlePointerUp}
+												className="pointer-events-auto absolute -bottom-1.5 left-1/2 size-2.5 -translate-x-1/2 cursor-ns-resize rounded-[2px] border-[1.5px] border-blue-600 bg-white shadow-xs"
+											/>
+											<div
+												data-handle="se"
+												onPointerDown={onHandlePointerDown("se")}
+												onPointerMove={onHandlePointerMove}
+												onPointerUp={onHandlePointerUp}
+												onPointerCancel={onHandlePointerUp}
+												className="pointer-events-auto absolute -right-1.5 -bottom-1.5 size-2.5 cursor-nwse-resize rounded-[2px] border-[1.5px] border-blue-600 bg-white shadow-xs"
+											/>
+										</>
+									) : null}
+								</div>
+
+								{/* 1× numbered annotation pins */}
+								{filePins.map((pin, idx) => (
+									<button
+										key={pin.id}
+										type="button"
+										data-pin-id={pin.id}
+										title={pin.note}
+										ref={(el) => {
+											if (el) pinElsRef.current.set(pin.id, el);
+											else pinElsRef.current.delete(pin.id);
+										}}
+										style={{ display: "none" }}
+										onClick={(e) => {
+											e.stopPropagation();
+											setInspectorOpen(true);
+											setInspectorTab("notes");
+										}}
+										className="pointer-events-auto absolute top-0 left-0 flex h-[22px] min-w-[22px] cursor-pointer items-center justify-center rounded-full border-2 border-white bg-amber-500 px-1 text-[11px] font-bold text-zinc-950 shadow-md transition-colors hover:bg-blue-600 hover:text-white"
+									>
+										{idx + 1}
+									</button>
+								))}
 							</div>
 						</div>
 					)}
@@ -1670,6 +2427,20 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 					</div>
 				) : null}
 			</div>
+
+			<ConfirmDialog
+				open={Boolean(deletingFile)}
+				onOpenChange={(open) => !open && setDeletingFile(undefined)}
+				title={deletingFile ? `Delete ${basenameOf(deletingFile)}?` : "Delete design?"}
+				description={deletingFile ? `This permanently removes ${deletingFile} from ${folderLabel}.` : undefined}
+				confirmLabel="Delete"
+				confirmAction="design-delete-confirm"
+				onConfirm={() => {
+					const target = deletingFile;
+					setDeletingFile(undefined);
+					if (target) void confirmDeleteFile(target);
+				}}
+			/>
 		</SideSheet>
 	);
 }

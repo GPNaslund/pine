@@ -96,17 +96,38 @@ export const COMMANDS: Command[] = [
 	{
 		name: "design",
 		title: "Design",
-		about: "Open the interactive Design pane for HTML designs (flyers, posters, websites) in this folder",
-		hint: "[file|off]",
+		about: "Open the Design pane, a design HTML file, or switch folders (`folder`, `~/path`, `off`)",
+		hint: "[file|folder|off]",
 		keys: "⇧⌘U",
 		chat: true,
-		run: (args, tab) => {
+		run: async (args, tab) => {
 			const t = chat(tab);
 			if (!t) return;
-			const word = args.trim();
-			if (word.toLowerCase() === "off") return void (store.close("design"), void store.updateDesign(t, { open: false }));
-			if (word) return void store.openDesign(t, word);
-			return store.command("design");
+			const raw = args.trim().replace(/^["']|["']$/g, "");
+			if (!raw) return store.command("design");
+			const lower = raw.toLowerCase();
+			if (lower === "off") return void (store.close("design"), void store.updateDesign(t, { open: false }));
+			if (lower === "folder") {
+				await store.pickFolder(t);
+				await store.openDesign(t);
+				return;
+			}
+			if (lower.startsWith("folder ")) {
+				const dir = raw.slice(7).trim().replace(/^["']|["']$/g, "");
+				if (dir) await store.setFolder(t, /^(none|off|-)$/i.test(dir) ? null : dir);
+				await store.openDesign(t);
+				return;
+			}
+			// Support both `/design designs/flyer.html` and `/design @designs/flyer.html` (from @ file autocomplete).
+			const cleaned = raw.replace(/^@/, "");
+			const looksLikeHtml = /\.html?$/i.test(cleaned);
+			// A path starting with `/` or `~` (or ending with `/`) that isn't an HTML file switches the folder.
+			if (!looksLikeHtml && (/^(?:~|\/)/.test(cleaned) || cleaned.endsWith("/"))) {
+				await store.setFolder(t, cleaned.replace(/\/+$/, "") || "/");
+				await store.openDesign(t);
+				return;
+			}
+			await store.openDesign(t, cleaned);
 		},
 	},
 	{ name: "view", title: "View", about: "All of pine at a glance in a panel on the right, drawn by the view in pine's views folder", keys: "⇧⌘O", run: menu("view") },

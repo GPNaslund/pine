@@ -1,21 +1,12 @@
 // The sandboxed artboard frame (design.html). Loaded inside `<iframe sandbox="allow-scripts">`
 // with an opaque origin and strict DESIGN_CSP (`script-src 'self'`, `connect-src 'none'`).
-// Receives instrumented HTML + local assets from Design.tsx via postMessage, renders the design,
-// and mounts a shadow-DOM overlay for hover, click selection, inline text editing, resize handles,
-// and numbered annotation pins.
+// Receives instrumented HTML + local assets from Design.tsx via postMessage, renders the design
+// with persistent blob URL caching (zero image flashing on edits), and answers fast hit-tests,
+// element measurements, inline text editing, and live resize previews so Design.tsx can render
+// crisp 1× screen-space selection rings, handles, labels, and annotation pins at any zoom level.
 import { rewriteCssUrls } from "../../src/design.ts";
 
 type ToolMode = "select" | "annotate" | "preview";
-
-interface PinMarker {
-	id: string;
-	num: number;
-	nodeId?: string;
-	x: number;
-	y: number;
-	note: string;
-	active?: boolean;
-}
 
 type InMsg =
 	| {
@@ -25,11 +16,24 @@ type InMsg =
 			assets?: Record<string, { mime: string; data: string }>;
 			selectedId?: string;
 			mode: ToolMode;
-			pins?: PinMarker[];
+			pinNodeIds?: string[];
 	  }
 	| { type: "select"; nodeId?: string; scroll?: boolean }
 	| { type: "mode"; mode: ToolMode }
-	| { type: "pins"; pins: PinMarker[] };
+	| { type: "hover"; x: number; y: number }
+	| { type: "hover-clear" }
+	| { type: "pick"; x: number; y: number; annotate?: boolean }
+	| { type: "dblclick"; x: number; y: number }
+	| { type: "resize-preview"; nodeId: string; width?: string; height?: string }
+	| { type: "resize-commit"; nodeId: string; width?: string; height?: string }
+	| { type: "measure"; selectedId?: string; pinNodeIds?: string[] };
+
+interface BoxRect {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
 
 interface ElementInfo {
 	nodeId: string;
@@ -37,11 +41,12 @@ interface ElementInfo {
 	id?: string;
 	classes: string[];
 	selector: string;
+	label: string;
 	text?: string;
 	html?: string;
 	attrs: Record<string, string>;
 	styles: Record<string, string>;
-	rect: { x: number; y: number; width: number; height: number };
+	rect: BoxRect;
 }
 
 const tell = (msg: Record<string, unknown>) => window.parent.postMessage(msg, "*");
@@ -49,134 +54,14 @@ const tell = (msg: Record<string, unknown>) => window.parent.postMessage(msg, "*
 let currentFile = "";
 let mode: ToolMode = "select";
 let selectedId: string | undefined;
-let hoveredEl: HTMLElement | SVGElement | undefined;
+let lastHoverId: string | undefined;
 let editingEl: HTMLElement | undefined;
 let editingOrigText = "";
-let pins: PinMarker[] = [];
-let blobUrls: string[] = [];
+let pinNodeIds: string[] = [];
 
-// ---- Shadow-DOM Overlay (isolated from the design's CSS) ---------------------------------------
-
-const overlayHost = document.createElement("div");
-overlayHost.setAttribute("data-pine-overlay", "1");
-overlayHost.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
-const shadow = overlayHost.attachShadow({ mode: "closed" });
-
-const overlayStyle = document.createElement("style");
-overlayStyle.textContent = `
-	:host { all: initial; }
-	.box {
-		position: fixed;
-		box-sizing: border-box;
-		pointer-events: none;
-		display: none;
-	}
-	.hover {
-		border: 1.5px dashed #0ea5e9;
-		background: rgba(14, 165, 233, 0.06);
-	}
-	.select {
-		border: 2px solid #2563eb;
-		background: rgba(37, 99, 235, 0.05);
-	}
-	.select.pulse {
-		animation: pine-pulse 0.7s ease-out;
-	}
-	@keyframes pine-pulse {
-		0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.55); }
-		100% { box-shadow: 0 0 0 12px rgba(37, 99, 235, 0); }
-	}
-	.tag {
-		position: absolute;
-		left: -2px;
-		top: -22px;
-		padding: 2px 6px;
-		border-radius: 4px;
-		font: 600 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
-		white-space: nowrap;
-		color: #fff;
-		background: #2563eb;
-		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-	}
-	.hover .tag {
-		background: #0284c7;
-		top: -20px;
-	}
-	.handle {
-		position: absolute;
-		width: 8px;
-		height: 8px;
-		border-radius: 2px;
-		background: #ffffff;
-		border: 1.5px solid #2563eb;
-		box-sizing: border-box;
-		pointer-events: auto;
-	}
-	.handle.e { right: -5px; top: calc(50% - 4px); cursor: ew-resize; }
-	.handle.s { bottom: -5px; left: calc(50% - 4px); cursor: ns-resize; }
-	.handle.se { right: -5px; bottom: -5px; cursor: nwse-resize; }
-	.pins {
-		position: fixed;
-		inset: 0;
-		pointer-events: none;
-	}
-	.pin {
-		position: fixed;
-		transform: translate(-50%, -50%);
-		min-width: 22px;
-		height: 22px;
-		padding: 0 5px;
-		border-radius: 999px;
-		border: 2px solid #ffffff;
-		background: #f59e0b;
-		color: #18181b;
-		font: 700 11px/18px system-ui, -apple-system, sans-serif;
-		text-align: center;
-		box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
-		pointer-events: auto;
-		cursor: pointer;
-		user-select: none;
-	}
-	.pin.active {
-		background: #2563eb;
-		color: #ffffff;
-		transform: translate(-50%, -50%) scale(1.15);
-	}
-`;
-
-const hoverBox = document.createElement("div");
-hoverBox.className = "box hover";
-const hoverTag = document.createElement("div");
-hoverTag.className = "tag";
-hoverBox.appendChild(hoverTag);
-
-const selectBox = document.createElement("div");
-selectBox.className = "box select";
-const selectTag = document.createElement("div");
-selectTag.className = "tag";
-selectBox.appendChild(selectTag);
-
-const handleE = document.createElement("div");
-handleE.className = "handle e";
-handleE.dataset.dir = "e";
-const handleS = document.createElement("div");
-handleS.className = "handle s";
-handleS.dataset.dir = "s";
-const handleSE = document.createElement("div");
-handleSE.className = "handle se";
-handleSE.dataset.dir = "se";
-selectBox.append(handleE, handleS, handleSE);
-
-const pinsLayer = document.createElement("div");
-pinsLayer.className = "pins";
-
-shadow.append(overlayStyle, hoverBox, selectBox, pinsLayer);
-
-function ensureOverlay() {
-	if (!document.documentElement.contains(overlayHost)) {
-		document.documentElement.appendChild(overlayHost);
-	}
-}
+// Persistent asset blob cache keyed by relative path so edits that don't touch images/fonts
+// keep the exact same blob URLs (eliminating image flicker and redundant base64 decoding).
+const blobCache = new Map<string, { mime: string; data: string; url: string }>();
 
 // ---- Element inspection helpers ----------------------------------------------------------------
 
@@ -189,13 +74,32 @@ const findEl = (nodeId: string | undefined): HTMLElement | SVGElement | undefine
 function designTarget(raw: EventTarget | null): HTMLElement | SVGElement | undefined {
 	let cur = raw instanceof Node ? raw : null;
 	while (cur) {
-		if (cur === overlayHost) return undefined;
 		if ((cur instanceof HTMLElement || cur instanceof SVGElement) && cur.hasAttribute("data-pine-id")) {
 			return cur;
 		}
 		cur = cur.parentNode;
 	}
 	return undefined;
+}
+
+function elementAt(x: number, y: number): HTMLElement | SVGElement | undefined {
+	const raw = document.elementFromPoint(x - window.scrollX, y - window.scrollY);
+	return designTarget(raw);
+}
+
+function rectOf(el: Element): BoxRect {
+	const r = el.getBoundingClientRect();
+	return {
+		x: r.left + window.scrollX,
+		y: r.top + window.scrollY,
+		width: r.width,
+		height: r.height,
+	};
+}
+
+function labelOf(el: Element, rect: BoxRect): string {
+	const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean)[0] : "";
+	return `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : cls ? `.${cls}` : ""} · ${Math.round(rect.width)}×${Math.round(rect.height)}`;
 }
 
 function selectorFor(el: Element): string {
@@ -234,7 +138,7 @@ function describeElement(el: HTMLElement | SVGElement): ElementInfo {
 	const tag = el.tagName.toLowerCase();
 	const id = el.id ? el.id.slice(0, 120) : undefined;
 	const classes = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 30) : [];
-	const r = el.getBoundingClientRect();
+	const rect = rectOf(el);
 	const cs = getComputedStyle(el);
 	const styles: Record<string, string> = {
 		color: rgbToHex(cs.color),
@@ -252,8 +156,8 @@ function describeElement(el: HTMLElement | SVGElement): ElementInfo {
 		opacity: cs.opacity,
 		display: cs.display,
 		gap: cs.gap,
-		width: `${Math.round(r.width)}px`,
-		height: `${Math.round(r.height)}px`,
+		width: `${Math.round(rect.width)}px`,
+		height: `${Math.round(rect.height)}px`,
 	};
 	const attrs: Record<string, string> = {};
 	for (const k of ["id", "class", "style", "href", "src", "alt", "title", "placeholder", "type", "role"]) {
@@ -271,81 +175,40 @@ function describeElement(el: HTMLElement | SVGElement): ElementInfo {
 		...(id ? { id } : {}),
 		classes,
 		selector: selectorFor(el),
+		label: labelOf(el, rect),
 		...(text ? { text } : {}),
 		...(html ? { html } : {}),
 		attrs,
 		styles,
-		rect: { x: Math.round(r.left + window.scrollX), y: Math.round(r.top + window.scrollY), width: Math.round(r.width), height: Math.round(r.height) },
+		rect: {
+			x: Math.round(rect.x),
+			y: Math.round(rect.y),
+			width: Math.round(rect.width),
+			height: Math.round(rect.height),
+		},
 	};
 }
 
-// ---- Overlay layout ----------------------------------------------------------------------------
-
-function placeBox(box: HTMLDivElement, tagEl: HTMLDivElement, el: HTMLElement | SVGElement | undefined) {
-	if (!el || mode === "preview" || !document.contains(el)) {
-		box.style.display = "none";
-		return;
+function measurePinRects(ids: string[]): Record<string, BoxRect> {
+	const out: Record<string, BoxRect> = {};
+	for (const id of ids) {
+		const el = findEl(id);
+		if (el) out[id] = rectOf(el);
 	}
-	const r = el.getBoundingClientRect();
-	if (r.width === 0 && r.height === 0) {
-		box.style.display = "none";
-		return;
-	}
-	box.style.display = "block";
-	box.style.left = `${r.left}px`;
-	box.style.top = `${r.top}px`;
-	box.style.width = `${r.width}px`;
-	box.style.height = `${r.height}px`;
-	const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean)[0] : "";
-	const label = `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : cls ? `.${cls}` : ""} · ${Math.round(r.width)}×${Math.round(r.height)}`;
-	tagEl.textContent = label;
-	tagEl.style.top = r.top < 24 ? `${r.height + 4}px` : "-22px";
+	return out;
 }
 
-function renderPins() {
-	pinsLayer.textContent = "";
-	if (mode === "preview" || !pins.length) return;
-	for (const p of pins) {
-		const el = findEl(p.nodeId);
-		let px = p.x - window.scrollX;
-		let py = p.y - window.scrollY;
-		if (el) {
-			const r = el.getBoundingClientRect();
-			px = r.right - 6;
-			py = r.top + 6;
-		}
-		const btn = document.createElement("button");
-		btn.type = "button";
-		btn.className = p.active ? "pin active" : "pin";
-		btn.textContent = String(p.num);
-		btn.title = p.note;
-		btn.style.left = `${Math.max(12, Math.min(window.innerWidth - 12, px))}px`;
-		btn.style.top = `${Math.max(12, Math.min(window.innerHeight - 12, py))}px`;
-		btn.addEventListener("click", (e) => {
-			e.preventDefault();
-			e.stopPropagation();
-			tell({ type: "pin-click", pinId: p.id });
-		});
-		pinsLayer.appendChild(btn);
-	}
-}
-
-function syncOverlays(pulse = false) {
-	ensureOverlay();
+function emitRects() {
 	const selEl = findEl(selectedId);
-	placeBox(selectBox, selectTag, selEl);
-	if (pulse && selEl) {
-		selectBox.classList.remove("pulse");
-		void selectBox.offsetWidth;
-		selectBox.classList.add("pulse");
-	}
-	placeBox(hoverBox, hoverTag, hoveredEl && hoveredEl !== selEl ? hoveredEl : undefined);
-	const showHandles = mode === "select" && Boolean(selEl) && !editingEl;
-	for (const h of [handleE, handleS, handleSE]) h.style.display = showHandles ? "block" : "none";
-	renderPins();
+	const selRect = selEl ? rectOf(selEl) : null;
+	tell({
+		type: "rects",
+		selected: selEl && selRect ? { nodeId: selectedId, rect: selRect, label: labelOf(selEl, selRect) } : null,
+		pinRects: measurePinRects(pinNodeIds),
+	});
 }
 
-// ---- Inline text editing & drag resize ---------------------------------------------------------
+// ---- Inline text editing -----------------------------------------------------------------------
 
 function finishInlineEdit(commit: boolean) {
 	if (!editingEl) return;
@@ -355,12 +218,13 @@ function finishInlineEdit(commit: boolean) {
 	el.contentEditable = "false";
 	el.style.outline = "";
 	editingEl = undefined;
+	tell({ type: "editing", active: false });
 	if (commit && nodeId && nextText !== editingOrigText) {
 		tell({ type: "text-edit", nodeId, text: nextText });
 	} else if (!commit) {
 		el.textContent = editingOrigText;
 	}
-	syncOverlays();
+	emitRects();
 }
 
 function startInlineEdit(el: HTMLElement) {
@@ -370,6 +234,7 @@ function startInlineEdit(el: HTMLElement) {
 	editingOrigText = (el.innerText ?? "").replace(/\r/g, "");
 	el.contentEditable = "true";
 	el.style.outline = "2px solid #2563eb";
+	tell({ type: "editing", active: true, nodeId: el.getAttribute("data-pine-id") ?? "" });
 	el.focus();
 	const sel = window.getSelection();
 	if (sel) {
@@ -378,113 +243,9 @@ function startInlineEdit(el: HTMLElement) {
 		sel.removeAllRanges();
 		sel.addRange(range);
 	}
-	syncOverlays();
 }
 
-let resizing: { el: HTMLElement | SVGElement; nodeId: string; dir: string; startX: number; startY: number; startW: number; startH: number } | undefined;
-
-for (const h of [handleE, handleS, handleSE]) {
-	h.addEventListener("pointerdown", (e: PointerEvent) => {
-		const el = findEl(selectedId);
-		if (!el || mode !== "select") return;
-		e.preventDefault();
-		e.stopPropagation();
-		const r = el.getBoundingClientRect();
-		resizing = { el, nodeId: selectedId!, dir: h.dataset.dir ?? "se", startX: e.clientX, startY: e.clientY, startW: r.width, startH: r.height };
-		(e.target as HTMLElement).setPointerCapture(e.pointerId);
-	});
-	h.addEventListener("pointermove", (e: PointerEvent) => {
-		if (!resizing) return;
-		const dx = e.clientX - resizing.startX;
-		const dy = e.clientY - resizing.startY;
-		if (resizing.dir === "e" || resizing.dir === "se") {
-			resizing.el.style.width = `${Math.max(16, Math.round(resizing.startW + dx))}px`;
-		}
-		if (resizing.dir === "s" || resizing.dir === "se") {
-			resizing.el.style.height = `${Math.max(16, Math.round(resizing.startH + dy))}px`;
-		}
-		syncOverlays();
-	});
-	h.addEventListener("pointerup", (e: PointerEvent) => {
-		if (!resizing) return;
-		const r = resizing.el.getBoundingClientRect();
-		const done = resizing;
-		resizing = undefined;
-		try {
-			(e.target as HTMLElement).releasePointerCapture(e.pointerId);
-		} catch {}
-		tell({
-			type: "resize",
-			nodeId: done.nodeId,
-			...(done.dir === "e" || done.dir === "se" ? { width: `${Math.round(r.width)}px` } : {}),
-			...(done.dir === "s" || done.dir === "se" ? { height: `${Math.round(r.height)}px` } : {}),
-		});
-		syncOverlays();
-	});
-}
-
-// ---- Document event listeners ------------------------------------------------------------------
-
-document.addEventListener(
-	"mousemove",
-	(e) => {
-		if (mode === "preview" || resizing || editingEl) return;
-		const target = designTarget(e.target);
-		if (target !== hoveredEl) {
-			hoveredEl = target;
-			syncOverlays();
-		}
-	},
-	true,
-);
-
-document.addEventListener(
-	"mouseleave",
-	() => {
-		if (hoveredEl) {
-			hoveredEl = undefined;
-			syncOverlays();
-		}
-	},
-	true,
-);
-
-document.addEventListener(
-	"click",
-	(e) => {
-		if (mode === "preview") return;
-		if (editingEl && e.target instanceof Node && editingEl.contains(e.target)) return;
-		if (editingEl) finishInlineEdit(true);
-		const target = designTarget(e.target);
-		if (!target) return;
-		// Keep links and form submissions from navigating inside the artboard frame.
-		e.preventDefault();
-		e.stopPropagation();
-		const info = describeElement(target);
-		selectedId = info.nodeId;
-		syncOverlays();
-		if (mode === "annotate") {
-			tell({ type: "pin-at", x: Math.round(e.clientX + window.scrollX), y: Math.round(e.clientY + window.scrollY), selection: info });
-		} else {
-			tell({ type: "selected", selection: info });
-		}
-	},
-	true,
-);
-
-document.addEventListener(
-	"dblclick",
-	(e) => {
-		if (mode !== "select") return;
-		const target = designTarget(e.target);
-		if (!(target instanceof HTMLElement)) return;
-		e.preventDefault();
-		e.stopPropagation();
-		selectedId = target.getAttribute("data-pine-id") ?? undefined;
-		startInlineEdit(target);
-	},
-	true,
-);
+// ---- Document event listeners (active during inline text edit or preview mode) -----------------
 
 document.addEventListener(
 	"keydown",
@@ -507,18 +268,6 @@ document.addEventListener(
 				return;
 			}
 		}
-		if (mode === "preview" || !selectedId) return;
-		if (e.key === "Escape") {
-			selectedId = undefined;
-			tell({ type: "selected", selection: null });
-			syncOverlays();
-		} else if (e.key === "Backspace" || e.key === "Delete") {
-			e.preventDefault();
-			tell({ type: "context-action", action: "delete", nodeId: selectedId });
-		} else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") {
-			e.preventDefault();
-			tell({ type: "context-action", action: "duplicate", nodeId: selectedId });
-		}
 	},
 	true,
 );
@@ -531,10 +280,21 @@ document.addEventListener(
 	true,
 );
 
-window.addEventListener("blur", () => tell({ type: "space", held: false }));
+window.addEventListener("blur", () => {
+	tell({ type: "space", held: false });
+	if (editingEl) finishInlineEdit(true);
+});
 
-// Forward trackpad two-finger pan, pinch-to-zoom (ctrlKey/metaKey wheel & WebKit gesture events),
-// and middle-mouse drag so canvas navigation works seamlessly when the pointer is over the artboard.
+document.addEventListener(
+	"focusout",
+	(e) => {
+		if (editingEl && e.target === editingEl) finishInlineEdit(true);
+	},
+	true,
+);
+
+// Forward wheel/pinch/middle-drag in preview mode or while inline-editing text (in select/annotate
+// modes, the parent canvas interaction shield receives all wheel/pointer events directly).
 function canScrollInner(dx: number, dy: number): boolean {
 	const root = document.scrollingElement ?? document.documentElement;
 	if (!root) return false;
@@ -551,7 +311,6 @@ window.addEventListener(
 	"wheel",
 	(e) => {
 		const zoomGesture = e.ctrlKey || e.metaKey;
-		// In clean preview mode let internally overflowing artboards scroll before panning the canvas.
 		if (!zoomGesture && mode === "preview" && canScrollInner(e.deltaX, e.deltaY)) return;
 		e.preventDefault();
 		tell({
@@ -607,61 +366,6 @@ window.addEventListener(
 	{ passive: false, capture: true } as AddEventListenerOptions,
 );
 
-let middlePan: { pointerId: number; lastX: number; lastY: number } | undefined;
-window.addEventListener(
-	"pointerdown",
-	(e) => {
-		if (e.button !== 1) return;
-		e.preventDefault();
-		middlePan = { pointerId: e.pointerId, lastX: e.screenX, lastY: e.screenY };
-		try {
-			document.documentElement.setPointerCapture(e.pointerId);
-		} catch {}
-	},
-	true,
-);
-window.addEventListener(
-	"pointermove",
-	(e) => {
-		if (!middlePan || e.pointerId !== middlePan.pointerId) return;
-		const dx = e.screenX - middlePan.lastX;
-		const dy = e.screenY - middlePan.lastY;
-		middlePan.lastX = e.screenX;
-		middlePan.lastY = e.screenY;
-		if (dx || dy) tell({ type: "pan-delta", dx, dy });
-	},
-	true,
-);
-window.addEventListener(
-	"pointerup",
-	(e) => {
-		if (!middlePan || e.pointerId !== middlePan.pointerId) return;
-		try {
-			document.documentElement.releasePointerCapture(e.pointerId);
-		} catch {}
-		middlePan = undefined;
-	},
-	true,
-);
-window.addEventListener(
-	"pointercancel",
-	(e) => {
-		if (middlePan && e.pointerId === middlePan.pointerId) middlePan = undefined;
-	},
-	true,
-);
-
-document.addEventListener(
-	"focusout",
-	(e) => {
-		if (editingEl && e.target === editingEl) finishInlineEdit(true);
-	},
-	true,
-);
-
-window.addEventListener("scroll", () => syncOverlays(), { passive: true });
-window.addEventListener("resize", () => syncOverlays(), { passive: true });
-
 // ---- Rendering documents into the sandboxed frame ----------------------------------------------
 
 function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
@@ -671,15 +375,26 @@ function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
 	return out;
 }
 
-function buildAssetUrls(file: string, assets: Record<string, { mime: string; data: string }>): Record<string, string> {
-	for (const u of blobUrls) URL.revokeObjectURL(u);
-	blobUrls = [];
+function buildAssetUrls(assets: Record<string, { mime: string; data: string }>): Record<string, string> {
+	// Revoke entries that are no longer referenced by the current bundle.
+	for (const [rel, cached] of blobCache) {
+		if (!(rel in assets)) {
+			URL.revokeObjectURL(cached.url);
+			blobCache.delete(rel);
+		}
+	}
 	const map: Record<string, string> = {};
 	// First pass: non-CSS assets (images, fonts).
 	for (const [rel, info] of Object.entries(assets)) {
 		if (rel.toLowerCase().endsWith(".css")) continue;
+		const prev = blobCache.get(rel);
+		if (prev && prev.data === info.data && prev.mime === info.mime) {
+			map[rel] = prev.url;
+			continue;
+		}
+		if (prev) URL.revokeObjectURL(prev.url);
 		const url = URL.createObjectURL(new Blob([base64ToBytes(info.data)], { type: info.mime }));
-		blobUrls.push(url);
+		blobCache.set(rel, { mime: info.mime, data: info.data, url });
 		map[rel] = url;
 	}
 	// Second pass: CSS files with relative url(...) rewritten to blob URLs.
@@ -687,11 +402,16 @@ function buildAssetUrls(file: string, assets: Record<string, { mime: string; dat
 		if (!rel.toLowerCase().endsWith(".css")) continue;
 		const rawCss = new TextDecoder().decode(base64ToBytes(info.data));
 		const rewritten = rewriteCssUrls(rawCss, rel, map);
+		const prev = blobCache.get(rel);
+		if (prev && prev.data === rewritten && prev.mime === "text/css; charset=utf-8") {
+			map[rel] = prev.url;
+			continue;
+		}
+		if (prev) URL.revokeObjectURL(prev.url);
 		const url = URL.createObjectURL(new Blob([rewritten], { type: "text/css; charset=utf-8" }));
-		blobUrls.push(url);
+		blobCache.set(rel, { mime: "text/css; charset=utf-8", data: rewritten, url });
 		map[rel] = url;
 	}
-	void file;
 	return map;
 }
 
@@ -700,29 +420,23 @@ function renderDocument(msg: Extract<InMsg, { type: "render" }>) {
 	currentFile = msg.file;
 	mode = msg.mode;
 	selectedId = msg.selectedId;
-	pins = msg.pins ?? [];
+	pinNodeIds = msg.pinNodeIds ?? [];
+	lastHoverId = undefined;
 	const scrollX = window.scrollX;
 	const scrollY = window.scrollY;
 
 	let html = msg.html;
 	const assets = msg.assets ?? {};
-	if (Object.keys(assets).length) {
-		const map = buildAssetUrls(msg.file, assets);
-		// Replace placeholder asset tokens `pine-asset://<path>` or relative paths rewritten by host.
-		for (const [rel, blobUrl] of Object.entries(map)) {
-			html = html.split(`pine-asset://${rel}`).join(blobUrl);
-		}
-	} else {
-		for (const u of blobUrls) URL.revokeObjectURL(u);
-		blobUrls = [];
+	const map = buildAssetUrls(assets);
+	for (const [rel, blobUrl] of Object.entries(map)) {
+		html = html.split(`pine-asset://${rel}`).join(blobUrl);
 	}
 
 	const parsed = new DOMParser().parseFromString(html, "text/html");
-	// Strip any residual scripts or inline event attributes as defense in depth (DESIGN_CSP also blocks them).
 	for (const s of parsed.querySelectorAll("script")) s.remove();
 
-	// Replace <head> styles & links cleanly.
-	for (const old of [...document.head.querySelectorAll("[data-pine-design-head]")]) old.remove();
+	// FOUC-free style swap: append new <head> styles/links BEFORE removing previous ones.
+	const prevHead = [...document.head.querySelectorAll("[data-pine-design-head]")];
 	for (const child of [...parsed.head.children]) {
 		const tag = child.tagName.toLowerCase();
 		if (tag === "style" || tag === "link") {
@@ -738,21 +452,26 @@ function renderDocument(msg: Extract<InMsg, { type: "render" }>) {
 		if (!attr.name.toLowerCase().startsWith("on")) document.body.setAttribute(attr.name, attr.value);
 	}
 	document.body.replaceChildren(...[...parsed.body.childNodes].map((n) => document.importNode(n, true)));
-	document.body.style.cursor = mode === "annotate" ? "crosshair" : "";
+	for (const old of prevHead) old.remove();
 	window.scrollTo(scrollX, scrollY);
 
-	ensureOverlay();
-	syncOverlays();
-
-	// If a node is selected, send refreshed computed styles & rect back to the inspector.
 	const selEl = findEl(selectedId);
 	if (selEl) tell({ type: "selected", selection: describeElement(selEl), silent: true });
+	const selRect = selEl ? rectOf(selEl) : null;
 	tell({
 		type: "rendered",
 		file: currentFile,
 		scrollWidth: document.documentElement.scrollWidth,
 		scrollHeight: document.documentElement.scrollHeight,
+		selected: selEl && selRect ? { nodeId: selectedId, rect: selRect, label: labelOf(selEl, selRect) } : null,
+		pinRects: measurePinRects(pinNodeIds),
 	});
+	// Re-measure once webfonts finish loading in case typography shifts element rects.
+	if (document.fonts?.ready) {
+		void document.fonts.ready.then(() => {
+			if (currentFile === msg.file) emitRects();
+		});
+	}
 }
 
 window.addEventListener("message", (e: MessageEvent<InMsg>) => {
@@ -761,22 +480,94 @@ window.addEventListener("message", (e: MessageEvent<InMsg>) => {
 	if (!m || typeof m !== "object") return;
 	if (m.type === "render") {
 		renderDocument(m);
-	} else if (m.type === "select") {
+		return;
+	}
+	if (m.type === "select") {
 		selectedId = m.nodeId;
 		const el = findEl(selectedId);
 		if (el && m.scroll) el.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
-		syncOverlays(Boolean(m.scroll));
-		tell({ type: "selected", selection: el ? describeElement(el) : null, silent: true });
-	} else if (m.type === "mode") {
+		tell({ type: "selected", selection: el ? describeElement(el) : null, silent: true, pulse: Boolean(m.scroll) });
+		return;
+	}
+	if (m.type === "mode") {
 		mode = m.mode;
 		if (mode !== "select") finishInlineEdit(true);
-		document.body.style.cursor = mode === "annotate" ? "crosshair" : "";
-		syncOverlays();
-	} else if (m.type === "pins") {
-		pins = m.pins;
-		syncOverlays();
+		return;
+	}
+	if (m.type === "hover") {
+		if (mode === "preview" || editingEl) return;
+		const el = elementAt(m.x, m.y);
+		const id = el?.getAttribute("data-pine-id") ?? undefined;
+		if (id === lastHoverId) return;
+		lastHoverId = id;
+		if (!el || id === selectedId) {
+			tell({ type: "hovered", target: null });
+			return;
+		}
+		const rect = rectOf(el);
+		tell({ type: "hovered", target: rect.width > 0 || rect.height > 0 ? { nodeId: id, rect, label: labelOf(el, rect) } : null });
+		return;
+	}
+	if (m.type === "hover-clear") {
+		if (lastHoverId !== undefined) {
+			lastHoverId = undefined;
+			tell({ type: "hovered", target: null });
+		}
+		return;
+	}
+	if (m.type === "pick") {
+		if (editingEl) finishInlineEdit(true);
+		const el = elementAt(m.x, m.y);
+		if (!el) {
+			selectedId = undefined;
+			tell({ type: "selected", selection: null });
+			return;
+		}
+		const info = describeElement(el);
+		selectedId = info.nodeId;
+		lastHoverId = undefined;
+		if (m.annotate) {
+			tell({ type: "pin-at", x: Math.round(m.x), y: Math.round(m.y), selection: info });
+		} else {
+			tell({ type: "selected", selection: info });
+		}
+		return;
+	}
+	if (m.type === "dblclick") {
+		if (mode !== "select") return;
+		const el = elementAt(m.x, m.y);
+		if (!(el instanceof HTMLElement)) return;
+		selectedId = el.getAttribute("data-pine-id") ?? undefined;
+		tell({ type: "selected", selection: describeElement(el), silent: true });
+		startInlineEdit(el);
+		return;
+	}
+	if (m.type === "resize-preview") {
+		const el = findEl(m.nodeId);
+		if (!el) return;
+		if (m.width !== undefined) el.style.width = m.width;
+		if (m.height !== undefined) el.style.height = m.height;
+		const rect = rectOf(el);
+		tell({ type: "selected-rect", nodeId: m.nodeId, rect, label: labelOf(el, rect) });
+		return;
+	}
+	if (m.type === "resize-commit") {
+		const el = findEl(m.nodeId);
+		if (!el) return;
+		const rect = rectOf(el);
+		tell({
+			type: "resize",
+			nodeId: m.nodeId,
+			...(m.width !== undefined ? { width: `${Math.round(rect.width)}px` } : {}),
+			...(m.height !== undefined ? { height: `${Math.round(rect.height)}px` } : {}),
+		});
+		return;
+	}
+	if (m.type === "measure") {
+		if (m.selectedId !== undefined) selectedId = m.selectedId;
+		if (m.pinNodeIds) pinNodeIds = m.pinNodeIds;
+		emitRects();
 	}
 });
 
-ensureOverlay();
 tell({ type: "booted" });
