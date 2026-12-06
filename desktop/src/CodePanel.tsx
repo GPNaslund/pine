@@ -937,18 +937,18 @@ export function CodePanel({ tab }: { tab: Tab }) {
 			onClose={() => store.close("code")}
 			bar={
 				<>
-					{/* What is always there first, in the order it is used: the folder (Files, Changes), what ran (Output, the
-					    owner's Terminal, the agent's Browser), then the agent. After them the two that are there only while they hold something,
-					    with their number, so that the others never move. In a narrow panel the row scrolls sideways, and fades
-					    where it is cut. The padding is the room for the line under the tab in front, which stock draws below the list. */}
+					{/* What is always there first, in the order it is used: the folder (Changes, Files), the owner's Terminal,
+					    the agent's Browser and Design canvas, then tool Output and the Agent. After them the two that are there
+					    only while they hold something, with their number, so that the others never move. In a narrow panel the
+					    row scrolls sideways, and fades where it is cut. The padding is the room for the line under the tab in
+					    front, which stock draws below the list. */}
 					<ScrollArea className="flex min-w-0 flex-initial flex-col *:data-[slot=scroll-area-viewport]:scroll-fade-x">
 					<ScrollContent className="min-w-fit pb-1.5">
 					{/* Last turn is a range of Changes, chosen inside that view: one tab for both. */}
 					<Tabs value={view === "turn" ? "changes" : view} onValueChange={(v) => setView(v as CodeView)}>
 						<TabsList variant="line" activateOnFocus>
-							<TabsTrigger value="files" data-view="files">Files</TabsTrigger>
 							<TabsTrigger value="changes" data-view="changes">Changes</TabsTrigger>
-							<TabsTrigger value="output" data-view="output">Output</TabsTrigger>
+							<TabsTrigger value="files" data-view="files">Files</TabsTrigger>
 							{/* A shell of this computer: a conversation of another machine's pine does not work here. */}
 							{store.remote ? null : <TabsTrigger value="terminal" data-view="terminal">Terminal</TabsTrigger>}
 							<TabsTrigger value="browser" data-view="browser">Browser</TabsTrigger>
@@ -956,6 +956,7 @@ export function CodePanel({ tab }: { tab: Tab }) {
 								Design
 								{tab.design.pins.length ? <Badge variant="secondary">{tab.design.pins.length}</Badge> : null}
 							</TabsTrigger>
+							<TabsTrigger value="output" data-view="output">Output</TabsTrigger>
 							<TabsTrigger value="agent" data-view="agent">Agent</TabsTrigger>
 							{/* Only while a command of the conversation's is still running, or the owner asked for the tab. */}
 							{tab.programs.length || view === "running" ? (
