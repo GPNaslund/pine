@@ -29,10 +29,18 @@ function back(leave: () => void): void {
 	(doc.activeElement ?? doc.body)?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
 }
 
+/** The mobile page's bridge, plus the one-shot handoff of the state read during install. */
+export type MobileBridge = PageBridge & {
+	/** Seed the `AppState` read during install (`install.ts`) for synchronous frame-1 hydration and one-shot reuse by `state()`. */
+	seedState(first: AppState): void;
+};
+
 /** The page's bridge, on the plugin it is given (Capacitor's in the app, a fake in the tests), for the phone's system. */
-export function mobileBridge(plugin: PinePlugin, platform: Platform): PageBridge {
+export function mobileBridge(plugin: PinePlugin, platform: Platform): MobileBridge {
 	// The page's preferences and the machines, as the plugin last gave them.
 	let prefs: Prefs = { ...DEFAULTS, hosts: [] };
+	let seeded: AppState | undefined;
+	let stateCalls = 0;
 
 	// The system bars take the color and the kind of the theme the page draws, as Electron's window
 	// does (main.ts): no white bands around a dark page. A plugin that cannot paint them changes nothing else.
@@ -89,11 +97,24 @@ export function mobileBridge(plugin: PinePlugin, platform: Platform): PageBridge
 		onTermData: never,
 		onTermExit: never,
 		onTermRun: never,
+		get initialState() {
+			return seeded;
+		},
+		seedState(first: AppState) {
+			if (stateCalls <= 1 && !seeded) seeded = first;
+		},
 		state: async (): Promise<AppState> => {
+			stateCalls++;
+			if (seeded) {
+				const first = seeded;
+				seeded = undefined;
+				return first;
+			}
 			const [s] = await Promise.all([plugin.state(), load()]);
 			canNearby = s.canPairNearby === true;
 			bars(prefs.look);
-			return { state: s.state, connected: s.connected, home: s.state.status === "ready" ? s.state.home : undefined, prefs: { ...prefs }, platform, focused: true, updates: false, versions: { app: s.version, electron: "none" }, local: false, canPair: s.canPair === true };
+			const state = s.state.status === "starting" && !s.state.host && !s.state.pairing && prefs.use ? { status: "starting" as const, host: prefs.use } : s.state;
+			return { state, connected: s.connected, home: state.status === "ready" ? state.home : undefined, prefs: { ...prefs }, platform, focused: true, updates: false, versions: { app: s.version, electron: "none" }, local: false, canPair: s.canPair === true };
 		},
 		// As Electron's `send`, nothing to wait for: a plugin that cannot start says so as a connection that failed.
 		ready: () =>
