@@ -266,7 +266,7 @@ export function sanitizeSelection(raw: unknown): DesignSelection | undefined {
 	const text = cleanBlock(r.text, 600) || undefined;
 	const html = cleanBlock(r.html, 1600) || undefined;
 	const attrs = cleanRecord(r.attrs, 24, 300);
-	const styles = cleanRecord(r.styles, 40, 200);
+	const styles = cleanRecord(r.styles, 80, 300);
 	const rect = cleanRect(r.rect);
 	return { file, ...(nodeId ? { nodeId } : {}), tag, ...(id ? { id } : {}), classes, selector, ...(lines ? { lines } : {}), ...(text ? { text } : {}), ...(html ? { html } : {}), ...(attrs ? { attrs } : {}), ...(styles ? { styles } : {}), ...(rect ? { rect } : {}), source };
 }

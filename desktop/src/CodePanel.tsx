@@ -993,7 +993,7 @@ export function CodePanel({ tab }: { tab: Tab }) {
 			) : view === "browser" ? (
 				<BrowserView tab={tab} />
 			) : view === "design" ? (
-				<DesignPanel tab={tab} />
+				<DesignPanel key={tab.key} tab={tab} />
 			) : view === "terminal" ? (
 				store.remote ? <Empty><EmptyHeader><EmptyMedia variant="icon"><SquareTerminalIcon /></EmptyMedia><EmptyTitle>No terminal here</EmptyTitle><EmptyDescription>The terminal is a shell on this computer, but this conversation works on {store.remote}. Open a terminal there with ssh.</EmptyDescription></EmptyHeader></Empty> : <TerminalView tab={tab} />
 			) : (

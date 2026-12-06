@@ -162,3 +162,34 @@ test("workspace and frame CRUD, folder import validation, and clearing stale sel
 	assert.equal(tab.design.workspace, second.workspace.slug);
 	assert.equal(tab.design.selection, undefined, "stale selection cleared when switching workspaces");
 });
+
+test("switching between a session without a design and back restores the last active workspace", async (t) => {
+	const p = await openPage({ agents: { main: {} } });
+	t.after(() => p.close());
+
+	const tabA = p.tab();
+	await p.until(() => tabA.loaded, "tabA loaded");
+
+	const { api } = await p.load<typeof import("../../src/api.ts")>("api.ts");
+	const created = await api.createDesignWorkspace(tabA.agent, { name: "Session Restore", preset: "flyer-a4" });
+	const firstFile = created.workspace.frames[0].file;
+
+	await p.store.openDesign(tabA, created.workspace.slug, firstFile);
+	assert.equal(tabA.design.workspace, created.workspace.slug);
+
+	// Open a second tab without any design workspace and switch to it.
+	await p.store.openTab(tabA.agent, "no-design-tab", true, true, undefined, true);
+	const tabB = p.tab();
+	assert.notEqual(tabB.session, tabA.session);
+	assert.equal(tabB.design.workspace, undefined, "tab without a design starts with an empty canvas");
+
+	// Switch back to tabA: its last active workspace is still loaded.
+	p.store.activate(tabA);
+	await p.until(() => p.tab().session === tabA.session && p.tab().design.workspace === created.workspace.slug, "tabA restored active workspace");
+
+	// Closing and reopening tabA from the daemon (/open) also restores its last active workspace.
+	const savedSession = tabA.session;
+	p.store.closeTab(tabA);
+	await p.store.openTab(tabB.agent, savedSession, true, true);
+	await p.until(() => p.tab().session === savedSession && p.tab().loaded && p.tab().design.workspace === created.workspace.slug, "reopened session loaded last active design workspace from /open");
+});

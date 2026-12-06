@@ -893,6 +893,7 @@ export interface OpenConversation {
 	todos: Todo[];
 	programs: Program[];
 	boards: BoardBrief[];
+	design?: DesignState;
 }
 
 export const api = {

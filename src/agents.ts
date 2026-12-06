@@ -2964,6 +2964,7 @@ export class AgentManager {
 			todos: this.todosOf(agentId, session),
 			programs: this.programsOf(agentId, session),
 			boards: this.boardsFor(agentId, session),
+			design: this.designOf(agentId, session),
 		};
 	}
 

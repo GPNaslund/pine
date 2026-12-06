@@ -3330,6 +3330,7 @@ export class Store extends Model {
 		if (tab.kind === "chat" && !options?.skipLiveFetch) {
 			void this.pollPrograms();
 			void this.refreshBoards(tab);
+			void this.refreshDesign(tab);
 		}
 		this.askNext();
 	}
@@ -3981,6 +3982,8 @@ export class Store extends Model {
 				tab.programsRead = true;
 				tab.boards = opened.boards ?? [];
 				tab.boardAsked = Date.now();
+				if (opened.design) tab.design = sanitizeDesignState(opened.design, EMPTY_DESIGN);
+				else if (tab === this.active) void this.refreshDesign(tab);
 				rawTodos = opened.todos ?? [];
 				return true;
 			},

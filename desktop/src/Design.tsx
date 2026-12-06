@@ -6,12 +6,14 @@
 // token editing, 8-handle resizing, frame dragging, and live pin/selection sync.
 import {
 	AlignCenterIcon,
+	AlignJustifyIcon,
 	AlignLeftIcon,
 	AlignRightIcon,
 	ArrowDownIcon,
 	ArrowUpIcon,
 	CheckIcon,
 	ChevronDownIcon,
+	ChevronRightIcon,
 	CopyIcon,
 	DownloadIcon,
 	EllipsisIcon,
@@ -19,6 +21,7 @@ import {
 	FilePlus2Icon,
 	FolderOpenIcon,
 	ImageIcon,
+	ItalicIcon,
 	LayersIcon,
 	Maximize2Icon,
 	MessageSquarePlusIcon,
@@ -33,20 +36,23 @@ import {
 	SendIcon,
 	ShieldAlertIcon,
 	SlidersHorizontalIcon,
+	StrikethroughIcon,
 	Trash2Icon,
+	UnderlineIcon,
 	Undo2Icon,
 	UploadIcon,
 	XIcon,
 	ZoomInIcon,
 	ZoomOutIcon,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { ScrollContent } from "@/components/scroll-content";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -60,14 +66,16 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { type Layout, usePanelRef } from "react-resizable-panels";
 import { cn } from "@/lib/utils";
 import {
 	DESIGN_IMAGE_RE,
@@ -84,6 +92,7 @@ import {
 	isDesignHtmlFile,
 	isDesignImageFile,
 	parseHtmlSource,
+	parseInlineStyle,
 	patchHtml,
 	selectorOf,
 } from "../../src/design.ts";
@@ -97,6 +106,31 @@ type InspectorTab = "style" | "layers" | "tokens" | "notes";
 const IMAGE_NODE_ID = "__frame__";
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 4;
+
+const INSPECTOR_WIDE_AT = 640;
+const INSPECTOR_W_DEFAULT = 288;
+const INSPECTOR_W_MIN = 220;
+const INSPECTOR_H_DEFAULT = 260;
+const INSPECTOR_H_MIN = 140;
+const INSPECTOR_W_KEY = "pine.design.inspectorW";
+const INSPECTOR_H_KEY = "pine.design.inspectorH";
+
+const readStoredPx = (key: string, min: number, fallback: number): number => {
+	try {
+		const n = Number(localStorage.getItem(key));
+		return Number.isFinite(n) && n >= min ? Math.round(n) : fallback;
+	} catch {
+		return fallback;
+	}
+};
+
+const writeStoredPx = (key: string, px: number) => {
+	try {
+		localStorage.setItem(key, String(Math.round(px)));
+	} catch {
+		// ignore storage errors in private contexts
+	}
+};
 
 interface BoxRect {
 	x: number;
@@ -132,18 +166,114 @@ const DISPLAY_ITEMS = [
 	{ label: "Flex", value: "flex" },
 	{ label: "Inline Flex", value: "inline-flex" },
 	{ label: "Grid", value: "grid" },
+	{ label: "Inline Grid", value: "inline-grid" },
 	{ label: "Inline Block", value: "inline-block" },
+	{ label: "Inline", value: "inline" },
 	{ label: "None", value: "none" },
+];
+
+const OVERFLOW_ITEMS = [
+	{ label: "Default", value: "" },
+	{ label: "Visible", value: "visible" },
+	{ label: "Hidden", value: "hidden" },
+	{ label: "Auto", value: "auto" },
+	{ label: "Scroll", value: "scroll" },
+	{ label: "Clip", value: "clip" },
+];
+
+const FLEX_WRAP_ITEMS = [
+	{ label: "Default", value: "" },
+	{ label: "No Wrap", value: "nowrap" },
+	{ label: "Wrap", value: "wrap" },
+	{ label: "Reverse", value: "wrap-reverse" },
+];
+
+const JUSTIFY_ITEMS = [
+	{ label: "Default", value: "" },
+	{ label: "Start", value: "flex-start" },
+	{ label: "Center", value: "center" },
+	{ label: "End", value: "flex-end" },
+	{ label: "Between", value: "space-between" },
+	{ label: "Around", value: "space-around" },
+	{ label: "Evenly", value: "space-evenly" },
+];
+
+const ALIGN_ITEMS = [
+	{ label: "Default", value: "" },
+	{ label: "Stretch", value: "stretch" },
+	{ label: "Start", value: "flex-start" },
+	{ label: "Center", value: "center" },
+	{ label: "End", value: "flex-end" },
+	{ label: "Baseline", value: "baseline" },
 ];
 
 const WEIGHT_ITEMS = [
 	{ label: "Default", value: "" },
+	{ label: "100 Thin", value: "100" },
+	{ label: "200 Extra Light", value: "200" },
 	{ label: "300 Light", value: "300" },
 	{ label: "400 Regular", value: "400" },
 	{ label: "500 Medium", value: "500" },
 	{ label: "600 Semibold", value: "600" },
 	{ label: "700 Bold", value: "700" },
 	{ label: "800 Extrabold", value: "800" },
+	{ label: "900 Black", value: "900" },
+];
+
+const TEXT_TRANSFORM_ITEMS = [
+	{ label: "None", value: "none" },
+	{ label: "Uppercase", value: "uppercase" },
+	{ label: "Lowercase", value: "lowercase" },
+	{ label: "Capitalize", value: "capitalize" },
+];
+
+const WHITE_SPACE_ITEMS = [
+	{ label: "Default", value: "" },
+	{ label: "Normal", value: "normal" },
+	{ label: "No Wrap", value: "nowrap" },
+	{ label: "Pre Wrap", value: "pre-wrap" },
+	{ label: "Pre Line", value: "pre-line" },
+];
+
+const BORDER_STYLE_ITEMS = [
+	{ label: "None", value: "none" },
+	{ label: "Solid", value: "solid" },
+	{ label: "Dashed", value: "dashed" },
+	{ label: "Dotted", value: "dotted" },
+	{ label: "Double", value: "double" },
+];
+
+const BLEND_MODE_ITEMS = [
+	{ label: "Normal", value: "normal" },
+	{ label: "Multiply", value: "multiply" },
+	{ label: "Screen", value: "screen" },
+	{ label: "Overlay", value: "overlay" },
+	{ label: "Darken", value: "darken" },
+	{ label: "Lighten", value: "lighten" },
+];
+
+const POSITION_ITEMS = [
+	{ label: "Static", value: "static" },
+	{ label: "Relative", value: "relative" },
+	{ label: "Absolute", value: "absolute" },
+	{ label: "Fixed", value: "fixed" },
+	{ label: "Sticky", value: "sticky" },
+];
+
+const OBJECT_FIT_ITEMS = [
+	{ label: "Default", value: "" },
+	{ label: "Cover", value: "cover" },
+	{ label: "Contain", value: "contain" },
+	{ label: "Fill", value: "fill" },
+	{ label: "None", value: "none" },
+	{ label: "Scale Down", value: "scale-down" },
+];
+
+const SHADOW_PRESETS: ReadonlyArray<{ label: string; value: string }> = [
+	{ label: "None", value: "none" },
+	{ label: "Sm", value: "0 1px 2px rgba(0,0,0,0.08)" },
+	{ label: "Md", value: "0 6px 16px rgba(0,0,0,0.12)" },
+	{ label: "Lg", value: "0 16px 36px rgba(0,0,0,0.18)" },
 ];
 
 const PRESET_ITEMS = DESIGN_PRESETS.map((p) => ({
@@ -212,24 +342,26 @@ function arrayBufferToBase64(buf: ArrayBuffer): string {
 function ColorInput({
 	label,
 	value,
+	clearable,
 	onLive,
 	onCommit,
 }: {
 	label: string;
 	value: string;
+	clearable?: boolean;
 	onLive?: (v: string) => void;
 	onCommit: (v: string) => void;
 }) {
 	const [draft, setDraft] = useState(value);
 	useEffect(() => setDraft(value), [value]);
 	return (
-		<div className="flex flex-col gap-1">
-			<Label className="text-xs text-muted-foreground">{label}</Label>
+		<div className="flex min-w-0 flex-col gap-1">
+			<Label className="text-[11px] font-normal text-muted-foreground">{label}</Label>
 			<div className="flex items-center gap-1.5">
 				<input
 					type="color"
 					aria-label={label}
-					className="size-7 shrink-0 cursor-pointer rounded border border-input bg-transparent p-0.5"
+					className="size-7 shrink-0 cursor-pointer rounded-md border border-input bg-transparent p-0.5"
 					value={isHexColor(draft) ? normalizeHex(draft) : "#000000"}
 					onChange={(e) => {
 						setDraft(e.target.value);
@@ -240,7 +372,7 @@ function ColorInput({
 				<Input
 					value={draft}
 					placeholder="#000000"
-					className="h-7 min-w-0 flex-1 font-mono text-xs"
+					className="h-7 min-w-0 flex-1 rounded-md font-mono text-xs md:text-xs"
 					onChange={(e) => {
 						setDraft(e.target.value);
 						onLive?.(e.target.value.trim());
@@ -248,6 +380,28 @@ function ColorInput({
 					onBlur={() => draft !== value && onCommit(draft.trim())}
 					onKeyDown={(e) => e.key === "Enter" && (e.currentTarget.blur(), onCommit(draft.trim()))}
 				/>
+				{clearable && draft && draft !== "transparent" ? (
+					<HoverTooltip>
+						<TooltipTrigger
+							render={
+								<Button
+									variant="ghost"
+									size="icon-xs"
+									className="size-7 shrink-0"
+									aria-label={`Clear ${label.toLowerCase()}`}
+									onClick={() => {
+										setDraft("transparent");
+										onLive?.("transparent");
+										onCommit("transparent");
+									}}
+								/>
+							}
+						>
+							<XIcon />
+						</TooltipTrigger>
+						<TooltipContent>Set transparent</TooltipContent>
+					</HoverTooltip>
+				) : null}
 			</div>
 		</div>
 	);
@@ -269,12 +423,12 @@ function PropInput({
 	const [draft, setDraft] = useState(value);
 	useEffect(() => setDraft(value), [value]);
 	return (
-		<div className="flex flex-col gap-1">
-			<Label className="text-xs text-muted-foreground">{label}</Label>
+		<div className="flex min-w-0 flex-col gap-1">
+			<Label className="text-[11px] font-normal text-muted-foreground">{label}</Label>
 			<Input
 				value={draft}
 				placeholder={placeholder}
-				className="h-7 font-mono text-xs"
+				className="h-7 w-full rounded-md font-mono text-xs md:text-xs"
 				onChange={(e) => {
 					setDraft(e.target.value);
 					onLive?.(e.target.value.trim());
@@ -283,6 +437,304 @@ function PropInput({
 				onKeyDown={(e) => e.key === "Enter" && (e.currentTarget.blur(), onCommit(draft.trim()))}
 			/>
 		</div>
+	);
+}
+
+function SelectField({
+	label,
+	items,
+	value,
+	minWidth = "min-w-44",
+	onChange,
+}: {
+	label: string;
+	items: ReadonlyArray<{ label: string; value: string }>;
+	value: string;
+	minWidth?: string;
+	onChange: (value: string) => void;
+}) {
+	const matched = items.some((it) => it.value === value) ? value : (items[0]?.value ?? "");
+	return (
+		<div className="flex min-w-0 flex-col gap-1">
+			<Label className="text-[11px] font-normal text-muted-foreground">{label}</Label>
+			<Select
+				items={items as Array<{ label: string; value: string }>}
+				value={matched}
+				onValueChange={(v) => v !== null && onChange(String(v))}
+			>
+				<SelectTrigger size="sm" className="h-7 w-full rounded-md text-xs">
+					<SelectValue className="block min-w-0 truncate" />
+				</SelectTrigger>
+				<SelectContent alignItemWithTrigger={false} align="start" className={cn("w-fit", minWidth)}>
+					<SelectGroup>
+						{items.map((it) => (
+							<SelectItem key={it.value || "__def"} value={it.value}>{it.label}</SelectItem>
+						))}
+					</SelectGroup>
+				</SelectContent>
+			</Select>
+		</div>
+	);
+}
+
+function InspectorSection({
+	title,
+	summary,
+	badge,
+	active,
+	defaultOpen = true,
+	open: controlledOpen,
+	onOpenChange,
+	children,
+}: {
+	title: string;
+	summary?: string;
+	badge?: string | number;
+	active?: boolean;
+	defaultOpen?: boolean;
+	open?: boolean;
+	onOpenChange?: (open: boolean) => void;
+	children: ReactNode;
+}) {
+	const [uncontrolled, setUncontrolled] = useState(defaultOpen);
+	const isOpen = controlledOpen ?? uncontrolled;
+	const setIsOpen = (next: boolean) => {
+		if (onOpenChange) onOpenChange(next);
+		else setUncontrolled(next);
+	};
+	return (
+		<Collapsible open={isOpen} onOpenChange={setIsOpen} className="flex flex-col gap-2">
+			<CollapsibleTrigger className="flex w-full items-center gap-1.5 py-0.5 text-left text-xs font-medium text-foreground transition-colors hover:text-foreground/80">
+				<ChevronRightIcon className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-90")} />
+				<span className="shrink-0">{title}</span>
+				{active ? <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden /> : null}
+				{badge !== undefined ? (
+					<Badge variant="secondary" className="h-4 px-1 font-mono text-[10px]">{badge}</Badge>
+				) : null}
+				{summary && !isOpen ? (
+					<span className="min-w-0 flex-1 truncate text-right font-mono text-[11px] font-normal text-muted-foreground">{summary}</span>
+				) : null}
+			</CollapsibleTrigger>
+			<CollapsibleContent className="flex flex-col gap-2">
+				{children}
+			</CollapsibleContent>
+		</Collapsible>
+	);
+}
+
+function OpacityInput({
+	value,
+	onLive,
+	onCommit,
+}: {
+	value: string;
+	onLive: (v: string) => void;
+	onCommit: (v: string) => void;
+}) {
+	const parsed = Number.parseFloat(value);
+	const pct = Number.isFinite(parsed) ? Math.round(Math.max(0, Math.min(1, parsed)) * 100) : 100;
+	const [draftPct, setDraftPct] = useState(pct);
+	useEffect(() => setDraftPct(pct), [pct]);
+	const toCss = (p: number) => String(Math.round(Math.max(0, Math.min(100, p))) / 100);
+	return (
+		<div className="flex min-w-0 flex-col gap-1.5">
+			<div className="flex items-center justify-between">
+				<Label className="text-[11px] font-normal text-muted-foreground">Opacity</Label>
+				<span className="font-mono text-[11px] text-muted-foreground">{draftPct}%</span>
+			</div>
+			<Slider
+				min={0}
+				max={100}
+				step={1}
+				value={draftPct}
+				onValueChange={(v) => {
+					const n = Array.isArray(v) ? v[0] : v;
+					setDraftPct(n);
+					onLive(toCss(n));
+				}}
+				onValueCommitted={(v) => {
+					const n = Array.isArray(v) ? v[0] : v;
+					onCommit(toCss(n));
+				}}
+			/>
+		</div>
+	);
+}
+
+function FourSideInput({
+	label,
+	shorthand,
+	sides,
+	placeholder,
+	onLive,
+	onCommit,
+}: {
+	label: string;
+	shorthand: string;
+	sides: ReadonlyArray<{ key: string; short: string; value: string }>;
+	placeholder: string;
+	onLive: (prop: string, v: string) => void;
+	onCommit: (styles: Record<string, string | null>) => void;
+}) {
+	const [expanded, setExpanded] = useState(false);
+	const propName = label.toLowerCase() === "radius" ? "border-radius" : label.toLowerCase();
+	const [draft, setDraft] = useState(shorthand);
+	useEffect(() => setDraft(shorthand), [shorthand]);
+	return (
+		<div className="flex min-w-0 flex-col gap-1">
+			<div className="flex items-center justify-between gap-1">
+				<Label className="text-[11px] font-normal text-muted-foreground">{label}</Label>
+				<button
+					type="button"
+					onClick={() => setExpanded((e) => !e)}
+					className="text-[10px] text-muted-foreground transition-colors hover:text-foreground"
+				>
+					{expanded ? "All" : "4 sides"}
+				</button>
+			</div>
+			{!expanded ? (
+				<Input
+					value={draft}
+					placeholder={placeholder}
+					className="h-7 w-full rounded-md font-mono text-xs md:text-xs"
+					onChange={(e) => {
+						setDraft(e.target.value);
+						onLive(propName, e.target.value.trim());
+					}}
+					onBlur={() => draft !== shorthand && onCommit({ [propName]: draft.trim() || null })}
+					onKeyDown={(e) => e.key === "Enter" && (e.currentTarget.blur(), onCommit({ [propName]: draft.trim() || null }))}
+				/>
+			) : (
+				<div className="grid grid-cols-2 gap-1.5">
+					{sides.map((s) => (
+						<PropInput
+							key={s.key}
+							label={s.short}
+							value={s.value}
+							placeholder={placeholder}
+							onLive={(v) => onLive(s.key, v)}
+							onCommit={(v) => onCommit({ [s.key]: v || null })}
+						/>
+					))}
+				</div>
+			)}
+		</div>
+	);
+}
+
+function InlineStylesEditor({
+	entries,
+	onLive,
+	onCommit,
+	onClearAll,
+}: {
+	entries: Array<[string, string]>;
+	onLive: (prop: string, value: string) => void;
+	onCommit: (styles: Record<string, string | null>) => void;
+	onClearAll: () => void;
+}) {
+	const [newProp, setNewProp] = useState("");
+	const [newVal, setNewVal] = useState("");
+	const addProp = () => {
+		const k = newProp.trim().toLowerCase();
+		const v = newVal.trim();
+		if (!k || !v) return;
+		onLive(k, v);
+		onCommit({ [k]: v });
+		setNewProp("");
+		setNewVal("");
+	};
+	return (
+		<div className="flex flex-col gap-2">
+			{entries.length ? (
+				<div className="flex flex-col gap-1.5">
+					{entries.map(([k, v]) => (
+						<div key={k} className="flex items-center gap-1">
+							<span className="w-24 shrink-0 truncate font-mono text-[11px] text-muted-foreground" title={k}>{k}</span>
+							<InlineStyleValue
+								prop={k}
+								value={v}
+								onLive={(next) => onLive(k, next)}
+								onCommit={(next) => onCommit({ [k]: next || null })}
+							/>
+							<Button
+								variant="ghost"
+								size="icon-xs"
+								className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
+								aria-label={`Remove ${k}`}
+								onClick={() => {
+									onLive(k, "");
+									onCommit({ [k]: null });
+								}}
+							>
+								<XIcon />
+							</Button>
+						</div>
+					))}
+				</div>
+			) : (
+				<p className="text-[11px] text-muted-foreground">No inline style overrides yet. Add any CSS property below.</p>
+			)}
+			<div className="flex items-center gap-1">
+				<Input
+					value={newProp}
+					onChange={(e) => setNewProp(e.target.value)}
+					placeholder="property"
+					className="h-7 min-w-0 flex-1 rounded-md font-mono text-xs md:text-xs"
+					onKeyDown={(e) => e.key === "Enter" && addProp()}
+				/>
+				<Input
+					value={newVal}
+					onChange={(e) => setNewVal(e.target.value)}
+					placeholder="value"
+					className="h-7 min-w-0 flex-1 rounded-md font-mono text-xs md:text-xs"
+					onKeyDown={(e) => e.key === "Enter" && addProp()}
+				/>
+				<Button
+					variant="outline"
+					size="icon-xs"
+					className="size-7 shrink-0"
+					aria-label="Add CSS property"
+					disabled={!newProp.trim() || !newVal.trim()}
+					onClick={addProp}
+				>
+					<PlusIcon />
+				</Button>
+			</div>
+			{entries.length > 1 ? (
+				<Button variant="ghost" size="xs" className="self-end text-[11px] text-muted-foreground" onClick={onClearAll}>
+					Reset inline styles
+				</Button>
+			) : null}
+		</div>
+	);
+}
+
+function InlineStyleValue({
+	prop,
+	value,
+	onLive,
+	onCommit,
+}: {
+	prop: string;
+	value: string;
+	onLive: (v: string) => void;
+	onCommit: (v: string) => void;
+}) {
+	const [draft, setDraft] = useState(value);
+	useEffect(() => setDraft(value), [value]);
+	return (
+		<Input
+			aria-label={prop}
+			value={draft}
+			className="h-6 min-w-0 flex-1 rounded-md px-1.5 font-mono text-[11px] md:text-[11px]"
+			onChange={(e) => {
+				setDraft(e.target.value);
+				onLive(e.target.value.trim());
+			}}
+			onBlur={() => draft !== value && onCommit(draft.trim())}
+			onKeyDown={(e) => e.key === "Enter" && (e.currentTarget.blur(), onCommit(draft.trim()))}
+		/>
 	);
 }
 
@@ -549,6 +1001,37 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	const canvasRef = useRef<HTMLDivElement | null>(null);
 	canvasRef.current = canvasEl;
 
+	// Track container width so the inspector switches smoothly between right (horizontal) and below (vertical) with a drag divider in both.
+	const [panelEl, setPanelEl] = useState<HTMLDivElement | null>(null);
+	const [inspectorWide, setInspectorWide] = useState(true);
+	const inspectorPanelRef = usePanelRef();
+	useEffect(() => {
+		if (!panelEl) return;
+		const update = () => setInspectorWide(panelEl.clientWidth >= INSPECTOR_WIDE_AT);
+		update();
+		const ro = new ResizeObserver(update);
+		ro.observe(panelEl);
+		return () => ro.disconnect();
+	}, [panelEl]);
+
+	const keepInspectorSize = useCallback(
+		(layout: Layout) => {
+			const panel = document.getElementById("design-inspector-panel");
+			const share = layout["design-inspector-panel"];
+			if (!panel?.parentElement || share === undefined) return;
+			const room = [...panel.parentElement.children]
+				.filter((el) => el.hasAttribute("data-panel"))
+				.reduce((sum, el) => sum + (inspectorWide ? el.getBoundingClientRect().width : el.getBoundingClientRect().height), 0);
+			const px = (share * room) / 100;
+			if (inspectorWide) {
+				if (px >= INSPECTOR_W_MIN) writeStoredPx(INSPECTOR_W_KEY, px);
+			} else if (px >= INSPECTOR_H_MIN) {
+				writeStoredPx(INSPECTOR_H_KEY, px);
+			}
+		},
+		[inspectorWide],
+	);
+
 	// Workspace list & active workspace state.
 	const [workspaces, setWorkspaces] = useState<DesignWorkspaceInfo[]>([]);
 	const [workspace, setWorkspace] = useState<DesignWorkspaceInfo>();
@@ -577,6 +1060,14 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	modeRef.current = mode;
 	const [inspectorOpen, setInspectorOpen] = useState(true);
 	const [inspectorTab, setInspectorTab] = useState<InspectorTab>("style");
+	const hasWorkspace = Boolean(workspace);
+	useEffect(() => {
+		if (!inspectorOpen || !hasWorkspace) return;
+		const target = inspectorWide
+			? readStoredPx(INSPECTOR_W_KEY, INSPECTOR_W_MIN, INSPECTOR_W_DEFAULT)
+			: readStoredPx(INSPECTOR_H_KEY, INSPECTOR_H_MIN, INSPECTOR_H_DEFAULT);
+		inspectorPanelRef.current?.resize(target);
+	}, [inspectorWide, inspectorOpen, hasWorkspace, inspectorPanelRef]);
 	const [inlineEditing, setInlineEditing] = useState(false);
 	const inlineEditingRef = useRef(false);
 	inlineEditingRef.current = inlineEditing;
@@ -681,8 +1172,10 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			}
 			const header = headerElsRef.current.get(f.file);
 			if (header) {
+				const w = Math.max(0, Math.round(f.width * zoom));
 				header.style.transform = `translate3d(${sx}px, ${sy}px, 0)`;
-				header.style.width = `${Math.max(150, Math.round(f.width * zoom))}px`;
+				header.style.width = `${w}px`;
+				header.style.visibility = w < 28 ? "hidden" : "visible";
 			}
 		}
 		if (zoomReadoutRef.current) {
@@ -817,9 +1310,11 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		void refreshWorkspaces();
 	}, [refreshWorkspaces, tab.codeTick, store.diskTick, tab.design.workspace, tab.design.updatedAt]);
 
-	// Load active workspace + all its HTML frame bundles.
+	// Load active workspace + all its HTML frame bundles (guarded against stale async responses).
+	const loadSeqRef = useRef(0);
 	const loadWorkspace = useCallback(
 		async (slug: string, resetState = false) => {
+			const seq = ++loadSeqRef.current;
 			if (resetState) {
 				setLoadError(undefined);
 				setDismissedExtBanner(false);
@@ -827,6 +1322,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			}
 			try {
 				const { workspace: ws } = await api.designWorkspace(tab.agent, slug);
+				if (seq !== loadSeqRef.current) return;
 				setWorkspace(ws);
 				setLoadError(undefined);
 				const htmlFrames = ws.frames.filter((f) => f.kind === "html");
@@ -854,6 +1350,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 						}
 					}),
 				);
+				if (seq !== loadSeqRef.current) return;
 				setBundles((prev) => {
 					const next: Record<string, FrameBundle> = {};
 					let changed = false;
@@ -876,6 +1373,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 				}
 				setAssetTick((t) => t + 1);
 			} catch (e) {
+				if (seq !== loadSeqRef.current) return;
 				const msg = errText(e);
 				if (resetState || workspaceRef.current?.slug !== slug) {
 					setLoadError(msg);
@@ -889,9 +1387,12 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 
 	// Switch workspace cleanly when `tab.design.workspace` changes.
 	const prevLoadedSlugRef = useRef<string | undefined>(undefined);
+	const lastFitSlugRef = useRef<string | undefined>(undefined);
 	useEffect(() => {
 		if (!activeSlug) {
+			loadSeqRef.current++;
 			prevLoadedSlugRef.current = undefined;
+			lastFitSlugRef.current = undefined;
 			selectOverlayRef.current = null;
 			hoverOverlayRef.current = null;
 			setWorkspace(undefined);
@@ -902,6 +1403,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		const switched = prevLoadedSlugRef.current !== activeSlug;
 		prevLoadedSlugRef.current = activeSlug;
 		if (switched) {
+			lastFitSlugRef.current = undefined;
 			selectOverlayRef.current = null;
 			hoverOverlayRef.current = null;
 			setPendingPin(undefined);
@@ -911,8 +1413,16 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	}, [activeSlug, tab.agent, loadWorkspace, schedulePaint]);
 
 	// Hot-reload active workspace when disk changes or daemon updates design state.
+	const hotReloadTickRef = useRef<string>("");
 	useEffect(() => {
 		if (!activeSlug) return;
+		const key = `${tab.codeTick}:${store.diskTick}:${tab.design.updatedAt}`;
+		if (!hotReloadTickRef.current) {
+			hotReloadTickRef.current = key;
+			return;
+		}
+		if (hotReloadTickRef.current === key) return;
+		hotReloadTickRef.current = key;
 		void loadWorkspace(activeSlug, false);
 	}, [tab.codeTick, store.diskTick, tab.design.updatedAt, activeSlug, loadWorkspace]);
 
@@ -1095,7 +1605,6 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	);
 
 	// Auto-fit once when opening/switching to a workspace.
-	const lastFitSlugRef = useRef<string | undefined>(undefined);
 	useEffect(() => {
 		if (!canvasEl || !workspace || !workspace.frames.length) return;
 		if (lastFitSlugRef.current === workspace.slug) return;
@@ -2277,14 +2786,25 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	const selectedParsed = selection ? parsedByFile.get(selection.file) : undefined;
 	const selectedNode = selection?.nodeId && !isImageSelection ? selectedParsed?.byId.get(selection.nodeId) : undefined;
 	const selectedDynamic = Boolean(!isImageSelection && selection?.nodeId && (selection.nodeId.startsWith("dyn") || !selectedNode));
+	const selectedIdAttr = selectedNode?.attrs.find((a) => a.name === "id")?.value ?? selection?.id ?? "";
 	const selectedClass = selectedNode?.attrs.find((a) => a.name === "class")?.value ?? selection?.classes.join(" ") ?? "";
 	const selectedSrc = selectedNode?.attrs.find((a) => a.name === "src")?.value ?? selection?.attrs?.src ?? "";
 	const selectedAlt = selectedNode?.attrs.find((a) => a.name === "alt")?.value ?? selection?.attrs?.alt ?? "";
 	const selectedHref = selectedNode?.attrs.find((a) => a.name === "href")?.value ?? selection?.attrs?.href ?? "";
+	const selectedTarget = selectedNode?.attrs.find((a) => a.name === "target")?.value ?? selection?.attrs?.target ?? "";
+	const selectedPlaceholder = selectedNode?.attrs.find((a) => a.name === "placeholder")?.value ?? selection?.attrs?.placeholder ?? "";
+	const selectedType = selectedNode?.attrs.find((a) => a.name === "type")?.value ?? selection?.attrs?.type ?? "";
+	const selectedInlineStyleRaw = selectedNode?.attrs.find((a) => a.name === "style")?.value ?? selection?.attrs?.style ?? "";
+	const inlineStyleEntries = useMemo(() => parseInlineStyle(selectedInlineStyleRaw), [selectedInlineStyleRaw]);
 
 	const liveStyle = (prop: string, value: string) => {
 		if (!selection?.nodeId || isImageSelection || selectedDynamic) return;
 		sendToFrame(selection.file, { type: "live-style", nodeId: selection.nodeId, styles: { [prop]: value } });
+	};
+
+	const commitStyles = (styles: Record<string, string | null>) => {
+		if (!selection?.nodeId || isImageSelection || selectedDynamic) return;
+		applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId, styles });
 	};
 
 	const filteredWorkspaces = useMemo(() => {
@@ -2302,6 +2822,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 
 	return (
 		<div
+			ref={setPanelEl}
 			data-slot="design-panel"
 			className="@container relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
 			onDragOver={(e) => {
@@ -2456,28 +2977,28 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 					>
 						<PlusIcon />
 					</DropdownMenuTrigger>
-					<DropdownMenuContent align="start" className="w-56">
+					<DropdownMenuContent align="start" className="w-fit min-w-60 max-w-80">
 						{workspace ? (
 							<>
 								<DropdownMenuGroup>
-									<DropdownMenuLabel>Add to {workspace.name}</DropdownMenuLabel>
-									<DropdownMenuItem onClick={() => void addFrameToWorkspace("flyer-a4")}>
+									<DropdownMenuLabel className="truncate">Add to {workspace.name}</DropdownMenuLabel>
+									<DropdownMenuItem className="whitespace-nowrap" onClick={() => void addFrameToWorkspace("flyer-a4")}>
 										<FilePlus2Icon />
 										Add A4 Flyer
 									</DropdownMenuItem>
-									<DropdownMenuItem onClick={() => void addFrameToWorkspace("desktop")}>
+									<DropdownMenuItem className="whitespace-nowrap" onClick={() => void addFrameToWorkspace("desktop")}>
 										<FilePlus2Icon />
 										Add Webpage
 									</DropdownMenuItem>
-									<DropdownMenuItem onClick={() => void addFrameToWorkspace("slide")}>
+									<DropdownMenuItem className="whitespace-nowrap" onClick={() => void addFrameToWorkspace("slide")}>
 										<FilePlus2Icon />
 										Add Slide (16:9)
 									</DropdownMenuItem>
-									<DropdownMenuItem onClick={() => void addFrameToWorkspace("square")}>
+									<DropdownMenuItem className="whitespace-nowrap" onClick={() => void addFrameToWorkspace("square")}>
 										<FilePlus2Icon />
 										Add Social Post
 									</DropdownMenuItem>
-									<DropdownMenuItem onClick={() => triggerFilePicker("current")}>
+									<DropdownMenuItem className="whitespace-nowrap" onClick={() => triggerFilePicker("current")}>
 										<UploadIcon />
 										Load file (HTML or image)…
 									</DropdownMenuItem>
@@ -2487,28 +3008,28 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 						) : null}
 						<DropdownMenuGroup>
 							<DropdownMenuLabel>{workspace ? "New workspace" : "Create or load"}</DropdownMenuLabel>
-							<DropdownMenuItem onClick={() => void createNewWorkspace("flyer-a4")}>
+							<DropdownMenuItem className="whitespace-nowrap" onClick={() => void createNewWorkspace("flyer-a4")}>
 								<FilePlus2Icon />
 								New design (A4 Flyer)
 							</DropdownMenuItem>
-							<DropdownMenuItem onClick={() => void createNewWorkspace("desktop")}>
+							<DropdownMenuItem className="whitespace-nowrap" onClick={() => void createNewWorkspace("desktop")}>
 								<FilePlus2Icon />
 								New design (Webpage)
 							</DropdownMenuItem>
-							<DropdownMenuItem onClick={() => void createNewWorkspace("slide")}>
+							<DropdownMenuItem className="whitespace-nowrap" onClick={() => void createNewWorkspace("slide")}>
 								<FilePlus2Icon />
 								New design (Slide 16:9)
 							</DropdownMenuItem>
-							<DropdownMenuItem onClick={() => void createNewWorkspace("square")}>
+							<DropdownMenuItem className="whitespace-nowrap" onClick={() => void createNewWorkspace("square")}>
 								<FilePlus2Icon />
 								New design (Social Post)
 							</DropdownMenuItem>
 							<DropdownMenuSeparator />
-							<DropdownMenuItem onClick={() => triggerFilePicker("new")}>
+							<DropdownMenuItem className="whitespace-nowrap" onClick={() => triggerFilePicker("new")}>
 								<UploadIcon />
 								{workspace ? "Load file as new workspace…" : "Load file (HTML or image)…"}
 							</DropdownMenuItem>
-							<DropdownMenuItem onClick={() => void openFolderIntoDesign()}>
+							<DropdownMenuItem className="whitespace-nowrap" onClick={() => void openFolderIntoDesign()}>
 								<FolderOpenIcon />
 								Open folder…
 							</DropdownMenuItem>
@@ -2524,24 +3045,28 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 						>
 							<EllipsisIcon />
 						</DropdownMenuTrigger>
-						<DropdownMenuContent align="start" className="w-48">
-							<DropdownMenuItem onClick={() => void renameCurrentWorkspace()}>
-								<PencilIcon />
-								Rename workspace…
-							</DropdownMenuItem>
-							<DropdownMenuItem onClick={() => void loadWorkspace(workspace.slug, false)}>
-								<RotateCwIcon />
-								Refresh
-							</DropdownMenuItem>
-							<DropdownMenuItem onClick={fitAllFrames}>
-								<Maximize2Icon />
-								Fit all frames
-							</DropdownMenuItem>
+						<DropdownMenuContent align="start" className="w-fit min-w-52">
+							<DropdownMenuGroup>
+								<DropdownMenuItem className="whitespace-nowrap" onClick={() => void renameCurrentWorkspace()}>
+									<PencilIcon />
+									Rename workspace…
+								</DropdownMenuItem>
+								<DropdownMenuItem className="whitespace-nowrap" onClick={() => void loadWorkspace(workspace.slug, false)}>
+									<RotateCwIcon />
+									Refresh
+								</DropdownMenuItem>
+								<DropdownMenuItem className="whitespace-nowrap" onClick={fitAllFrames}>
+									<Maximize2Icon />
+									Fit all frames
+								</DropdownMenuItem>
+							</DropdownMenuGroup>
 							<DropdownMenuSeparator />
-							<DropdownMenuItem variant="destructive" onClick={() => setDeletingWorkspace(true)}>
-								<Trash2Icon />
-								Delete workspace…
-							</DropdownMenuItem>
+							<DropdownMenuGroup>
+								<DropdownMenuItem variant="destructive" className="whitespace-nowrap" onClick={() => setDeletingWorkspace(true)}>
+									<Trash2Icon />
+									Delete workspace…
+								</DropdownMenuItem>
+							</DropdownMenuGroup>
 						</DropdownMenuContent>
 					</DropdownMenu>
 				) : null}
@@ -2550,26 +3075,34 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 					<>
 						<Separator orientation="vertical" className="mx-0.5 h-4" />
 
-						{/* Tool Mode */}
-						<ToggleGroup
-							variant="outline"
-							size="sm"
-							value={[mode]}
-							onValueChange={(v) => v[0] && setMode(v[0] as ToolMode)}
+						{/* Tool Mode (uses the same segmented Tabs active state as LensBar) */}
+						<Tabs
+							data-slot="design-mode"
+							data-mode={mode}
+							value={mode}
+							onValueChange={(v) => setMode(v as ToolMode)}
 						>
-							<HoverTooltip>
-								<TooltipTrigger render={<ToggleGroupItem value="select" aria-label="Select & Edit" />}><MousePointer2Icon /></TooltipTrigger>
-								<TooltipContent>Select & edit elements (double-click text)</TooltipContent>
-							</HoverTooltip>
-							<HoverTooltip>
-								<TooltipTrigger render={<ToggleGroupItem value="annotate" aria-label="Annotate" />}><MessageSquarePlusIcon /></TooltipTrigger>
-								<TooltipContent>Click anywhere on an artboard or image to pin feedback</TooltipContent>
-							</HoverTooltip>
-							<HoverTooltip>
-								<TooltipTrigger render={<ToggleGroupItem value="preview" aria-label="Preview" />}><EyeIcon /></TooltipTrigger>
-								<TooltipContent>Clean interactive preview (no overlays)</TooltipContent>
-							</HoverTooltip>
-						</ToggleGroup>
+							<TabsList aria-label="Canvas mode" className="h-7">
+								<HoverTooltip>
+									<TooltipTrigger render={<TabsTrigger value="select" aria-label="Select & Edit" className="min-w-7 px-1.5 [&_svg:not([class*='size-'])]:size-3.5" />}>
+										<MousePointer2Icon />
+									</TooltipTrigger>
+									<TooltipContent>Select & edit — click elements to style, double-click text</TooltipContent>
+								</HoverTooltip>
+								<HoverTooltip>
+									<TooltipTrigger render={<TabsTrigger value="annotate" aria-label="Annotate" className="min-w-7 px-1.5 [&_svg:not([class*='size-'])]:size-3.5" />}>
+										<MessageSquarePlusIcon />
+									</TooltipTrigger>
+									<TooltipContent>Annotate — click anywhere to pin feedback for the agent</TooltipContent>
+								</HoverTooltip>
+								<HoverTooltip>
+									<TooltipTrigger render={<TabsTrigger value="preview" aria-label="Interactive Preview" className="min-w-7 px-1.5 [&_svg:not([class*='size-'])]:size-3.5" />}>
+										<EyeIcon />
+									</TooltipTrigger>
+									<TooltipContent>Interactive preview — interact with the page (hides overlays & pins)</TooltipContent>
+								</HoverTooltip>
+							</TabsList>
+						</Tabs>
 
 						{/* Zoom Controls */}
 						<ButtonGroup>
@@ -2640,9 +3173,13 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 				) : null}
 			</div>
 
-			{/* Main Area: Multi-Frame Canvas + Right Inspector */}
-			<div className="flex min-h-0 flex-1 flex-col @[640px]:flex-row">
-				<div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-muted/35">
+			{/* Main Area: Multi-Frame Canvas + Resizable Inspector (right when wide, below when narrow) */}
+			<ResizablePanelGroup
+				orientation={inspectorWide ? "horizontal" : "vertical"}
+				className="min-h-0 flex-1 [&:has([data-separator=active])_iframe]:pointer-events-none"
+				onLayoutChanged={(layout, meta) => meta.isUserInteraction && keepInspectorSize(layout)}
+			>
+				<ResizablePanel id="design-canvas-panel" minSize={160} className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-muted/35">
 					{/* Floating External Scripts Notice */}
 					{workspace && allExternalScripts.length > 0 && !dismissedExtBanner ? (
 						<div className="flex flex-none items-center gap-2 border-b border-line-soft bg-amber-500/10 px-3 py-1.5 text-xs text-foreground">
@@ -2846,16 +3383,19 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 										onPointerUp={onFrameHeaderPointerUp}
 										onPointerCancel={onFrameHeaderPointerUp}
 										className={cn(
-											"absolute top-0 left-0 z-15 -mt-7 flex h-6 cursor-grab items-center justify-between gap-2 rounded-t px-1 text-xs active:cursor-grabbing",
+											"@container absolute top-0 left-0 z-15 -mt-7 flex h-6 cursor-grab items-center justify-between gap-1.5 overflow-hidden rounded-t px-1 text-xs active:cursor-grabbing",
 											focused ? "font-medium text-primary" : "text-muted-foreground hover:text-foreground",
 										)}
 									>
-										<span className="flex min-w-0 items-center gap-1 truncate font-mono">
+										<span
+											className="flex min-w-0 flex-1 items-center gap-1 truncate font-mono"
+											title={`${f.label || f.file} · ${Math.round(f.width)}×${Math.round(f.height)}`}
+										>
 											{f.kind === "image" ? <ImageIcon className="size-3 shrink-0 opacity-75" /> : null}
 											<span className="truncate">{f.label || f.file}</span>
 										</span>
 										<div className="flex shrink-0 items-center gap-1">
-											<span className="font-mono text-[11px] opacity-75">
+											<span className="hidden font-mono text-[11px] opacity-75 @[175px]:inline">
 												{Math.round(f.width)}×{Math.round(f.height)}
 											</span>
 											<DropdownMenu>
@@ -2864,33 +3404,37 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 														<Button
 															variant="ghost"
 															size="icon-xs"
-															className="size-5 opacity-70 hover:opacity-100"
+															className="hidden size-5 opacity-70 hover:opacity-100 @[56px]:inline-flex"
 															aria-label={`Actions for ${f.file}`}
 														/>
 													}
 												>
 													<EllipsisIcon className="size-3" />
 												</DropdownMenuTrigger>
-												<DropdownMenuContent align="end" className="w-48">
-													<DropdownMenuItem onClick={() => void renameFrame(f.file)}>
-														<PencilIcon />
-														Rename frame…
-													</DropdownMenuItem>
-													<DropdownMenuItem onClick={() => void duplicateFrame(f.file)}>
-														<CopyIcon />
-														Duplicate frame
-													</DropdownMenuItem>
-													{f.kind === "html" ? (
-														<DropdownMenuItem onClick={() => void exportFrameHtml(f.file)}>
-															<DownloadIcon />
-															Export standalone HTML
+												<DropdownMenuContent align="end" className="w-fit min-w-56">
+													<DropdownMenuGroup>
+														<DropdownMenuItem className="whitespace-nowrap" onClick={() => void renameFrame(f.file)}>
+															<PencilIcon />
+															Rename frame…
 														</DropdownMenuItem>
-													) : null}
+														<DropdownMenuItem className="whitespace-nowrap" onClick={() => void duplicateFrame(f.file)}>
+															<CopyIcon />
+															Duplicate frame
+														</DropdownMenuItem>
+														{f.kind === "html" ? (
+															<DropdownMenuItem className="whitespace-nowrap" onClick={() => void exportFrameHtml(f.file)}>
+																<DownloadIcon />
+																Export standalone HTML
+															</DropdownMenuItem>
+														) : null}
+													</DropdownMenuGroup>
 													<DropdownMenuSeparator />
-													<DropdownMenuItem variant="destructive" onClick={() => setDeletingFrame(f.file)}>
-														<Trash2Icon />
-														Delete frame…
-													</DropdownMenuItem>
+													<DropdownMenuGroup>
+														<DropdownMenuItem variant="destructive" className="whitespace-nowrap" onClick={() => setDeletingFrame(f.file)}>
+															<Trash2Icon />
+															Delete frame…
+														</DropdownMenuItem>
+													</DropdownMenuGroup>
 												</DropdownMenuContent>
 											</DropdownMenu>
 										</div>
@@ -2962,11 +3506,36 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 							</div>
 						</div>
 					)}
-				</div>
+				</ResizablePanel>
 
-				{/* Right Inspector Panel */}
+				{/* Resizable Inspector Panel (right on wide viewports, bottom on narrow viewports) */}
 				{inspectorOpen && workspace ? (
-					<div data-slot="design-inspector" className="flex h-60 shrink-0 flex-col border-t border-line-soft bg-background text-sm @[640px]:h-auto @[640px]:w-72 @[640px]:border-t-0 @[640px]:border-l">
+					<>
+						<ResizableHandle
+							data-slot="design-inspector-handle"
+							withHandle
+							disableDoubleClick
+							title="Drag to resize the inspector (double-click to reset)"
+							onDoubleClick={() => {
+								const def = inspectorWide ? INSPECTOR_W_DEFAULT : INSPECTOR_H_DEFAULT;
+								inspectorPanelRef.current?.resize(def);
+								writeStoredPx(inspectorWide ? INSPECTOR_W_KEY : INSPECTOR_H_KEY, def);
+							}}
+						/>
+						<ResizablePanel
+							id="design-inspector-panel"
+							panelRef={inspectorPanelRef}
+							defaultSize={
+								inspectorWide
+									? readStoredPx(INSPECTOR_W_KEY, INSPECTOR_W_MIN, INSPECTOR_W_DEFAULT)
+									: readStoredPx(INSPECTOR_H_KEY, INSPECTOR_H_MIN, INSPECTOR_H_DEFAULT)
+							}
+							minSize={inspectorWide ? INSPECTOR_W_MIN : INSPECTOR_H_MIN}
+							maxSize={inspectorWide ? "60%" : "70%"}
+							groupResizeBehavior="preserve-pixel-size"
+							className="flex min-h-0 min-w-0 flex-col bg-background text-sm"
+						>
+					<div data-slot="design-inspector" className="flex min-h-0 flex-1 flex-col bg-background text-sm">
 						<div className="flex flex-none items-center border-b border-line-soft px-2 pt-1.5 pb-1">
 							<Tabs value={inspectorTab} onValueChange={(v) => setInspectorTab(v as InspectorTab)} className="w-full">
 								<TabsList variant="line" className="w-full">
@@ -2994,43 +3563,36 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 							<ScrollContent className="flex flex-col gap-3 p-3">
 								{inspectorTab === "style" ? (
 									<>
-										{/* Focused Frame Properties */}
+										{/* Focused Frame Properties (collapses to 1-line summary when an element is selected) */}
 										{activeFrame ? (
-											<div className="flex flex-col gap-2">
+											<InspectorSection
+												key={`frame:${activeFrame.file}:${selection ? "sel" : "none"}`}
+												title="Frame"
+												summary={`${activeFrame.label || activeFrame.file} · ${Math.round(activeFrame.width)}×${Math.round(activeFrame.height)}`}
+												defaultOpen={!selection}
+											>
 												<div className="flex items-center justify-between gap-1.5">
-													<span className="truncate font-mono text-xs font-medium text-foreground" title={activeFrame.file}>
+													<span className="truncate font-mono text-[11px] text-muted-foreground" title={activeFrame.file}>
 														{activeFrame.file}
 													</span>
 													<Badge variant="outline" className="shrink-0 text-[10px] uppercase">{activeFrame.kind}</Badge>
 												</div>
 												<PropInput
-													label="Frame label"
+													label="Label"
 													value={activeFrame.label ?? ""}
 													placeholder={activeFrame.file}
 													onCommit={(v) => updateFrameMeta(activeFrame.file, { label: v || undefined })}
 												/>
 												{activeFrame.kind === "html" ? (
-													<div className="flex flex-col gap-1">
-														<Label className="text-xs text-muted-foreground">Size preset</Label>
-														<Select
-															items={PRESET_ITEMS}
-															value={activeFrame.preset ?? "auto"}
-															onValueChange={(v) => v && applyFramePreset(activeFrame.file, v as DesignPreset)}
-														>
-															<SelectTrigger size="sm" className="h-7 text-xs">
-																<SelectValue className="block min-w-0 truncate" />
-															</SelectTrigger>
-															<SelectContent alignItemWithTrigger={false} align="start" className="w-fit min-w-48">
-																<SelectGroup>
-																	{PRESET_ITEMS.map((p) => (
-																		<SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>
-																	))}
-																</SelectGroup>
-															</SelectContent>
-														</Select>
-													</div>
+													<SelectField
+														label="Size preset"
+														items={PRESET_ITEMS}
+														value={activeFrame.preset ?? "auto"}
+														minWidth="min-w-52"
+														onChange={(v) => v && applyFramePreset(activeFrame.file, v as DesignPreset)}
+													/>
 												) : null}
-												<div className="grid grid-cols-2 gap-2">
+												<div className="grid grid-cols-2 items-end gap-2">
 													<PropInput
 														label="Width"
 														value={String(Math.round(activeFrame.width))}
@@ -3050,7 +3612,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 														}}
 													/>
 												</div>
-											</div>
+											</InspectorSection>
 										) : null}
 
 										{activeFrame ? <Separator /> : null}
@@ -3095,295 +3657,760 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 												</div>
 											</div>
 										) : selection && selection.nodeId ? (
-											<>
-												<div className="flex items-start justify-between gap-2">
-													<div className="min-w-0 flex-1">
-														<div className="flex items-center gap-1.5">
-															<Badge variant="secondary" className="font-mono text-xs">&lt;{selection.tag}&gt;</Badge>
-															{selectedDynamic ? <Badge variant="outline" className="text-[10px]">JS</Badge> : null}
-															{selection.lines ? <span className="font-mono text-xs text-muted-foreground">L{selection.lines.start}–{selection.lines.end}</span> : null}
-														</div>
-														<p className="mt-1 truncate font-mono text-[11px] text-muted-foreground" title={selection.selector}>
-															{selection.selector}
-														</p>
-													</div>
-													<Button variant="ghost" size="icon-xs" aria-label="Clear selection" onClick={clearSelection}>
-														<XIcon />
-													</Button>
-												</div>
-
-												{/* Point out to agent */}
-												<div className="flex flex-col gap-1.5 rounded-lg border border-line-soft bg-muted/40 p-2.5">
-													<Label className="text-xs font-medium">Point out to agent</Label>
-													<Textarea
-														value={quickNote}
-														onChange={(e) => setQuickNote(e.target.value)}
-														placeholder="Describe what to change on this element…"
-														rows={2}
-														className="min-h-14 resize-none text-xs"
-														onKeyDown={(e) => {
-															if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-																e.preventDefault();
-																void addQuickNoteForSelection(true);
-															}
-														}}
-													/>
-													<div className="flex items-center gap-1.5">
-														<Button size="xs" variant="outline" className="flex-1" disabled={!quickNote.trim()} onClick={() => void addQuickNoteForSelection(false)}>
-															<MessageSquarePlusIcon data-icon="inline-start" />
-															Pin note
-														</Button>
-														<Button size="xs" className="flex-1" disabled={!quickNote.trim()} onClick={() => void addQuickNoteForSelection(true)}>
-															<SendIcon data-icon="inline-start" />
-															Send
-														</Button>
-													</div>
-												</div>
-
-												<Separator />
-
-												{selectedDynamic ? (
-													<p className="text-xs leading-relaxed text-muted-foreground">
-														This element is rendered by JavaScript. Pin a note above or ask the agent in chat to change it in source.
-													</p>
-												) : (
+											(() => {
+												const st = selection.styles ?? {};
+												const isFlex = st.display === "flex" || st.display === "inline-flex";
+												const isGrid = st.display === "grid" || st.display === "inline-grid";
+												const isPositioned = Boolean(st.position && st.position !== "static");
+												const hasEffects = Boolean(st.boxShadow || st.textShadow || st.filter || st.backdropFilter || st.transform);
+												const isItalic = st.fontStyle === "italic" || st.fontStyle === "oblique";
+												const hasUnderline = Boolean(st.textDecoration?.includes("underline"));
+												const hasStrike = Boolean(st.textDecoration?.includes("line-through"));
+												const toggleDecoration = (token: "underline" | "line-through") => {
+													const parts = new Set(
+														(st.textDecoration ?? "")
+															.split(/\s+/)
+															.filter((p) => p === "underline" || p === "line-through"),
+													);
+													if (parts.has(token)) parts.delete(token);
+													else parts.add(token);
+													const next = parts.size ? [...parts].join(" ") : "none";
+													liveStyle("text-decoration", next);
+													commitStyles({ "text-decoration": next });
+												};
+												const alignVal = ["left", "center", "right", "justify"].includes(st.textAlign ?? "")
+													? st.textAlign!
+													: st.textAlign === "start"
+														? "left"
+														: st.textAlign === "end"
+															? "right"
+															: "left";
+												const flexDirVal = ["row", "column", "row-reverse", "column-reverse"].includes(st.flexDirection ?? "")
+													? st.flexDirection!
+													: "row";
+												return (
 													<>
-														{selectedNode && !selectedNode.void && !selectedNode.selfClosing && selectedNode.children.length === 0 ? (
-															<LiveTextInput
-																nodeId={`${selection.file}:${selection.nodeId}`}
-																value={selection.text ?? ""}
-																onLive={(text) => sendToFrame(selection.file, { type: "live-text", nodeId: selection.nodeId!, text })}
-																onCommit={(text) => applyPatch(selection.file, { op: "setText", nodeId: selection.nodeId!, text })}
-															/>
-														) : null}
-
-														<PropInput
-															label="Classes"
-															value={selectedClass}
-															placeholder="hero title"
-															onCommit={(v) => applyPatch(selection.file, { op: "setAttr", nodeId: selection.nodeId!, name: "class", value: v || null })}
-														/>
-
-														{selection.tag === "img" ? (
-															<div className="grid grid-cols-1 gap-2">
-																<PropInput
-																	label="Image src"
-																	value={selectedSrc}
-																	placeholder="./photo.png"
-																	onCommit={(v) => applyPatch(selection.file, { op: "setAttr", nodeId: selection.nodeId!, name: "src", value: v || null })}
-																/>
-																<PropInput
-																	label="Alt text"
-																	value={selectedAlt}
-																	placeholder="Description"
-																	onCommit={(v) => applyPatch(selection.file, { op: "setAttr", nodeId: selection.nodeId!, name: "alt", value: v || null })}
-																/>
+														<div className="flex items-start justify-between gap-2">
+															<div className="min-w-0 flex-1">
+																<div className="flex items-center gap-1.5">
+																	<Badge variant="secondary" className="font-mono text-xs">&lt;{selection.tag}&gt;</Badge>
+																	{selectedDynamic ? <Badge variant="outline" className="text-[10px]">JS</Badge> : null}
+																	{selection.lines ? <span className="font-mono text-xs text-muted-foreground">L{selection.lines.start}–{selection.lines.end}</span> : null}
+																</div>
+																<p className="mt-1 truncate font-mono text-[11px] text-muted-foreground" title={selection.selector}>
+																	{selection.selector}
+																</p>
 															</div>
-														) : null}
+															<Button variant="ghost" size="icon-xs" aria-label="Clear selection" onClick={clearSelection}>
+																<XIcon />
+															</Button>
+														</div>
 
-														{selection.tag === "a" ? (
-															<PropInput
-																label="Link href"
-																value={selectedHref}
-																placeholder="https://..."
-																onCommit={(v) => applyPatch(selection.file, { op: "setAttr", nodeId: selection.nodeId!, name: "href", value: v || null })}
+														{/* Point out to agent */}
+														<div className="flex flex-col gap-1.5 rounded-lg border border-line-soft bg-muted/40 p-2.5">
+															<Label className="text-xs font-medium">Point out to agent</Label>
+															<Textarea
+																value={quickNote}
+																onChange={(e) => setQuickNote(e.target.value)}
+																placeholder="Describe what to change on this element…"
+																rows={2}
+																className="min-h-14 resize-none text-xs"
+																onKeyDown={(e) => {
+																	if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+																		e.preventDefault();
+																		void addQuickNoteForSelection(true);
+																	}
+																}}
 															/>
-														) : null}
+															<div className="flex items-center gap-1.5">
+																<Button size="xs" variant="outline" className="flex-1" disabled={!quickNote.trim()} onClick={() => void addQuickNoteForSelection(false)}>
+																	<MessageSquarePlusIcon data-icon="inline-start" />
+																	Pin note
+																</Button>
+																<Button size="xs" className="flex-1" disabled={!quickNote.trim()} onClick={() => void addQuickNoteForSelection(true)}>
+																	<SendIcon data-icon="inline-start" />
+																	Send
+																</Button>
+															</div>
+														</div>
 
 														<Separator />
 
-														{/* Typography */}
-														<div className="flex flex-col gap-2">
-															<span className="text-xs font-medium text-foreground">Typography</span>
-															<div className="grid grid-cols-2 gap-2">
-																<PropInput
-																	label="Size"
-																	value={selection.styles?.fontSize ?? ""}
-																	placeholder="16px"
-																	onLive={(v) => liveStyle("font-size", v)}
-																	onCommit={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { "font-size": v || null } })}
-																/>
-																<div className="flex flex-col gap-1">
-																	<Label className="text-xs text-muted-foreground">Weight</Label>
-																	<Select
-																		items={WEIGHT_ITEMS}
-																		value={WEIGHT_ITEMS.some((w) => w.value === selection.styles?.fontWeight) ? (selection.styles?.fontWeight ?? "") : ""}
-																		onValueChange={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { "font-weight": v ? String(v) : null } })}
-																	>
-																		<SelectTrigger size="sm" className="h-7 text-xs">
-																			<SelectValue className="block min-w-0 truncate" />
-																		</SelectTrigger>
-																		<SelectContent alignItemWithTrigger={false} align="start" className="w-fit min-w-44">
-																			<SelectGroup>
-																				{WEIGHT_ITEMS.map((w) => (
-																					<SelectItem key={w.value || "__def"} value={w.value}>{w.label}</SelectItem>
-																				))}
-																			</SelectGroup>
-																		</SelectContent>
-																	</Select>
-																</div>
-															</div>
-															<ColorInput
-																label="Text color"
-																value={selection.styles?.color ?? ""}
-																onLive={(v) => liveStyle("color", v)}
-																onCommit={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { color: v || null } })}
-															/>
-															<div className="grid grid-cols-2 gap-2">
-																<PropInput
-																	label="Line height"
-																	value={selection.styles?.lineHeight ?? ""}
-																	placeholder="1.4"
-																	onLive={(v) => liveStyle("line-height", v)}
-																	onCommit={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { "line-height": v || null } })}
-																/>
-																<PropInput
-																	label="Letter spacing"
-																	value={selection.styles?.letterSpacing ?? ""}
-																	placeholder="0px"
-																	onLive={(v) => liveStyle("letter-spacing", v)}
-																	onCommit={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { "letter-spacing": v || null } })}
-																/>
-															</div>
-															<div className="flex items-center justify-between">
-																<Label className="text-xs text-muted-foreground">Align</Label>
-																<ToggleGroup
-																	variant="outline"
-																	size="sm"
-																	value={selection.styles?.textAlign ? [selection.styles.textAlign] : []}
-																	onValueChange={(v) => v[0] && applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { "text-align": v[0] } })}
+														{selectedDynamic ? (
+															<p className="text-xs leading-relaxed text-muted-foreground">
+																This element is rendered by JavaScript. Pin a note above or ask the agent in chat to change it in source.
+															</p>
+														) : (
+															<>
+																{/* Content & Attributes */}
+																<InspectorSection title="Content & Attributes" defaultOpen>
+																	{selectedNode && !selectedNode.void && !selectedNode.selfClosing && selectedNode.children.length === 0 ? (
+																		<LiveTextInput
+																			nodeId={`${selection.file}:${selection.nodeId}`}
+																			value={selection.text ?? ""}
+																			onLive={(text) => sendToFrame(selection.file, { type: "live-text", nodeId: selection.nodeId!, text })}
+																			onCommit={(text) => applyPatch(selection.file, { op: "setText", nodeId: selection.nodeId!, text })}
+																		/>
+																	) : null}
+
+																	<div className="grid grid-cols-2 items-end gap-2">
+																		<PropInput
+																			label="ID"
+																			value={selectedIdAttr}
+																			placeholder="hero"
+																			onCommit={(v) => applyPatch(selection.file, { op: "setAttr", nodeId: selection.nodeId!, name: "id", value: v || null })}
+																		/>
+																		<PropInput
+																			label="Classes"
+																			value={selectedClass}
+																			placeholder="title bold"
+																			onCommit={(v) => applyPatch(selection.file, { op: "setAttr", nodeId: selection.nodeId!, name: "class", value: v || null })}
+																		/>
+																	</div>
+
+																	{selection.tag === "img" ? (
+																		<div className="flex flex-col gap-2">
+																			<PropInput
+																				label="Image src"
+																				value={selectedSrc}
+																				placeholder="./photo.png"
+																				onCommit={(v) => applyPatch(selection.file, { op: "setAttr", nodeId: selection.nodeId!, name: "src", value: v || null })}
+																			/>
+																			<div className="grid grid-cols-2 items-end gap-2">
+																				<PropInput
+																					label="Alt text"
+																					value={selectedAlt}
+																					placeholder="Description"
+																					onCommit={(v) => applyPatch(selection.file, { op: "setAttr", nodeId: selection.nodeId!, name: "alt", value: v || null })}
+																				/>
+																				<SelectField
+																					label="Object fit"
+																					items={OBJECT_FIT_ITEMS}
+																					value={st.objectFit ?? ""}
+																					onChange={(v) => commitStyles({ "object-fit": v || null })}
+																				/>
+																			</div>
+																		</div>
+																	) : null}
+
+																	{selection.tag === "a" ? (
+																		<div className="grid grid-cols-2 items-end gap-2">
+																			<PropInput
+																				label="Link href"
+																				value={selectedHref}
+																				placeholder="https://…"
+																				onCommit={(v) => applyPatch(selection.file, { op: "setAttr", nodeId: selection.nodeId!, name: "href", value: v || null })}
+																			/>
+																			<PropInput
+																				label="Target"
+																				value={selectedTarget}
+																				placeholder="_blank"
+																				onCommit={(v) => applyPatch(selection.file, { op: "setAttr", nodeId: selection.nodeId!, name: "target", value: v || null })}
+																			/>
+																		</div>
+																	) : null}
+
+																	{selection.tag === "input" || selection.tag === "textarea" ? (
+																		<div className="grid grid-cols-2 items-end gap-2">
+																			<PropInput
+																				label="Placeholder"
+																				value={selectedPlaceholder}
+																				placeholder="Enter text…"
+																				onCommit={(v) => applyPatch(selection.file, { op: "setAttr", nodeId: selection.nodeId!, name: "placeholder", value: v || null })}
+																			/>
+																			{selection.tag === "input" ? (
+																				<PropInput
+																					label="Type"
+																					value={selectedType}
+																					placeholder="text"
+																					onCommit={(v) => applyPatch(selection.file, { op: "setAttr", nodeId: selection.nodeId!, name: "type", value: v || null })}
+																				/>
+																			) : null}
+																		</div>
+																	) : null}
+																</InspectorSection>
+
+																<Separator />
+
+																{/* Layout & Spacing */}
+																<InspectorSection title="Layout & Spacing" defaultOpen>
+																	<div className="grid grid-cols-2 items-end gap-2">
+																		<SelectField
+																			label="Display"
+																			items={DISPLAY_ITEMS}
+																			value={st.display ?? ""}
+																			onChange={(v) => commitStyles({ display: v || null })}
+																		/>
+																		<SelectField
+																			label="Overflow"
+																			items={OVERFLOW_ITEMS}
+																			value={st.overflow ?? ""}
+																			onChange={(v) => commitStyles({ overflow: v || null })}
+																		/>
+																	</div>
+
+																	{isFlex ? (
+																		<div className="flex flex-col gap-2 rounded-md border border-line-soft bg-muted/25 p-2">
+																			<div className="flex flex-col gap-1">
+																				<Label className="text-[11px] font-normal text-muted-foreground">Direction</Label>
+																				<Tabs
+																					value={flexDirVal}
+																					onValueChange={(v) => {
+																						liveStyle("flex-direction", v);
+																						commitStyles({ "flex-direction": v });
+																					}}
+																					className="w-full"
+																				>
+																					<TabsList className="h-7 w-full">
+																						<TabsTrigger value="row" className="px-1 text-[11px]">Row</TabsTrigger>
+																						<TabsTrigger value="column" className="px-1 text-[11px]">Col</TabsTrigger>
+																						<TabsTrigger value="row-reverse" className="px-1 text-[11px]">Row ←</TabsTrigger>
+																						<TabsTrigger value="column-reverse" className="px-1 text-[11px]">Col ↑</TabsTrigger>
+																					</TabsList>
+																				</Tabs>
+																			</div>
+																			<div className="grid grid-cols-2 items-end gap-2">
+																				<SelectField
+																					label="Justify"
+																					items={JUSTIFY_ITEMS}
+																					value={st.justifyContent ?? ""}
+																					onChange={(v) => commitStyles({ "justify-content": v || null })}
+																				/>
+																				<SelectField
+																					label="Align"
+																					items={ALIGN_ITEMS}
+																					value={st.alignItems ?? ""}
+																					onChange={(v) => commitStyles({ "align-items": v || null })}
+																				/>
+																				<SelectField
+																					label="Wrap"
+																					items={FLEX_WRAP_ITEMS}
+																					value={st.flexWrap ?? ""}
+																					onChange={(v) => commitStyles({ "flex-wrap": v || null })}
+																				/>
+																				<PropInput
+																					label="Gap"
+																					value={st.gap === "normal" ? "" : (st.gap ?? "")}
+																					placeholder="12px"
+																					onLive={(v) => liveStyle("gap", v)}
+																					onCommit={(v) => commitStyles({ gap: v || null })}
+																				/>
+																			</div>
+																		</div>
+																	) : null}
+
+																	{isGrid ? (
+																		<div className="flex flex-col gap-2 rounded-md border border-line-soft bg-muted/25 p-2">
+																			<PropInput
+																				label="Grid columns"
+																				value={st.gridTemplateColumns ?? ""}
+																				placeholder="repeat(3, 1fr)"
+																				onLive={(v) => liveStyle("grid-template-columns", v)}
+																				onCommit={(v) => commitStyles({ "grid-template-columns": v || null })}
+																			/>
+																			<PropInput
+																				label="Grid rows"
+																				value={st.gridTemplateRows ?? ""}
+																				placeholder="auto"
+																				onLive={(v) => liveStyle("grid-template-rows", v)}
+																				onCommit={(v) => commitStyles({ "grid-template-rows": v || null })}
+																			/>
+																			<div className="grid grid-cols-2 items-end gap-2">
+																				<PropInput
+																					label="Gap"
+																					value={st.gap === "normal" ? "" : (st.gap ?? "")}
+																					placeholder="12px"
+																					onLive={(v) => liveStyle("gap", v)}
+																					onCommit={(v) => commitStyles({ gap: v || null })}
+																				/>
+																				<SelectField
+																					label="Align"
+																					items={ALIGN_ITEMS}
+																					value={st.alignItems ?? ""}
+																					onChange={(v) => commitStyles({ "align-items": v || null })}
+																				/>
+																			</div>
+																		</div>
+																	) : null}
+
+																	<div className="grid grid-cols-2 items-end gap-2">
+																		<PropInput
+																			label="Width"
+																			value={st.width ?? ""}
+																			placeholder="auto"
+																			onLive={(v) => liveStyle("width", v)}
+																			onCommit={(v) => commitStyles({ width: v || null })}
+																		/>
+																		<PropInput
+																			label="Height"
+																			value={st.height ?? ""}
+																			placeholder="auto"
+																			onLive={(v) => liveStyle("height", v)}
+																			onCommit={(v) => commitStyles({ height: v || null })}
+																		/>
+																		<PropInput
+																			label="Min width"
+																			value={st.minWidth === "0px" || st.minWidth === "auto" ? "" : (st.minWidth ?? "")}
+																			placeholder="auto"
+																			onLive={(v) => liveStyle("min-width", v)}
+																			onCommit={(v) => commitStyles({ "min-width": v || null })}
+																		/>
+																		<PropInput
+																			label="Max width"
+																			value={st.maxWidth === "none" ? "" : (st.maxWidth ?? "")}
+																			placeholder="none"
+																			onLive={(v) => liveStyle("max-width", v)}
+																			onCommit={(v) => commitStyles({ "max-width": v || null })}
+																		/>
+																		<PropInput
+																			label="Min height"
+																			value={st.minHeight === "0px" || st.minHeight === "auto" ? "" : (st.minHeight ?? "")}
+																			placeholder="auto"
+																			onLive={(v) => liveStyle("min-height", v)}
+																			onCommit={(v) => commitStyles({ "min-height": v || null })}
+																		/>
+																		<PropInput
+																			label="Max height"
+																			value={st.maxHeight === "none" ? "" : (st.maxHeight ?? "")}
+																			placeholder="none"
+																			onLive={(v) => liveStyle("max-height", v)}
+																			onCommit={(v) => commitStyles({ "max-height": v || null })}
+																		/>
+																	</div>
+
+																	<PropInput
+																		label="Aspect ratio"
+																		value={st.aspectRatio === "auto" ? "" : (st.aspectRatio ?? "")}
+																		placeholder="16 / 9"
+																		onLive={(v) => liveStyle("aspect-ratio", v)}
+																		onCommit={(v) => commitStyles({ "aspect-ratio": v || null })}
+																	/>
+
+																	<FourSideInput
+																		label="Padding"
+																		shorthand={st.padding ?? ""}
+																		placeholder="0px"
+																		sides={[
+																			{ key: "padding-top", short: "Top", value: st.paddingTop ?? "" },
+																			{ key: "padding-right", short: "Right", value: st.paddingRight ?? "" },
+																			{ key: "padding-bottom", short: "Bottom", value: st.paddingBottom ?? "" },
+																			{ key: "padding-left", short: "Left", value: st.paddingLeft ?? "" },
+																		]}
+																		onLive={liveStyle}
+																		onCommit={commitStyles}
+																	/>
+
+																	<FourSideInput
+																		label="Margin"
+																		shorthand={st.margin ?? ""}
+																		placeholder="0px"
+																		sides={[
+																			{ key: "margin-top", short: "Top", value: st.marginTop ?? "" },
+																			{ key: "margin-right", short: "Right", value: st.marginRight ?? "" },
+																			{ key: "margin-bottom", short: "Bottom", value: st.marginBottom ?? "" },
+																			{ key: "margin-left", short: "Left", value: st.marginLeft ?? "" },
+																		]}
+																		onLive={liveStyle}
+																		onCommit={commitStyles}
+																	/>
+
+																	{!isFlex && !isGrid ? (
+																		<PropInput
+																			label="Gap"
+																			value={st.gap === "normal" ? "" : (st.gap ?? "")}
+																			placeholder="0px"
+																			onLive={(v) => liveStyle("gap", v)}
+																			onCommit={(v) => commitStyles({ gap: v || null })}
+																		/>
+																	) : null}
+																</InspectorSection>
+
+																<Separator />
+
+																{/* Typography */}
+																<InspectorSection title="Typography" defaultOpen>
+																	<PropInput
+																		label="Font family"
+																		value={st.fontFamily ?? ""}
+																		placeholder="Inter, system-ui, sans-serif"
+																		onLive={(v) => liveStyle("font-family", v)}
+																		onCommit={(v) => commitStyles({ "font-family": v || null })}
+																	/>
+																	<div className="grid grid-cols-2 items-end gap-2">
+																		<PropInput
+																			label="Size"
+																			value={st.fontSize ?? ""}
+																			placeholder="16px"
+																			onLive={(v) => liveStyle("font-size", v)}
+																			onCommit={(v) => commitStyles({ "font-size": v || null })}
+																		/>
+																		<SelectField
+																			label="Weight"
+																			items={WEIGHT_ITEMS}
+																			value={st.fontWeight ?? ""}
+																			onChange={(v) => commitStyles({ "font-weight": v || null })}
+																		/>
+																		<PropInput
+																			label="Line height"
+																			value={st.lineHeight ?? ""}
+																			placeholder="1.4"
+																			onLive={(v) => liveStyle("line-height", v)}
+																			onCommit={(v) => commitStyles({ "line-height": v || null })}
+																		/>
+																		<PropInput
+																			label="Letter spacing"
+																			value={st.letterSpacing === "normal" ? "" : (st.letterSpacing ?? "")}
+																			placeholder="0px"
+																			onLive={(v) => liveStyle("letter-spacing", v)}
+																			onCommit={(v) => commitStyles({ "letter-spacing": v || null })}
+																		/>
+																	</div>
+																	<ColorInput
+																		label="Text color"
+																		value={st.color ?? ""}
+																		onLive={(v) => liveStyle("color", v)}
+																		onCommit={(v) => commitStyles({ color: v || null })}
+																	/>
+																	<div className="grid grid-cols-2 items-end gap-2">
+																		<div className="flex min-w-0 flex-col gap-1">
+																			<Label className="text-[11px] font-normal text-muted-foreground">Align</Label>
+																			<Tabs
+																				value={alignVal}
+																				onValueChange={(v) => {
+																					liveStyle("text-align", v);
+																					commitStyles({ "text-align": v });
+																				}}
+																				className="w-full"
+																			>
+																				<TabsList className="h-7 w-full">
+																					<TabsTrigger value="left" aria-label="Align left" className="min-w-0 px-0 [&_svg:not([class*='size-'])]:size-3.5"><AlignLeftIcon /></TabsTrigger>
+																					<TabsTrigger value="center" aria-label="Align center" className="min-w-0 px-0 [&_svg:not([class*='size-'])]:size-3.5"><AlignCenterIcon /></TabsTrigger>
+																					<TabsTrigger value="right" aria-label="Align right" className="min-w-0 px-0 [&_svg:not([class*='size-'])]:size-3.5"><AlignRightIcon /></TabsTrigger>
+																					<TabsTrigger value="justify" aria-label="Justify" className="min-w-0 px-0 [&_svg:not([class*='size-'])]:size-3.5"><AlignJustifyIcon /></TabsTrigger>
+																				</TabsList>
+																			</Tabs>
+																		</div>
+																		<div className="flex min-w-0 flex-col gap-1">
+																			<Label className="text-[11px] font-normal text-muted-foreground">Style</Label>
+																			<div className="grid h-7 grid-cols-3 gap-1">
+																				<Button
+																					type="button"
+																					size="icon-xs"
+																					variant={isItalic ? "secondary" : "outline"}
+																					className={cn("h-7 w-full", isItalic && "border border-input")}
+																					aria-label="Italic"
+																					aria-pressed={isItalic}
+																					onClick={() => {
+																						const next = isItalic ? "normal" : "italic";
+																						liveStyle("font-style", next);
+																						commitStyles({ "font-style": next });
+																					}}
+																				>
+																					<ItalicIcon />
+																				</Button>
+																				<Button
+																					type="button"
+																					size="icon-xs"
+																					variant={hasUnderline ? "secondary" : "outline"}
+																					className={cn("h-7 w-full", hasUnderline && "border border-input")}
+																					aria-label="Underline"
+																					aria-pressed={hasUnderline}
+																					onClick={() => toggleDecoration("underline")}
+																				>
+																					<UnderlineIcon />
+																				</Button>
+																				<Button
+																					type="button"
+																					size="icon-xs"
+																					variant={hasStrike ? "secondary" : "outline"}
+																					className={cn("h-7 w-full", hasStrike && "border border-input")}
+																					aria-label="Strikethrough"
+																					aria-pressed={hasStrike}
+																					onClick={() => toggleDecoration("line-through")}
+																				>
+																					<StrikethroughIcon />
+																				</Button>
+																			</div>
+																		</div>
+																		<SelectField
+																			label="Transform"
+																			items={TEXT_TRANSFORM_ITEMS}
+																			value={st.textTransform ?? "none"}
+																			onChange={(v) => commitStyles({ "text-transform": v === "none" ? null : v })}
+																		/>
+																		<SelectField
+																			label="White space"
+																			items={WHITE_SPACE_ITEMS}
+																			value={st.whiteSpace ?? ""}
+																			onChange={(v) => commitStyles({ "white-space": v || null })}
+																		/>
+																	</div>
+																</InspectorSection>
+
+																<Separator />
+
+																{/* Fill & Background */}
+																<InspectorSection title="Fill & Background" defaultOpen>
+																	<ColorInput
+																		label="Background"
+																		value={st.backgroundColor ?? ""}
+																		clearable
+																		onLive={(v) => liveStyle("background-color", v)}
+																		onCommit={(v) => commitStyles({ "background-color": v || null })}
+																	/>
+																	<PropInput
+																		label="Gradient / Image"
+																		value={st.backgroundImage ?? ""}
+																		placeholder="linear-gradient(135deg, #111, #333)"
+																		onLive={(v) => liveStyle("background-image", v)}
+																		onCommit={(v) => commitStyles({ "background-image": v || null })}
+																	/>
+																	<OpacityInput
+																		value={st.opacity ?? "1"}
+																		onLive={(v) => liveStyle("opacity", v)}
+																		onCommit={(v) => commitStyles({ opacity: v === "1" ? null : v })}
+																	/>
+																	<SelectField
+																		label="Blend mode"
+																		items={BLEND_MODE_ITEMS}
+																		value={st.mixBlendMode ?? "normal"}
+																		onChange={(v) => commitStyles({ "mix-blend-mode": v === "normal" ? null : v })}
+																	/>
+																</InspectorSection>
+
+																<Separator />
+
+																{/* Border & Radius */}
+																<InspectorSection title="Border & Radius" defaultOpen>
+																	<div className="grid grid-cols-2 items-end gap-2">
+																		<PropInput
+																			label="Border width"
+																			value={st.borderWidth ?? "0px"}
+																			placeholder="1px"
+																			onLive={(v) => {
+																				liveStyle("border-width", v);
+																				if (v && v !== "0" && v !== "0px" && (!st.borderStyle || st.borderStyle === "none")) {
+																					liveStyle("border-style", "solid");
+																				}
+																			}}
+																			onCommit={(v) => {
+																				const patch: Record<string, string | null> = { "border-width": v || null };
+																				if (v && v !== "0" && v !== "0px" && (!st.borderStyle || st.borderStyle === "none")) {
+																					patch["border-style"] = "solid";
+																				}
+																				commitStyles(patch);
+																			}}
+																		/>
+																		<SelectField
+																			label="Border style"
+																			items={BORDER_STYLE_ITEMS}
+																			value={st.borderStyle ?? "none"}
+																			onChange={(v) => {
+																				const patch: Record<string, string | null> = { "border-style": v === "none" ? "none" : v };
+																				if (v !== "none" && (!st.borderWidth || st.borderWidth === "0px")) {
+																					patch["border-width"] = "1px";
+																				}
+																				commitStyles(patch);
+																			}}
+																		/>
+																	</div>
+																	<ColorInput
+																		label="Border color"
+																		value={st.borderColor ?? ""}
+																		onLive={(v) => liveStyle("border-color", v)}
+																		onCommit={(v) => commitStyles({ "border-color": v || null })}
+																	/>
+																	<FourSideInput
+																		label="Radius"
+																		shorthand={st.borderRadius ?? ""}
+																		placeholder="8px"
+																		sides={[
+																			{ key: "border-top-left-radius", short: "Top-Left", value: st.borderTopLeftRadius ?? "" },
+																			{ key: "border-top-right-radius", short: "Top-Right", value: st.borderTopRightRadius ?? "" },
+																			{ key: "border-bottom-right-radius", short: "Bottom-Right", value: st.borderBottomRightRadius ?? "" },
+																			{ key: "border-bottom-left-radius", short: "Bottom-Left", value: st.borderBottomLeftRadius ?? "" },
+																		]}
+																		onLive={liveStyle}
+																		onCommit={commitStyles}
+																	/>
+																</InspectorSection>
+
+																<Separator />
+
+																{/* Effects & Transform */}
+																<InspectorSection
+																	key={`fx:${selection.file}:${selection.nodeId}`}
+																	title="Effects & Transform"
+																	active={hasEffects}
+																	defaultOpen={hasEffects}
 																>
-																	<ToggleGroupItem value="left" aria-label="Align left"><AlignLeftIcon /></ToggleGroupItem>
-																	<ToggleGroupItem value="center" aria-label="Align center"><AlignCenterIcon /></ToggleGroupItem>
-																	<ToggleGroupItem value="right" aria-label="Align right"><AlignRightIcon /></ToggleGroupItem>
-																</ToggleGroup>
-															</div>
-														</div>
+																	<div className="flex flex-col gap-1.5">
+																		<Label className="text-[11px] font-normal text-muted-foreground">Shadow presets</Label>
+																		<div className="grid grid-cols-4 gap-1">
+																			{SHADOW_PRESETS.map((preset) => (
+																				<Button
+																					key={preset.label}
+																					type="button"
+																					size="xs"
+																					variant={
+																						(preset.value === "none" && !st.boxShadow) || st.boxShadow === preset.value
+																							? "secondary"
+																							: "outline"
+																					}
+																					className="h-6 px-1 text-[11px]"
+																					onClick={() => {
+																						liveStyle("box-shadow", preset.value);
+																						commitStyles({ "box-shadow": preset.value === "none" ? null : preset.value });
+																					}}
+																				>
+																					{preset.label}
+																				</Button>
+																			))}
+																		</div>
+																	</div>
+																	<PropInput
+																		label="Box shadow"
+																		value={st.boxShadow ?? ""}
+																		placeholder="0 8px 24px rgba(0,0,0,0.12)"
+																		onLive={(v) => liveStyle("box-shadow", v)}
+																		onCommit={(v) => commitStyles({ "box-shadow": v || null })}
+																	/>
+																	<PropInput
+																		label="Text shadow"
+																		value={st.textShadow ?? ""}
+																		placeholder="0 2px 6px rgba(0,0,0,0.2)"
+																		onLive={(v) => liveStyle("text-shadow", v)}
+																		onCommit={(v) => commitStyles({ "text-shadow": v || null })}
+																	/>
+																	<div className="grid grid-cols-2 items-end gap-2">
+																		<PropInput
+																			label="Filter"
+																			value={st.filter ?? ""}
+																			placeholder="blur(4px)"
+																			onLive={(v) => liveStyle("filter", v)}
+																			onCommit={(v) => commitStyles({ filter: v || null })}
+																		/>
+																		<PropInput
+																			label="Backdrop"
+																			value={st.backdropFilter ?? ""}
+																			placeholder="blur(12px)"
+																			onLive={(v) => liveStyle("backdrop-filter", v)}
+																			onCommit={(v) => commitStyles({ "backdrop-filter": v || null })}
+																		/>
+																	</div>
+																	<PropInput
+																		label="Transform"
+																		value={st.transform ?? ""}
+																		placeholder="rotate(-2deg) scale(1.02)"
+																		onLive={(v) => liveStyle("transform", v)}
+																		onCommit={(v) => commitStyles({ transform: v || null })}
+																	/>
+																</InspectorSection>
 
-														<Separator />
+																<Separator />
 
-														{/* Appearance */}
-														<div className="flex flex-col gap-2">
-															<span className="text-xs font-medium text-foreground">Appearance</span>
-															<ColorInput
-																label="Background"
-																value={selection.styles?.backgroundColor ?? ""}
-																onLive={(v) => liveStyle("background-color", v)}
-																onCommit={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { "background-color": v || null } })}
-															/>
-															<div className="grid grid-cols-2 gap-2">
-																<PropInput
-																	label="Radius"
-																	value={selection.styles?.borderRadius ?? ""}
-																	placeholder="8px"
-																	onLive={(v) => liveStyle("border-radius", v)}
-																	onCommit={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { "border-radius": v || null } })}
-																/>
-																<PropInput
-																	label="Opacity"
-																	value={selection.styles?.opacity ?? ""}
-																	placeholder="1"
-																	onLive={(v) => liveStyle("opacity", v)}
-																	onCommit={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { opacity: v || null } })}
-																/>
-															</div>
-															<PropInput
-																label="Border"
-																value={selection.styles?.border ?? ""}
-																placeholder="1px solid #e4e4e7"
-																onLive={(v) => liveStyle("border", v)}
-																onCommit={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { border: v || null } })}
-															/>
-														</div>
+																{/* Position */}
+																<InspectorSection
+																	key={`pos:${selection.file}:${selection.nodeId}`}
+																	title="Position"
+																	active={isPositioned}
+																	defaultOpen={isPositioned}
+																>
+																	<div className="grid grid-cols-2 items-end gap-2">
+																		<SelectField
+																			label="Position"
+																			items={POSITION_ITEMS}
+																			value={st.position ?? "static"}
+																			onChange={(v) => commitStyles({ position: v === "static" ? null : v })}
+																		/>
+																		<PropInput
+																			label="Z-index"
+																			value={st.zIndex === "auto" ? "" : (st.zIndex ?? "")}
+																			placeholder="auto"
+																			onLive={(v) => liveStyle("z-index", v)}
+																			onCommit={(v) => commitStyles({ "z-index": v || null })}
+																		/>
+																		<PropInput
+																			label="Top"
+																			value={st.top === "auto" ? "" : (st.top ?? "")}
+																			placeholder="auto"
+																			onLive={(v) => liveStyle("top", v)}
+																			onCommit={(v) => commitStyles({ top: v || null })}
+																		/>
+																		<PropInput
+																			label="Right"
+																			value={st.right === "auto" ? "" : (st.right ?? "")}
+																			placeholder="auto"
+																			onLive={(v) => liveStyle("right", v)}
+																			onCommit={(v) => commitStyles({ right: v || null })}
+																		/>
+																		<PropInput
+																			label="Bottom"
+																			value={st.bottom === "auto" ? "" : (st.bottom ?? "")}
+																			placeholder="auto"
+																			onLive={(v) => liveStyle("bottom", v)}
+																			onCommit={(v) => commitStyles({ bottom: v || null })}
+																		/>
+																		<PropInput
+																			label="Left"
+																			value={st.left === "auto" ? "" : (st.left ?? "")}
+																			placeholder="auto"
+																			onLive={(v) => liveStyle("left", v)}
+																			onCommit={(v) => commitStyles({ left: v || null })}
+																		/>
+																	</div>
+																</InspectorSection>
 
-														<Separator />
+																<Separator />
 
-														{/* Layout & Spacing */}
-														<div className="flex flex-col gap-2">
-															<span className="text-xs font-medium text-foreground">Layout & Spacing</span>
-															<div className="grid grid-cols-2 gap-2">
-																<PropInput
-																	label="Width"
-																	value={selection.styles?.width ?? ""}
-																	placeholder="auto"
-																	onLive={(v) => liveStyle("width", v)}
-																	onCommit={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { width: v || null } })}
-																/>
-																<PropInput
-																	label="Height"
-																	value={selection.styles?.height ?? ""}
-																	placeholder="auto"
-																	onLive={(v) => liveStyle("height", v)}
-																	onCommit={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { height: v || null } })}
-																/>
-																<PropInput
-																	label="Padding"
-																	value={selection.styles?.padding ?? ""}
-																	placeholder="16px"
-																	onLive={(v) => liveStyle("padding", v)}
-																	onCommit={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { padding: v || null } })}
-																/>
-																<PropInput
-																	label="Margin"
-																	value={selection.styles?.margin ?? ""}
-																	placeholder="0px"
-																	onLive={(v) => liveStyle("margin", v)}
-																	onCommit={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { margin: v || null } })}
-																/>
-																<PropInput
-																	label="Gap"
-																	value={selection.styles?.gap ?? ""}
-																	placeholder="12px"
-																	onLive={(v) => liveStyle("gap", v)}
-																	onCommit={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { gap: v || null } })}
-																/>
-																<div className="flex flex-col gap-1">
-																	<Label className="text-xs text-muted-foreground">Display</Label>
-																	<Select
-																		items={DISPLAY_ITEMS}
-																		value={DISPLAY_ITEMS.some((d) => d.value === selection.styles?.display) ? (selection.styles?.display ?? "") : ""}
-																		onValueChange={(v) => applyPatch(selection.file, { op: "setStyle", nodeId: selection.nodeId!, styles: { display: v ? String(v) : null } })}
-																	>
-																		<SelectTrigger size="sm" className="h-7 text-xs">
-																			<SelectValue className="block min-w-0 truncate" />
-																		</SelectTrigger>
-																		<SelectContent alignItemWithTrigger={false} align="start" className="w-fit min-w-40">
-																			<SelectGroup>
-																				{DISPLAY_ITEMS.map((d) => (
-																					<SelectItem key={d.value || "__def"} value={d.value}>{d.label}</SelectItem>
-																				))}
-																			</SelectGroup>
-																		</SelectContent>
-																	</Select>
+																{/* Custom Inline CSS (any arbitrary CSS property) */}
+																<InspectorSection
+																	title="Custom CSS"
+																	badge={inlineStyleEntries.length || undefined}
+																	defaultOpen={false}
+																>
+																	<InlineStylesEditor
+																		entries={inlineStyleEntries}
+																		onLive={liveStyle}
+																		onCommit={commitStyles}
+																		onClearAll={() => {
+																			const clearMap: Record<string, string | null> = {};
+																			for (const [k] of inlineStyleEntries) {
+																				liveStyle(k, "");
+																				clearMap[k] = null;
+																			}
+																			commitStyles(clearMap);
+																		}}
+																	/>
+																</InspectorSection>
+
+																<Separator />
+
+																{/* Structural Actions */}
+																<div className="flex items-center gap-1">
+																	<HoverTooltip>
+																		<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Move element up" onClick={() => applyPatch(selection.file, { op: "move", nodeId: selection.nodeId!, direction: "up" })} />}><ArrowUpIcon /></TooltipTrigger>
+																		<TooltipContent>Move earlier</TooltipContent>
+																	</HoverTooltip>
+																	<HoverTooltip>
+																		<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Move element down" onClick={() => applyPatch(selection.file, { op: "move", nodeId: selection.nodeId!, direction: "down" })} />}><ArrowDownIcon /></TooltipTrigger>
+																		<TooltipContent>Move later</TooltipContent>
+																	</HoverTooltip>
+																	<HoverTooltip>
+																		<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Duplicate element" onClick={() => applyPatch(selection.file, { op: "duplicate", nodeId: selection.nodeId! })} />}><CopyIcon /></TooltipTrigger>
+																		<TooltipContent>Duplicate</TooltipContent>
+																	</HoverTooltip>
+																	<span className="flex-1" />
+																	<HoverTooltip>
+																		<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Delete element" className="text-destructive" onClick={() => applyPatch(selection.file, { op: "delete", nodeId: selection.nodeId! })} />}><Trash2Icon /></TooltipTrigger>
+																		<TooltipContent>Delete element</TooltipContent>
+																	</HoverTooltip>
 																</div>
-															</div>
-														</div>
-
-														<Separator />
-
-														{/* Structural Actions */}
-														<div className="flex items-center gap-1">
-															<HoverTooltip>
-																<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Move element up" onClick={() => applyPatch(selection.file, { op: "move", nodeId: selection.nodeId!, direction: "up" })} />}><ArrowUpIcon /></TooltipTrigger>
-																<TooltipContent>Move earlier</TooltipContent>
-															</HoverTooltip>
-															<HoverTooltip>
-																<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Move element down" onClick={() => applyPatch(selection.file, { op: "move", nodeId: selection.nodeId!, direction: "down" })} />}><ArrowDownIcon /></TooltipTrigger>
-																<TooltipContent>Move later</TooltipContent>
-															</HoverTooltip>
-															<HoverTooltip>
-																<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Duplicate element" onClick={() => applyPatch(selection.file, { op: "duplicate", nodeId: selection.nodeId! })} />}><CopyIcon /></TooltipTrigger>
-																<TooltipContent>Duplicate</TooltipContent>
-															</HoverTooltip>
-															<span className="flex-1" />
-															<HoverTooltip>
-																<TooltipTrigger render={<Button variant="outline" size="icon-xs" aria-label="Delete element" className="text-destructive" onClick={() => applyPatch(selection.file, { op: "delete", nodeId: selection.nodeId! })} />}><Trash2Icon /></TooltipTrigger>
-																<TooltipContent>Delete element</TooltipContent>
-															</HoverTooltip>
-														</div>
+															</>
+														)}
 													</>
-												)}
-											</>
+												);
+											})()
 										) : (
 											<Empty className="py-8">
 												<EmptyHeader>
@@ -3504,8 +4531,10 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 							</ScrollContent>
 						</ScrollArea>
 					</div>
+						</ResizablePanel>
+					</>
 				) : null}
-			</div>
+			</ResizablePanelGroup>
 
 			<ConfirmDialog
 				open={deletingWorkspace}

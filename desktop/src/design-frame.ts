@@ -183,29 +183,78 @@ function describeElement(el: HTMLElement | SVGElement): ElementInfo {
 	const rect = rectOf(el);
 	const cs = getComputedStyle(el);
 	const styles: Record<string, string> = {
+		// Typography
 		color: rgbToHex(cs.color),
-		backgroundColor: cs.backgroundColor === "rgba(0, 0, 0, 0)" ? "transparent" : rgbToHex(cs.backgroundColor),
 		fontFamily: cs.fontFamily,
 		fontSize: cs.fontSize,
 		fontWeight: cs.fontWeight,
+		fontStyle: cs.fontStyle,
 		lineHeight: cs.lineHeight,
 		letterSpacing: cs.letterSpacing,
 		textAlign: cs.textAlign,
-		padding: cs.padding,
-		margin: cs.margin,
-		borderRadius: cs.borderRadius,
-		border: cs.borderWidth !== "0px" ? `${cs.borderWidth} ${cs.borderStyle} ${rgbToHex(cs.borderColor)}` : "none",
+		textTransform: cs.textTransform,
+		textDecoration: cs.textDecorationLine || "none",
+		whiteSpace: cs.whiteSpace,
+		// Fill & Background
+		backgroundColor: cs.backgroundColor === "rgba(0, 0, 0, 0)" ? "transparent" : rgbToHex(cs.backgroundColor),
+		...(cs.backgroundImage && cs.backgroundImage !== "none" ? { backgroundImage: cs.backgroundImage } : {}),
 		opacity: cs.opacity,
+		mixBlendMode: cs.mixBlendMode,
+		// Border & Radius
+		border: cs.borderWidth !== "0px" ? `${cs.borderWidth} ${cs.borderStyle} ${rgbToHex(cs.borderColor)}` : "none",
+		borderWidth: cs.borderTopWidth,
+		borderStyle: cs.borderTopStyle,
+		borderColor: rgbToHex(cs.borderTopColor),
+		borderRadius: cs.borderRadius,
+		borderTopLeftRadius: cs.borderTopLeftRadius,
+		borderTopRightRadius: cs.borderTopRightRadius,
+		borderBottomRightRadius: cs.borderBottomRightRadius,
+		borderBottomLeftRadius: cs.borderBottomLeftRadius,
+		// Layout & Size
 		display: cs.display,
-		position: cs.position,
-		left: cs.left,
-		top: cs.top,
+		flexDirection: cs.flexDirection,
+		flexWrap: cs.flexWrap,
+		justifyContent: cs.justifyContent,
+		alignItems: cs.alignItems,
+		...(cs.gridTemplateColumns && cs.gridTemplateColumns !== "none" ? { gridTemplateColumns: cs.gridTemplateColumns } : {}),
+		...(cs.gridTemplateRows && cs.gridTemplateRows !== "none" ? { gridTemplateRows: cs.gridTemplateRows } : {}),
 		gap: cs.gap,
 		width: `${Math.round(rect.width)}px`,
 		height: `${Math.round(rect.height)}px`,
+		minWidth: cs.minWidth,
+		maxWidth: cs.maxWidth,
+		minHeight: cs.minHeight,
+		maxHeight: cs.maxHeight,
+		overflow: cs.overflow,
+		aspectRatio: cs.aspectRatio,
+		objectFit: cs.objectFit,
+		// Spacing
+		padding: cs.padding,
+		paddingTop: cs.paddingTop,
+		paddingRight: cs.paddingRight,
+		paddingBottom: cs.paddingBottom,
+		paddingLeft: cs.paddingLeft,
+		margin: cs.margin,
+		marginTop: cs.marginTop,
+		marginRight: cs.marginRight,
+		marginBottom: cs.marginBottom,
+		marginLeft: cs.marginLeft,
+		// Effects & Transform
+		...(cs.boxShadow && cs.boxShadow !== "none" ? { boxShadow: cs.boxShadow } : {}),
+		...(cs.textShadow && cs.textShadow !== "none" ? { textShadow: cs.textShadow } : {}),
+		...(cs.filter && cs.filter !== "none" ? { filter: cs.filter } : {}),
+		...(cs.backdropFilter && cs.backdropFilter !== "none" ? { backdropFilter: cs.backdropFilter } : {}),
+		...(cs.transform && cs.transform !== "none" ? { transform: cs.transform } : {}),
+		// Position
+		position: cs.position,
+		top: cs.top,
+		right: cs.right,
+		bottom: cs.bottom,
+		left: cs.left,
+		zIndex: cs.zIndex,
 	};
 	const attrs: Record<string, string> = {};
-	for (const k of ["id", "class", "style", "href", "src", "alt", "title", "placeholder", "type", "role"]) {
+	for (const k of ["id", "class", "style", "href", "target", "src", "alt", "title", "placeholder", "type", "role"]) {
 		const v = el.getAttribute(k);
 		if (v !== null) attrs[k] = v.slice(0, 300);
 	}
