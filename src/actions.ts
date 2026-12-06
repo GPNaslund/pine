@@ -277,6 +277,8 @@ export function classify(tool: string, input: any, ctx: ActionContext): Action {
 	if (tool === "ask_conversation") return { cls: "send", note: "messages another conversation, which runs there and brings its answer back" };
 	// Files for the agent whose task this is: copies, made by pine, into that agent's workspace. Nothing leaves pine.
 	if (tool === "give_files") return { cls: "local", note: "gives copies of files to the agent that handed this task on" };
+	// Listing open sub-task worktrees only reads; removing one deletes that worktree (and its branch unless keepBranch).
+	if (tool === "remove_worktree") return typeof input?.name === "string" && input.name.trim() ? { cls: "local", note: "removes a sub-task worktree of this conversation" } : { cls: "look" };
 	return { cls: "local" };
 }
 

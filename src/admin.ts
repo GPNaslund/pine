@@ -426,6 +426,12 @@ export function eraseAgent(cfg: PineConfig, store: { kv: Kv; tasks: TaskStore; b
 	// A worktree of one of its conversations stays in the owner's repository, which is not pine's to
 	// empty; `pine worktrees` (GET /worktrees) lists it as no conversation's.
 	for (const prefix of [...BY_CONVERSATION, "chrome"]) store.kv.forget(`${prefix}:${id}:`);
+	for (const key of store.kv.keys("task-worktree:")) {
+		const tree = store.kv.get<{ path?: string; owner?: { agent: string; session: string } }>(key);
+		if (tree?.owner?.agent !== id) continue;
+		store.kv.set(key, null);
+		if (tree.path && fs.existsSync(tree.path)) store.kv.set(`orphan:${key.slice("task-worktree:".length)}`, { tree, agent: id, session: tree.owner.session, left: Date.now() });
+	}
 	// Its groups of conversations, and how its list was sorted.
 	store.kv.set(`groups:${id}`, null);
 	// What it said of its own files.
@@ -596,6 +602,10 @@ export function renameAgent(cfg: PineConfig, store: { kv: Kv; tasks: TaskStore; 
 			if ((prefix === "goal" || prefix === "swarm") && value && typeof value === "object") value.agent = to;
 			rekey(key, `${prefix}:${to}:${key.slice(prefix.length + from.length + 2)}`, value);
 		}
+	}
+	for (const key of kv.keys("task-worktree:")) {
+		const tree = kv.get<{ owner?: { agent: string; session: string } }>(key);
+		if (tree?.owner?.agent === from) kv.set(key, { ...tree, owner: { ...tree.owner, agent: to } });
 	}
 	rekey(`groups:${from}`, `groups:${to}`);
 	// What it said of its own files (src/agents.ts, `releaseFiles`): paths from the top of its workspace, which moves with it.

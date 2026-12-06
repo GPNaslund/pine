@@ -110,7 +110,7 @@ password) needs `values: { <name>: "..." }`. An agent's `question` is no approva
 | `POST /agents/<id>/worktree/merge` `{ session, how?, message? }` | Merges into the base (`how`: `merge`, `squash`); a conflict answers 409 with `conflicts` and changes nothing |
 | `POST /agents/<id>/worktree/update` `{ session }` | Brings in the base's new commits, or answers `conflicts` and changes nothing |
 | `POST /agents/<id>/worktree/remove` `{ session, keepBranch? }` | Discards the worktree and, unless `keepBranch`, its branch |
-| `GET /worktrees` | All of pine's worktrees; `orphan` marks one no conversation holds, with `left` (when its conversation was removed) |
+| `GET /worktrees` | All of pine's worktrees (`kind`: `"conversation"` or `"task"` for owned ones); `orphan` marks one no conversation holds, with `left` (when its conversation was removed) |
 | `POST /worktrees/remove` | A worktree no conversation holds: `{ "path", "how": "fold" \| "discard" }`. Fold commits what is open on its branch and removes the folder; discard removes folder and branch |
 | `GET /storage` | What pine's home holds: `total`, `pine` (database, log, media, snapshots, sources), `agents` (conversations, runs, workspace, trash, scratch, caches, home, and the `cleanup` that holds for each), `orphans` ([cleanup.md](cleanup.md)) |
 | `GET /storage/trash` | Every file and folder waiting in pine's trash (`~/.pine/trash/<agent>/...`), newest first: `{ items, total, root }` ([cleanup.md](cleanup.md)) |

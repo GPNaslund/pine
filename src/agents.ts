@@ -2292,9 +2292,55 @@ export class AgentManager {
 		});
 	}
 
+	/** Every open sub-task worktree of pine's (`task-worktree:`). */
+	private taskWorktreeRecords(): Array<{ key: string; tree: worktrees.Worktree }> {
+		return this.kv.entries<worktrees.Worktree>("task-worktree:").flatMap(([key, tree]) => (tree ? [{ key, tree }] : []));
+	}
+
+	/** Open sub-task worktrees owned by a conversation, pruning stale records whose folder was deleted. */
+	taskWorktreesOf(agentId: string, session: string): worktrees.Worktree[] {
+		const key = sessionKey(session.replace(/~u$/, ""));
+		const out: worktrees.Worktree[] = [];
+		for (const r of this.taskWorktreeRecords()) {
+			if (r.tree.owner?.agent !== agentId || r.tree.owner?.session !== key) continue;
+			if (!fs.existsSync(r.tree.path)) {
+				this.kv.set(r.key, null);
+				continue;
+			}
+			out.push(r.tree);
+		}
+		return out;
+	}
+
+	/** Find an open sub-task worktree owned by a conversation by handle, branch name, or path. */
+	findTaskWorktree(owner: { agent: string; session: string }, ref: string): worktrees.Worktree | undefined {
+		const trimmed = ref.trim();
+		if (!trimmed) return undefined;
+		const clean = worktrees.worktreeName(trimmed.replace(/^pine\//, ""));
+		const trees = this.taskWorktreesOf(owner.agent, owner.session);
+		return trees.find((t) => {
+			const handle = path.basename(t.path);
+			return handle === trimmed || handle === clean || t.branch === trimmed || t.branch === `pine/${trimmed}` || t.branch === `pine/${clean}` || realish(t.path) === realish(trimmed);
+		});
+	}
+
+	/** Paths of task worktrees currently used by a pending/running task or being settled. */
+	private busyTaskWorktreePaths(): Set<string> {
+		const busy = new Set<string>(this.gathering);
+		for (const t of [...this.tasks.byStatus("pending"), ...this.tasks.byStatus("running")]) {
+			if (t.meta.worktree) busy.add(realish(t.meta.worktree.path));
+		}
+		return busy;
+	}
+
+	/** Whether a task worktree currently has a pending or running task working inside it. */
+	isTaskWorktreeBusy(treePath: string): boolean {
+		return this.busyTaskWorktreePaths().has(realish(treePath));
+	}
+
 	/** The worktree of pine's a folder lies in, whoever's conversation it is: what its git is given of the repository (`gitRights`). */
 	private worktreeAt(folder: string): worktrees.Worktree | undefined {
-		return this.worktreeRecords().find((r) => isInside(r.tree.path, folder))?.tree;
+		return this.worktreeRecords().find((r) => isInside(r.tree.path, folder))?.tree ?? this.taskWorktreeRecords().find((r) => isInside(r.tree.path, folder))?.tree;
 	}
 
 	/** The conversations that work in the main checkout of a repository and are working right now. */
@@ -2330,12 +2376,103 @@ export class AgentManager {
 	}
 
 	/** A worktree for one task (a sub-agent, a delegated run), from the folder of the conversation that starts it. */
-	async taskWorktree(folder: string, name: string): Promise<worktrees.Worktree> {
-		const { copied: _copied, ...tree } = await worktrees.make({ folder, name, kind: "task" });
+	async taskWorktree(folder: string, name: string, owner?: { agent: string; session: string }): Promise<worktrees.Worktree> {
+		const normalized = owner ? { agent: owner.agent, session: sessionKey(owner.session.replace(/~u$/, "")) } : undefined;
+		const { copied: _copied, ...tree } = await worktrees.make({ folder, name, kind: "task", owner: normalized });
 		this.rememberRepo(tree.repo);
-		// Noted while it is there, so that one a stopped daemon left behind is found again and finished (`tidyWorktrees`).
 		this.kv.set(treeKey("task-worktree", tree.path), tree);
 		return tree;
+	}
+
+	/**
+	 * Open a task worktree for a conversation: re-enter an existing open one matching `wanted` (by
+	 * handle, branch or path), or create a new one owned by the conversation. Refuses if the target
+	 * worktree already has a running/pending task inside it.
+	 */
+	async openTaskWorktree(owner: { agent: string; session: string }, folder: string, wanted?: string): Promise<{ tree: worktrees.Worktree; created: boolean }> {
+		const norm = { agent: owner.agent, session: sessionKey(owner.session.replace(/~u$/, "")) };
+		if (wanted?.trim()) {
+			const existing = this.findTaskWorktree(norm, wanted);
+			if (existing) {
+				if (this.isTaskWorktreeBusy(existing.path)) {
+					throw new Error(`worktree "${path.basename(existing.path)}" (${existing.branch}) is busy with another running task; wait for it to finish or use a different worktree`);
+				}
+				return { tree: existing, created: false };
+			}
+		}
+		const baseName = wanted?.trim() ? worktrees.worktreeName(wanted.trim().replace(/^pine\//, "")) : worktrees.worktreeName(`${norm.session}-sub`);
+		const tree = await this.taskWorktree(folder, baseName, norm);
+		return { tree, created: true };
+	}
+
+	/**
+	 * Settle a task worktree after a sub-agent or delegated run ends:
+	 * - Never auto-commits: leaves the working tree and branch as the task left them.
+	 * - Removes the worktree automatically only when it was newly created by this call and left
+	 *   completely untouched (same HEAD on its branch, clean working tree).
+	 * - Otherwise keeps it open on disk so the conversation can inspect it, re-enter it for
+	 *   follow-up fixes, merge its branch, or drop it with `remove_worktree`.
+	 */
+	async settleTaskWorktree(tree: worktrees.Worktree, o: { created: boolean }): Promise<{ removed: boolean; text: string }> {
+		this.gathering.add(realish(tree.path));
+		try {
+			const st = await worktrees.taskState(tree);
+			if (st.gone) {
+				this.kv.set(treeKey("task-worktree", tree.path), null);
+				return { removed: true, text: `The worktree ${tree.path} is no longer on disk.` };
+			}
+			if (o.created && !st.moved && st.dirtyFiles.length === 0) {
+				await worktrees.remove(tree);
+				this.kv.set(treeKey("task-worktree", tree.path), null);
+				return { removed: true, text: "It changed no file in the worktree (worktree removed)." };
+			}
+			const handle = path.basename(tree.path);
+			const rel = path.relative(tree.repo, tree.path);
+			const where = st.headBranch ? `branch ${st.headBranch}` : st.head ? `detached at ${st.head.slice(0, 10)}` : `branch ${tree.branch}`;
+			const listFiles = (arr: string[]) => `${arr.slice(0, 12).join(", ")}${arr.length > 12 ? `, and ${arr.length - 12} more` : ""}`;
+			const bits: string[] = [];
+			if (st.commits > 0) bits.push(`${st.commits} commit${st.commits === 1 ? "" : "s"}${st.committedFiles.length ? ` (${listFiles(st.committedFiles)})` : ""}`);
+			if (st.dirtyFiles.length > 0) bits.push(`${st.dirtyFiles.length} uncommitted file${st.dirtyFiles.length === 1 ? "" : "s"} (${listFiles(st.dirtyFiles)})`);
+			const detail = bits.length ? bits.join(" and ") : "clean working tree";
+			const mergeHint = st.commits > 0 && st.headBranch ? `, merge with \`git merge ${st.headBranch}\`` : "";
+			return {
+				removed: false,
+				text: `Worktree "${handle}" (${where}, ${rel}) stays open: ${detail}. Re-enter with worktree: "${handle}"${mergeHint}, or remove it with remove_worktree.`,
+			};
+		} finally {
+			this.gathering.delete(realish(tree.path));
+		}
+	}
+
+	/**
+	 * Remove an open sub-task worktree owned by a conversation (`remove_worktree` tool).
+	 * Never touches a conversation's own worktree (owner-only, Rule 11) or another conversation's worktree.
+	 */
+	async dropTaskWorktree(owner: { agent: string; session: string }, ref: string, o: { keepBranch?: boolean } = {}): Promise<{ handle: string; branch: string; path: string }> {
+		const norm = { agent: owner.agent, session: sessionKey(owner.session.replace(/~u$/, "")) };
+		const tree = this.findTaskWorktree(norm, ref);
+		if (!tree) {
+			const own = this.worktreeOf(norm.agent, norm.session);
+			const trimmed = ref.trim();
+			if (own && (path.basename(own.path) === trimmed || own.branch === trimmed || own.branch === `pine/${trimmed}` || realish(own.path) === realish(trimmed))) {
+				throw new Error(`"${trimmed}" is this conversation's own worktree, not a sub-task worktree: only your owner can merge or discard it`);
+			}
+			const open = this.taskWorktreesOf(norm.agent, norm.session);
+			const hint = open.length ? ` Open sub-task worktrees: ${open.map((t) => `${path.basename(t.path)} (${t.branch})`).join(", ")}.` : " This conversation has no open sub-task worktrees.";
+			throw new Error(`there is no open sub-task worktree "${trimmed}" in this conversation.${hint}`);
+		}
+		if (this.isTaskWorktreeBusy(tree.path)) {
+			throw new Error(`worktree "${path.basename(tree.path)}" (${tree.branch}) is busy with a running task; wait for it to finish before removing it`);
+		}
+		this.gathering.add(realish(tree.path));
+		try {
+			await worktrees.remove(tree, { keepBranch: o.keepBranch === true });
+			this.kv.set(treeKey("task-worktree", tree.path), null);
+			this.gitCache = undefined;
+			return { handle: path.basename(tree.path), branch: tree.branch, path: tree.path };
+		} finally {
+			this.gathering.delete(realish(tree.path));
+		}
 	}
 
 	/** The end of a task's worktree: its work committed on its branch, the folder gone (`worktrees.finish`). */
@@ -2421,35 +2558,55 @@ export class AgentManager {
 	 * and is said to.
 	 */
 	private async dropWorktree(agentId: string, key: string): Promise<string | undefined> {
-		const tree = this.worktreeOf(agentId, key);
-		if (!tree) return undefined;
-		this.kv.set(`worktree:${agentId}:${key}`, null);
-		this.gitCache = undefined;
-		try {
-			const s = await worktrees.status(tree);
-			if (s.gone || (s.merged && !s.dirty)) {
-				await worktrees.remove(tree);
-				return undefined;
+		const settle = async (tree: worktrees.Worktree): Promise<string | undefined> => {
+			try {
+				const s = await worktrees.status(tree);
+				const st = await worktrees.taskState(tree);
+				const cleanMerged = st.gone || (st.dirtyFiles.length === 0 && s.merged && (!st.moved || st.headBranch === tree.branch));
+				if (cleanMerged) {
+					await worktrees.remove(tree);
+					return undefined;
+				}
+			} catch (e) {
+				this.log.warn(`the worktree ${tree.path} could not be looked at: ${errText(e)}`);
 			}
-		} catch (e) {
-			this.log.warn(`the worktree ${tree.path} could not be looked at: ${errText(e)}`);
+			// It is nobody's now, and noted as that: the tidying removes it once its work is merged, and
+			// folds it after cleanup.worktreeDays where the owner set that (`tidyWorktrees`).
+			this.kv.set(treeKey("orphan", tree.path), { tree, agent: agentId, session: key, left: Date.now() } satisfies Orphan);
+			this.notices?.worktreeLeft();
+			this.log.info(`the worktree ${tree.branch} (${tree.path}) holds work that is not merged and stays`);
+			return tree.path;
+		};
+		let kept: string | undefined;
+		const tree = this.worktreeOf(agentId, key);
+		if (tree) {
+			this.kv.set(`worktree:${agentId}:${key}`, null);
+			this.gitCache = undefined;
+			kept = await settle(tree);
 		}
-		// It is nobody's now, and noted as that: the tidying removes it once its work is merged, and
-		// folds it after cleanup.worktreeDays where the owner set that (`tidyWorktrees`).
-		this.kv.set(treeKey("orphan", tree.path), { tree, agent: agentId, session: key, left: Date.now() } satisfies Orphan);
-		this.notices?.worktreeLeft();
-		this.log.info(`the worktree ${tree.branch} (${tree.path}) holds work that is not merged and stays`);
-		return tree.path;
+		for (const r of this.taskWorktreeRecords()) {
+			if (r.tree.owner?.agent !== agentId || r.tree.owner?.session !== key) continue;
+			this.kv.set(r.key, null);
+			this.gitCache = undefined;
+			const left = await settle(r.tree);
+			if (!kept && left) kept = left;
+		}
+		return kept;
 	}
 
 	/**
-	 * Every worktree of pine's: the ones conversations work in, and those git still lists that no
-	 * conversation has any more (`orphan`), which pine leaves to the owner.
+	 * Every worktree of pine's: the ones conversations work in, open sub-task worktrees owned by
+	 * conversations, and those git still lists that no conversation has any more (`orphan`), which
+	 * pine leaves to the owner.
 	 */
-	async listWorktrees(): Promise<Array<{ agent?: string; session?: string; path: string; branch?: string; repo: string; orphan?: boolean; left?: number }>> {
+	async listWorktrees(): Promise<Array<{ agent?: string; session?: string; path: string; branch?: string; repo: string; kind?: "conversation" | "task"; orphan?: boolean; left?: number }>> {
 		const records = this.worktreeRecords();
-		const out: Array<{ agent?: string; session?: string; path: string; branch?: string; repo: string; orphan?: boolean; left?: number }> = records.map((r) => ({ agent: r.agent, session: r.session, path: r.tree.path, branch: r.tree.branch, repo: r.tree.repo }));
-		const repos = [...new Set([...(this.kv.get<string[]>("worktrees:repos") ?? []), ...records.map((r) => r.tree.repo)])].filter((r) => fs.existsSync(r));
+		const taskTrees = this.taskWorktreeRecords().filter((r) => Boolean(r.tree.owner) && fs.existsSync(r.tree.path));
+		const out: Array<{ agent?: string; session?: string; path: string; branch?: string; repo: string; kind?: "conversation" | "task"; orphan?: boolean; left?: number }> = [
+			...records.map((r) => ({ agent: r.agent, session: r.session, path: r.tree.path, branch: r.tree.branch, repo: r.tree.repo, kind: "conversation" as const })),
+			...taskTrees.map((r) => ({ agent: r.tree.owner!.agent, session: r.tree.owner!.session, path: r.tree.path, branch: r.tree.branch, repo: r.tree.repo, kind: "task" as const })),
+		];
+		const repos = [...new Set([...(this.kv.get<string[]>("worktrees:repos") ?? []), ...records.map((r) => r.tree.repo), ...taskTrees.map((r) => r.tree.repo)])].filter((r) => fs.existsSync(r));
 		for (const repo of repos) for (const l of await worktrees.listed(repo).catch(() => [])) if (!out.some((o) => realish(o.path) === realish(l.path))) out.push({ path: l.path, branch: l.branch, repo, orphan: true, ...(this.kv.get<Orphan>(treeKey("orphan", l.path))?.left ? { left: this.kv.get<Orphan>(treeKey("orphan", l.path))!.left } : {}) });
 		return out;
 	}
@@ -3368,6 +3525,9 @@ export class AgentManager {
 			this.kv.set(`${mark}:${agentId}:${a}`, null);
 			if (v) this.kv.set(`${mark}:${agentId}:${b}`, v);
 		}
+		for (const r of this.taskWorktreeRecords()) {
+			if (r.tree.owner?.agent === agentId && r.tree.owner?.session === a) this.kv.set(r.key, { ...r.tree, owner: { agent: agentId, session: b } });
+		}
 		const ephMode = this.sessionEphemeralMode.get(`${agentId}:${a}`);
 		this.sessionEphemeralMode.delete(`${agentId}:${a}`);
 		if (ephMode) this.sessionEphemeralMode.set(`${agentId}:${b}`, ephMode);
@@ -3743,22 +3903,50 @@ export class AgentManager {
 	async tidyWorktrees(): Promise<{ removed: number; folded: number }> {
 		const out = { removed: 0, folded: 0 };
 		this.sweepWorktrees();
-		const waiting = new Set([...this.tasks.byStatus("pending"), ...this.tasks.byStatus("running")].flatMap((t) => (t.meta.worktree ? [realish(t.meta.worktree.path)] : [])));
+		const waiting = this.busyTaskWorktreePaths();
 		for (const key of this.kv.keys("task-worktree:")) {
 			const tree = this.kv.get<worktrees.Worktree>(key);
 			if (!tree || !fs.existsSync(tree.repo)) {
 				this.kv.set(key, null);
 				continue;
 			}
-			// A task that still runs, or waits to, works there; and so does the call that started it until it has gathered the work.
-			if (waiting.has(realish(tree.path)) || this.gathering.has(realish(tree.path))) continue;
-			try {
-				const f = await worktrees.finish(tree, "left behind when pine stopped");
+			// A task that still runs, or waits to, works there; and so does the call that started it until it has settled the work.
+			if (waiting.has(realish(tree.path))) continue;
+			if (!tree.owner) {
+				// Unowned (legacy) task worktree left behind when pine stopped: fold it as before.
+				try {
+					const f = await worktrees.finish(tree, "left behind when pine stopped");
+					this.kv.set(key, null);
+					this.log.info(`the worktree ${tree.path} of a task that never ended was tidied${f.branch ? `; what it did is on the branch ${f.branch}` : ""}`);
+					out.folded++;
+				} catch (e) {
+					this.log.warn(`the worktree ${tree.path} could not be tidied: ${errText(e)}`);
+				}
+				continue;
+			}
+			// Owned task worktree: belongs to an active conversation and stays open until removed, merged, or its conversation goes.
+			if (!this.cfg.agents[tree.owner.agent]) {
 				this.kv.set(key, null);
-				this.log.info(`the worktree ${tree.path} of a task that never ended was tidied${f.branch ? `; what it did is on the branch ${f.branch}` : ""}`);
-				out.folded++;
+				if (fs.existsSync(tree.path)) this.kv.set(treeKey("orphan", tree.path), { tree, agent: tree.owner.agent, session: tree.owner.session, left: Date.now() } satisfies Orphan);
+				continue;
+			}
+			try {
+				const s = await worktrees.status(tree);
+				if (s.gone) {
+					await worktrees.remove(tree, { keepBranch: !s.merged });
+					this.kv.set(key, null);
+					out.removed++;
+					continue;
+				}
+				const st = await worktrees.taskState(tree);
+				if (st.dirtyFiles.length === 0 && s.merged && st.head && st.head !== tree.from && st.headBranch === tree.branch) {
+					await worktrees.remove(tree);
+					this.kv.set(key, null);
+					this.log.info(`the sub-task worktree ${tree.branch} (${tree.path}) was removed: everything of it is merged`);
+					out.removed++;
+				}
 			} catch (e) {
-				this.log.warn(`the worktree ${tree.path} could not be tidied: ${errText(e)}`);
+				this.log.warn(`the sub-task worktree ${tree.path} could not be looked at: ${errText(e)}`);
 			}
 		}
 		// (A worktree git lists that this pine has no note of may be another pine's, in a repository two of them work in:
@@ -6954,6 +7142,8 @@ export class AgentManager {
 		if (running.length) lines.push(`Programs your commands left running in this conversation (your owner sees them too and can stop them):\n${running.map((p) => `- ${programName(p.command)}${p.ports.length ? `, port ${p.ports.join(", ")}` : ""}, for ${since(p.seconds)} (id ${p.id})${p.background ? `, in the background: you are told when it ends, its output is in ${p.output}` : ""}`).join("\n")}\nStop one with stop_program when it is no longer needed.`);
 		const away = live.trust === "owner" && !live.leaf && !live.ephemeral ? this.detachedOf(agent.id, [live.key]).length : 0;
 		if (away) lines.push(`${away} sub-agent${away === 1 ? "" : "s"} you started without waiting ${away === 1 ? "is" : "are"} still at work; their answers come as a message, do not do their tasks yourself.`);
+		const openTrees = live.trust === "owner" && !live.leaf && !live.ephemeral ? this.taskWorktreesOf(agent.id, live.key) : [];
+		if (openTrees.length) lines.push(`Open sub-task worktrees of this conversation:\n${openTrees.map((t) => `- ${path.basename(t.path)} (branch ${t.branch}, path ${t.path})`).join("\n")}\nRe-enter one with subagent/delegate worktree: "<name>" (or a list for several tasks); remove one with remove_worktree when no longer needed.`);
 		// A browser on the owner's screen is shared: a model that is not told goes on as if it were alone in it.
 		const browser = live.trust === "owner" ? Object.values(this.serversOf(agent, live)).find((s) => s.pine === "browser" && s.enabled !== false) : undefined;
 		if (browser && (live.window ?? (browser.options as { headed?: boolean } | undefined)?.headed === true)) lines.push("Your browser is a window on your owner's screen right now, and they use it too. When they ask you to find, open or do something on the web, do it in that window with your browser tools, not with a web search. They may have opened a page or a tab since you last looked: take a browser_snapshot first and work on the page they are on. For something else, open a new tab instead of leaving their page.");

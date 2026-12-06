@@ -296,12 +296,16 @@ What follows:
 
 #### Worktrees
 
-A conversation in a worktree ([coding.md](coding.md), "A worktree for a conversation") writes its
-worktree and, in the shared git folder, only the objects, its index and HEAD, and branches under
-`pine/`. The repository's configuration and hooks, your branches, the main checkout and other
-worktrees stay closed, by pine's record and never a file in the worktree. Still shared: it could
-damage the objects and move any branch under `pine/`. pine's own git calls for it run with hooks
-off and the repository's filters and merge drivers replaced.
+A conversation (or sub-agent/delegated task) in a worktree ([coding.md](coding.md), "A worktree
+for a conversation") writes its worktree and, in the shared git folder, only the objects, its index
+and HEAD, and branches under `pine/`. Ignored directories linked from `.worktreeinclude` (such as
+`node_modules/`) are opened read-only in the worktree's sandbox (`gitRights`), never writable, and
+must be real directories inside the repository. The repository's configuration and hooks, your
+branches, the main checkout and other worktrees stay closed, by pine's record and never a file in
+the worktree. Still shared: it could damage the objects and move any branch under `pine/`. pine's
+own git calls for it run with hooks off and the repository's filters and merge drivers replaced.
+`remove_worktree` can only remove open sub-task worktrees owned by the calling conversation, never
+a conversation's own worktree.
 
 #### On Linux
 

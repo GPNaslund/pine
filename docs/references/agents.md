@@ -326,8 +326,11 @@ delegate(agent, task, wait?, thread?, worktree?, files?)
   and the answer comes later as a message.
 - An agent already waiting up the chain cannot be called. Chains stop at
   `limits.maxDelegationDepth` (3).
-- `worktree: true` (your conversations with a folder): the work is done in its own worktree and
-  comes back as a branch. Not with `thread` or `wait: false`.
+- `worktree` (`true` or `"<name>"`, your conversations with a folder): runs the task in its own
+  worktree (creating a new one or re-entering an existing open sub-task worktree of this
+  conversation). Worktrees with changes or a moved `HEAD` stay open with no auto-commit so you can
+  inspect, re-enter, merge, or remove them with `remove_worktree`; untouched newly-created ones are
+  removed automatically. Not with `thread` or `wait: false`.
 - Without `thread`, the task works on the board of the conversation it came from
   ([boards.md](boards.md)).
 
@@ -438,7 +441,7 @@ talking with you while they work in the background, and their answers come later
 | `tasks` | One task per sub-agent. It sees nothing of the conversation, so each task names the files and what to answer. |
 | `model` | A different model than the agent's own (`provider/model`): one that sees pictures, a fast one, a bigger one. `models` lists them. |
 | `thinking` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Default: the agent's level. |
-| `worktree` | `true`: each works in its own worktree, so they don't overwrite each other's files. Changes come back on `pine/<conversation>-sub`, `-sub-2`, ... Not with a pool ([coding.md](coding.md)). |
+| `worktree` | `true` (a fresh worktree per task), `"<name>"` (1 task), or `["name1", "name2", ...]` (one per task): each runs in its own checkout, creating named worktrees or re-entering existing open sub-task worktrees of this conversation. Use for parallel edits or different git states (such as reviewing and testing PRs simultaneously); omit for plain read-only checks on the current checkout. Works with `pool`, `note`, `check`, `verify`, and `stages` (`check` runs in the checked task's worktree). Worktrees with changes or a moved `HEAD` stay open with no auto-commit; untouched newly-created ones are removed automatically. Drop open sub-task worktrees with `remove_worktree` ([coding.md](coding.md)). |
 | `wait` | `false`: the call returns at once and the agent goes on; when all its sub-agents have ended, their answers arrive together as one message, like `delegate` with `wait: false`. At most `subagents.maxParallel` tasks, not with `worktree` or a pool, only in your own conversations; in a swarm or under a goal the call waits anyway. Only cancelling their tasks, undo of the message that started them, or a reset or removal of the conversation stops them. After a restart of pine their answer still comes. `subagents.wait` (or the setting `defaults.subagentWait`, Settings > General > Wait for sub-agents) can decide it instead: with `always` every call waits whatever `wait` says, with `never` every call of plain `tasks` goes on as with `false`; the call's answer says so. A change holds from the next call on. |
 | `pool` | `true`: up to `limits.maxPoolTasks` (100) tasks, worked through on the board. |
 | `note` | What all sub-agents go by. Makes a pool. |

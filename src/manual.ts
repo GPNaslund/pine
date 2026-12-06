@@ -79,7 +79,7 @@ const SYNONYMS: string[][] = [
 	// An agent's `scroll`: what somebody says who saw the conversation move when they sent a message.
 	["scroll", "scrolls", "scrolling", "scrolled", "jump", "jumps", "jumping", "glide", "glides"],
 	["branch", "fork", "split", "offshoot", "copy", "duplicate", "clone", "sidetrack", "tangent"],
-	["worktree", "worktrees", "checkout", "isolated", "collide", "clash", "interfere", "overwrite", "simultaneously"],
+	["worktree", "worktrees", "checkout", "isolated", "collide", "clash", "interfere", "overwrite", "simultaneously", "reenter", "re-enter", "worktreeinclude", "node_modules", "remove_worktree"],
 	// Boards: what somebody who has not heard the word calls agents that share tasks and findings.
 	["board", "blackboard", "kanban", "backlog", "coordinate", "coordination", "collaborate", "claim", "findings"],
 	["swarm", "team", "crew", "fleet", "orchestrate", "orchestrator", "orchestration", "lead", "coordinator", "parallelize", "fan-out"],

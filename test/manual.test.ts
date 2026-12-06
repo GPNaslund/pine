@@ -44,6 +44,9 @@ test("manual: search finds stable landmark chapters, supports reading, paginatio
 		["delegate subagent", /^agents($|#)/],
 		["talk to another thread", /^agents#talking-to-another-conversation$/],
 		["ask another conversation", /^agents#talking-to-another-conversation$/],
+		["re-enter subagent worktree", /^coding($|#)/],
+		["node_modules worktreeinclude", /^coding($|#)/],
+		["remove_worktree", /^(coding|setup)($|#)/],
 		["desktop app", /^desktop($|#)/],
 	];
 	const missed = landmarks.filter(([q, want]) => !top(q).some((id) => want.test(id))).map(([q]) => `${q} → ${top(q).join(", ")}`);

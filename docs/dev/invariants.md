@@ -659,11 +659,16 @@ code pane: every path is resolved and must stay inside the folder, and `git` run
 `helperArgv()` without write access or network and with everything a repository's
 configuration could make it start turned off. Keep new git calls on that `git()` helper.
 A worktree (`src/worktrees.ts`) is a folder of the same kind: only the owner makes, merges,
-updates and discards one, through the control API (`makeWorktree` and the others in
-`src/agents.ts`; one that is nobody's any more is tidied as rule 17 says); a sub-agent's or a delegated task's (`worktree` of `subagent` and
-`delegate`) is made from the folder the owner opened for its conversation. What a run in a
-worktree may touch of the repository's shared git folder comes from pine's record of it
-(`gitRights`, `Roots.fixed`), never from a file in the worktree, and goes into both sandboxes.
+updates and discards a conversation's own worktree, through the control API (`makeWorktree` and
+the others in `src/agents.ts`; one that is nobody's any more is tidied as rule 17 says). A
+sub-agent's or delegated task's worktree (`kind: "task"`, via `worktree` of `subagent` and
+`delegate`) is made from the folder the owner opened for its conversation, belongs to that
+conversation (`owner`), stays open on disk when changed so follow-up tasks can re-enter it, and
+may be removed only by that conversation (`remove_worktree`, never touching a conversation's own
+worktree or another conversation's). What a run in a worktree may touch of the repository's shared
+git folder comes from pine's record of it (`gitRights`, `Roots.fixed`), never from a file in the
+worktree, and goes into both sandboxes; ignored directories linked from `.worktreeinclude` are
+verified real directories inside `repo` and granted read-only in `gitRights`, never writable.
 pine's git calls for it run behind `helperArgv()` and replace every filter and merge driver
 the repository names (`neutral`): its configuration is one an agent may have written.
 Undo is the owner's in the same way (`AgentManager.undo` and `.redo`, `src/undo.ts`): the
@@ -890,14 +895,18 @@ When it is due is the scheduler's to say (`Scheduler.chore`, rule 3: the time it
 it is looked at when pine has started and every hour, so a pine that was off catches up): do not give
 it a clock of its own elsewhere.
 A worktree that is nobody's (rule 11) is removed by pine only when its work is merged and nothing is
-open in it. Folding one (`worktrees.finish`: what is open committed on its branch, the folder gone,
-the branch kept) is the owner's hand, or pine's after `cleanup.worktreeDays`; discarding one with its
-work is the owner's alone. One a stopped pine left of a sub-agent's task is finished at the next
-tidying as its run would have finished it, but never while a task that runs or waits names it or its
-call is gathering it (`gathering`). A note of each worktree is kept while it is there
-(`task-worktree:`, `orphan:`). One git lists that this pine has no note of may be another pine's,
-working in the same repository: no rule touches it, it is only listed, and the owner's own hand
-settles it (`removeOrphan`). `test/cleanup.test.ts` fails without each of these.
+open in it. Folding one (`worktrees.finish`: what is open committed on its branch without ever
+auto-staging untracked symlinks, the folder gone, the branch kept) is the owner's hand, or pine's
+after `cleanup.worktreeDays`; discarding one with its work is the owner's alone. An owned sub-task
+worktree (`task-worktree:` with `owner`) stays open while its conversation lives, is auto-removed
+by `tidyWorktrees` once its commits are merged and clean (or removed by its conversation via
+`remove_worktree`), and follows the same settle-or-orphan rule when its conversation is removed.
+An unowned task worktree left behind by a stopped older pine is finished at the next tidying,
+never while a task that runs or waits names it or its call is settling it (`gathering`). A note of
+each worktree is kept while it is there (`task-worktree:`, `orphan:`). One git lists that this pine
+has no note of may be another pine's, working in the same repository: no rule touches it, it is
+only listed, and the owner's own hand settles it (`removeOrphan`). `test/cleanup.test.ts` fails
+without each of these.
 
 ## Rule 18: An ACP program is the owner's choice, and it acts only through pine
 

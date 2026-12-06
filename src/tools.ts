@@ -7,7 +7,7 @@ import { AGENT_TOOLS, checkNewAgent, createAgent } from "./agent-admin.ts";
 import { addRoute, type AgentChange, applyAgentChange, applySetting, checkAgentChange, checkAgentId, checkRoute, checkSetting, dropRoute, namedBy, planModelAdd, planModelChange, planModelRemove, routesText, SETTINGS, settingsText, settleModel } from "./admin.ts";
 import { type AgentManager, type Live, type Profile, subtaskReport, THINKING_LEVELS } from "./agents.ts";
 import { HAND_BYTES, HAND_FILES, HAND_TOTAL, handedText, handList, placeFiles } from "./handover.ts";
-import { type Worktree, worktreeName } from "./worktrees.ts";
+import { taskState, type Worktree, worktreeName } from "./worktrees.ts";
 import { NOT_A_SUBAGENTS, SUBAGENT_CANNOT_ASK, SUBAGENTS_LATER, serverTool } from "./catalogue.ts";
 import { type Board, type BoardItem, boardName, type BoardScope, MAX_FAILED_FINALS, MAX_REWORK, verdictOf, type Who, JOB_NOTE_CHARS, TASK_CHARS } from "./boards.ts";
 import type { AskedQuestion, PineEvent, TaskResult } from "./types.ts";
@@ -84,8 +84,11 @@ function parseWhen(when: string | undefined): unknown {
  * The tools that are about what an agent has: event sources and subscriptions, MCP servers,
  * schedules, skills. The main agent calls each of them for another agent too (see the end of pineTools).
  */
-/** The `worktree` argument of subagent and delegate, said once. */
-const WORKTREE_PARAM = "true: each works on a separate checkout and branch of your folder's git repository, from the last commit, so that changes do not collide. What it did comes back as a branch for you to merge";
+/** The `worktree` argument of subagent and delegate. */
+const WORKTREE_DELEGATE_PARAM = 'Separate checkout and branch of your folder\'s git repository, for a task that edits files or needs a different git state (omit for read-only checks on the current checkout). true: create a fresh worktree; "<name>": create a named worktree or re-enter an existing open one of this conversation. Worktrees with changes or a moved HEAD stay open (no auto-commit) so you can inspect, re-enter, merge, or remove them with remove_worktree.';
+const WORKTREE_SUBAGENT_PARAM = 'Separate checkouts and branches of your folder\'s git repository, for parallel tasks that edit files or need different git states (such as reviewing and testing PRs in parallel; omit for plain read-only checks on the current checkout). true: a fresh worktree per task; "<name>" (1 task) or ["name1", "name2", ...] (one per task): create named worktrees or re-enter existing open ones of this conversation. Works with pool, note, check, verify and stages. Worktrees with changes or a moved HEAD stay open (no auto-commit) so you can inspect, re-enter to apply fixes, merge, or remove them with remove_worktree.';
+
+type WorktreeSpec = { mode: "auto" } | { mode: "names"; names: string[] };
 
 export const FOR_ANY_AGENT = ["cleanup", "sources", "subscribe", "unsubscribe", "add_source", "remove_source", "mcp_servers", "add_mcp_server", "remove_mcp_server", "schedules", "add_schedule", "remove_schedule", "skills", "add_skill", "remove_skill"];
 
@@ -166,29 +169,62 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 		const t = run().task;
 		return t.event ? ({ id: t.event, hops: t.hops } as PineEvent) : ({ id: 0, hops: t.hops } as PineEvent);
 	};
-	/** Worktrees of the conversation's folder, one for each task of a call (`worktree` of subagent and delegate). */
-	const apart = async (n: number): Promise<Worktree[]> => {
+	const treeOwner = () => ({ agent: agent.id, session: live.key.replace(/~u$/, "") });
+	/** Parse and validate `worktree` (boolean, name, or per-task list of names) on subagent/delegate. */
+	const parseWorktree = (raw: unknown, taskCount: number, hasStages: boolean, singleOnly = false): WorktreeSpec | undefined => {
+		if (raw === undefined || raw === false || raw === null) return undefined;
+		if (raw === true) return { mode: "auto" };
+		if (typeof raw === "string") {
+			const trimmed = raw.trim();
+			if (!trimmed || /^(false|no|none|null|off)$/i.test(trimmed)) return undefined;
+			if (/^true$/i.test(trimmed)) return { mode: "auto" };
+			if (hasStages) throw new Error('"worktree": give true with "stages", or give flat "tasks" with a list of worktree names');
+			if (taskCount > 1) throw new Error('"worktree": a single worktree name cannot be shared by several tasks at once. Give one worktree name per task as a list (e.g. ["a", "b"]), or true for a fresh worktree per task');
+			return { mode: "names", names: [trimmed] };
+		}
+		if (Array.isArray(raw)) {
+			if (singleOnly) throw new Error('"worktree": give true or a single worktree name');
+			const names = raw.map((x) => String(x ?? "").trim()).filter(Boolean);
+			if (!names.length) return undefined;
+			if (hasStages) throw new Error('"worktree": give true with "stages", or give flat "tasks" with a list of worktree names');
+			if (names.length !== taskCount) throw new Error(`"worktree" list has ${names.length} name${names.length === 1 ? "" : "s"}, expected ${taskCount} (one per task)`);
+			const owner = treeOwner();
+			const seen = new Set<string>();
+			for (const name of names) {
+				const existing = manager.findTaskWorktree(owner, name);
+				const key = existing ? realish(existing.path) : `new:${worktreeName(name.replace(/^pine\//, ""))}`;
+				if (seen.has(key)) throw new Error(`"worktree": two parallel tasks cannot share the same worktree "${name}"`);
+				seen.add(key);
+			}
+			return { mode: "names", names };
+		}
+		throw new Error(singleOnly ? '"worktree": give true or a worktree name' : '"worktree": give true, a worktree name, or a list of worktree names');
+	};
+	/** Open or re-enter worktrees of the conversation's folder, one for each task of a call (`worktree` of subagent and delegate). */
+	const openTrees = async (spec: WorktreeSpec, n: number): Promise<Array<{ tree: Worktree; created: boolean }>> => {
 		if (!live.folder) throw new Error('"worktree": this conversation has no folder, so there is no repository to make a worktree of. Leave it out');
-		const made: Worktree[] = [];
+		const owner = treeOwner();
+		const opened: Array<{ tree: Worktree; created: boolean }> = [];
 		try {
-			for (let i = 0; i < n; i++) made.push(await manager.taskWorktree(live.folder, worktreeName(`${live.key}-sub`)));
+			for (let i = 0; i < n; i++) {
+				const wanted = spec.mode === "names" ? spec.names[i] : undefined;
+				opened.push(await manager.openTaskWorktree(owner, live.folder, wanted));
+			}
 		} catch (e) {
-			await gather(made, []);
+			// Roll back only worktrees newly created in this failed batch; never drop pre-existing ones.
+			for (const o of opened) if (o.created) await manager.dropTaskWorktree(owner, o.tree.path).catch(() => {});
 			throw new Error(`"worktree": ${errText(e)}`);
 		}
-		return made;
+		return opened;
 	};
-	/** What became of each task's worktree: its work committed on its branch, the folder gone. Said to the agent that has to merge it. */
-	const gather = (trees: Worktree[], labels: string[]): Promise<string[]> =>
+	/** Settle each task's worktree without auto-committing: untouched new ones are removed, changed ones stay open. */
+	const settleTrees = (opened: Array<{ tree: Worktree; created: boolean }>): Promise<string[]> =>
 		Promise.all(
-			trees.map(async (t, i) => {
+			opened.map(async (o) => {
 				try {
-					const f = await manager.finishTaskWorktree(t, truncate(labels[i] ?? "", 200));
-					if (!f.branch) return "It changed no file in the worktree.";
-					const files = `${f.files.slice(0, 12).join(", ")}${f.files.length > 12 ? `, and ${f.files.length - 12} more` : ""}`;
-					return `What it changed is on the branch ${f.branch} (${f.commits} commit${f.commits === 1 ? "" : "s"}; ${files}). It is not in your folder yet: bring it in with \`git merge ${f.branch}\`, then delete the branch with \`git branch -d ${f.branch}\`.`;
+					return (await manager.settleTaskWorktree(o.tree, { created: o.created })).text;
 				} catch (e) {
-					return `The sub-agent's worktree ${t.path} could not be tidied (${errText(e)}). What it did is on the branch ${t.branch} or in that folder.`;
+					return `The sub-agent's worktree ${o.tree.path} could not be inspected (${errText(e)}). What it did is on the branch ${o.tree.branch} or in that folder.`;
 				}
 			}),
 		);
@@ -291,8 +327,9 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 	 * others work on. The conversation answers and calls again, and that call takes over the sub-agents
 	 * that still work. With nobody asking, it comes back when nothing is left to do.
 	 */
-	const workPool = async (r: ReturnType<typeof run>, job: { texts: string[]; stages?: string[][]; note?: string; check?: string; verify?: string; on?: { board: Board; ids: number[] } }, signal: AbortSignal | undefined, model?: string, thinking?: string): Promise<string> => {
-		const { note, check, verify, on } = job;
+	const workPool = async (r: ReturnType<typeof run>, job: { texts: string[]; stages?: string[][]; note?: string; check?: string; verify?: string; on?: { board: Board; ids: number[] }; worktree?: WorktreeSpec }, signal: AbortSignal | undefined, model?: string, thinking?: string): Promise<string> => {
+		const { note, check, verify, on, worktree } = job;
+		if (worktree && !live.folder) throw new Error('"worktree": this conversation has no folder, so there is no repository to make a worktree of. Leave it out');
 		// (Refused before anything is posted: cut short without a word, the sub-agents would each make up its end.)
 		const tooLong = on ? -1 : (job.stages?.length ? job.stages.flat() : job.texts).findIndex((t) => t.length > TASK_CHARS);
 		if (tooLong >= 0) throw new Error(`task ${tooLong + 1} is ${(job.stages?.length ? job.stages.flat() : job.texts)[tooLong].length} characters, at most ${TASK_CHARS}. Say what all tasks share once in "note", and write what is long into a file that the task names`);
@@ -326,7 +363,30 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 		const checks: number[] = [];
 		let prior: number[] = [];
 		layers.forEach((layer, n) => {
-			const ids = [...(n === 0 ? (on?.ids ?? []) : []), ...layer.map((t) => there.find((x) => unsettled(x) && same(x.text, t))?.id ?? boards.post(board, { kind: "task", text: t, ...(prior.length ? { after: prior } : {}), ...postedAs() }).id)];
+			const wtFor = (idx: number): Record<string, unknown> | undefined => {
+				if (!worktree) return undefined;
+				if (worktree.mode === "auto") return { worktree: true };
+				return n === 0 && worktree.names[idx] ? { worktree: worktree.names[idx] } : undefined;
+			};
+			if (n === 0 && on?.ids?.length && worktree) {
+				on.ids.forEach((id, idx) => {
+					const item = boards.item(id);
+					const wt = wtFor(idx);
+					if (item && wt) boards.setData(id, { ...(item.data ?? {}), ...wt });
+				});
+			}
+			const ids = [
+				...(n === 0 ? (on?.ids ?? []) : []),
+				...layer.map((t, idx) => {
+					const wt = wtFor(idx);
+					const existing = there.find((x) => unsettled(x) && same(x.text, t));
+					if (existing) {
+						if (wt && !existing.data?.worktree) boards.setData(existing.id, { ...(existing.data ?? {}), ...wt });
+						return existing.id;
+					}
+					return boards.post(board, { kind: "task", text: t, ...(prior.length ? { after: prior } : {}), ...(wt ? { data: wt } : {}), ...postedAs() }).id;
+				}),
+			];
 			const checked = check?.trim() ? ids.map(checkOf) : [];
 			given.push(...ids);
 			checks.push(...checked);
@@ -394,8 +454,31 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 		const told = manager.toldOf(board.id);
 		const news = () => tasksNow().filter((t) => settled(t) && told.get(t.id) !== t.updated);
 		const active = new Map<number, Promise<void>>();
+		const workerTrees = new Map<number, { taskId: number; tree: Worktree; created: boolean; isCheck: boolean }>();
 		let started = 0;
-		const watch = (worker: number) => void active.set(worker, manager.wait(worker).then(() => void active.delete(worker)));
+		const watch = (worker: number) =>
+			void active.set(
+				worker,
+				manager.wait(worker).then(async () => {
+					const wt = workerTrees.get(worker);
+					if (wt) {
+						workerTrees.delete(worker);
+						if (!wt.isCheck) {
+							const settled = await manager.settleTaskWorktree(wt.tree, { created: wt.created }).catch((e) => ({
+								removed: false,
+								text: `The sub-agent's worktree ${wt.tree.path} could not be inspected (${errText(e)}). What it did is on the branch ${wt.tree.branch} or in that folder.`,
+							}));
+							const item = boards.item(wt.taskId);
+							if (item) {
+								const nextData: Record<string, unknown> = { ...(item.data ?? {}), worktreeNote: settled.text };
+								if (settled.removed) delete nextData.worktreePath;
+								boards.setData(wt.taskId, nextData);
+							}
+						}
+					}
+					active.delete(worker);
+				}),
+			);
 		// Sub-agents that an earlier call started and that still work go on under this one.
 		for (const t of tasksNow()) {
 			const worker = manager.poolWorker(t);
@@ -418,12 +501,45 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 		const waits = () => (reask(), news().some((t) => t.state !== "done"));
 		const stop = () => [...active.keys()].forEach((id) => manager.cancel(id));
 		signal?.addEventListener("abort", stop, { once: true });
+		const treeBusyFor = (t: BoardItem): boolean => {
+			const owner = treeOwner();
+			if (typeof t.data?.check === "number") {
+				const target = boards.item(t.data.check);
+				const p = typeof target?.data?.worktreePath === "string" ? target.data.worktreePath : undefined;
+				return Boolean(p && manager.isTaskWorktreeBusy(p));
+			}
+			const ref = typeof t.data?.worktreePath === "string" ? t.data.worktreePath : typeof t.data?.worktree === "string" ? t.data.worktree : undefined;
+			if (!ref) return false;
+			const found = manager.findTaskWorktree(owner, ref);
+			return Boolean(found && manager.isTaskWorktreeBusy(found.path));
+		};
 		try {
 			await r.slot.suspend(async () => {
 				for (;;) {
 					while (!waits() && active.size < agent.subagents.maxParallel && started < poolMax() && !signal?.aborted) {
-						const next = tasksNow().find((t) => boards.ready(t));
+						const next = tasksNow().find((t) => boards.ready(t) && !treeBusyFor(t));
 						if (!next) break;
+						// Resolve the task's worktree (if any): a checker inspects the checked task's open worktree,
+						// and a reworked or unblocked task re-enters the same worktree it worked in before.
+						let taskTree: { tree: Worktree; created: boolean; isCheck: boolean } | undefined;
+						try {
+							const owner = treeOwner();
+							if (typeof next.data?.check === "number") {
+								const target = boards.item(next.data.check);
+								const p = typeof target?.data?.worktreePath === "string" ? target.data.worktreePath : undefined;
+								const found = p ? manager.findTaskWorktree(owner, p) : undefined;
+								if (found) taskTree = { tree: found, created: false, isCheck: true };
+							} else if (next.data?.worktree) {
+								if (!live.folder) throw new Error('"worktree": this conversation has no folder, so there is no repository to make a worktree of');
+								const wanted = typeof next.data.worktreePath === "string" ? next.data.worktreePath : typeof next.data.worktree === "string" ? next.data.worktree : undefined;
+								const opened = await manager.openTaskWorktree(owner, live.folder, wanted);
+								boards.setData(next.id, { ...(next.data ?? {}), worktreePath: opened.tree.path, worktreeBranch: opened.tree.branch });
+								taskTree = { tree: opened.tree, created: opened.created, isCheck: false };
+							}
+						} catch (e) {
+							boards.settle(next.id, "failed", `worktree: ${errText(e)}`, { cause: causeOf() });
+							continue;
+						}
 						// What was noted about the task goes with it: the answer to a question it was blocked on, a hint from whoever had it before.
 						const about = boards.items(board.id, { about: next.id }).slice(-8);
 						// And what is on the board for all: what the conversation said for the whole job, and what the sub-agents before this one noted.
@@ -438,7 +554,11 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 						const prompt = [
 							next.text,
 							// (Within a budget: a task after twenty others is shown the start of each, and reads one in full with board_read.)
-							...(before.length ? [`This task waited for ${before.length === 1 ? "another one, which is" : "others, which are"} done. What came of ${before.length === 1 ? "it" : "them"}${before.length > 4 ? " (cut short; board_read with a task's id shows one in full)" : ""}:\n${before.map((x) => `- task #${x.id} (${flat(x.text, 120)}): ${flat(x.result ?? "no result given", Math.max(200, Math.min(1500, Math.floor(6000 / before.length))))}`).join("\n")}`] : []),
+							...(before.length
+								? [
+										`This task waited for ${before.length === 1 ? "another one, which is" : "others, which are"} done. What came of ${before.length === 1 ? "it" : "them"}${before.length > 4 ? " (cut short; board_read with a task's id shows one in full)" : ""}:\n${before.map((x) => `- task #${x.id} (${flat(x.text, 120)}): ${flat(x.result ?? "no result given", Math.max(200, Math.min(1500, Math.floor(6000 / before.length))))}${typeof x.data?.worktreeNote === "string" ? ` [${x.data.worktreeNote}]` : ""}`).join("\n")}`,
+									]
+								: []),
 							...(about.some((x) => !asked(x)) ? [`Notes about this task:\n${said(about.filter((x) => !asked(x)))}`] : []),
 							...(forAll.some((x) => !asked(x)) ? [`What everyone on this job goes by (it was checked: no need to look it up again):\n${said(forAll.filter((x) => !asked(x)))}`] : []),
 							// What was asked on this job and answered, last, where it is read last: a sub-agent that is given the task a
@@ -452,7 +572,8 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 								? `[pine: this is task #${next.id} of a board, and it is a check. Your final answer is its result. First what you found, one line each. Then the last line of your answer is one word and nothing else: PASS or FAIL.]`
 								: `[pine: this is task #${next.id} of a board. Your final answer is the task's result, and pine settles the task with it: no board call is needed for that. Do not end it with a question: an answer that ends by asking something is taken for a question, and the task waits for the answer. If the task needs something that is given nowhere and that looking does not settle (a rate, a number, a date, which of two readings that give different results), do not assume one and do not work around it: call board_done with id ${next.id}, outcome "blocked" and your question, then stop. The task comes back with the answer. What is answered above is given: use it. Names and matters of form you settle yourself (a column called differently). What is simply not there (a file the task names) is a result: say so.]`,
 						].join("\n\n");
-						const child = manager.submit({ agent: agent.id, prompt, session: "new", kind: "subagent", parent: r.task, tainted: outside, leaf: true, tools: agent.subagents.tools, model, thinking, label: truncate(next.text, 80), boardTask: next.id, boardShown: boards.last(board.id) });
+						const child = manager.submit({ agent: agent.id, prompt, session: "new", kind: "subagent", parent: r.task, tainted: outside, leaf: true, tools: agent.subagents.tools, model, thinking, label: truncate(next.text, 80), boardTask: next.id, boardShown: boards.last(board.id), worktree: taskTree?.tree });
+						if (taskTree) workerTrees.set(child.id, { taskId: next.id, ...taskTree });
 						// Taken for that run here, in the same step: nothing else ran since the task was found.
 						boards.claim(board, { id: next.id, holder: agent.id, run: child.id, cause: causeOf() });
 						started++;
@@ -490,7 +611,8 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 				// What the task was, in its own words, before what came of it: a result often does not say which piece it is
 				// about ("no faults found"), and by its number alone the conversation cannot tell among two dozen.
 				const was = t.data?.check === undefined ? `\nThe task: ${flat(t.text, 160)}\nIts result:` : "";
-				return `${head}${was}${body ? `\n${body}` : ""}${log.length ? `\nNotes about it:\n${said(log)}` : ""}`;
+				const wtNote = t.data?.check === undefined && typeof t.data?.worktreeNote === "string" ? `\n${t.data.worktreeNote}` : "";
+				return `${head}${was}${body ? `\n${body}` : ""}${wtNote}${log.length ? `\nNotes about it:\n${said(log)}` : ""}`;
 			});
 		// A question is said every time, until it is answered: it is what the conversation has to act on.
 		const again = (t: BoardItem) => boards.items(board.id, { about: t.id }).some(asked);
@@ -541,7 +663,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					task: Type.String({ description: "Your owner's words as they gave them, never reworded, and all the agent needs. It sees nothing else: never other words for what your owner asked, and never a tool they did not name. Tasks of a board: the board's name and the tasks' numbers" }),
 					wait: Type.Optional(Type.Boolean({ description: "false: do not wait; the answer arrives later as a message. Default true." })),
 					thread: Type.Optional(Type.String({ description: "Name of an ongoing thread with that agent, so it remembers earlier tasks of the same thread. Any text; the same text reaches the same thread. Omit for a fresh start." })),
-					...(live.trust === "owner" ? { worktree: Type.Optional(Type.Boolean({ description: WORKTREE_PARAM })) } : {}),
+					...(live.trust === "owner" ? { worktree: Type.Optional(Type.Union([Type.Boolean(), Type.String()], { description: WORKTREE_DELEGATE_PARAM })) } : {}),
 					...(live.trust === "owner" ? { files: Type.Optional(Type.Array(Type.String(), { description: `Files of yours that the agent needs for the task, as paths (at most ${HAND_FILES}, each up to ${HAND_BYTES / 1024 / 1024} MB). The agent cannot open your files: it gets copies in its own workspace and is told where they are` })) } : {}),
 				}),
 				execute: async (_id, p: any, signal) => {
@@ -558,8 +680,10 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					const chain = [...(r.task.meta.chain ?? []), agent.id];
 					if (chain.includes(p.agent)) throw new Error(`${p.agent} is already waiting in this chain (${chain.join(" -> ")}). Answer yourself or pick another agent.`);
 					if (r.task.depth + 1 > cfg.limits.maxDelegationDepth) throw new Error(`delegation depth limit (${cfg.limits.maxDelegationDepth}) reached; do the task yourself`);
-					if (p.worktree === true && (p.thread || p.wait === false)) throw new Error('"worktree" is for a task you wait for, without a thread: the work comes back as a branch for you to merge');
-					const [tree] = p.worktree === true ? await apart(1) : [];
+					const wtSpec = parseWorktree(p.worktree, 1, false, true);
+					if (wtSpec && (p.thread || p.wait === false)) throw new Error('"worktree" is for a task you wait for, without a thread: the worktree stays open for you to inspect, re-enter, or merge');
+					const opened = wtSpec ? await openTrees(wtSpec, 1) : [];
+					const tree = opened[0]?.tree;
 					// In a swarm, work that goes to another agent is on the conversation's board like the work of the
 					// sub-agents: a task that this run of the other agent holds, and that its answer settles (`boardsAfter`).
 					// So the board is the one place that says what was handed out and what became of it (src/swarm.ts).
@@ -596,8 +720,8 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					if (board && posted) boards.claim(board, { id: posted.id, holder: String(p.agent), run: child.id, cause: causeOf() });
 					if (p.wait === false) return ok(`Task #${child.id} handed to ${p.agent}${sent ? `, with ${sent.files.length} file${sent.files.length === 1 ? "" : "s"}` : ""}. The answer will arrive as a separate message later; do not wait for it now.`);
 					const waited = await manager.awaitChildren(r, [child.id], signal).then((x) => ({ res: x }), (error) => ({ res: undefined, error }));
-					// Its worktree is tidied whatever became of the task: what it did stays on its branch.
-					const left = tree ? await gather([tree], [truncate(p.task, 200)]) : [];
+					// Settle its worktree without auto-committing: untouched new ones are removed, changed ones stay open.
+					const left = opened.length ? await settleTrees(opened) : [];
 					if (!waited.res) throw waited.error;
 					const res = waited.res;
 					absorb(p.agent, res[0]);
@@ -874,7 +998,7 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 						? {
 								model: Type.Optional(Type.String({ description: "Another model for these sub-tasks, as provider/model. Leave out for your own. The models tool lists them" })),
 								thinking: Type.Optional(Type.String({ description: `Reasoning level for them, one of ${THINKING_LEVELS.join(", ")}. Leave out for your own` })),
-								worktree: Type.Optional(Type.Boolean({ description: WORKTREE_PARAM })),
+								worktree: Type.Optional(Type.Union([Type.Boolean(), Type.String(), Type.Array(Type.String())], { description: WORKTREE_SUBAGENT_PARAM })),
 								...(later ? { wait: Type.Optional(Type.Boolean({ description: "Set false to go on at once and get the answers later as one message (default true)" })) } : {}),
 							}
 						: {}),
@@ -910,41 +1034,43 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					}
 					// And so is one with more tasks than run at once: they are worked through, not refused.
 					// In a swarm every piece of work goes over the board, however few: that is where pine looks for what is done and what was checked (src/swarm.ts).
-					const swarming = !profile.leaf && p.worktree !== true && manager.swarms.get(who.conversation.agent, who.conversation.session)?.status === "active";
-					const pooled = (p.pool === true || !!note || !!check || !!verify || !!stages.length || !!on || swarming || (p.tasks.length > agent.subagents.maxParallel && p.worktree !== true)) && profile.board;
+					const taskCount = p.tasks.length || on?.ids.length || 0;
+					const wtSpec = parseWorktree(p.worktree, taskCount, stages.length > 0);
+					const wantsTree = wtSpec !== undefined;
+					const swarming = !profile.leaf && manager.swarms.get(who.conversation.agent, who.conversation.session)?.status === "active";
+					const pooled = (p.pool === true || !!note || !!check || !!verify || !!stages.length || !!on || swarming || p.tasks.length > agent.subagents.maxParallel) && profile.board;
 					if (!pooled && !p.tasks.length) throw new Error("give at least one task");
 					if (!pooled && p.tasks.length > agent.subagents.maxParallel) throw new Error(`at most ${agent.subagents.maxParallel} sub-tasks per call${profile.board ? '. For more, give "pool": true: they are worked through a few at a time' : ""}`);
 					if (check && !p.tasks.length && !stages.length && !on) throw new Error('"check" is for the tasks of the call it comes with: give the tasks too');
 					if (pooled && p.tasks.length + stages.flat().length > poolMax()) throw new Error(`at most ${poolMax()} tasks per call`);
-					if (pooled && p.worktree === true) throw new Error('"pool" (and "note", "check", "verify" and "stages", which make a pool) and "worktree" do not go together: leave one out');
 					if ((p.model || p.thinking) && !choose) throw new Error('sub-agents of this run work on your own model and at your own reasoning level: leave out "model" and "thinking"');
 					// Read at every call, not when the conversation began: a change of the setting holds from the next call on.
 					const waits = agent.subagents.wait;
 					const asked = p.wait;
 					const goal = () => manager.goals.get(who.conversation.agent, who.conversation.session)?.status === "active";
-					if (waits !== "agent") p.wait = waits === "never" && later && p.worktree !== true && !pooled && p.tasks.length > 0 && !swarming && !goal() ? false : undefined;
+					if (waits !== "agent") p.wait = waits === "never" && later && !wantsTree && !pooled && p.tasks.length > 0 && !swarming && !goal() ? false : undefined;
 					else if (p.wait === false && !p.tasks.length) throw new Error('"wait": false starts the sub-agents of "tasks": give at least one task');
 					else if (p.wait === false && (swarming || goal())) p.wait = true;
 					if (p.wait === false && waits === "agent") {
 						if (!choose) throw new Error('sub-agents of this run are waited for: leave out "wait"');
 						if (live.ephemeral) throw new Error('this run has no conversation that the answers could come back to: leave out "wait"');
-						if (p.worktree === true) throw new Error('"worktree" is for sub-agents you wait for: the work comes back as branches for you to merge. Leave out "wait" or "worktree"');
+						if (wantsTree) throw new Error('"worktree" is for sub-agents you wait for: each task reports its worktree and branch back to you. Leave out "wait" or "worktree"');
 						if (pooled) throw new Error(`"wait": false is for at most ${agent.subagents.maxParallel} tasks in "tasks", without "pool", "note", "check", "verify", "stages" or "ids". Leave out "wait", or split the job into calls of at most ${agent.subagents.maxParallel} tasks`);
 					}
 					const model = p.model ? await pickModel(String(p.model)) : undefined;
 					const thinking = p.thinking ? String(p.thinking).trim().toLowerCase() : undefined;
 					if (thinking && !THINKING_LEVELS.includes(thinking)) throw new Error(`"thinking" is one of ${THINKING_LEVELS.join(", ")}`);
-					if (p.worktree === true && !choose) throw new Error('sub-agents of this run work where you do: leave out "worktree"');
-					if (pooled) return ok(await workPool(r, { texts: p.tasks.map(String), stages, note, check, verify, on }, signal, model, thinking));
-					const trees = p.worktree === true ? await apart(p.tasks.length) : [];
-					const children = p.tasks.map((t: string, i: number) => manager.submit({ agent: agent.id, prompt: t, session: "new", kind: "subagent", parent: r.task, tainted: live.tainted, leaf: true, tools: agent.subagents.tools, model, thinking, label: truncate(t, 80), worktree: trees[i] }));
+					if (wantsTree && !choose) throw new Error('sub-agents of this run work where you do: leave out "worktree"');
+					if (pooled) return ok(await workPool(r, { texts: p.tasks.map(String), stages, note, check, verify, on, worktree: wtSpec }, signal, model, thinking));
+					const opened = wtSpec ? await openTrees(wtSpec, p.tasks.length) : [];
+					const children = p.tasks.map((t: string, i: number) => manager.submit({ agent: agent.id, prompt: t, session: "new", kind: "subagent", parent: r.task, tainted: live.tainted, leaf: true, tools: agent.subagents.tools, model, thinking, label: truncate(t, 80), worktree: opened[i]?.tree }));
 					const ids: number[] = children.map((c: { id: number }) => c.id);
 					if (p.wait === false) {
 						manager.batch(children);
 						return ok(`Started ${ids.length} sub-agent${ids.length === 1 ? "" : "s"} (task${ids.length === 1 ? "" : "s"} ${ids.map((id) => `#${id}`).join(", ")}). Their answers will arrive together as a separate message later; do not wait for them now, and do not do their tasks yourself.${asked === false ? "" : " (Your owner set that you never wait for sub-agents.)"}`);
 					}
 					const waited = await manager.awaitChildren(r, ids, signal).then((x) => ({ res: x }), (error) => ({ res: undefined, error }));
-					const left = await gather(trees, p.tasks);
+					const left = opened.length ? await settleTrees(opened) : [];
 					if (!waited.res) throw waited.error;
 					const res = waited.res;
 					res.forEach((x, i) => absorb(`sub-agent ${i + 1}`, x));
@@ -993,6 +1119,46 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					if (!manager.programs.stop(live.perm, p.id, "agent")) throw new Error(`there is no running program with the id ${p.id} in this conversation.\n${show(list())}`);
 					if (was?.background) return ok(`Stopped the background command ${p.id}. You are not told again that it has ended. What it printed is in ${was.output}`);
 					return ok(`Stopped the program ${p.id}.`);
+				},
+			}),
+		);
+	}
+
+	if (live.trust === "owner" && !profile.leaf) {
+		tools.push(
+			defineTool({
+				name: "remove_worktree",
+				label: "Remove worktree",
+				description:
+					'List or remove open sub-task worktrees owned by this conversation (created by subagent or delegate with "worktree"). Without "name": lists open sub-task worktrees with their handles, branches, paths and status. With "name": removes that sub-task worktree and its branch (set keepBranch: true to keep the branch). Never removes this conversation\'s own worktree (only your owner can discard that).',
+				parameters: Type.Object({
+					name: Type.Optional(Type.String({ description: 'Worktree handle (e.g. "pr-200"), branch ("pine/pr-200"), or path. Leave out to list open sub-task worktrees' })),
+					keepBranch: Type.Optional(Type.Boolean({ description: "true: remove the folder but keep its git branch (default false: removes both)" })),
+				}),
+				execute: async (_id, p: any) => {
+					run();
+					const owner = treeOwner();
+					const name = typeof p.name === "string" ? p.name.trim() : "";
+					if (!name) {
+						const list = manager.taskWorktreesOf(owner.agent, owner.session);
+						if (!list.length) return ok("This conversation has no open sub-task worktrees.");
+						const lines = await Promise.all(
+							list.map(async (t) => {
+								const handle = path.basename(t.path);
+								const rel = path.relative(t.repo, t.path);
+								const st = await taskState(t).catch(() => undefined);
+								const busy = manager.isTaskWorktreeBusy(t.path) ? ", busy" : "";
+								const where = st ? (st.headBranch ? `branch ${st.headBranch}` : st.head ? `detached at ${st.head.slice(0, 10)}` : `branch ${t.branch}`) : `branch ${t.branch}`;
+								const detail = st
+									? [st.commits ? `${st.commits} commit${st.commits === 1 ? "" : "s"}` : "", st.dirtyFiles.length ? `${st.dirtyFiles.length} uncommitted` : ""].filter(Boolean).join(", ") || "clean"
+									: "";
+								return `- ${handle} (${where}, ${rel}${detail ? `, ${detail}` : ""}${busy})`;
+							}),
+						);
+						return ok(`Open sub-task worktrees of this conversation:\n${lines.join("\n")}`);
+					}
+					const done = await manager.dropTaskWorktree(owner, name, { keepBranch: p.keepBranch === true });
+					return ok(`Removed sub-task worktree "${done.handle}" (${done.path})${p.keepBranch === true ? `; kept branch ${done.branch}` : ` and branch ${done.branch}`}.`);
 				},
 			}),
 		);
