@@ -562,7 +562,7 @@ test("a model a provider added after pine's list is added with the sign-in pine 
 	assert.match(await call("add_model", { model: ref, context: 1048576 }), /\btest\b/);
 	assert.equal(fs.readFileSync(file, "utf8"), before);
 	const summary: string = asked.at(-1).summary;
-	const likeId = /opencode-go\/(hy4-flash[^:\s]+)/.exec(summary.replace(ref, ""))?.[1];
+	const likeId = /opencode-go\/(hy4-flash[^:\s]*)/.exec(summary.replace(ref, ""))?.[1];
 	assert.ok(likeId, summary);
 	const base: any = h.pine.agents.models.getModel("opencode-go", likeId);
 	assert.ok(summary.includes(ref) && summary.includes(base.baseUrl) && summary.includes(base.api), summary);
