@@ -862,3 +862,79 @@ test("how full the context is, as a turn's own events say it, is what the model 
 		await h.close();
 	}
 });
+
+test("live turn events are buffered with monotonic seq, coalesced, redacted, include child work, and clear on finish", async () => {
+	const h = await harness({
+		pine: { http: { port: 0 } },
+		agents: {
+			main: {
+				files: { "alpha.txt": "alpha content\n" },
+			},
+		},
+	});
+	let releaseThink = false;
+	try {
+		const secret = "SECRET-LIVE-TOKEN-99887766";
+		const prevRedact = h.pine.bus.redact;
+		h.pine.bus.redact = <T>(p: T): T => {
+			const clean = prevRedact ? prevRedact(p) : p;
+			return JSON.parse(JSON.stringify(clean).replaceAll(secret, "[redacted]")) as T;
+		};
+		h.mock.state.scripts.livebuf = [
+			{
+				reasoning: `first thought with ${secret} ` + "detail ".repeat(30),
+				tools: [{ name: "read", args: { path: "alpha.txt" } }],
+			},
+			{
+				reasoning: "second thought " + "more ".repeat(30),
+				reasoningUntil: () => releaseThink,
+				text: "ALL-DONE-LIVE",
+			},
+		];
+		const run = h.pine.agents.run({ agent: "main", prompt: "@@REF:livebuf@@", ...owner });
+		await until(
+			() =>
+				h.pine.agents
+					.liveEvents("main", "main")
+					.events.some((e) => e.topic === "agent/main/thinking" && typeof (e.payload as any)?.text === "string" && (e.payload as any).text.includes("second thought")),
+			5000,
+			"second thinking block buffered",
+		);
+		// Control API endpoint serves the same snapshot and status() carries the real started timestamp.
+		const res = await fetch(`http://127.0.0.1:${h.pine.http!.port}/agents/main/live?session=main`, { headers: { authorization: `Bearer ${h.pine.token}` } });
+		assert.equal(res.status, 200);
+		const snap = (await res.json()) as { events: Array<{ seq?: number; topic: string; payload: any }>; running: number[] };
+		assert.equal(snap.running.length, 1);
+		assert.ok(snap.events.length >= 5, `expected buffered turn events, got ${snap.events.length}`);
+		// Every event has strictly increasing seq.
+		for (let i = 1; i < snap.events.length; i++) {
+			assert.ok((snap.events[i].seq ?? 0) > (snap.events[i - 1].seq ?? 0), "seq must increase monotonically");
+		}
+		// Adjacent thinking chunks were coalesced into one event per thinking phase.
+		const thoughtTextEvents = snap.events.filter((e) => e.topic === "agent/main/thinking" && typeof e.payload?.text === "string");
+		assert.equal(thoughtTextEvents.length, 2, "two coalesced thinking text events, not dozens of chunks");
+		assert.ok(!JSON.stringify(snap.events).includes(secret), "secrets must be redacted in live buffer");
+		// Tool start and end were buffered.
+		const tools = snap.events.filter((e) => e.topic === "agent/main/tool");
+		assert.deepEqual(
+			tools.map((e) => [e.payload.tool, e.payload.phase]),
+			[
+				["read", "start"],
+				["read", "end"],
+			],
+		);
+		// status().running includes the real started timestamp.
+		const statusRunning = h.pine.agents.status().running.find((r) => r.task === snap.running[0]);
+		assert.equal(typeof statusRunning?.started, "number");
+
+		releaseThink = true;
+		const done = await run;
+		assert.equal(done.status, "done");
+		assert.equal(done.text, "ALL-DONE-LIVE");
+		// Buffer is completely freed after finish.
+		assert.deepEqual(h.pine.agents.liveEvents("main", "main"), { events: [], running: [] });
+	} finally {
+		releaseThink = true;
+		await h.close();
+	}
+});

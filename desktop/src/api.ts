@@ -62,6 +62,7 @@ export type Trust = "owner" | "untrusted";
 
 export interface PineEvent {
 	id: number;
+	seq?: number;
 	ts: number;
 	topic: string;
 	source: string;
@@ -891,6 +892,7 @@ export const api = {
 	goal: (agent: string, session: string) => get<{ goal?: GoalInfo }>(`${a(agent)}/goal${s(session)}`),
 	setGoal: (agent: string, session: string, what: { objective: string } | { action: "pause" | "resume" | "clear" }) => post<{ goal?: GoalInfo; cleared?: boolean }>(`${a(agent)}/goal`, { session, ...what }),
 	todos: (agent: string, session: string) => get<Todo[]>(`${a(agent)}/todos${s(session)}`),
+	live: (agent: string, session: string) => get<{ events: PineEvent[]; running: number[] }>(`${a(agent)}/live${s(session)}`),
 	/** The usage windows of the conversation's provider: {} for a provider without them. */
 	quota: (agent: string, session: string) => get<{ quota?: Quota }>(`${a(agent)}/quota${s(session)}`),
 	/** Boards: those a conversation can use (its own first), one with everything on it, and the owner's hand on it. */

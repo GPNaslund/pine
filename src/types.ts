@@ -10,6 +10,8 @@ export interface ReplyTarget {
 export interface PineEvent {
 	/** Row id in the event log; 0 for events published with `persist: false`. */
 	id: number;
+	/** Monotonic sequence number within this daemon run, set on every published event (including `persist: false`). */
+	seq?: number;
 	ts: number;
 	topic: string;
 	/** Who published it: "source:<name>", "router", "timer", "http", or "agent:<id>". */

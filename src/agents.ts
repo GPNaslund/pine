@@ -62,7 +62,7 @@ import { ACP_PREFIX, AcpHost, type Conversation as AcpConversation, cannotRun as
 import { classify, LOOK_TOOLS, pineOwn, pineOwnRefusal, PLAN_REFUSAL, SETUP_TOOLS } from "./actions.ts";
 import { type Quota, Quotas } from "./quota.ts";
 import { Type } from "typebox";
-import type { AskedQuestion, ContextUse, CostUse, ImageRef, PineEvent, ReplyTarget, Task, TaskKind, TaskResult, TaskStatus, Todo, TranscriptEntry, Trust } from "./types.ts";
+import type { AskedQuestion, ContextUse, CostUse, ImageRef, PineEvent, PublishOptions, ReplyTarget, Task, TaskKind, TaskResult, TaskStatus, Todo, TranscriptEntry, Trust } from "./types.ts";
 import { AUTO_SESSION, callTiming, cleanName, errText, expandHome, type Logger, hashedKey, onPath, programName, safeName, since, sleep, speedOf, speedText, truncate } from "./util.ts";
 
 const BUILTIN_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
@@ -711,6 +711,8 @@ export class AgentManager {
 	private quieting = new Map<string, Promise<void>>();
 	private renaming = new Map<string, Promise<unknown>>();
 	private running = new Map<number, RunContext & { live?: Live }>();
+	/** Buffered live events of currently running conversation turns, keyed by root/thread task id. Cleared on finish. */
+	private liveTurns = new Map<number, PineEvent[]>();
 	private waiters = new Map<number, Array<(r: TaskResult) => void>>();
 	private taints = new Map<number, string>();
 	private stopping = false;
@@ -1724,7 +1726,8 @@ export class AgentManager {
 		}
 		const at = Date.now();
 		this.tasks.update(t.id, { meta: { ...t.meta, read: at } });
-		this.bus.publish(`agent/${t.agent}/read`, { task: t.meta.steered, by: t.id, agent: t.agent, session: t.session, at }, { persist: false, source: `agent:${t.agent}` });
+		const ev = this.bus.publish(`agent/${t.agent}/read`, { task: t.meta.steered, by: t.id, agent: t.agent, session: t.session, at }, { persist: false, source: `agent:${t.agent}` });
+		if (t.meta.steered !== undefined) this.appendLive(t.meta.steered, ev);
 	}
 
 	cancel(id: number): boolean {
@@ -1978,6 +1981,69 @@ export class AgentManager {
 			sessions: [...this.lives.values()].map((l) => ({ agent: l.agent.id, session: l.key, busy: Boolean(l.current), tainted: l.tainted, trust: l.trust, mode: l.mode(), context: contextOf(l.session, this.acp), cost: sessionCostOf(l.session, this.acp), quota: this.quotas.get(l.session?.model?.provider) })),
 			modes: Object.fromEntries(Object.values(this.cfg.agents).map((a) => [a.id, a.mode])),
 		};
+	}
+
+	/**
+	 * Buffered live activity events for currently running turns in a conversation, so a UI that
+	 * connects, reloads, or switches back mid-turn catches up without waiting for the next event.
+	 */
+	liveEvents(agentId: string, session = "main"): { events: PineEvent[]; running: number[] } {
+		if (!this.cfg.agents[agentId]) throw new Error(`unknown agent "${agentId}"`);
+		const key = sessionKey(session);
+		const events: PineEvent[] = [];
+		const running: number[] = [];
+		for (const r of this.running.values()) {
+			if (r.task.agent !== agentId) continue;
+			if (r.task.session !== session && sessionKey(r.task.session) !== key) continue;
+			const buf = this.liveTurns.get(r.task.id);
+			if (!buf) continue;
+			running.push(r.task.id);
+			if (buf.length) events.push(...buf);
+		}
+		events.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+		return {
+			events: this.bus.redact ? events.map((e) => ({ ...e, payload: this.bus.redact!(e.payload) })) : events,
+			running,
+		};
+	}
+
+	private publishLive(task: Task, topic: string, payload: unknown, opts: PublishOptions): PineEvent {
+		const event = this.bus.publish(topic, payload, opts);
+		this.recordLive(task, event);
+		return event;
+	}
+
+	private recordLive(task: Task, event: PineEvent): void {
+		const kind = event.topic.split("/")[2];
+		const root = task.meta.root ?? task.id;
+		const buckets = new Set<number>();
+		if (this.liveTurns.has(task.id) && kind !== "started" && kind !== "done" && kind !== "failed") buckets.add(task.id);
+		if (root !== task.id && this.liveTurns.has(root)) buckets.add(root);
+		if (task.parent !== undefined && task.parent !== task.id && task.parent !== root && this.liveTurns.has(task.parent)) buckets.add(task.parent);
+		for (const bucketId of buckets) {
+			const own = bucketId === task.id;
+			if (!own && (kind === "delta" || kind === "thinking" || kind === "message")) continue;
+			this.appendLive(bucketId, event);
+		}
+	}
+
+	private appendLive(bucketId: number, event: PineEvent): void {
+		const buf = this.liveTurns.get(bucketId);
+		if (!buf) return;
+		const p = event.payload && typeof event.payload === "object" ? (event.payload as Record<string, unknown>) : undefined;
+		const kind = event.topic.split("/")[2];
+		const prev = buf.at(-1);
+		const prevP = prev?.payload && typeof prev.payload === "object" ? (prev.payload as Record<string, unknown>) : undefined;
+		const coalescable = p && ((kind === "delta" && typeof p.text === "string") || (kind === "thinking" && typeof p.text === "string" && p.phase === undefined));
+		if (coalescable && prev && prevP && prev.topic === event.topic && prevP.task === p.task && typeof prevP.text === "string" && prevP.phase === undefined) {
+			const joined = prevP.text + (p.text as string);
+			prevP.text = joined.length > 100_000 ? joined.slice(joined.length - 100_000) : joined;
+			prev.seq = event.seq;
+			return;
+		}
+		const copy: PineEvent = { ...event, payload: p ? { ...p } : event.payload };
+		buf.push(copy);
+		if (buf.length > 500) buf.shift();
 	}
 
 	/** Forget a session's history (and its taint). The next task with this key starts fresh. */
@@ -4455,6 +4521,8 @@ export class AgentManager {
 		const ctx: RunContext & { live?: Live } = { task, slot };
 		this.running.set(task.id, ctx);
 		const started = Date.now();
+		task.started = started;
+		if (task.depth === 0 || (task.kind === "thread" && !task.session.startsWith("_t"))) this.liveTurns.set(task.id, []);
 		const source = `agent:${agent.id}`;
 		// Fields every activity event carries, so a viewer can attach it to the conversation that caused it.
 		const origin = task.session.startsWith("_t") ? this.parentConversation(task) : undefined;
@@ -4463,9 +4531,10 @@ export class AgentManager {
 		// written or an event that cannot go out would keep the place and leave the task running for good.
 		try {
 			this.tasks.update(task.id, { status: "running", started });
-			this.bus.publish(`agent/${agent.id}/started`, { ...ids, kind: task.kind, reply: task.reply, label: task.meta.label, from: task.meta.from, ...(origin ? { origin } : {}), prompt: truncate(task.prompt, 2000), images: task.meta.images?.length || undefined, requeued: task.meta.requeued, compact: task.meta.compact, quotes: shortQuotes(task.meta.quotes), body: task.meta.body === undefined ? undefined : truncate(task.meta.body, 2000) }, { source, cause: this.causeOf(task) });
+			this.publishLive(task, `agent/${agent.id}/started`, { ...ids, kind: task.kind, reply: task.reply, label: task.meta.label, from: task.meta.from, ...(origin ? { origin } : {}), prompt: truncate(task.prompt, 2000), images: task.meta.images?.length || undefined, requeued: task.meta.requeued, compact: task.meta.compact, quotes: shortQuotes(task.meta.quotes), body: task.meta.body === undefined ? undefined : truncate(task.meta.body, 2000) }, { source, cause: this.causeOf(task) });
 		} catch (e) {
 			slot.release();
+			this.liveTurns.delete(task.id);
 			this.running.delete(task.id);
 			return this.finish(task, "failed", "", errText(e), undefined);
 		}
@@ -4508,11 +4577,11 @@ export class AgentManager {
 				clearTimeout(flushTimer);
 				flushTimer = undefined;
 				// What the model thought comes before what it then said.
-				if (pendingThought) this.bus.publish(`agent/${agent.id}/thinking`, { ...ids, text: pendingThought }, live_);
+				if (pendingThought) this.publishLive(task, `agent/${agent.id}/thinking`, { ...ids, text: pendingThought }, live_);
 				pendingThought = "";
 				if (ended && !spoke && silent(pendingText)) pendingText = "";
 				if (pendingText && (spoke || ended || !maybeSilent(pendingText))) {
-					this.bus.publish(`agent/${agent.id}/delta`, { ...ids, text: pendingText }, live_);
+					this.publishLive(task, `agent/${agent.id}/delta`, { ...ids, text: pendingText }, live_);
 					pendingText = "";
 					spoke = true;
 				}
@@ -4536,13 +4605,13 @@ export class AgentManager {
 					flushTimer ??= setTimeout(flush, 40);
 				} else if (e.type === "message_update" && e.assistantMessageEvent?.type === "thinking_start") {
 					thoughtAt = Date.now();
-					this.bus.publish(`agent/${agent.id}/thinking`, { ...ids, phase: "start" }, live_);
+					this.publishLive(task, `agent/${agent.id}/thinking`, { ...ids, phase: "start" }, live_);
 				} else if (e.type === "message_update" && e.assistantMessageEvent?.type === "thinking_delta") {
 					pendingThought += e.assistantMessageEvent.delta ?? "";
 					flushTimer ??= setTimeout(flush, 40);
 				} else if (e.type === "message_update" && e.assistantMessageEvent?.type === "thinking_end") {
 					flush();
-					this.bus.publish(`agent/${agent.id}/thinking`, { ...ids, phase: "end", ms: thoughtAt ? Date.now() - thoughtAt : undefined }, live_);
+					this.publishLive(task, `agent/${agent.id}/thinking`, { ...ids, phase: "end", ms: thoughtAt ? Date.now() - thoughtAt : undefined }, live_);
 					thoughtAt = 0;
 				} else if (e.type === "message_end" && e.message?.role === "user") {
 					// The work has read a message that was steered into it.
@@ -4574,7 +4643,7 @@ export class AgentManager {
 					const sum = (stats.timing ??= { readTokens: 0, readMs: 0, writeTokens: 0, writeMs: 0 });
 					for (const k of ["readTokens", "readMs", "writeTokens", "writeMs"] as const) sum[k] += took[k];
 					stats.context = contextAfter(live!.session, e.message, this.acp);
-					this.bus.publish(`agent/${agent.id}/message`, { ...ids, input: stats.input, output: stats.output, cached: stats.cached, ...(stats.reasoning ? { reasoning: stats.reasoning } : {}), context: stats.context, ...(stats.cost ? { cost: stats.cost } : {}), speed: speedOf(took), quota: this.quotas.get(live!.session?.model?.provider) }, live_);
+					this.publishLive(task, `agent/${agent.id}/message`, { ...ids, input: stats.input, output: stats.output, cached: stats.cached, ...(stats.reasoning ? { reasoning: stats.reasoning } : {}), context: stats.context, ...(stats.cost ? { cost: stats.cost } : {}), speed: speedOf(took), quota: this.quotas.get(live!.session?.model?.provider) }, live_);
 				} else if (e.type === "tool_execution_start" && live!.routers?.has(e.toolName)) {
 					// A tool that only hands the call on: what the owner is shown, and what is counted, is the call it leads to.
 					flush();
@@ -4583,8 +4652,8 @@ export class AgentManager {
 					if (!routed.delete(String(e.toolCallId))) {
 						const out = (e.result?.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n");
 						stats.tools.push(e.toolName);
-						this.bus.publish(`agent/${agent.id}/tool`, { ...ids, call: e.toolCallId, phase: "start", tool: e.toolName, subject: truncate(toolSubject(e.toolName, e.args), 300) }, live_);
-						this.bus.publish(`agent/${agent.id}/tool`, { ...ids, call: e.toolCallId, phase: "end", tool: e.toolName, ok: !e.isError, ms: e.durationMs, preview: truncate(out, 400) }, live_);
+						this.publishLive(task, `agent/${agent.id}/tool`, { ...ids, call: e.toolCallId, phase: "start", tool: e.toolName, subject: truncate(toolSubject(e.toolName, e.args), 300) }, live_);
+						this.publishLive(task, `agent/${agent.id}/tool`, { ...ids, call: e.toolCallId, phase: "end", tool: e.toolName, ok: !e.isError, ms: e.durationMs, preview: truncate(out, 400) }, live_);
 					}
 				} else if (e.type === "tool_execution_start") {
 					flush();
@@ -4594,12 +4663,12 @@ export class AgentManager {
 					if (live!.trust === "owner" && this.browserTool(agent, live!, String(e.toolName)) === "browser_navigate") going.set(String(e.toolCallId), e.args?.url);
 					// A question is said when it was asked, not when the model began the call (which may never run: its
 					// arguments cut off, or refused): its start goes out with its end, below, carrying what was asked.
-					if (e.toolName !== "question") this.bus.publish(`agent/${agent.id}/tool`, { ...ids, call: e.toolCallId, phase: "start", tool: e.toolName, subject: truncate(toolSubject(e.toolName, e.args), 300) }, live_);
+					if (e.toolName !== "question") this.publishLive(task, `agent/${agent.id}/tool`, { ...ids, call: e.toolCallId, phase: "start", tool: e.toolName, subject: truncate(toolSubject(e.toolName, e.args), 300) }, live_);
 				} else if (e.type === "tool_execution_end") {
 					if (e.toolName === "question") {
 						const asked = this.askedBy.get(String(e.toolCallId));
 						this.askedBy.delete(String(e.toolCallId));
-						this.bus.publish(`agent/${agent.id}/tool`, { ...ids, call: e.toolCallId, phase: "start", tool: e.toolName, subject: truncate(toolSubject(e.toolName, e.args), 300), ...(asked ? { asked } : {}) }, live_);
+						this.publishLive(task, `agent/${agent.id}/tool`, { ...ids, call: e.toolCallId, phase: "start", tool: e.toolName, subject: truncate(toolSubject(e.toolName, e.args), 300), ...(asked ? { asked } : {}) }, live_);
 					}
 					const out = (e.result?.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n");
 					// The agent put its browser on the owner's screen, or took it off: it is told so with the next message.
@@ -4611,7 +4680,7 @@ export class AgentManager {
 					if (shown === "browser_navigate" && going.has(String(e.toolCallId))) this.visit(live!.perm, going.get(String(e.toolCallId)));
 					going.delete(String(e.toolCallId));
 					const images = this.keepToolImages(task.id, String(e.toolCallId), e.result?.content);
-					this.bus.publish(`agent/${agent.id}/tool`, { ...ids, call: e.toolCallId, phase: "end", tool: e.toolName, ok: !e.isError, ms: e.durationMs, preview: truncate(out, 400), ...(images.length ? { images } : {}) }, live_);
+					this.publishLive(task, `agent/${agent.id}/tool`, { ...ids, call: e.toolCallId, phase: "end", tool: e.toolName, ok: !e.isError, ms: e.durationMs, preview: truncate(out, 400), ...(images.length ? { images } : {}) }, live_);
 				}
 			});
 			const timer = setTimeout(() => {
@@ -4630,7 +4699,7 @@ export class AgentManager {
 						compacted = "Nothing to shorten yet: this conversation is still small.";
 					}
 					stats.context = contextOf(live.session, this.acp);
-					this.bus.publish(`agent/${agent.id}/message`, { ...ids, input: 0, output: 0, cached: 0, context: stats.context, quota: this.quotas.get(live.session?.model?.provider) }, live_);
+					this.publishLive(task, `agent/${agent.id}/message`, { ...ids, input: 0, output: 0, cached: 0, context: stats.context, quota: this.quotas.get(live.session?.model?.provider) }, live_);
 				} else {
 					// Direct owner `/skill:<name>` or `/skill:<pack>:<name>` prompts expand daemon-side (never on untrusted, event or leaf runs).
 					const conversation = this.permSession(task).replace(/~u$/, "");
@@ -4901,7 +4970,9 @@ export class AgentManager {
 			this.log.warn(`the board tasks of task #${task.id} could not be settled`, errText(e));
 		}
 		this.log.info(`task #${task.id} ${task.agent}/${task.session} ${status}${error ? `: ${error}` : ""}${stats ? ` (${stats.ms} ms, ${stats.turns} turns, ${stats.tools.length} tool calls, ${stats.input} tokens read${stats.cached ? ` + ${stats.cached} from cache` : ""}${speedText(speedOf(stats.timing)) ? `, ${speedText(speedOf(stats.timing))}` : ""})` : ""}`);
-		this.bus.publish(`agent/${task.agent}/${status === "done" ? "done" : "failed"}`, { task: task.id, agent: task.agent, session: task.session, root: task.meta.root ?? task.id, parent: task.parent, depth: task.depth, kind: task.kind, status, text: truncate(text, 4000), error, stats }, { source, cause, hop: true });
+		this.liveTurns.delete(task.id);
+		const ev = this.bus.publish(`agent/${task.agent}/${status === "done" ? "done" : "failed"}`, { task: task.id, agent: task.agent, session: task.session, root: task.meta.root ?? task.id, parent: task.parent, depth: task.depth, kind: task.kind, status, text: truncate(text, 4000), error, stats }, { source, cause, hop: true });
+		if (task.depth > 0) this.recordLive(task, ev);
 		if (task.reply && status !== "cancelled" && !(status === "done" && silent(text))) {
 			const body = status === "done" ? text || "(no answer)" : `${task.agent} could not finish: ${error ?? status}`;
 			this.bus.publish(task.reply.topic, { ...(task.reply.payload ?? {}), text: body, agent: task.agent, task: task.id, ...(status !== "done" ? { failed: true } : {}) }, { source, cause, hop: true });
@@ -5700,14 +5771,16 @@ export class AgentManager {
 	setTodos(live: Live, task: Task, items: Todo[]): Todo[] {
 		const list = items.slice(0, 30).map((t) => ({ text: truncate(String(t.text ?? "").replace(/\s+/g, " ").trim(), 200), status: t.status === "done" || t.status === "in_progress" ? t.status : ("pending" as const) })).filter((t) => t.text);
 		this.kv.set(`todos:${live.perm}`, list);
-		this.bus.publish(`agent/${live.agent.id}/todos`, { task: task.meta.root ?? task.id, root: task.meta.root ?? task.id, agent: live.agent.id, session: live.perm.slice(live.agent.id.length + 1), depth: 0, items: list }, { persist: false, source: `agent:${live.agent.id}` });
+		const ev = this.bus.publish(`agent/${live.agent.id}/todos`, { task: task.meta.root ?? task.id, root: task.meta.root ?? task.id, agent: live.agent.id, session: live.perm.slice(live.agent.id.length + 1), depth: 0, items: list }, { persist: false, source: `agent:${live.agent.id}` });
+		this.appendLive(this.liveTurns.has(task.id) ? task.id : (task.meta.root ?? task.id), ev);
 		return list;
 	}
 
 	/** An abandoned list of steps goes, and the owner's UI is told so with an empty one. */
 	private dropSteps(live: Live, task: Task): void {
 		this.kv.set(`todos:${live.perm}`, []);
-		this.bus.publish(`agent/${live.agent.id}/todos`, { task: task.meta.root ?? task.id, root: task.meta.root ?? task.id, agent: live.agent.id, session: live.perm.slice(live.agent.id.length + 1), depth: 0, items: [] }, { persist: false, source: `agent:${live.agent.id}` });
+		const ev = this.bus.publish(`agent/${live.agent.id}/todos`, { task: task.meta.root ?? task.id, root: task.meta.root ?? task.id, agent: live.agent.id, session: live.perm.slice(live.agent.id.length + 1), depth: 0, items: [] }, { persist: false, source: `agent:${live.agent.id}` });
+		this.appendLive(this.liveTurns.has(task.id) ? task.id : (task.meta.root ?? task.id), ev);
 	}
 
 	/** Forget what a conversation was granted. */

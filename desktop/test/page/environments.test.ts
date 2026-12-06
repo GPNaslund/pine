@@ -2,11 +2,13 @@
 // against saved prefs.hosts, and keeping local capabilities (remote === undefined) while hiding
 // primary-only Browser access when switched to another local home.
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { harness } from "../../../test/support/harness.ts";
 import type { LocalDaemon } from "../../src/bridge.ts";
+import type { Item, Tab } from "../../src/model.ts";
 import { openPage } from "../support/page.ts";
 
 test("store discovers running local daemons, deduplicates saved local homes, and stays local when switched", async (t) => {
@@ -172,4 +174,145 @@ test("web/mobile localStorage persists per-environment sidebar config across swi
 	await p.until(() => p.store.opened && p.store.agents.some((a) => a.id === "dev"), "local loaded");
 	assert.deepEqual(p.store.scope, ["dev"]);
 	assert.equal(p.store.groupBy("all"), "time");
+});
+
+test("switching environments mid-turn restores working status, thinking, and tool calls without duplicates", async (t) => {
+	const studio = await harness({ agents: { main: {}, ops: {} }, pine: { http: { port: 0 } } });
+	t.after(() => studio.close());
+
+	let p = await openPage({
+		agents: { main: {}, dev: {} },
+		prefs: { hosts: ["studio"] },
+		hosts: { studio },
+		desktopLayout: true,
+	});
+	t.after(() => p.close());
+
+	fs.writeFileSync(path.join(p.h.workspace("main"), "alpha.txt"), "alpha\n");
+	fs.writeFileSync(path.join(p.h.workspace("main"), "beta.txt"), "beta\n");
+
+	let allowAwayStep = false;
+	let finishTurn = false;
+	t.after(() => {
+		allowAwayStep = true;
+		finishTurn = true;
+	});
+
+	const thought1 = "planning to inspect alpha first";
+	const thought2 = Array.from({ length: 20 }, (_, i) => `away thinking line ${i + 1}`).join("\n");
+	p.h.mock.state.scripts.envlive = [
+		{ reasoning: thought1, tools: [{ name: "read", args: { path: "alpha.txt" } }] },
+		{ until: () => allowAwayStep, tools: [{ name: "read", args: { path: "beta.txt" } }] },
+		{ reasoning: thought2, reasoningUntil: () => finishTurn, text: "FINAL-AFTER-SWITCH" },
+	];
+
+	const localMain = p.tab();
+	await p.until(() => localMain.loaded, "local tab loaded");
+	await p.store.submit(localMain, "@@REF:envlive@@");
+	const partsOf = (tab: Tab) => tab.items.flatMap((i) => (i.t === "work" ? i.parts : []));
+	await p.until(
+		() => partsOf(localMain).some((x) => x.p === "tool" && x.tool === "read" && x.status === "ok"),
+		"first tool call completed on local",
+	);
+	assert.equal(localMain.busy, true);
+	assert.equal(localMain.toolCalls, 1);
+
+	// Switch to studio while local is mid-turn.
+	await p.store.useMachine("studio");
+	await p.until(() => p.store.opened && p.store.agents.some((a) => a.id === "ops"), "studio loaded");
+
+	// While viewing studio, local runs its second tool call and enters thinking.
+	allowAwayStep = true;
+	await p.until(
+		() =>
+			p.h.pine.agents
+				.liveEvents("main", "main")
+				.events.some((e) => e.topic === "agent/main/thinking" && typeof (e.payload as any)?.text === "string" && (e.payload as any).text.endsWith("away thinking line 20")),
+		"local progressed through away tool call and thinking",
+	);
+
+	// Switch back to local: working status, thinking, and both tool calls are restored immediately.
+	await p.store.useMachine(undefined);
+	await p.until(() => p.store.opened && p.store.tabs.find((x) => x.key === "main:main")?.loaded === true, "local tab reloaded");
+	const restored = p.store.tabs.find((x) => x.key === "main:main")!;
+	assert.equal(restored.busy, true, "tab must still show busy");
+	assert.equal(p.store.isBusy("main", "main"), true, "sidebar must immediately show busy");
+	assert.equal(restored.thinking, true, "tab must show thinking state");
+	assert.equal(restored.toolCalls, 2, "both tool calls (before and during switch) must be counted");
+
+	const restoredParts = partsOf(restored);
+	const restoredTools = restoredParts.filter((x) => x.p === "tool");
+	assert.equal(restoredTools.length, 2);
+	assert.deepEqual(
+		restoredTools.map((x) => [x.tool, x.status]),
+		[
+			["read", "ok"],
+			["read", "ok"],
+		],
+	);
+	const restoredThoughts = restoredParts.filter((x) => x.p === "thought");
+	assert.equal(restoredThoughts.length, 2);
+	assert.equal(restoredThoughts[0].text, thought1);
+	assert.equal(restoredThoughts[0].done, true);
+	assert.equal(restoredThoughts[1].text, thought2);
+	assert.equal(restoredThoughts[1].done, false);
+
+	// Reloading mid-turn also preserves the live state.
+	p = await p.reload();
+	await p.until(() => p.store.opened && p.store.tabs.find((x) => x.key === "main:main")?.loaded === true, "reloaded local tab");
+	const afterReload = p.store.tabs.find((x) => x.key === "main:main")!;
+	assert.equal(afterReload.busy, true);
+	assert.equal(afterReload.thinking, true);
+	assert.equal(afterReload.toolCalls, 2);
+	assert.equal(partsOf(afterReload).filter((x) => x.p === "thought").length, 2);
+
+	// Finish the turn: live events continue smoothly without duplicates.
+	finishTurn = true;
+	await p.until(() => !afterReload.busy && p.answers(afterReload).length === 1, "turn finished after restore");
+	assert.deepEqual(p.answers(afterReload), ["FINAL-AFTER-SWITCH"]);
+	assert.equal(afterReload.thinking, false);
+	assert.equal(p.store.isBusy("main", "main"), false);
+	assert.equal(partsOf(afterReload).filter((x) => x.p === "tool").length, 2, "no duplicate tool calls");
+	assert.equal(partsOf(afterReload).filter((x) => x.p === "thought").length, 2, "no duplicate thoughts");
+	assert.equal(partsOf(afterReload).filter((x) => x.p === "thought")[1].done, true);
+});
+
+test("switching environments mid-stream restores partial answer and completes with full text", async (t) => {
+	const studio = await harness({ agents: { main: {}, ops: {} }, pine: { http: { port: 0 } } });
+	t.after(() => studio.close());
+
+	const p = await openPage({
+		agents: { main: {}, dev: {} },
+		prefs: { hosts: ["studio"] },
+		hosts: { studio },
+		desktopLayout: true,
+	});
+	t.after(() => p.close());
+
+	let releaseText = false;
+	t.after(() => void (releaseText = true));
+	const fullText = `BEGIN-STREAM ${"streaming chunk content. ".repeat(30)}END-STREAM`;
+	p.h.mock.state.scripts.envstream = [{ text: fullText, textUntil: () => releaseText }];
+
+	const localMain = p.tab();
+	await p.until(() => localMain.loaded, "local loaded");
+	await p.store.submit(localMain, "@@REF:envstream@@");
+	const answersOf = (tab: Tab) => tab.items.filter((i): i is Extract<Item, { t: "answer" }> => i.t === "answer");
+	await p.until(() => answersOf(localMain)[0]?.text.startsWith("BEGIN-STREAM"), "stream started");
+
+	await p.store.useMachine("studio");
+	await p.until(() => p.store.opened && p.store.agents.some((a) => a.id === "ops"), "studio loaded");
+	await p.store.useMachine(undefined);
+	await p.until(() => p.store.opened && p.store.tabs.find((x) => x.key === "main:main")?.loaded === true, "local restored");
+
+	const restored = p.store.tabs.find((x) => x.key === "main:main")!;
+	assert.equal(restored.busy, true);
+	assert.equal(answersOf(restored).length, 1);
+	assert.equal(answersOf(restored)[0].live, true);
+	assert.ok(answersOf(restored)[0].text.startsWith("BEGIN-STREAM"), "partial streamed text restored");
+
+	releaseText = true;
+	await p.until(() => !restored.busy && !answersOf(restored)[0].live, "stream finished");
+	assert.equal(answersOf(restored).length, 1, "still a single answer item");
+	assert.equal(answersOf(restored)[0].text, fullText, "full untruncated answer");
 });

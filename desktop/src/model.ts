@@ -3635,9 +3635,26 @@ export class Store extends Model {
 		// message, a question answered) goes after the history, and once only: a message the history shows already
 		// is the history's. What the daemon said meanwhile waited (`held`) and is taken at the end.
 		const done = new Set<number>();
+		const replayed = new Set<number>();
+		let replayedSeq = 0;
+		let runningStarted: number | undefined;
 		try {
-			const history = (await api.history(agent, session)).filter((t) => isConversationTurn(t)).reverse();
-			// Nothing waits from here to the end of the loop: no message can come between the history and what was there before it.
+			let history = (await api.history(agent, session)).filter((t) => isConversationTurn(t)).reverse();
+			// Register history task ids before fetching `/live` so child events arriving over SSE meanwhile are held for this tab.
+			for (const t of history) tab.roots.add(t.id);
+			const runningIds = history.filter((t) => t.status === "running").map((t) => t.id);
+			let [liveSnap, steps] = await Promise.all([
+				runningIds.length ? api.live(agent, session).catch(() => undefined) : Promise.resolve(undefined),
+				api.todos(agent, session).catch(() => [] as Todo[]),
+			]);
+			if (liveSnap && runningIds.some((id) => !liveSnap!.running.includes(id))) {
+				// A turn that was running when history was read finished before `/live` was fetched: re-read history for its full result.
+				history = (await api.history(agent, session)).filter((t) => isConversationTurn(t)).reverse();
+				for (const t of history) tab.roots.add(t.id);
+				const stillRunning = history.filter((t) => t.status === "running").map((t) => t.id);
+				liveSnap = stillRunning.length ? await api.live(agent, session).catch(() => undefined) : undefined;
+			}
+			// Nothing waits from here to the end of the loop: no message can come between the history, live replay, and what was there before it.
 			const early = tab.items;
 			tab.items = [];
 			// What is still at work goes on live from here (marked first so `past` knows which steered messages are still unread).
@@ -3648,11 +3665,23 @@ export class Store extends Model {
 			for (const t of history) this.past(tab, t);
 			const told = new Set(history.map((t) => t.id));
 			for (const t of history) if (t.status !== "running" && t.status !== "pending") done.add(t.id);
+			this.takeStats(tab, history.findLast((t) => t.meta?.stats)?.meta?.stats);
+			if (tab.running.size) {
+				const firstRun = history.find((t) => t.status === "running");
+				runningStarted = firstRun?.started;
+				tab.startedAt = runningStarted ?? Date.now();
+				tab.toolCalls = 0;
+				tab.tokens = { input: 0, output: 0, cached: 0, reasoning: 0 };
+			}
+			if (liveSnap) {
+				for (const id of liveSnap.running) replayed.add(id);
+				for (const e of liveSnap.events) {
+					if (typeof e.seq === "number" && e.seq > replayedSeq) replayedSeq = e.seq;
+					this.replayLive(tab, e);
+				}
+			}
 			for (const item of early) if (!this.inHistory(item, told, done)) tab.items.push(item);
-			this.takeStats(tab, history.at(-1)?.meta?.stats);
-			if (tab.running.size) tab.startedAt = history.find((t) => t.status === "running")?.started ?? Date.now();
-			const steps = await api.todos(agent, session).catch(() => [] as Todo[]);
-			if (steps.some((t) => t.status !== "done")) this.showSteps(tab, -1, steps);
+			if (!tab.steps && steps.some((t) => t.status !== "done")) this.showSteps(tab, -1, steps);
 			// (A goal or a swarm set while the tab was read has said so itself.)
 			if (tab.goal && !tab.items.some((i) => i.t === "goal")) tab.add({ t: "goal", goal: tab.goal, full: true });
 			if (tab.swarm && tab.swarm.status !== "done" && !tab.items.some((i) => i.t === "swarm")) tab.add({ t: "swarm", swarm: tab.swarm, full: true });
@@ -3660,15 +3689,27 @@ export class Store extends Model {
 			tab.note(`Could not load the conversation: ${errText(e)}`, "bad");
 		}
 		// What happened meanwhile, in the order it happened. A turn the history shows whole is not told again;
-		// one that was still at work goes on from where the history left it.
+		// one that was still at work goes on from where the live snapshot left it.
 		const held = tab.held ?? [];
 		tab.held = undefined;
 		for (const e of held) {
 			const p = (e.payload ?? {}) as any;
 			const kind = e.topic.split("/")[2];
-			if (kind === "withdrawn" || (!done.has(Number(p.task)) && !done.has(Number(p.root ?? p.task)))) this.turnEvent(kind, p, e, (t) => t === tab);
+			const task = Number(p.task);
+			const root = Number(p.root ?? p.task);
+			const covered = kind !== "steered" && kind !== "withdrawn" && (replayed.has(task) || replayed.has(root));
+			if (replayedSeq > 0 && covered && typeof e.seq === "number" && e.seq <= replayedSeq) continue;
+			if (kind === "withdrawn" || (!done.has(task) && !done.has(root))) this.turnEvent(kind, p, e, (t) => t === tab);
 			// Its message is not waited for any more.
 			else if (kind === "started" && p.depth === 0) tab.awaiting = tab.awaiting.filter((x) => !ownMessage(p.prompt, x));
+		}
+		if (tab.running.size && this.tabs.includes(tab)) {
+			const key = `${agent}:${session}`;
+			if (!this.busy.has(key)) this.busy.set(key, new Set());
+			for (const id of tab.running) this.busy.get(key)!.add(id);
+			if (typeof runningStarted === "number") this.busySince.set(key, runningStarted);
+			else if (!this.busySince.has(key)) this.busySince.set(key, tab.startedAt);
+			this.dirty.add(this);
 		}
 		for (const m of this.dirty) m.touch();
 		this.dirty.clear();
@@ -6190,25 +6231,25 @@ export class Store extends Model {
 	}
 
 	/** The work of the turn that is going on: one block for as long as nothing else comes in between. */
-	private workOf(tab: Tab): Of<"work"> {
+	private workOf(tab: Tab, at = Date.now()): Of<"work"> {
 		if (tab.work && tab.tail === tab.work) return tab.work;
-		this.endWork(tab);
-		tab.work = tab.add({ t: "work", parts: [], done: false, startedAt: Date.now() });
+		this.endWork(tab, at);
+		tab.work = tab.add({ t: "work", parts: [], done: false, startedAt: at });
 		return tab.work;
 	}
 
-	private endWork(tab: Tab): void {
+	private endWork(tab: Tab, at = Date.now()): void {
 		if (tab.work) {
 			tab.work.done = true;
-			tab.work.ms = Date.now() - tab.work.startedAt;
+			tab.work.ms = Math.max(0, at - tab.work.startedAt);
 			tab.work.v++;
 		}
 		tab.work = tab.said = undefined;
 	}
 
 	/** Something an agent did on the way to its answer joins the turn's work. */
-	private did(tab: Tab, part: Part): void {
-		const work = this.workOf(tab);
+	private did(tab: Tab, part: Part, at = Date.now()): void {
+		const work = this.workOf(tab, at);
 		work.parts.push(part);
 		this.holders.set(part, work);
 		work.v++;
@@ -6226,7 +6267,7 @@ export class Store extends Model {
 	}
 
 	/** A task goes on working after it wrote something: those words were not its answer, and join the work. */
-	private foldWords(tab: Tab, task: number): void {
+	private foldWords(tab: Tab, task: number, at = Date.now()): void {
 		const said = tab.said;
 		if (tab.kind !== "chat" || said?.task !== task) return;
 		tab.said = undefined;
@@ -6234,7 +6275,7 @@ export class Store extends Model {
 		if (tab.tail !== said.item) return;
 		tab.remove(said.item);
 		tab.answers.delete(task);
-		this.did(tab, { p: "words", text: said.item.text });
+		this.did(tab, { p: "words", text: said.item.text }, at);
 	}
 
 	private endAnswer(tab: Tab, task: number): void {
@@ -6246,23 +6287,23 @@ export class Store extends Model {
 		tab.answers.delete(task);
 	}
 
-	private endThought(tab: Tab, task: number, ms?: number): void {
+	private endThought(tab: Tab, task: number, ms?: number, at = Date.now()): void {
 		const part = tab.thoughts.get(task);
 		if (!part) return;
 		part.done = true;
-		part.ms = ms ?? Date.now() - part.startedAt;
+		part.ms = ms ?? Math.max(0, at - part.startedAt);
 		tab.lastThought = { task, part };
 		tab.thoughts.delete(task);
 		this.redraw(part);
 	}
 
-	private showSteps(tab: Tab, task: number, items: Todo[]): void {
+	private showSteps(tab: Tab, task: number, items: Todo[], at = Date.now()): void {
 		if (!items.length) return void (tab.steps = undefined);
 		if (tab.steps?.task === task && tab.items.includes(tab.steps)) {
 			tab.steps.items = items;
 			tab.steps.v++;
 		} else {
-			this.endWork(tab);
+			this.endWork(tab, at);
 			tab.steps = tab.add({ t: "steps", task, items });
 		}
 	}
@@ -6283,45 +6324,72 @@ export class Store extends Model {
 		if (speed.read || speed.write) tab.speed = speed;
 	}
 
+	/** Replay one buffered event from `GET /agents/<id>/live` into a tab catching up mid-turn. */
+	private replayLive(tab: Tab, e: PineEvent): void {
+		const p = (e.payload ?? {}) as any;
+		const kind = e.topic.split("/")[2];
+		if (!kind) return;
+		const ts = typeof e.ts === "number" && e.ts > 0 ? e.ts : Date.now();
+		if (kind === "read") {
+			const it = tab.items.findLast((x): x is Of<"user"> => x.t === "user" && x.steer?.task === Number(p.by));
+			if (!it?.steer) return;
+			const into = Number(p.task);
+			this.endThought(tab, into, undefined, ts);
+			this.endAnswer(tab, into);
+			this.endWork(tab, ts);
+			it.steer.read = Number(p.at) || ts;
+			if (it.waits) this.unwait(tab, it);
+			else it.v++;
+			return;
+		}
+		const task = Number(p.task);
+		const own = tab.roots.has(task);
+		if (kind === "started" && own) return;
+		const depth = own ? 0 : Math.max(1, Number(p.depth ?? 1));
+		this.live(tab, kind, p, depth, { replay: true, ts });
+	}
+
 	/** One live event of a task in a tab. `depth` is counted from what the tab shows: 0 is its own task. */
-	private live(tab: Tab, kind: string, p: any, depth: number): void {
+	private live(tab: Tab, kind: string, p: any, depth: number, opts?: { replay?: boolean; ts?: number }): void {
+		const replay = opts?.replay === true;
+		const at = opts?.ts ?? Date.now();
 		this.dirty.add(tab);
 		switch (kind) {
 			case "started":
 				if (depth <= 0) {
 					tab.running.add(p.task);
-					tab.startedAt = Date.now();
+					tab.startedAt = at;
 					if (tab.steps) tab.steps.v++; // its step in work is at work again
 					break;
 				}
 				tab.children.set(p.task, { agent: p.agent, kind: p.kind, label: short(oneLine(String(p.label ?? p.prompt ?? "")), 60), running: true });
-				this.did(tab, { p: "child", task: p.task, agent: p.agent, kind: p.kind, label: short(oneLine(String(p.label ?? p.prompt ?? "")), 120), status: "run", depth });
+				this.did(tab, { p: "child", task: p.task, agent: p.agent, kind: p.kind, label: short(oneLine(String(p.label ?? p.prompt ?? "")), 120), status: "run", depth }, at);
 				break;
 			case "thinking": {
 				if (p.phase === "end") {
 					tab.thinking = false;
-					this.endThought(tab, p.task, p.ms);
+					this.endThought(tab, p.task, p.ms, at);
 					break;
 				}
 				tab.thinking = true;
 				if (depth > 0 || !p.text) break; // a child's thoughts stay with the child, like its prose
 				let thought = tab.thoughts.get(p.task);
 				if (!thought) {
-					this.foldWords(tab, p.task);
-					thought = { p: "thought", text: "", done: false, startedAt: Date.now() };
+					this.foldWords(tab, p.task, at);
+					thought = { p: "thought", text: "", done: false, startedAt: at };
 					tab.thoughts.set(p.task, thought);
-					this.did(tab, thought);
+					this.did(tab, thought, at);
 				}
 				thought.text += p.text;
 				this.redraw(thought);
 				break;
 			}
 			case "todos":
-				this.showSteps(tab, p.task, Array.isArray(p.items) ? p.items : []);
+				this.showSteps(tab, p.task, Array.isArray(p.items) ? p.items : [], at);
 				break;
 			case "delta": {
 				tab.thinking = false;
-				this.endThought(tab, p.task);
+				this.endThought(tab, p.task, undefined, at);
 				if (depth > 0) break; // a child's prose stays with the child; its answer reaches the parent as a tool result
 				let item = tab.answers.get(p.task);
 				if (!item) {
@@ -6334,13 +6402,13 @@ export class Store extends Model {
 				break;
 			}
 			case "message": {
-				this.endThought(tab, p.task);
+				this.endThought(tab, p.task, undefined, at);
 				const item = tab.answers.get(p.task);
 				if (item) {
 					if (depth === 0) tab.lastAnswer = item.text;
 					tab.streamed.add(p.task);
 					// A sound that arrives while you are looking is played; one from earlier waits for a click.
-					if (tab === this.active) item.arrived = { heard: false };
+					if (!replay && tab === this.active) item.arrived = { heard: false };
 				}
 				this.endAnswer(tab, p.task);
 				if (depth === 0) {
@@ -6364,15 +6432,15 @@ export class Store extends Model {
 			}
 			case "tool": {
 				tab.thinking = false;
-				this.endThought(tab, p.task);
+				this.endThought(tab, p.task, undefined, at);
 				this.endAnswer(tab, p.task);
 				tab.streamed.delete(p.task);
 				const key = `${p.task}:${p.call}`;
 				if (p.phase === "start") {
 					// The agent wants its owner to see the browser: it is a part of the side panel.
-					if (/(^|_)browser_show$/.test(String(p.tool)) && tab === this.active && depth === 0) (this.setCodeView("browser"), this.open("code"));
+					if (!replay && /(^|_)browser_show$/.test(String(p.tool)) && tab === this.active && depth === 0) (this.setCodeView("browser"), this.open("code"));
 					tab.toolCalls++;
-					if (depth === 0) this.foldWords(tab, p.task);
+					if (depth === 0) this.foldWords(tab, p.task, at);
 					// A question to the owner is not work: it stands in the thread as what was asked. What it asked comes with
 					// the call's start or its end, whichever the daemon says it on; a call that failed gets its line at its end.
 					if (p.tool === "question" && depth === 0) {
@@ -6381,7 +6449,7 @@ export class Store extends Model {
 					}
 					const part: Extract<Part, { p: "tool" }> = { p: "tool", key, tool: p.tool, subject: p.subject ? short(oneLine(String(p.subject)), 200) : undefined, status: "run", depth };
 					tab.tools.set(key, part);
-					this.did(tab, part);
+					this.did(tab, part, at);
 				} else {
 					let part = tab.tools.get(key);
 					// A question has no line of its own (above); one asked before this tab was opened is in the turn's record.
@@ -6392,7 +6460,7 @@ export class Store extends Model {
 					// A call that began before this tab was opened has no line of its own yet.
 					if (!part) {
 						part = { p: "tool", key, tool: p.tool, subject: p.subject ? short(oneLine(String(p.subject)), 200) : undefined, status: "run", depth };
-						this.did(tab, part);
+						this.did(tab, part, at);
 					}
 					part.status = p.ok ? "ok" : "fail";
 					part.ms = p.ms;
@@ -6402,7 +6470,7 @@ export class Store extends Model {
 					const images = (p.images ?? []) as string[];
 					if (images.length) {
 						// A picture a tool returned is for the owner: it stands where it happened, not folded away.
-						this.endWork(tab);
+						this.endWork(tab, at);
 						for (const id of images) tab.add({ t: "media", kind: "image", name: `from ${p.tool}`, url: media.tool(id) });
 					}
 					tab.codeTick++;
@@ -6413,7 +6481,7 @@ export class Store extends Model {
 			case "failed": {
 				const item = tab.answers.get(p.task);
 				this.endAnswer(tab, p.task);
-				this.endThought(tab, p.task);
+				this.endThought(tab, p.task, undefined, at);
 				if (depth > 0) {
 					const child = tab.children.get(p.task);
 					if (child) child.running = false;
@@ -6430,10 +6498,10 @@ export class Store extends Model {
 						part.status = p.status;
 						part.how = how;
 						this.redraw(part);
-					} else this.did(tab, { p: "child", task: p.task, agent: p.agent, kind: what, label: child?.label ?? "", status: p.status, how, depth });
+					} else this.did(tab, { p: "child", task: p.task, agent: p.agent, kind: what, label: child?.label ?? "", status: p.status, how, depth }, at);
 					// A sub-agent that worked after its conversation's turn (the check of a swarm's answer, which pine starts
 					// itself, or a pool's sub-agent that outlived the turn): no end of a turn follows that would close the group.
-					if (!tab.busy && ![...tab.children.values()].some((c) => c.running)) this.endWork(tab);
+					if (!tab.busy && ![...tab.children.values()].some((c) => c.running)) this.endWork(tab, at);
 					break;
 				}
 				// One that ended without starting (taken back, stopped while it waited) waits no more.
@@ -6442,7 +6510,7 @@ export class Store extends Model {
 				// A step "in work" is at work only while the conversation is: stopped, it stands still.
 				if (!tab.busy && tab.steps) tab.steps.v++;
 				tab.thinking = false;
-				if (!tab.busy) this.endWork(tab);
+				if (!tab.busy) this.endWork(tab, at);
 				this.takeStats(tab, p.stats);
 				tab.programsWatchUntil = Date.now() + 6000;
 				if (tab === this.active) void this.pollPrograms();
@@ -6472,7 +6540,7 @@ export class Store extends Model {
 				break;
 			}
 		}
-		if (tab !== this.active) {
+		if (!replay && tab !== this.active) {
 			if (!tab.unread) this.dirty.add(this);
 			tab.unread = true;
 		}

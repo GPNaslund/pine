@@ -335,6 +335,10 @@ export class HttpServer {
 					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
 					return send(200, this.manager.todosOf(parts[1], q.get("session") ?? "main"));
 				}
+				if (parts[0] === "agents" && parts[2] === "live" && parts.length === 3) {
+					if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+					return send(200, this.manager.liveEvents(parts[1], q.get("session") ?? "main"));
+				}
 				// Boards (src/boards.ts): all of them, one with everything on it, and those a conversation can use.
 				if (url.pathname === "/boards") return send(200, this.manager.boardList());
 				if (url.pathname === "/work") return send(200, this.manager.workList());

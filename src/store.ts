@@ -70,6 +70,7 @@ export class Bus {
 	private getStmt: ReturnType<DatabaseSync["prepare"]>;
 	private subs = new Set<{ pattern: string; handler: Handler; name: string }>();
 	private pending = new Set<Promise<void>>();
+	private nextSeq = 0;
 	/** Applied to every payload before it is stored or delivered. */
 	redact?: <T>(payload: T) => T;
 
@@ -99,6 +100,7 @@ export class Bus {
 		const cause = opts.cause ?? undefined;
 		const event: PineEvent = {
 			id: 0,
+			seq: ++this.nextSeq,
 			ts: Date.now(),
 			topic,
 			source: opts.source ?? "pine",
