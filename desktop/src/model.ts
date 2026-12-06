@@ -16,6 +16,7 @@ import { cleanEnvSidebar, isCodeView, isNonChatTab, sidebarOf, type ActiveTabRef
 import { addPrinted, baseName, childKind, errText, eventBody, isConversationTurn, isGoalRound, learnHome, localAddress, MODES, oneLine, plural, short, shortcut, type Speed, speedOf, speedText, taskSummary, threadFrom, tilde, took, undoLines } from "./text.ts";
 import { runnable } from "./runnable.ts";
 import { type QuoteSource, type SentQuote, withQuotes } from "../../src/quotes.ts";
+import { type DesignPin, type DesignSelection, type DesignState, EMPTY_DESIGN, formatDesignPinsForPrompt, sanitizeDesignState } from "../../src/design.ts";
 import { silent } from "../../src/silent.ts";
 import type { Bookmark, NewBookmark } from "../../src/bookmarks.ts";
 import { computerWord, deviceWord, homeScreenKeeps, httpService, isConnecting, isLocalHome, isPaired, localHomeOf, machineName, machinesView, pairingEnded, readPairLink, type LocalDaemon, type MachinesViewName, type NearbyComputer, type PairLink } from "./machines.ts";
@@ -201,13 +202,12 @@ const ownerSaid = (t: Task) => (t.meta?.quotes?.length ? t.prompt : (t.meta?.bod
 
 export type CodeView = CodeViewName;
 
-/** The two panes a window has besides its tabs: the side panel (of the conversation last in front, the browser among
- *  its parts) and the view of all of pine (which needs no conversation). */
-export type Beside = "code" | "view";
+/** The three panes a window has besides its tabs: the side panel (code/browser), the view of all of pine, and the Design canvas. */
+export type Beside = "code" | "view" | "design";
 
 /** The items of the layout (dock.ts) that are those panes; every other item is a tab's id. */
-export const PANE: Record<Beside, string> = { code: "@code", view: "@view" };
-export const paneOf = (item: string): Beside | undefined => (item === PANE.code ? "code" : item === PANE.view ? "view" : undefined);
+export const PANE: Record<Beside, string> = { code: "@code", view: "@view", design: "@design" };
+export const paneOf = (item: string): Beside | undefined => (item === PANE.code ? "code" : item === PANE.view ? "view" : item === PANE.design ? "design" : undefined);
 export type { DockItem };
 
 /** Collects any non-chat tabs ("settings", "files", "events", "manual") present in a saved dock tree or activeItem. */
@@ -230,6 +230,7 @@ function nonChatTabsIn(kept: unknown, activeItem?: ActiveTabRef): NonChatTab[] {
 /** The share of the window a pane takes when it opens at the right. */
 const CODE_SHARE = 0.36;
 const VIEW_SHARE = 0.3;
+const DESIGN_SHARE = 0.44;
 /** Where a page without the desktop app's main process keeps its arrangement. */
 const DOCK_KEY = "pine.dock";
 const localDock = (): unknown => {
@@ -349,6 +350,10 @@ export class Tab extends Model {
 	quotes: Quote[] = [];
 	replying?: number;
 	bookmarks: Bookmark[] = [];
+	/** The conversation's live Design pane state (open artboards, selected element, pinned annotations). */
+	design: DesignState = { ...EMPTY_DESIGN, files: [], pins: [] };
+	/** Incremented when the Design pane should jump to & pulse a specific element/file. */
+	designFocus?: { file: string; nodeId?: string; seq: number };
 	stashes: Stash[] = [];
 	inputs: string[] = [];
 	files = new Set<string>();
@@ -3800,7 +3805,7 @@ export class Store extends Model {
 
 	/** A kept item read back: the open tab of that conversation/kind, or the pane. */
 	private readItem(raw: unknown): string | undefined {
-		if (raw === "code" || raw === "view") return PANE[raw];
+		if (raw === "code" || raw === "view" || raw === "design") return PANE[raw];
 		if (isNonChatTab(raw)) return this.tabs.find((t) => t.kind === raw)?.item;
 		if (!raw || typeof raw !== "object") return undefined;
 		const { agent, session } = raw as Record<string, unknown>;
@@ -3944,7 +3949,7 @@ export class Store extends Model {
 			this.touch();
 		}
 		if (fresh) {
-			if (front) void this.refreshBoards(tab);
+			if (front) (void this.refreshBoards(tab), void this.refreshDesign(tab));
 			if (seed?.folder) void this.refreshConversations(agent);
 			return;
 		}
@@ -4020,6 +4025,7 @@ export class Store extends Model {
 			if (tab === this.active) {
 				void this.pollPrograms();
 				void this.refreshBoards(tab);
+				void this.refreshDesign(tab);
 			}
 		}
 		// The tab can be used before it is filled (the window shows first). What the owner did in it meanwhile (a
@@ -5389,9 +5395,73 @@ export class Store extends Model {
 	 * Send a message of the owner's. `alone`: these words and nothing of the composer's (its draft, its
 	 * files, its quotes stay where they are), as the questions' card sends its answers.
 	 */
+	async refreshDesign(tab: Tab): Promise<void> {
+		if (tab.kind !== "chat" || this.service.status !== "ready") return;
+		const state = await api.design(tab.agent, tab.session).catch(() => undefined);
+		if (!state) return;
+		tab.design = sanitizeDesignState(state, EMPTY_DESIGN);
+		tab.touch();
+		this.touch();
+	}
+
+	/** Opens the Design pane for `tab`, optionally focusing a specific HTML file in its folder. */
+	async openDesign(tab: Tab, file?: string): Promise<void> {
+		if (tab.kind !== "chat") return;
+		this.open("design");
+		const patch: Partial<DesignState> = { open: true };
+		if (file) {
+			patch.activeFile = file;
+			patch.files = [file, ...tab.design.files.filter((f) => f !== file)];
+		}
+		await this.updateDesign(tab, patch);
+	}
+
+	/** Updates a conversation's Design pane state locally and syncs it to the daemon so the agent sees it. */
+	async updateDesign(tab: Tab, patch: Omit<Partial<DesignState>, "activeFile" | "preset" | "selection"> & { activeFile?: string | null; preset?: DesignState["preset"] | null; selection?: DesignSelection | null }): Promise<void> {
+		if (tab.kind !== "chat") return;
+		tab.design = sanitizeDesignState(patch, tab.design);
+		tab.touch();
+		this.touch();
+		const saved = await api.setDesign(tab.agent, tab.session, patch).catch(() => undefined);
+		if (saved) {
+			tab.design = sanitizeDesignState(saved, EMPTY_DESIGN);
+			tab.touch();
+		}
+	}
+
+	async addDesignPin(tab: Tab, pin: Omit<DesignPin, "id" | "at">): Promise<void> {
+		if (tab.kind !== "chat") return;
+		const full: DesignPin = { ...pin, id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, at: Date.now() };
+		await this.updateDesign(tab, { pins: [...tab.design.pins, full] });
+	}
+
+	async removeDesignPin(tab: Tab, id: string): Promise<void> {
+		if (tab.kind !== "chat") return;
+		await this.updateDesign(tab, { pins: tab.design.pins.filter((p) => p.id !== id) });
+	}
+
+	async clearDesignPins(tab: Tab): Promise<void> {
+		if (tab.kind !== "chat" || !tab.design.pins.length) return;
+		await this.updateDesign(tab, { pins: [] });
+	}
+
+	focusDesignElement(tab: Tab, file: string, nodeId?: string): void {
+		if (tab.kind !== "chat") return;
+		if (tab !== this.active) this.activate(tab);
+		this.open("design");
+		const seq = (tab.designFocus?.seq ?? 0) + 1;
+		tab.designFocus = { file, nodeId, seq };
+		if (file && tab.design.activeFile !== file) void this.updateDesign(tab, { open: true, activeFile: file });
+		tab.touch();
+	}
+
 	async submit(tab: Tab, raw: string, whenBusy: "steer" | "queue" = "steer", alone = false): Promise<void> {
-		const typed = raw.trim();
+		const typed0 = raw.trim();
+		const pins = alone ? [] : tab.design.pins;
+		const designBlock = !alone && pins.length ? formatDesignPinsForPrompt(pins) : "";
+		const typed = [designBlock, typed0].filter(Boolean).join("\n\n");
 		if ((!typed && (alone || (!tab.quotes.length && !tab.attachments.length))) || tab.kind !== "chat") return;
+		if (pins.length) void this.clearDesignPins(tab);
 		if (typed) tab.inputs.push(typed);
 		const quotes = alone ? [] : tab.quotes.splice(0);
 		if (!alone) tab.replying = undefined;
@@ -6266,9 +6336,9 @@ export class Store extends Model {
 		this.touch();
 	}
 
-	/** Whether a pane can be drawn at all: the side panel needs a conversation, the view a view. */
+	/** Whether a pane can be drawn at all: code & design need a conversation, view needs a view. */
 	private available(which: Beside): boolean {
-		return which === "code" ? Boolean(this.codeTab) : this.hasView;
+		return which === "code" || which === "design" ? Boolean(this.codeTab) : this.hasView;
 	}
 
 	/** Whether a pane is open: in the layout of a wide window, or as the sheet of a narrow one. */
@@ -6297,13 +6367,14 @@ export class Store extends Model {
 			return this.touch();
 		}
 		const item = PANE[which];
-		this.dock = this.hasPane(which) ? dock.setFront(this.dock, item) : dock.splitWindow(this.dock, "right", item, which === "code" ? CODE_SHARE : VIEW_SHARE);
+		this.dock = this.hasPane(which) ? dock.setFront(this.dock, item) : dock.splitWindow(this.dock, "right", item, which === "code" ? CODE_SHARE : which === "design" ? DESIGN_SHARE : VIEW_SHARE);
 		if (which === "code" && !wasShown && this.codeView === "running") void this.pollPrograms();
 		this.saveTabs();
 		this.touch();
 	}
 
 	close(which: Beside): void {
+		if (which === "design" && this.codeTab?.design.open) void this.updateDesign(this.codeTab, { open: false });
 		if (this.sheets) {
 			if (this.sheet === which) this.sheet = undefined;
 			return this.touch();
@@ -6412,6 +6483,13 @@ export class Store extends Model {
 				return this.ask_("sidebar");
 			case "code":
 				return this.toggle("code");
+			case "design": {
+				const wasShown = this.shown("design");
+				this.toggle("design");
+				const target = this.codeTab;
+				if (target) void this.updateDesign(target, { open: !wasShown });
+				return;
+			}
 			case "browser":
 				// The browser is a part of the side panel: the key shows it there, and puts the panel away when it is in front.
 				if (this.shown("code") && this.codeView === "browser") return this.toggle("code");
@@ -6612,6 +6690,20 @@ export class Store extends Model {
 			WORK.touch();
 			const t = this.active;
 			if (t?.kind === "chat" && (p.scope === "global" || (p.agent === t.agent && (p.scope === "agent" || p.session === t.session)))) void this.refreshBoards(t);
+			return;
+		}
+		// Design pane state changed (e.g. the agent called the `design` tool to open/update artboards or clear pins).
+		if (e.topic === "pine/design") {
+			const tab = this.tabs.find((t) => t.kind === "chat" && t.agent === p.agent && t.session === p.session);
+			if (tab && p.state) {
+				tab.design = sanitizeDesignState(p.state, EMPTY_DESIGN);
+				tab.touch();
+				if (p.source === "agent" && tab === this.codeTab) {
+					if (tab.design.open && !this.shown("design")) this.open("design");
+					else if (!tab.design.open && this.isOpen("design")) this.close("design");
+				}
+				this.dirty.add(this);
+			}
 			return;
 		}
 		// A theme chosen in another UI, or by the main agent: the window follows.

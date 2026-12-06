@@ -30,6 +30,7 @@ import { type AgentChange, applyAgentChange, checkAgentChange, checkAgentId, cou
 import { createAgent, type NewAgent } from "./agent-admin.ts";
 import type { Router } from "./router.ts";
 import { fitQuotes, type SentQuote, shortQuotes, withQuotes } from "./quotes.ts";
+import { type DesignState, EMPTY_DESIGN, formatDesignNote, sanitizeDesignState } from "./design.ts";
 import { type Bookmark, bookmarkList, MAX_BOOKMARKS, readBookmark, remapBookmarks } from "./bookmarks.ts";
 import { Denials, fromOutput, gather, looksFailed, reaches, sortDenials, there, type Want, wantKey, wantText } from "./access.ts";
 import type { Bus, Kv, State, TaskStore } from "./store.ts";
@@ -995,6 +996,15 @@ export class AgentManager {
 		if (local) this.allowLocal(perm, local.key);
 		this.stir(perm);
 		return this.withVisited(perm, await this.views.open(perm, url));
+	}
+
+	/** Owner-only element inspection at (x, y) in the conversation's live browser tab. */
+	async browserInspect(agentId: string, session: string, x: unknown, y: unknown): Promise<unknown> {
+		const perm = this.browserOf(agentId, session);
+		const nx = typeof x === "number" && Number.isFinite(x) ? x : undefined;
+		const ny = typeof y === "number" && Number.isFinite(y) ? y : undefined;
+		if (nx === undefined || ny === undefined) return undefined;
+		return this.views.inspect(perm, nx, ny);
 	}
 
 	/** The programs a conversation's commands left running (a development server, a watcher). */
@@ -3447,7 +3457,7 @@ export class AgentManager {
 				fs.rmSync(path.join(root, name), { recursive: true, force: true });
 				removed = true;
 			}
-			if (this.clearSessionState(agentId, key, ["taint", "keep", "prefix", "note", "branch", "visited", "chrome", "bookmarks", "todos", "folder", "model", "thinking", "mode", "group", "name"])) removed = true;
+			if (this.clearSessionState(agentId, key, ["taint", "keep", "prefix", "note", "branch", "visited", "chrome", "bookmarks", "todos", "design", "folder", "model", "thinking", "mode", "group", "name"])) removed = true;
 			if (this.sessionEphemeralMode.delete(`${agentId}:${key}`)) removed = true;
 		}
 		// Drop references to the removed conversation from workspace release records.
@@ -3717,7 +3727,7 @@ export class AgentManager {
 				map.delete(was);
 				if (had !== undefined) map.set(now, had);
 			}
-			for (const mark of ["taint", "keep", "prefix", "note", "visited", "bookmarks", "todos", "name"]) {
+			for (const mark of ["taint", "keep", "prefix", "note", "visited", "bookmarks", "todos", "design", "name"]) {
 				const had = this.kv.get(`${mark}:${agentId}:${a}${end}`);
 				this.kv.set(`${mark}:${agentId}:${a}${end}`, null);
 				if (had !== undefined && had !== null) this.kv.set(`${mark}:${agentId}:${b}${end}`, had);
@@ -6407,9 +6417,30 @@ export class AgentManager {
 		this.appendLive(this.liveTurns.has(task.id) ? task.id : (task.meta.root ?? task.id), ev);
 	}
 
+	/** The Design pane state for a conversation (open artboards, selected element, pinned annotations). */
+	designOf(agentId: string, session: string): DesignState {
+		if (!this.cfg.agents[agentId]) return EMPTY_DESIGN;
+		const key = sessionKey(session);
+		const kept = this.kv.get<DesignState>(`design:${agentId}:${key}`);
+		return kept ? sanitizeDesignState(kept, EMPTY_DESIGN) : { ...EMPTY_DESIGN, files: [], pins: [] };
+	}
+
+	/** Updates a conversation's Design pane state and notifies UIs on `pine/design`. */
+	setDesign(agentId: string, session: string, patch: unknown, source: "owner" | "agent"): DesignState {
+		if (!this.cfg.agents[agentId]) throw new Error(`unknown agent "${agentId}"`);
+		const key = sessionKey(session);
+		const perm = `${agentId}:${key}`;
+		const cur = this.designOf(agentId, key);
+		const next = sanitizeDesignState(patch, cur);
+		this.kv.set(`design:${perm}`, next);
+		this.bus.publish("pine/design", { agent: agentId, session: key, source, state: next }, { persist: false, source: source === "agent" ? `agent:${agentId}` : "pine" });
+		return next;
+	}
+
 	/** Forget what a conversation was granted. */
 	private dropGrants(perm: string): void {
 		if (this.todos(perm).length) this.kv.set(`todos:${perm}`, []);
+		if (this.kv.get(`design:${perm}`)) this.kv.set(`design:${perm}`, null);
 		this.grants.delete(perm);
 		this.ownAllowed.delete(perm);
 		this.handed.delete(perm);
@@ -7367,6 +7398,8 @@ export class AgentManager {
 		// The steps it listed for itself and has not finished: a small model picks its work up again from them.
 		const open = live.trust === "owner" ? this.todos(live.perm) : [];
 		if (open.some((t) => t.status !== "done")) lines.push(`Your list of steps in this conversation (kept with your todo tool; update it as you go):\n${open.map((t) => `- [${t.status === "done" ? "x" : t.status === "in_progress" ? "~" : " "}] ${t.text}`).join("\n")}`);
+		const designNote = live.trust === "owner" ? formatDesignNote(this.designOf(agent.id, live.key)) : undefined;
+		if (designNote) lines.push(designNote);
 		// Where the owner reads the answer decides what a code block is there: in the Pine app a shell block runs with a press.
 		if (via === "app") lines.push("Your owner is in the Pine app. To give them a command to run, write it in your answer as a code block marked bash: the app shows a Run button on it that runs it in your owner's own terminal beside this conversation, in the conversation's folder. Do not run it yourself for them, and do not make a script file for them to open. When they have run it, pine tells you how it went (and once, after about 10 seconds, if it is still running), so you can go on from there. When they have to run a series of commands one after another, give only the next one, with a line on what it does, and give the one after it when pine has told you how it went: a long list would make them scroll back up for every next command.");
 		if (live.folder) lines.push(`Your owner opened the folder ${live.folder} for this conversation. Your shell and file tools start there, and you may read and change what is in it without asking. Your own workspace (${agent.workspace}) is still yours, for notes that should outlive this conversation.`);

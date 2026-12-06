@@ -1,7 +1,7 @@
 // Where the owner writes: the message, the files that go with it, and under it what the
 // conversation runs on (folder, model, reasoning, mode), each a click away.
 import { Combobox as ComboboxPrimitive } from "@base-ui/react";
-import { ArchiveIcon, ArrowUpIcon, ChevronDownIcon, ClockIcon, CpuIcon, EyeIcon, FileIcon, FolderIcon, MicIcon, PlusIcon, ShieldCheckIcon, ShieldIcon, SparkleIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArchiveIcon, ArrowUpIcon, ChevronDownIcon, ClockIcon, CpuIcon, CrosshairIcon, EyeIcon, FileIcon, FolderIcon, MapPinIcon, MicIcon, PlusIcon, ShieldCheckIcon, ShieldIcon, SparkleIcon, SquareIcon, XIcon } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Attachment as Chip, AttachmentAction, AttachmentActions, AttachmentGroup, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from "@/components/ui/attachment";
 import { Badge } from "@/components/ui/badge";
@@ -309,7 +309,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 		const value = text.trim();
 		const skillRun = isSkillInvocation(value);
 		const command = value.startsWith("/") && !value.startsWith("//") && !skillRun;
-		if (!value && !tab.quotes.length && !tab.attachments.length) return;
+		if (!value && !tab.quotes.length && !tab.attachments.length && !tab.design.pins.length) return;
 		recall.current = -1;
 		close();
 		const above = host?.card;
@@ -511,10 +511,71 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 					</div>
 				) : null}
 				<InputGroup ref={anchor} className="has-[[data-slot=input-group-control]:focus-visible]:ring-0 md:[&_[data-slot=input-group-control]]:text-read">
-					{tab.attachments.length || tab.quotes.length || over ? (
+					{tab.attachments.length || tab.quotes.length || tab.design.pins.length || (tab.design.open && tab.design.selection) || over ? (
 						<InputGroupAddon align="block-start" className="flex-col items-stretch">
-							{/* The quotes and files, as a stock row of attachments; the reply being written under them. */}
+							{/* The quotes, design pins/selection and files, as a stock row of attachments; the reply being written under them. */}
 							<AttachmentGroup className="empty:hidden">
+							{tab.design.open && tab.design.selection ? (
+								<Chip size="sm" data-slot="design-selection-chip">
+									<HoverTooltip>
+										<TooltipTrigger
+											render={
+												<AttachmentTrigger
+													onMouseDown={(e) => e.preventDefault()}
+													onClick={() => {
+														const sel = tab.design.selection!;
+														if (sel.source !== "browser") store.focusDesignElement(tab, sel.file, sel.nodeId);
+														else (store.setCodeView("browser"), store.open("code"));
+													}}
+													aria-label="Jump to selected element"
+												/>
+											}
+										/>
+										<TooltipContent>Selected in Design ({tab.design.selection.selector}) — the agent sees this automatically</TooltipContent>
+									</HoverTooltip>
+									<AttachmentMedia><CrosshairIcon /></AttachmentMedia>
+									<AttachmentContent>
+										<AttachmentTitle>&lt;{tab.design.selection.tag}&gt;{tab.design.selection.id ? `#${tab.design.selection.id}` : ""}</AttachmentTitle>
+										<AttachmentDescription>{tab.design.selection.source === "browser" ? (tab.design.selection.file || "browser") : `${tab.design.selection.file}${tab.design.selection.lines ? `:${tab.design.selection.lines.start}` : ""}`}</AttachmentDescription>
+									</AttachmentContent>
+									<AttachmentActions>
+										<HoverTooltip>
+											<TooltipTrigger render={<AttachmentAction onClick={() => void store.updateDesign(tab, { selection: null })} aria-label="Clear selected element" />}><XIcon /></TooltipTrigger>
+											<TooltipContent>Clear selection</TooltipContent>
+										</HoverTooltip>
+									</AttachmentActions>
+								</Chip>
+							) : null}
+							{tab.design.pins.map((pin, idx) => (
+								<Chip size="sm" key={`pin:${pin.id}`} data-slot="design-pin-chip" data-pin={idx + 1}>
+									<HoverTooltip>
+										<TooltipTrigger
+											render={
+												<AttachmentTrigger
+													onMouseDown={(e) => e.preventDefault()}
+													onClick={() => {
+														if (pin.source !== "browser") store.focusDesignElement(tab, pin.file, pin.nodeId);
+														else (store.setCodeView("browser"), store.open("code"));
+													}}
+													aria-label={`Jump to annotation #${idx + 1}`}
+												/>
+											}
+										/>
+										<TooltipContent>#{idx + 1} {pin.selector}: {pin.note}</TooltipContent>
+									</HoverTooltip>
+									<AttachmentMedia><MapPinIcon /></AttachmentMedia>
+									<AttachmentContent>
+										<AttachmentTitle>#{idx + 1} &lt;{pin.tag}&gt; · {pin.note}</AttachmentTitle>
+										<AttachmentDescription>{pin.source === "browser" ? (pin.file || "browser") : `${pin.file}${pin.lines ? `:${pin.lines.start}` : ""}`}</AttachmentDescription>
+									</AttachmentContent>
+									<AttachmentActions>
+										<HoverTooltip>
+											<TooltipTrigger render={<AttachmentAction onClick={() => void store.removeDesignPin(tab, pin.id)} aria-label={`Remove annotation #${idx + 1}`} />}><XIcon /></TooltipTrigger>
+											<TooltipContent>Remove annotation #{idx + 1}</TooltipContent>
+										</HoverTooltip>
+									</AttachmentActions>
+								</Chip>
+							))}
 							{tab.quotes.map((q, i) => (
 								<QuoteChip
 									key={`quote:${q.id}`}
@@ -791,7 +852,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 								</TooltipContent>
 							</HoverTooltip>
 						) : null}
-						{tab.busy && !text.trim() && !tab.quotes.length && !tab.attachments.length ? (
+						{tab.busy && !text.trim() && !tab.quotes.length && !tab.attachments.length && !tab.design.pins.length ? (
 							<HoverTooltip>
 								<TooltipTrigger render={<InputGroupButton size="icon-sm" variant="default" className="rounded-full" onClick={() => void store.stop(tab)} data-action="stop" aria-label="Stop" />}><SquareIcon /></TooltipTrigger>
 								<TooltipContent>
@@ -803,7 +864,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 							<HoverTooltip>
 								{/* Said as disabled, not disabled: a disabled button inside an InputGroup dims the whole
 								    composer (`has-disabled:`). With nothing to send, `send` does nothing. */}
-								<TooltipTrigger render={<InputGroupButton size="icon-sm" variant="default" className="rounded-full aria-disabled:opacity-50" onClick={() => void send("steer")} data-action="send" aria-disabled={(!text.trim() && !tab.quotes.length && !tab.attachments.length) || undefined} aria-label={tab.busy ? `Send to the agent while it works · ${shortcut(newlineByDefault ? "⌥⌘↩" : "⌥↩")} queues it until the agent is done` : "Send"} />}><ArrowUpIcon /></TooltipTrigger>
+								<TooltipTrigger render={<InputGroupButton size="icon-sm" variant="default" className="rounded-full aria-disabled:opacity-50" onClick={() => void send("steer")} data-action="send" aria-disabled={(!text.trim() && !tab.quotes.length && !tab.attachments.length && !tab.design.pins.length) || undefined} aria-label={tab.busy ? `Send to the agent while it works · ${shortcut(newlineByDefault ? "⌥⌘↩" : "⌥↩")} queues it until the agent is done` : "Send"} />}><ArrowUpIcon /></TooltipTrigger>
 								<TooltipContent>
 									{tab.busy ? `Send to the agent while it works · ${shortcut(newlineByDefault ? "⌥⌘↩" : "⌥↩")} queues it until the agent is done` : "Send"}
 									<Kbd>{shortcut(newlineByDefault ? "⌘↩" : "↩")}</Kbd>

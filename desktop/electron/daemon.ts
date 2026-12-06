@@ -345,6 +345,27 @@ export const VIEW_CSP = [
 ].join("; ");
 
 /**
+ * The policy of the sandboxed artboard frame (design.html, src/design-frame.ts): only pine's own
+ * bundled frame script (`script-src 'self'`, never inline or blob scripts from the design HTML),
+ * plus local styles, images, fonts and media passed as blob:/data: URLs. No network access at all
+ * (`connect-src 'none'`), no nested frames, no workers, no forms.
+ */
+export const DESIGN_CSP = [
+	"default-src 'none'",
+	"script-src 'self'",
+	"style-src 'self' 'unsafe-inline' blob: data:",
+	"img-src data: blob:",
+	"font-src 'self' data: blob:",
+	"connect-src 'none'",
+	"media-src data: blob:",
+	"worker-src 'none'",
+	"base-uri 'none'",
+	"form-action 'none'",
+	"frame-src 'none'",
+	"object-src 'none'",
+].join("; ");
+
+/**
  * What the system lets a page do. Two things, for the app's own main frame at its own origin alone:
  * - `clipboard-sanitized-write`: writing text via `navigator.clipboard` (Copy buttons, Copy Last Answer, terminal).
  * - `fullscreen`: entering HTML fullscreen on a user gesture (the fullscreen button on `<video>` players).

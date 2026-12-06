@@ -93,6 +93,22 @@ export const COMMANDS: Command[] = [
 	},
 	{ name: "terminal", title: "Terminal", about: "Your own shell in the conversation's folder, in the code panel", keys: "⌃`", chat: true, run: () => store.command("code-terminal") },
 	{ name: "browser", title: "Browser", about: "The agent's browser, in the code panel", keys: "⇧⌘B", run: menu("browser") },
+	{
+		name: "design",
+		title: "Design",
+		about: "Open the interactive Design pane for HTML designs (flyers, posters, websites) in this folder",
+		hint: "[file|off]",
+		keys: "⇧⌘U",
+		chat: true,
+		run: (args, tab) => {
+			const t = chat(tab);
+			if (!t) return;
+			const word = args.trim();
+			if (word.toLowerCase() === "off") return void (store.close("design"), void store.updateDesign(t, { open: false }));
+			if (word) return void store.openDesign(t, word);
+			return store.command("design");
+		},
+	},
 	{ name: "view", title: "View", about: "All of pine at a glance in a panel on the right, drawn by the view in pine's views folder", keys: "⇧⌘O", run: menu("view") },
 	{ name: "goal", title: "Goal", about: "Keep the agent working until a goal is met", hint: "[objective|pause|resume|clear]", chat: true, run: (args, tab) => (chat(tab) ? (args.trim() ? store.setGoal(tab!, args) : store.askGoal(tab!)) : undefined) },
 	{ name: "swarm", title: "Swarm", about: "Have the agent lead a job. Sub-agents work through it on the board, and the answer is checked", hint: "[what is to be done|pause|resume|clear]", chat: true, run: (args, tab) => (chat(tab) ? store.setSwarm(tab!, args) : undefined) },

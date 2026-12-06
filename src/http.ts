@@ -13,7 +13,7 @@ import { mainAgentId, type PineConfig, purposeOf, RESERVED_TOPICS } from "./conf
 import { type Approvals, timingSafeEqual } from "./security.ts";
 import type { Bus, State, TaskStore } from "./store.ts";
 import { addServer, listServers, removeServer } from "./mcp-config.ts";
-import { changes, diffOf, DownloadError, type DownloadPlan, listDir, MAX_EDIT, prepareDownload, prepareHomeDownload, readText, findFiles, grepFiles, homeFile, homePlaces, homeTree } from "./workspace-view.ts";
+import { bundleDesignFile, changes, diffOf, DownloadError, type DownloadPlan, exportStandaloneHtml, listDesignFiles, listDir, MAX_EDIT, prepareDownload, prepareHomeDownload, readText, findFiles, grepFiles, homeFile, homePlaces, homeTree } from "./workspace-view.ts";
 import { writeZip } from "./zip.ts";
 import { type LoginRunner, OwnerApi, Refusal, settleModel } from "./owner.ts";
 import type { Router } from "./router.ts";
@@ -329,6 +329,7 @@ export class HttpServer {
 						if (sub === "swarm") return send(200, { swarm: this.manager.swarms.get(needAgent(), session) });
 						if (sub === "worktree") return send(200, { worktree: (await this.manager.worktreeStatus(needAgent(), session)) ?? null });
 						if (sub === "bookmarks") return send(200, this.manager.bookmarksOf(needAgent(), session));
+						if (sub === "design") return send(200, this.manager.designOf(needAgent(), session));
 						if (sub === "folders") return send(200, this.manager.folders(needAgent(), q.get("in") || undefined));
 					} else if (parts.length === 4) {
 						if (sub === "browser" && parts[3] === "frame") {
@@ -347,6 +348,20 @@ export class HttpServer {
 							const found = parts[3] === "find" ? { files: await findFiles(root, (q.get("q") ?? "").slice(0, 200)) } : parts[3] === "grep" ? { files: await grepFiles(root, (q.get("q") ?? "").slice(0, 200)) } : parts[3] === "changes" ? { root, ...(await changes(root)), worktree: await this.worktreeLine(agentId, session) } : parts[3] === "diff" ? await diffOf(root, rel) : parts[3] === "tree" ? listDir(root, rel) : parts[3] === "file" ? readText(root, rel, q.has("max") ? Math.max(1, Math.min(MAX_EDIT, Math.floor(num("max") || 0))) : undefined) : undefined;
 							if (!found) throw new HttpError(404, "nothing there");
 							return send(200, found);
+						}
+					} else if (parts.length === 5 && sub === "view" && parts[3] === "design") {
+						const root = this.manager.viewRoot(agentId, session);
+						if (!root) throw new HttpError(404, "no such agent");
+						if (parts[4] === "list") return send(200, { files: listDesignFiles(root) });
+						if (parts[4] === "bundle") {
+							const bundled = bundleDesignFile(root, q.get("file") ?? "");
+							if (!bundled) throw new HttpError(404, "no such design file");
+							return send(200, bundled);
+						}
+						if (parts[4] === "export") {
+							const exported = exportStandaloneHtml(root, q.get("file") ?? "");
+							if (!exported) throw new HttpError(404, "no such design file");
+							return send(200, exported);
 						}
 					}
 				}
@@ -682,12 +697,19 @@ export class HttpServer {
 			}
 			// What the owner does in a conversation's browser, in a UI that shows it: clicks and keys, or an address.
 			// Only here: no agent has a tool for it, and the browser's own server checks every piece.
-			if (parts[0] === "agents" && parts[2] === "browser" && (parts[3] === "input" || parts[3] === "open") && parts.length === 4) {
+			if (parts[0] === "agents" && parts[2] === "browser" && (parts[3] === "input" || parts[3] === "open" || parts[3] === "inspect") && parts.length === 4) {
 				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
 				const session = String(body.session ?? "main");
 				if (parts[3] === "input") return send(200, await this.manager.browserInput(parts[1], session, body.ops));
+				if (parts[3] === "inspect") return send(200, { element: (await this.manager.browserInspect(parts[1], session, body.x, body.y)) ?? null });
 				if (typeof body.url !== "string" || !body.url.trim()) throw new HttpError(400, "url required");
 				return send(200, await this.manager.browserOpen(parts[1], session, body.url));
+			}
+			// Conversation Design pane state synced between the owner's UI and the daemon (so the agent knows what is open/selected/pinned).
+			if (parts[0] === "agents" && parts[2] === "design" && parts.length === 3) {
+				if (!this.cfg.agents[parts[1]]) throw new HttpError(404, "no such agent");
+				const session = String(body.session ?? "main");
+				return send(200, this.manager.setDesign(parts[1], session, body, "owner"));
 			}
 			// A UI that shows the browser itself says so, again and again while it runs: browser_show then opens no window.
 			// The Pine app on this computer also says where its own browser is (`host`), which the agents' browsers become.

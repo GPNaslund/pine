@@ -27,6 +27,8 @@ import { localTime } from "./timers.ts";
 import { agoText, sizeText } from "./cleanup.ts";
 import { CLEANUP_TITLES, cleanupValue } from "./admin.ts";
 import { type ReviewEntry, reviewTask } from "./agents.ts";
+import { cleanDesignFile, type DesignPreset, formatDesignStatus, isDesignPreset } from "./design.ts";
+import { listDesignFiles } from "./workspace-view.ts";
 import { cleanName, errText, matchesAny, parseDuration, programName, safeName, since, truncate } from "./util.ts";
 
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
@@ -1218,6 +1220,72 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 					// What comes next is said here, where the list was just sent: the owner watches it, and a list
 					// that is sent once and never again says "0 of 6" to the end of the work.
 					return ok(`${list.map((t) => `- [${t.status === "done" ? "x" : t.status === "in_progress" ? "~" : " "}] ${t.text}`).join("\n")}\n${open ? `${open} of ${list.length} still to do. Send the list again each time a step is done, and once more before your final answer, so that it does not end with steps open that are finished.` : "All done."}`);
+				},
+			}),
+			defineTool({
+				name: "design",
+				label: "Design pane",
+				description:
+					'Open or inspect the interactive Design pane for HTML designs (flyers, posters, slides, websites) in the conversation folder. Write plain HTML/CSS files with write/edit (using :root CSS variables for theme tokens and optional <meta name="pine-artboard" content="WxH">), then call design with action "open" to display them in the Design pane. Call action "status" to read what the owner currently selected (element selector, line range, HTML, computed styles) and any pinned annotations they left. Call action "clear_pins" after applying annotations.',
+				parameters: Type.Object({
+					action: Type.Union([Type.Literal("open"), Type.Literal("status"), Type.Literal("list"), Type.Literal("clear_pins"), Type.Literal("close")], { description: '"open", "status", "list", "clear_pins", or "close"' }),
+					file: Type.Optional(Type.String({ description: 'Relative path of the HTML design file to open/focus (for "open"), e.g. "designs/flyer.html"' })),
+					files: Type.Optional(Type.Array(Type.String(), { description: 'Relative paths of multiple HTML artboards to display side by side (for "open")' })),
+					preset: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("desktop"), Type.Literal("tablet"), Type.Literal("mobile"), Type.Literal("flyer-a4"), Type.Literal("flyer-letter"), Type.Literal("square"), Type.Literal("story"), Type.Literal("slide")], { description: "Viewport or print format preset" })),
+					ids: Type.Optional(Type.Array(Type.String(), { description: 'Pin IDs to clear (for "clear_pins"); leave out to clear all pins' })),
+				}),
+				execute: async (_id, p) => {
+					const session = live.key;
+					const root = manager.viewRoot(agent.id, session) ?? live.folder ?? agent.workspace;
+					if (p.action === "list") {
+						const found = listDesignFiles(root);
+						return ok(found.length ? `HTML design files in folder:\n${found.map((f) => `- ${f}`).join("\n")}` : "No HTML files found in the conversation folder yet. Create one (e.g. designs/flyer.html) with write, then call design with action \"open\".");
+					}
+					if (p.action === "status") {
+						return ok(formatDesignStatus(manager.designOf(agent.id, session)));
+					}
+					if (p.action === "close") {
+						manager.setDesign(agent.id, session, { open: false }, "agent");
+						return ok("Design pane closed.");
+					}
+					if (p.action === "clear_pins") {
+						const cur = manager.designOf(agent.id, session);
+						const ids = Array.isArray(p.ids) && p.ids.length ? new Set(p.ids) : undefined;
+						const nextPins = ids ? cur.pins.filter((pin) => !ids.has(pin.id)) : [];
+						const cleared = cur.pins.length - nextPins.length;
+						manager.setDesign(agent.id, session, { pins: nextPins }, "agent");
+						return ok(cleared ? `Cleared ${cleared} pinned annotation${cleared === 1 ? "" : "s"}.` : "No matching pins to clear.");
+					}
+					// action === "open"
+					const cur = manager.designOf(agent.id, session);
+					const wantedFiles: string[] = [];
+					if (Array.isArray(p.files)) {
+						for (const f of p.files) {
+							const clean = cleanDesignFile(f);
+							if (!clean) throw new Error(`invalid design file path: ${f}`);
+							wantedFiles.push(clean);
+						}
+					}
+					const active = p.file ? cleanDesignFile(p.file) : undefined;
+					if (p.file && !active) throw new Error(`invalid design file path: ${p.file}`);
+					if (active && !wantedFiles.includes(active)) wantedFiles.unshift(active);
+					const discovered = listDesignFiles(root);
+					const mergedFiles = wantedFiles.length ? wantedFiles : cur.files.length ? cur.files : discovered;
+					const activeFile = active ?? mergedFiles[0];
+					const missing = mergedFiles.filter((f) => !fs.existsSync(path.join(root, f)));
+					const next = manager.setDesign(
+						agent.id,
+						session,
+						{
+							open: true,
+							files: mergedFiles,
+							...(activeFile ? { activeFile } : {}),
+							...(p.preset && isDesignPreset(p.preset) ? { preset: p.preset as DesignPreset } : {}),
+						},
+						"agent",
+					);
+					const warn = missing.length ? `\nNote: not found on disk yet: ${missing.join(", ")}` : "";
+					return ok(`Opened Design pane${next.activeFile ? ` on ${next.activeFile}` : ""}${next.files.length > 1 ? ` (${next.files.length} artboards: ${next.files.join(", ")})` : ""}.${warn}`);
 				},
 			}),
 		);

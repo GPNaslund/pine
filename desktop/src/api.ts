@@ -2,6 +2,7 @@
 import { bridge, MEDIA_BASE } from "./bridge.ts";
 import type { ThemeEntry } from "./theme.ts";
 import type { SentQuote } from "../../src/quotes.ts";
+import type { DesignSelection, DesignState } from "../../src/design.ts";
 import type { Bookmark, NewBookmark } from "../../src/bookmarks.ts";
 export interface GitPrBrief {
 	/** Pull request number on GitHub. */
@@ -938,6 +939,12 @@ export const api = {
 	browser: (agent: string, session: string) => get<BrowserState>(`${a(agent)}/browser${s(session)}`),
 	browserInput: (agent: string, session: string, ops: unknown[]) => post<BrowserState>(`${a(agent)}/browser/input`, { session, ops }),
 	browserOpen: (agent: string, session: string, url: string) => post<BrowserState>(`${a(agent)}/browser/open`, { session, url }),
+	browserInspect: (agent: string, session: string, x: number, y: number) => post<{ element: (Omit<DesignSelection, "file"> & { url: string }) | null }>(`${a(agent)}/browser/inspect`, { session, x, y }),
+	design: (agent: string, session: string) => get<DesignState>(`${a(agent)}/design${s(session)}`),
+	setDesign: (agent: string, session: string, patch: Omit<Partial<DesignState>, "activeFile" | "preset" | "selection"> & { activeFile?: string | null; preset?: DesignState["preset"] | null; selection?: DesignState["selection"] | null }) => post<DesignState>(`${a(agent)}/design`, { session, ...patch }),
+	designList: (agent: string, session: string) => get<{ files: string[] }>(`${a(agent)}/view/design/list${s(session)}`),
+	designBundle: (agent: string, session: string, file: string) => get<{ file: string; html: string; assets: Record<string, { mime: string; data: string }>; truncated?: boolean }>(`${a(agent)}/view/design/bundle${s(session)}&file=${e(file)}`),
+	designExport: (agent: string, session: string, file: string) => get<{ name: string; html: string }>(`${a(agent)}/view/design/export${s(session)}&file=${e(file)}`),
 	/** This app shows the browser itself: said again and again, so that the agent's browser opens no window of its own. */
 	browserEmbedded: () => post<{ ok: boolean }>("/browser/embedded"),
 	/** A command of an answer that the owner ran in the app's terminal is still running, or has ended: the conversation is told. */

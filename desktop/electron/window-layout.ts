@@ -112,8 +112,8 @@ export interface WindowSettingsState {
 	agent?: string;
 }
 
-/** An item of a kept arrangement: a conversation, a non-chat tab, or one of the two panes. */
-export type DockItem = WindowTabRef | NonChatTab | "code" | "view";
+/** An item of a kept arrangement: a conversation, a non-chat tab, or one of the panes. */
+export type DockItem = WindowTabRef | NonChatTab | "code" | "view" | "design";
 
 /** Sanitizes an active tab reference. */
 export function cleanActiveTabRef(raw: unknown): ActiveTabRef | undefined {
@@ -124,7 +124,7 @@ export function cleanActiveTabRef(raw: unknown): ActiveTabRef | undefined {
 
 /** Sanitizes an item of a kept arrangement. */
 export function cleanDockItem(raw: unknown): DockItem | undefined {
-	if (raw === "code" || raw === "view" || isNonChatTab(raw)) return raw;
+	if (raw === "code" || raw === "view" || raw === "design" || isNonChatTab(raw)) return raw;
 	const [tab] = cleanTabs([raw]);
 	return tab;
 }
