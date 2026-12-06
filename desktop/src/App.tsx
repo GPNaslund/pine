@@ -1025,7 +1025,7 @@ class TabBoundary extends Component<{ what: string; close: () => void; children:
 function Body({ item }: { item: string }) {
 	const s = useModel(store);
 	const pane = paneOf(item);
-	if (pane === "code") return s.codeTab ? <CodePanel key={`code:${s.codeTab.id}`} tab={s.codeTab} /> : <PaneFrame><Empty><EmptyHeader><EmptyMedia variant="icon"><CodeXmlIcon /></EmptyMedia><EmptyTitle>No conversation is open</EmptyTitle><EmptyDescription>The code panel shows the files, changes, terminal, browser and design canvas for the most recent conversation. Open a conversation to use it.</EmptyDescription></EmptyHeader></Empty></PaneFrame>;
+	if (pane === "code") return s.codeTab ? <TabBoundary key={`code:${s.codeTab.id}`} what="code panel" close={() => (s.close("code"), s.touch())}><CodePanel tab={s.codeTab} /></TabBoundary> : <PaneFrame><Empty><EmptyHeader><EmptyMedia variant="icon"><CodeXmlIcon /></EmptyMedia><EmptyTitle>No conversation is open</EmptyTitle><EmptyDescription>The code panel shows the files, changes, terminal, browser and design canvas for the most recent conversation. Open a conversation to use it.</EmptyDescription></EmptyHeader></Empty></PaneFrame>;
 	if (pane === "view") return <ViewAside />;
 	const tab = s.tabOf(item);
 	if (!tab) return <NoTab />;

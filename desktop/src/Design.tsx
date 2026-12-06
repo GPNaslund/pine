@@ -1060,14 +1060,6 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	modeRef.current = mode;
 	const [inspectorOpen, setInspectorOpen] = useState(true);
 	const [inspectorTab, setInspectorTab] = useState<InspectorTab>("style");
-	const hasWorkspace = Boolean(workspace);
-	useEffect(() => {
-		if (!inspectorOpen || !hasWorkspace) return;
-		const target = inspectorWide
-			? readStoredPx(INSPECTOR_W_KEY, INSPECTOR_W_MIN, INSPECTOR_W_DEFAULT)
-			: readStoredPx(INSPECTOR_H_KEY, INSPECTOR_H_MIN, INSPECTOR_H_DEFAULT);
-		inspectorPanelRef.current?.resize(target);
-	}, [inspectorWide, inspectorOpen, hasWorkspace, inspectorPanelRef]);
 	const [inlineEditing, setInlineEditing] = useState(false);
 	const inlineEditingRef = useRef(false);
 	inlineEditingRef.current = inlineEditing;
@@ -3511,7 +3503,11 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 				{/* Resizable Inspector Panel (right on wide viewports, bottom on narrow viewports) */}
 				{inspectorOpen && workspace ? (
 					<>
+						{/* Keyed by side: moving between right and below mounts it afresh at its stored size. Resizing it from an
+						    effect instead threw ("Panel constraints not found") when it had only just mounted, before the group
+						    registered it, and that blanked the whole window. */}
 						<ResizableHandle
+							key={inspectorWide ? "handle-right" : "handle-below"}
 							data-slot="design-inspector-handle"
 							withHandle
 							disableDoubleClick
@@ -3523,6 +3519,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 							}}
 						/>
 						<ResizablePanel
+							key={inspectorWide ? "inspector-right" : "inspector-below"}
 							id="design-inspector-panel"
 							panelRef={inspectorPanelRef}
 							defaultSize={
