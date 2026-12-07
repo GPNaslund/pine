@@ -410,7 +410,16 @@ export class HttpServer {
 					const t = this.tasks.get(Number(parts[1]));
 					return t ? send(200, t) : send(404, { error: "no such task" });
 				}
-				if (url.pathname === "/events") return send(200, this.bus.query({ topic: q.get("topic") ?? undefined, after: num("after"), limit: num("limit") }));
+				if (url.pathname === "/events") {
+					let trace: number | undefined;
+					if (q.has("trace")) {
+						const raw = q.get("trace")?.trim() ?? "";
+						const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+						if (!Number.isSafeInteger(n) || n < 1) throw new HttpError(400, `trace must be an event id, a positive whole number: got ${JSON.stringify(q.get("trace"))}`);
+						trace = n;
+					}
+					return send(200, this.bus.query({ topic: q.get("topic") ?? undefined, after: num("after"), limit: num("limit"), trace }));
+				}
 				if (url.pathname === "/events/stream") return this.stream(req, res, q);
 				if (url.pathname === "/state") return send(200, this.state.list(q.get("key") ?? "#"));
 				if (url.pathname === "/approvals") return send(200, this.approvals.pending());
