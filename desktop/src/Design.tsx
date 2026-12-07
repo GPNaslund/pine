@@ -76,6 +76,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type Layout, usePanelRef } from "react-resizable-panels";
+import { attachPanZoomGestures, clampZoom, fitCameraToRect, panCamera, resolveWheelGesture, zoomCameraAt, type WheelInput } from "@/lib/pan-zoom";
 import { cn } from "@/lib/utils";
 import {
 	DESIGN_IMAGE_RE,
@@ -302,9 +303,6 @@ function normalizeHex(v: string | undefined): string {
 	if (/^#[0-9a-f]{3}$/i.test(s)) return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toLowerCase();
 	return "#000000";
 }
-
-const normalizeWheel = (delta: number, deltaMode: number): number =>
-	deltaMode === 1 ? delta * 16 : deltaMode === 2 ? delta * 100 : delta;
 
 const basenameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
@@ -1489,13 +1487,15 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		}
 	}, [workspacePins, selection?.file, selection?.nodeId, sendToFrame]);
 
-	// Camera helpers.
+	// Camera helpers (shared camera math from `@/lib/pan-zoom`).
+	const zoomBounds = { min: MIN_ZOOM, max: MAX_ZOOM };
+
 	const setCamera = useCallback(
 		(nextZoom: number, nextPan: { x: number; y: number }) => {
 			cameraRef.current = {
 				x: nextPan.x,
 				y: nextPan.y,
-				zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom)),
+				zoom: clampZoom(nextZoom, zoomBounds),
 			};
 			schedulePaint();
 		},
@@ -1504,8 +1504,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 
 	const panBy = useCallback(
 		(dx: number, dy: number) => {
-			const c = cameraRef.current;
-			cameraRef.current = { x: c.x + dx, y: c.y + dy, zoom: c.zoom };
+			cameraRef.current = panCamera(cameraRef.current, dx, dy);
 			schedulePaint();
 		},
 		[schedulePaint],
@@ -1513,14 +1512,9 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 
 	const zoomByFactor = useCallback(
 		(factor: number, focal: { x: number; y: number; space: "viewport" | "world" }) => {
-			const c = cameraRef.current;
-			const nextZ = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, c.zoom * factor));
-			if (Math.abs(nextZ - c.zoom) < 1e-5) return;
-			const nextPan =
-				focal.space === "world"
-					? { x: c.x + focal.x * (c.zoom - nextZ), y: c.y + focal.y * (c.zoom - nextZ) }
-					: { x: focal.x - (focal.x - c.x) * (nextZ / c.zoom), y: focal.y - (focal.y - c.y) * (nextZ / c.zoom) };
-			cameraRef.current = { x: nextPan.x, y: nextPan.y, zoom: nextZ };
+			const next = zoomCameraAt(cameraRef.current, factor, focal, zoomBounds);
+			if (next === cameraRef.current) return;
+			cameraRef.current = next;
 			schedulePaint();
 		},
 		[schedulePaint],
@@ -1530,7 +1524,7 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		(nextZoom: number) => {
 			const el = canvasRef.current;
 			const c = cameraRef.current;
-			const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
+			const clamped = clampZoom(nextZoom, zoomBounds);
 			if (!el) return setCamera(clamped, { x: c.x, y: c.y });
 			zoomByFactor(clamped / c.zoom, { x: el.clientWidth / 2, y: el.clientHeight / 2, space: "viewport" });
 		},
@@ -1538,17 +1532,10 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 	);
 
 	const applyWheel = useCallback(
-		(w: { deltaX: number; deltaY: number; deltaMode: number; ctrlKey: boolean; metaKey: boolean; shiftKey?: boolean; x: number; y: number; space: "viewport" | "world" }) => {
-			const dx = normalizeWheel(w.deltaX, w.deltaMode);
-			const dy = normalizeWheel(w.deltaY, w.deltaMode);
-			if (w.ctrlKey || w.metaKey) {
-				const clamped = Math.max(-35, Math.min(35, dy));
-				zoomByFactor(Math.exp(-clamped * 0.01), { x: w.x, y: w.y, space: w.space });
-			} else if (w.shiftKey && dx === 0 && dy !== 0) {
-				panBy(-dy, 0);
-			} else {
-				panBy(-dx, -dy);
-			}
+		(w: WheelInput) => {
+			const act = resolveWheelGesture(w);
+			if (act.kind === "zoom") zoomByFactor(act.factor, act.focal);
+			else panBy(act.dx, act.dy);
 		},
 		[panBy, zoomByFactor],
 	);
@@ -1568,18 +1555,12 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 			if (f.x + f.width > maxX) maxX = f.x + f.width;
 			if (f.y + f.height > maxY) maxY = f.y + f.height;
 		}
-		const contentW = Math.max(100, maxX - minX);
-		const contentH = Math.max(100, maxY - minY);
-		const padX = 56;
-		const padTop = 52;
-		const padBottom = 36;
-		const availW = Math.max(160, el.clientWidth - padX);
-		const availH = Math.max(160, el.clientHeight - padTop - padBottom);
-		const raw = Math.min(availW / contentW, availH / contentH, 1);
-		const z = Math.max(MIN_ZOOM, Math.min(1, Math.round(raw * 100) / 100));
-		const x = Math.round((el.clientWidth - contentW * z) / 2 - minX * z);
-		const y = Math.round(padTop + Math.max(0, (availH - contentH * z) / 2) - minY * z);
-		setCamera(z, { x, y });
+		const fit = fitCameraToRect(
+			{ width: el.clientWidth, height: el.clientHeight },
+			{ x: minX, y: minY, width: Math.max(100, maxX - minX), height: Math.max(100, maxY - minY) },
+			{ padLeft: 28, padRight: 28, padTop: 52, padBottom: 36, minZoom: MIN_ZOOM, maxZoom: 1, roundZoom: true },
+		);
+		setCamera(fit.zoom, { x: Math.round(fit.x), y: Math.round(fit.y) });
 	}, [setCamera]);
 
 	// Center camera on a single frame (e.g. clicking a pin/selection chip for another frame).
@@ -1990,57 +1971,15 @@ export function DesignPanel({ tab }: { tab: Tab }) {
 		};
 	}, []);
 
-	// Attach non-passive wheel & WebKit gesture pinch listeners directly to the canvas.
+	// Attach non-passive wheel, WebKit gesture pinch, and mobile two-finger touch listeners directly to the canvas.
 	useEffect(() => {
 		if (!canvasEl) return;
-		const onWheel = (e: WheelEvent) => {
-			e.preventDefault();
-			const rect = canvasEl.getBoundingClientRect();
-			applyWheel({
-				deltaX: e.deltaX,
-				deltaY: e.deltaY,
-				deltaMode: e.deltaMode,
-				ctrlKey: e.ctrlKey,
-				metaKey: e.metaKey,
-				shiftKey: e.shiftKey,
-				x: e.clientX - rect.left,
-				y: e.clientY - rect.top,
-				space: "viewport",
-			});
-		};
-		let lastGestureScale = 1;
-		const onGestureStart = (e: Event) => {
-			e.preventDefault();
-			const ge = e as Event & { scale?: number };
-			lastGestureScale = typeof ge.scale === "number" && ge.scale > 0 ? ge.scale : 1;
-		};
-		const onGestureChange = (e: Event) => {
-			e.preventDefault();
-			const ge = e as Event & { scale?: number; clientX?: number; clientY?: number };
-			const scale = typeof ge.scale === "number" && ge.scale > 0 ? ge.scale : 1;
-			const factor = scale / (lastGestureScale || 1);
-			lastGestureScale = scale;
-			if (!Number.isFinite(factor) || factor <= 0 || Math.abs(factor - 1) <= 1e-4) return;
-			const rect = canvasEl.getBoundingClientRect();
-			const x = typeof ge.clientX === "number" ? ge.clientX - rect.left : rect.width / 2;
-			const y = typeof ge.clientY === "number" ? ge.clientY - rect.top : rect.height / 2;
-			zoomByFactor(factor, { x, y, space: "viewport" });
-		};
-		const onGestureEnd = (e: Event) => {
-			e.preventDefault();
-			lastGestureScale = 1;
-		};
-		canvasEl.addEventListener("wheel", onWheel, { passive: false });
-		canvasEl.addEventListener("gesturestart", onGestureStart, { passive: false } as AddEventListenerOptions);
-		canvasEl.addEventListener("gesturechange", onGestureChange, { passive: false } as AddEventListenerOptions);
-		canvasEl.addEventListener("gestureend", onGestureEnd, { passive: false } as AddEventListenerOptions);
-		return () => {
-			canvasEl.removeEventListener("wheel", onWheel);
-			canvasEl.removeEventListener("gesturestart", onGestureStart);
-			canvasEl.removeEventListener("gesturechange", onGestureChange);
-			canvasEl.removeEventListener("gestureend", onGestureEnd);
-		};
-	}, [canvasEl, applyWheel, zoomByFactor]);
+		return attachPanZoomGestures(canvasEl, {
+			onWheel: applyWheel,
+			onZoom: (factor, focal) => zoomByFactor(factor, { x: focal.x, y: focal.y, space: "viewport" }),
+			onPan: panBy,
+		});
+	}, [canvasEl, applyWheel, zoomByFactor, panBy]);
 
 	// Space-pan + keyboard shortcuts (Delete, Duplicate, Escape).
 	useEffect(() => {

@@ -1,23 +1,51 @@
-import { RotateCcwIcon, ZoomInIcon, ZoomOutIcon } from "lucide-react";
+import {
+	ArrowUpRightIcon,
+	CheckIcon,
+	CopyIcon,
+	HandIcon,
+	PaperclipIcon,
+	PencilIcon,
+	RotateCcwIcon,
+	SquareIcon,
+	Trash2Icon,
+	Undo2Icon,
+	ZoomInIcon,
+	ZoomOutIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
-import { clampZoom, MAX_ZOOM, MIN_ZOOM, stepZoom, toggleZoom, zoomScrollOffset } from "@/lib/lightbox";
+import { Separator } from "@/components/ui/separator";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import {
+	ANNOTATION_COLORS,
+	type Annotation,
+	type AnnotationTool,
+	annotatedFilename,
+	arrowHeadPoints,
+	clampPointToImage,
+	drawAnnotationsToContext,
+	isMeaningfulAnnotation,
+	lightboxZoomBounds,
+	normalizeRect,
+	strokeWidthForImage,
+	toggleRelZoom,
+	ZOOM_STEPS,
+} from "@/lib/lightbox";
+import {
+	attachPanZoomGestures,
+	type Camera,
+	clampCameraToBounds,
+	fitCameraToRect,
+	panCamera,
+	type Point,
+	resolveWheelGesture,
+	type Size,
+	stepZoom,
+	viewportToWorld,
+	zoomCameraAt,
+} from "@/lib/pan-zoom";
 import { cn } from "@/lib/utils";
-
-interface Size {
-	w: number;
-	h: number;
-}
-
-interface ZoomAnchor {
-	contentBefore: Size;
-	viewportBefore: Size;
-	scrollBefore: { x: number; y: number };
-	focal: { x: number; y: number };
-	recenter: boolean;
-}
 
 export interface LightboxDialogProps {
 	open: boolean;
@@ -28,315 +56,689 @@ export interface LightboxDialogProps {
 	/** Draw a bordered background surface behind transparent diagrams (e.g. Mermaid SVGs). */
 	surface?: boolean;
 	onContextMenu?: React.MouseEventHandler<HTMLImageElement>;
+	/** Optional resolver that fetches a clean untainted Blob for daemon media URLs before canvas export. */
+	resolveSourceBlob?: () => Promise<Blob>;
+	/** Optional copy handler (defaults to browser Clipboard API when omitted). */
+	onCopy?: (blob: Blob) => Promise<void>;
+	/** Optional handler to attach the (annotated) PNG image directly to the active conversation composer. */
+	onAttach?: (file: File) => Promise<void>;
 }
 
-function touchDistance(a: Touch, b: Touch): number {
-	return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+const STAGE_PAD = 12;
+
+function loadImageElement(url: string): Promise<HTMLImageElement> {
+	return new Promise((resolve, reject) => {
+		const img = new Image();
+		img.onload = () => resolve(img);
+		img.onerror = () => reject(new Error("could not load image"));
+		img.src = url;
+	});
+}
+
+function AnnotationSvg({ ann }: { ann: Annotation }) {
+	if (ann.kind === "rect") {
+		return <rect x={ann.x} y={ann.y} width={ann.width} height={ann.height} fill="none" stroke={ann.color} strokeWidth={ann.strokeWidth} strokeLinejoin="round" />;
+	}
+	if (ann.kind === "arrow") {
+		const [left, right] = arrowHeadPoints(ann.x1, ann.y1, ann.x2, ann.y2, ann.strokeWidth);
+		const d = `M ${ann.x1} ${ann.y1} L ${ann.x2} ${ann.y2} M ${left.x} ${left.y} L ${ann.x2} ${ann.y2} L ${right.x} ${right.y}`;
+		return <path d={d} fill="none" stroke={ann.color} strokeWidth={ann.strokeWidth} strokeLinecap="round" strokeLinejoin="round" />;
+	}
+	if (ann.points.length < 2) return null;
+	const pts = ann.points.map((p) => `${p.x},${p.y}`).join(" ");
+	return <polyline points={pts} fill="none" stroke={ann.color} strokeWidth={ann.strokeWidth} strokeLinecap="round" strokeLinejoin="round" />;
 }
 
 /**
- * Controlled zoomable, pannable lightbox dialog for images and diagrams.
+ * Controlled zoomable, pannable, annotatable lightbox dialog for images and diagrams.
  *
- * Uses `inset-0 m-auto` instead of DialogContent's `left-1/2 -translate-x-1/2` so `w-fit`
- * is never clamped to the 50vw inset-modified containing block on mobile or desktop.
- * Expands to fill the viewport whenever zoomed above 100% so wide images have full room to pan.
+ * Uses a fixed viewport-sized frame centered via `inset-0 m-auto` and a single GPU-transformed
+ * camera layer (`translate3d` + `scale` via `@/lib/pan-zoom`, shared with `Design.tsx`) so zooming
+ * across any level never reflows or jumps.
  */
-export function LightboxDialog({ open, onOpenChange, src, alt = "", title, surface = false, onContextMenu }: LightboxDialogProps) {
-	const [zoom, setZoom] = useState(1);
-	const [baseSize, setBaseSize] = useState<Size | null>(null);
-	const [dragging, setDragging] = useState(false);
-	const [viewportEl, setViewportEl] = useState<HTMLElement | null>(null);
+export function LightboxDialog({
+	open,
+	onOpenChange,
+	src,
+	alt = "",
+	title,
+	surface = false,
+	onContextMenu,
+	resolveSourceBlob,
+	onCopy,
+	onAttach,
+}: LightboxDialogProps) {
+	const [viewportEl, setViewportEl] = useState<HTMLDivElement | null>(null);
+	const [natural, setNatural] = useState<Size | null>(null);
+	const [ready, setReady] = useState(false);
+	const [relZoomPct, setRelZoomPct] = useState(100);
+	const [canZoomOut, setCanZoomOut] = useState(true);
+	const [canZoomIn, setCanZoomIn] = useState(true);
+	const [tool, setTool] = useState<AnnotationTool>("pan");
+	const [color, setColor] = useState<string>(ANNOTATION_COLORS[0].value);
+	const [annotations, setAnnotations] = useState<Annotation[]>([]);
+	const [draft, setDraft] = useState<Annotation | null>(null);
+	const [spaceHeld, setSpaceHeld] = useState(false);
+	const [panning, setPanning] = useState(false);
+	const [busy, setBusy] = useState<"copy" | "attach" | null>(null);
+	const [copied, setCopied] = useState(false);
 
 	const imgRef = useRef<HTMLImageElement>(null);
-	const zoomRef = useRef(zoom);
-	const baseSizeRef = useRef(baseSize);
-	const pendingAnchorRef = useRef<ZoomAnchor | null>(null);
-	const dragRef = useRef<{ pointerId: number; startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
+	const layerRef = useRef<HTMLDivElement>(null);
+	const cameraRef = useRef<Camera>({ x: 0, y: 0, zoom: 1 });
+	const fitZoomRef = useRef(1);
+	const naturalRef = useRef<Size | null>(null);
+	const viewportRef = useRef<HTMLDivElement | null>(null);
+	const rafRef = useRef(0);
+	const toolRef = useRef(tool);
+	const colorRef = useRef(color);
+	const spaceHeldRef = useRef(spaceHeld);
+	const activePointersRef = useRef<Set<number>>(new Set());
+	const dragRef = useRef<
+		| { kind: "pan"; pointerId: number; lastX: number; lastY: number }
+		| { kind: "draw"; pointerId: number; start: Point; strokeWidth: number; tool: Exclude<AnnotationTool, "pan">; color: string }
+		| null
+	>(null);
+	const draftRef = useRef<Annotation | null>(null);
 	const lastTouchToggleRef = useRef(0);
+	const copiedTimerRef = useRef<number | undefined>(undefined);
 
-	zoomRef.current = zoom;
-	baseSizeRef.current = baseSize;
+	viewportRef.current = viewportEl;
+	naturalRef.current = natural;
+	toolRef.current = tool;
+	colorRef.current = color;
+	spaceHeldRef.current = spaceHeld;
+	draftRef.current = draft;
 
-	const setScrollAreaRef = useCallback((node: HTMLDivElement | null) => {
-		setViewportEl(node?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]") ?? null);
+	const flushCamera = useCallback(() => {
+		rafRef.current = 0;
+		const layer = layerRef.current;
+		const c = cameraRef.current;
+		if (layer) {
+			layer.style.transform = `translate3d(${c.x}px, ${c.y}px, 0) scale(${c.zoom})`;
+		}
+		const fit = fitZoomRef.current || 1;
+		const bounds = lightboxZoomBounds(fit);
+		const pct = Math.max(1, Math.round((c.zoom / fit) * 100));
+		setRelZoomPct((prev) => (prev === pct ? prev : pct));
+		setCanZoomOut(c.zoom > bounds.min + 1e-4);
+		setCanZoomIn(c.zoom < bounds.max - 1e-4);
 	}, []);
 
-	// Reset zoom whenever the dialog opens, closes, or switches image.
-	useEffect(() => {
-		setZoom(1);
-		setBaseSize(null);
-		setDragging(false);
-		pendingAnchorRef.current = null;
-	}, [open, src]);
+	const schedulePaint = useCallback(() => {
+		if (!rafRef.current) rafRef.current = requestAnimationFrame(flushCamera);
+	}, [flushCamera]);
 
-	const applyZoom = useCallback(
-		(nextRaw: number, focalClient?: { x: number; y: number }) => {
-			const next = clampZoom(nextRaw);
-			const prev = zoomRef.current;
-			if (Math.abs(next - prev) < 0.001) return;
-
-			const vp = viewportEl;
-			const img = imgRef.current;
-
-			// Capture the CSS fit-to-viewport dimensions right before leaving 100%.
-			if (Math.abs(prev - 1) < 0.001 && !baseSizeRef.current && img) {
-				const rect = img.getBoundingClientRect();
-				if (rect.width > 0 && rect.height > 0) {
-					const measured = { w: rect.width, h: rect.height };
-					baseSizeRef.current = measured;
-					setBaseSize(measured);
+	const commitCamera = useCallback(
+		(next: Camera, immediate = false) => {
+			const vp = viewportRef.current;
+			const nat = naturalRef.current;
+			const clamped = vp && nat ? clampCameraToBounds(next, { width: vp.clientWidth, height: vp.clientHeight }, nat, STAGE_PAD) : next;
+			cameraRef.current = clamped;
+			if (immediate) {
+				if (rafRef.current) {
+					cancelAnimationFrame(rafRef.current);
+					rafRef.current = 0;
 				}
-			}
-
-			if (vp && img) {
-				const vpRect = vp.getBoundingClientRect();
-				const fx = focalClient ? focalClient.x - vpRect.left : vp.clientWidth / 2;
-				const fy = focalClient ? focalClient.y - vpRect.top : vp.clientHeight / 2;
-				const expanding = prev <= 1 && next > 1;
-				pendingAnchorRef.current = {
-					contentBefore: { w: img.offsetWidth, h: img.offsetHeight },
-					viewportBefore: { w: vp.clientWidth, h: vp.clientHeight },
-					scrollBefore: { x: vp.scrollLeft, y: vp.scrollTop },
-					focal: { x: fx, y: fy },
-					recenter: expanding || !focalClient,
-				};
-			}
-
-			if (Math.abs(next - 1) < 0.001) {
-				baseSizeRef.current = null;
-				setBaseSize(null);
-				setZoom(1);
+				flushCamera();
 			} else {
-				setZoom(next);
+				schedulePaint();
 			}
 		},
-		[viewportEl],
+		[flushCamera, schedulePaint],
 	);
 
-	// Restore focal-point scroll offset synchronously after zoom changes resize the image/dialog.
-	useLayoutEffect(() => {
-		const anchor = pendingAnchorRef.current;
-		const vp = viewportEl;
-		const img = imgRef.current;
-		if (!anchor || !vp || !img) return;
-		pendingAnchorRef.current = null;
-		const pad = surface ? 32 : 0;
-		vp.scrollLeft = zoomScrollOffset({
-			contentBefore: anchor.contentBefore.w + pad,
-			contentAfter: img.offsetWidth + pad,
-			viewportBefore: anchor.viewportBefore.w,
-			viewportAfter: vp.clientWidth,
-			scrollBefore: anchor.scrollBefore.x,
-			focalInViewport: anchor.focal.x,
-			recenter: anchor.recenter,
-		});
-		vp.scrollTop = zoomScrollOffset({
-			contentBefore: anchor.contentBefore.h + pad,
-			contentAfter: img.offsetHeight + pad,
-			viewportBefore: anchor.viewportBefore.h,
-			viewportAfter: vp.clientHeight,
-			scrollBefore: anchor.scrollBefore.y,
-			focalInViewport: anchor.focal.y,
-			recenter: anchor.recenter,
-		});
-	}, [zoom, baseSize, viewportEl, surface]);
+	const fitToViewport = useCallback(
+		(nat?: Size | null, immediate = false) => {
+			const vp = viewportRef.current;
+			const size = nat ?? naturalRef.current;
+			if (!vp || !size || vp.clientWidth < 16 || vp.clientHeight < 16) return;
+			const fit = fitCameraToRect(
+				{ width: vp.clientWidth, height: vp.clientHeight },
+				{ x: 0, y: 0, width: size.width, height: size.height },
+				{ padLeft: STAGE_PAD, padTop: STAGE_PAD, minZoom: 0.01, maxZoom: 1 },
+			);
+			fitZoomRef.current = fit.zoom;
+			commitCamera(fit, immediate);
+			setReady(true);
+		},
+		[commitCamera],
+	);
 
-	// Trackpad / Ctrl+wheel zoom and mobile two-finger pinch + double-tap zoom.
+	// Reset state whenever the dialog opens, closes, or switches image.
+	useEffect(() => {
+		if (rafRef.current) {
+			cancelAnimationFrame(rafRef.current);
+			rafRef.current = 0;
+		}
+		setNatural(null);
+		setReady(false);
+		setRelZoomPct(100);
+		setTool("pan");
+		setAnnotations([]);
+		setDraft(null);
+		setSpaceHeld(false);
+		setPanning(false);
+		setCopied(false);
+		dragRef.current = null;
+		activePointersRef.current.clear();
+		return () => {
+			if (rafRef.current) cancelAnimationFrame(rafRef.current);
+			if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+		};
+	}, [open, src]);
+
+	// Measure cached images synchronously before paint so the initial view has zero flash.
+	useLayoutEffect(() => {
+		if (!open || !viewportEl) return;
+		const img = imgRef.current;
+		if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+			const size = { width: img.naturalWidth, height: img.naturalHeight };
+			naturalRef.current = size;
+			setNatural(size);
+			fitToViewport(size, true);
+		}
+	}, [open, src, viewportEl, fitToViewport]);
+
+	// Keep fitted images fitted (and zoomed images clamped) when the window or dialog resizes.
 	useEffect(() => {
 		if (!open || !viewportEl) return;
-
-		let pinch: { startDist: number; startZoom: number } | null = null;
-		let tapStart: { x: number; y: number; moved: boolean } | null = null;
-		let lastTap: { x: number; y: number; at: number } | null = null;
-
-		const onWheel = (e: WheelEvent) => {
-			if (!e.ctrlKey && !e.metaKey) return;
-			e.preventDefault();
-			const factor = Math.exp(-e.deltaY * 0.01);
-			applyZoom(zoomRef.current * factor, { x: e.clientX, y: e.clientY });
-		};
-
-		const onTouchStart = (e: TouchEvent) => {
-			if (e.touches.length === 2) {
-				const dist = touchDistance(e.touches[0], e.touches[1]);
-				if (dist > 0) pinch = { startDist: dist, startZoom: zoomRef.current };
-				tapStart = null;
-				lastTap = null;
-			} else if (e.touches.length === 1) {
-				tapStart = { x: e.touches[0].clientX, y: e.touches[0].clientY, moved: false };
+		const ro = new ResizeObserver(() => {
+			const nat = naturalRef.current;
+			if (!nat || viewportEl.clientWidth < 16 || viewportEl.clientHeight < 16) return;
+			const prevFit = fitZoomRef.current || 1;
+			const rel = cameraRef.current.zoom / prevFit;
+			const nextFit = fitCameraToRect(
+				{ width: viewportEl.clientWidth, height: viewportEl.clientHeight },
+				{ x: 0, y: 0, width: nat.width, height: nat.height },
+				{ padLeft: STAGE_PAD, padTop: STAGE_PAD, minZoom: 0.01, maxZoom: 1 },
+			);
+			fitZoomRef.current = nextFit.zoom;
+			if (Math.abs(rel - 1) < 0.02) {
+				commitCamera(nextFit, true);
+			} else {
+				const bounds = lightboxZoomBounds(nextFit.zoom);
+				const z = Math.min(bounds.max, Math.max(bounds.min, nextFit.zoom * rel));
+				commitCamera({ ...cameraRef.current, zoom: z }, true);
 			}
-		};
+		});
+		ro.observe(viewportEl);
+		return () => ro.disconnect();
+	}, [open, viewportEl, commitCamera]);
 
-		const onTouchMove = (e: TouchEvent) => {
-			if (e.touches.length === 2 && pinch) {
-				e.preventDefault();
-				const dist = touchDistance(e.touches[0], e.touches[1]);
-				const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
-				const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-				applyZoom(pinch.startZoom * (dist / pinch.startDist), { x: midX, y: midY });
-			} else if (e.touches.length === 1 && tapStart && !tapStart.moved) {
-				if (Math.hypot(e.touches[0].clientX - tapStart.x, e.touches[0].clientY - tapStart.y) > 10) {
-					tapStart.moved = true;
-				}
+	const zoomByFactorAt = useCallback(
+		(factor: number, focal: Point) => {
+			const bounds = lightboxZoomBounds(fitZoomRef.current);
+			const next = zoomCameraAt(cameraRef.current, factor, { x: focal.x, y: focal.y, space: "viewport" }, bounds);
+			commitCamera(next);
+		},
+		[commitCamera],
+	);
+
+	const panBy = useCallback(
+		(dx: number, dy: number) => {
+			commitCamera(panCamera(cameraRef.current, dx, dy));
+		},
+		[commitCamera],
+	);
+
+	const zoomToRelative = useCallback(
+		(nextRel: number, focal?: Point) => {
+			const vp = viewportRef.current;
+			const fit = fitZoomRef.current || 1;
+			const target = fit * nextRel;
+			const c = cameraRef.current;
+			const center = focal ?? (vp ? { x: vp.clientWidth / 2, y: vp.clientHeight / 2 } : { x: 0, y: 0 });
+			if (Math.abs(nextRel - 1) < 0.001) {
+				fitToViewport();
+				return;
 			}
-		};
+			zoomByFactorAt(target / c.zoom, center);
+		},
+		[fitToViewport, zoomByFactorAt],
+	);
 
-		const onTouchEnd = (e: TouchEvent) => {
-			if (e.touches.length < 2) pinch = null;
-			if (e.touches.length === 0 && tapStart && !tapStart.moved && e.changedTouches.length === 1) {
-				const t = e.changedTouches[0];
-				const now = Date.now();
-				if (lastTap && now - lastTap.at < 300 && Math.hypot(t.clientX - lastTap.x, t.clientY - lastTap.y) < 36) {
-					e.preventDefault();
-					lastTap = null;
-					lastTouchToggleRef.current = now;
-					applyZoom(toggleZoom(zoomRef.current), { x: t.clientX, y: t.clientY });
-				} else {
-					lastTap = { x: t.clientX, y: t.clientY, at: now };
-				}
-				tapStart = null;
-			}
-		};
+	// Shared multi-platform pan/zoom gestures (wheel, Safari trackpad gesture*, mobile 2-finger pinch/pan, double-tap).
+	useEffect(() => {
+		if (!open || !viewportEl) return;
+		return attachPanZoomGestures(viewportEl, {
+			onWheel: (w) => {
+				const act = resolveWheelGesture(w);
+				if (act.kind === "zoom") zoomByFactorAt(act.factor, act.focal);
+				else panBy(act.dx, act.dy);
+			},
+			onZoom: zoomByFactorAt,
+			onPan: panBy,
+			onDoubleTap: (focal) => {
+				if (toolRef.current !== "pan") return;
+				lastTouchToggleRef.current = Date.now();
+				const rel = cameraRef.current.zoom / (fitZoomRef.current || 1);
+				zoomToRelative(toggleRelZoom(rel), focal);
+			},
+		});
+	}, [open, viewportEl, zoomByFactorAt, panBy, zoomToRelative]);
 
-		viewportEl.addEventListener("wheel", onWheel, { passive: false });
-		viewportEl.addEventListener("touchstart", onTouchStart, { passive: true });
-		viewportEl.addEventListener("touchmove", onTouchMove, { passive: false });
-		viewportEl.addEventListener("touchend", onTouchEnd, { passive: false });
-		return () => {
-			viewportEl.removeEventListener("wheel", onWheel);
-			viewportEl.removeEventListener("touchstart", onTouchStart);
-			viewportEl.removeEventListener("touchmove", onTouchMove);
-			viewportEl.removeEventListener("touchend", onTouchEnd);
-		};
-	}, [open, viewportEl, applyZoom]);
-
-	// Keyboard zoom shortcuts (+, -, 0) while the dialog is open.
+	// Keyboard shortcuts (+/-/0 zoom, Cmd/Ctrl+Z undo, Space temporary pan, V/R/A/D tools).
 	useEffect(() => {
 		if (!open) return;
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.altKey) return;
+			if (e.code === "Space" && !e.repeat && !e.metaKey && !e.ctrlKey) {
+				e.preventDefault();
+				setSpaceHeld(true);
+				return;
+			}
+			if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+				e.preventDefault();
+				setAnnotations((prev) => (prev.length ? prev.slice(0, -1) : prev));
+				return;
+			}
+			if (e.metaKey || e.ctrlKey) return;
 			if (e.key === "+" || e.key === "=") {
 				e.preventDefault();
-				applyZoom(stepZoom(zoomRef.current, "in"));
+				const rel = cameraRef.current.zoom / (fitZoomRef.current || 1);
+				zoomToRelative(stepZoom(rel, ZOOM_STEPS, "in"));
 			} else if (e.key === "-" || e.key === "_") {
 				e.preventDefault();
-				applyZoom(stepZoom(zoomRef.current, "out"));
+				const rel = cameraRef.current.zoom / (fitZoomRef.current || 1);
+				zoomToRelative(stepZoom(rel, ZOOM_STEPS, "out"));
 			} else if (e.key === "0") {
 				e.preventDefault();
-				applyZoom(1);
+				fitToViewport();
+			} else if (e.key.toLowerCase() === "v" || e.key.toLowerCase() === "h") {
+				setTool("pan");
+			} else if (e.key.toLowerCase() === "r") {
+				setTool("rect");
+			} else if (e.key.toLowerCase() === "a") {
+				setTool("arrow");
+			} else if (e.key.toLowerCase() === "d") {
+				setTool("draw");
 			}
 		};
+		const onKeyUp = (e: KeyboardEvent) => {
+			if (e.code === "Space") setSpaceHeld(false);
+		};
+		const onBlur = () => setSpaceHeld(false);
 		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [open, applyZoom]);
+		window.addEventListener("keyup", onKeyUp);
+		window.addEventListener("blur", onBlur);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+			window.removeEventListener("keyup", onKeyUp);
+			window.removeEventListener("blur", onBlur);
+		};
+	}, [open, zoomToRelative, fitToViewport]);
 
-	const onPointerDown: React.PointerEventHandler<HTMLDivElement> = (e) => {
-		if (e.pointerType !== "mouse" || e.button !== 0 || zoom <= 1 || !viewportEl) return;
+	const pointerToImage = (clientX: number, clientY: number): Point | null => {
+		const vp = viewportRef.current;
+		const nat = naturalRef.current;
+		if (!vp || !nat) return null;
+		const rect = vp.getBoundingClientRect();
+		const world = viewportToWorld(cameraRef.current, { x: clientX - rect.left, y: clientY - rect.top });
+		return clampPointToImage(world, nat);
+	};
+
+	const onStagePointerDown: React.PointerEventHandler<HTMLDivElement> = (e) => {
+		if (e.pointerType === "mouse" && e.button !== 0) return;
+		activePointersRef.current.add(e.pointerId);
+		// Second touch finger starting a pinch cancels any single-finger drag/draw cleanly.
+		if (activePointersRef.current.size > 1) {
+			dragRef.current = null;
+			setDraft(null);
+			setPanning(false);
+			return;
+		}
+		const effectiveTool = spaceHeldRef.current ? "pan" : toolRef.current;
+		if (effectiveTool === "pan") {
+			e.currentTarget.setPointerCapture(e.pointerId);
+			dragRef.current = { kind: "pan", pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY };
+			setPanning(true);
+			return;
+		}
+		const nat = naturalRef.current;
+		const start = pointerToImage(e.clientX, e.clientY);
+		if (!nat || !start) return;
 		e.preventDefault();
 		e.currentTarget.setPointerCapture(e.pointerId);
-		dragRef.current = {
-			pointerId: e.pointerId,
-			startX: e.clientX,
-			startY: e.clientY,
-			scrollLeft: viewportEl.scrollLeft,
-			scrollTop: viewportEl.scrollTop,
-		};
-		setDragging(true);
+		const strokeWidth = strokeWidthForImage(nat, fitZoomRef.current);
+		const col = colorRef.current;
+		dragRef.current = { kind: "draw", pointerId: e.pointerId, start, strokeWidth, tool: effectiveTool, color: col };
+		if (effectiveTool === "rect") {
+			setDraft({ kind: "rect", color: col, strokeWidth, x: start.x, y: start.y, width: 0, height: 0 });
+		} else if (effectiveTool === "arrow") {
+			setDraft({ kind: "arrow", color: col, strokeWidth, x1: start.x, y1: start.y, x2: start.x, y2: start.y });
+		} else {
+			setDraft({ kind: "draw", color: col, strokeWidth, points: [start] });
+		}
 	};
 
-	const onPointerMove: React.PointerEventHandler<HTMLDivElement> = (e) => {
+	const onStagePointerMove: React.PointerEventHandler<HTMLDivElement> = (e) => {
 		const drag = dragRef.current;
-		if (!drag || drag.pointerId !== e.pointerId || !viewportEl) return;
-		viewportEl.scrollLeft = drag.scrollLeft - (e.clientX - drag.startX);
-		viewportEl.scrollTop = drag.scrollTop - (e.clientY - drag.startY);
+		if (!drag || drag.pointerId !== e.pointerId) return;
+		if (drag.kind === "pan") {
+			const dx = e.clientX - drag.lastX;
+			const dy = e.clientY - drag.lastY;
+			drag.lastX = e.clientX;
+			drag.lastY = e.clientY;
+			panBy(dx, dy);
+			return;
+		}
+		const pt = pointerToImage(e.clientX, e.clientY);
+		if (!pt) return;
+		if (drag.tool === "rect") {
+			const r = normalizeRect(drag.start, pt);
+			setDraft({ kind: "rect", color: drag.color, strokeWidth: drag.strokeWidth, ...r });
+		} else if (drag.tool === "arrow") {
+			setDraft({ kind: "arrow", color: drag.color, strokeWidth: drag.strokeWidth, x1: drag.start.x, y1: drag.start.y, x2: pt.x, y2: pt.y });
+		} else {
+			setDraft((prev) => {
+				if (!prev || prev.kind !== "draw") return prev;
+				const last = prev.points[prev.points.length - 1];
+				if (last && Math.hypot(pt.x - last.x, pt.y - last.y) < 1.5) return prev;
+				return { ...prev, points: [...prev.points, pt] };
+			});
+		}
 	};
 
-	const endDrag: React.PointerEventHandler<HTMLDivElement> = (e) => {
+	const endStagePointer: React.PointerEventHandler<HTMLDivElement> = (e) => {
+		activePointersRef.current.delete(e.pointerId);
 		const drag = dragRef.current;
 		if (!drag || drag.pointerId !== e.pointerId) return;
 		dragRef.current = null;
-		setDragging(false);
+		if (drag.kind === "pan") {
+			setPanning(false);
+			return;
+		}
+		const finished = draftRef.current;
+		setDraft(null);
+		if (finished && isMeaningfulAnnotation(finished)) {
+			setAnnotations((prev) => [...prev, finished]);
+		}
 	};
 
-	const onDoubleClick: React.MouseEventHandler<HTMLDivElement> = (e) => {
-		// Ignore synthetic dblclick fired right after a touch double-tap.
+	const onStageDoubleClick: React.MouseEventHandler<HTMLDivElement> = (e) => {
+		if (toolRef.current !== "pan" || spaceHeldRef.current) return;
 		if (Date.now() - lastTouchToggleRef.current < 400) return;
-		applyZoom(toggleZoom(zoomRef.current), { x: e.clientX, y: e.clientY });
+		const vp = viewportRef.current;
+		if (!vp) return;
+		const rect = vp.getBoundingClientRect();
+		const rel = cameraRef.current.zoom / (fitZoomRef.current || 1);
+		zoomToRelative(toggleRelZoom(rel), { x: e.clientX - rect.left, y: e.clientY - rect.top });
 	};
 
-	const expanded = zoom > 1;
+	const renderPngBlob = useCallback(async (): Promise<Blob> => {
+		const liveImg = imgRef.current;
+		let sourceImg: HTMLImageElement;
+		let revokeUrl: string | undefined;
+		if (resolveSourceBlob) {
+			try {
+				const blob = await resolveSourceBlob();
+				revokeUrl = URL.createObjectURL(blob);
+				sourceImg = await loadImageElement(revokeUrl);
+			} catch {
+				if (!liveImg || !liveImg.complete || !liveImg.naturalWidth) throw new Error("image not ready");
+				sourceImg = liveImg;
+			}
+		} else {
+			if (!liveImg || !liveImg.complete || !liveImg.naturalWidth) throw new Error("image not ready");
+			sourceImg = liveImg;
+		}
+		try {
+			const w = sourceImg.naturalWidth || sourceImg.width;
+			const h = sourceImg.naturalHeight || sourceImg.height;
+			const canvas = document.createElement("canvas");
+			canvas.width = w;
+			canvas.height = h;
+			const ctx = canvas.getContext("2d");
+			if (!ctx) throw new Error("no canvas context");
+			ctx.drawImage(sourceImg, 0, 0, w, h);
+			if (annotations.length) drawAnnotationsToContext(ctx, annotations);
+			return await new Promise<Blob>((resolve, reject) => {
+				canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("could not encode png"))), "image/png");
+			});
+		} finally {
+			if (revokeUrl) URL.revokeObjectURL(revokeUrl);
+		}
+	}, [resolveSourceBlob, annotations]);
+
+	const handleCopy = async () => {
+		if (busy) return;
+		setBusy("copy");
+		try {
+			const blob = await renderPngBlob();
+			if (onCopy) {
+				await onCopy(blob);
+			} else if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+				await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+			}
+			setCopied(true);
+			if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+			copiedTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
+		} catch {
+			// Copy errors are surfaced by onCopy when present.
+		} finally {
+			setBusy(null);
+		}
+	};
+
+	const handleAttach = async () => {
+		if (!onAttach || busy) return;
+		setBusy("attach");
+		try {
+			const blob = await renderPngBlob();
+			const file = new File([blob], annotatedFilename(title || alt), { type: "image/png" });
+			await onAttach(file);
+			onOpenChange(false);
+		} finally {
+			setBusy(null);
+		}
+	};
+
 	const heading = title ?? (alt || "Picture");
-	const imgStyle = baseSize && Math.abs(zoom - 1) >= 0.001 ? { width: Math.round(baseSize.w * zoom), height: Math.round(baseSize.h * zoom) } : undefined;
+	const annotating = tool !== "pan" && !spaceHeld;
+	const showPalette = tool !== "pan" || annotations.length > 0;
+	const relZoom = cameraRef.current.zoom / (fitZoomRef.current || 1);
+	const stageCursor = annotating ? "cursor-crosshair" : panning ? "cursor-grabbing" : "cursor-grab";
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent
-				className={cn(
-					"inset-0 m-auto flex translate-x-0 translate-y-0 flex-col gap-2 p-2 sm:p-3",
-					expanded
-						? "h-[calc(100dvh-1.5rem)] w-[calc(100vw-1rem)] max-w-none sm:h-[calc(100dvh-2rem)] sm:w-[calc(100vw-2rem)] sm:max-w-none"
-						: "h-fit max-h-[calc(100dvh-1.5rem)] w-fit min-w-64 max-w-[calc(100vw-1rem)] sm:max-h-[calc(100dvh-2rem)] sm:max-w-[calc(100vw-2rem)]",
-				)}
-			>
+			<DialogContent className="inset-0 m-auto flex h-[calc(100dvh-1.5rem)] w-[calc(100vw-1rem)] max-w-none translate-x-0 translate-y-0 flex-col gap-2 p-2 sm:h-[calc(100dvh-2rem)] sm:w-[calc(100vw-2rem)] sm:max-w-none sm:p-3">
 				<DialogHeader className="flex flex-row items-center justify-between gap-2 pe-9">
 					<DialogTitle className="truncate text-sm font-medium">{heading}</DialogTitle>
 					<div className="flex shrink-0 items-center gap-1">
-						<Button variant="ghost" size="icon-xs" aria-label="Zoom out" title="Zoom out" disabled={zoom <= MIN_ZOOM + 0.001} onClick={() => applyZoom(stepZoom(zoom, "out"))}>
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							aria-label="Zoom out"
+							title="Zoom out (-)"
+							disabled={!canZoomOut}
+							onClick={() => zoomToRelative(stepZoom(relZoom, ZOOM_STEPS, "out"))}
+						>
 							<ZoomOutIcon />
 						</Button>
-						<span className="min-w-10 text-center font-mono text-xs tabular-nums text-muted-foreground">{Math.round(zoom * 100)}%</span>
-						<Button variant="ghost" size="icon-xs" aria-label="Zoom in" title="Zoom in" disabled={zoom >= MAX_ZOOM - 0.001} onClick={() => applyZoom(stepZoom(zoom, "in"))}>
+						<span className="min-w-10 text-center font-mono text-xs tabular-nums text-muted-foreground">{relZoomPct}%</span>
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							aria-label="Zoom in"
+							title="Zoom in (+)"
+							disabled={!canZoomIn}
+							onClick={() => zoomToRelative(stepZoom(relZoom, ZOOM_STEPS, "in"))}
+						>
 							<ZoomInIcon />
 						</Button>
-						<Button variant="ghost" size="icon-xs" aria-label="Reset zoom" title="Reset zoom" disabled={Math.abs(zoom - 1) < 0.001} onClick={() => applyZoom(1)}>
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							aria-label="Reset zoom"
+							title="Reset zoom (0)"
+							disabled={relZoomPct === 100 && Math.abs(relZoom - 1) < 0.02}
+							onClick={() => fitToViewport()}
+						>
 							<RotateCcwIcon />
 						</Button>
 					</div>
 				</DialogHeader>
-				<ScrollArea
-					ref={setScrollAreaRef}
+
+				<div
+					ref={setViewportEl}
+					data-slot="lightbox-stage"
 					className={cn(
-						"min-h-0 min-w-0 flex-1 overflow-hidden rounded-md *:data-[slot=scroll-area-viewport]:touch-pan-x *:data-[slot=scroll-area-viewport]:touch-pan-y",
-						surface && "border bg-background",
+						"relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-md select-none touch-none",
+						surface ? "border bg-background" : "bg-muted/30",
+						stageCursor,
 					)}
+					onDoubleClick={onStageDoubleClick}
+					onPointerDown={onStagePointerDown}
+					onPointerMove={onStagePointerMove}
+					onPointerUp={endStagePointer}
+					onPointerCancel={endStagePointer}
 				>
 					<div
-						className={cn(
-							"flex min-h-full min-w-full",
-							surface && "p-4",
-							zoom > 1 ? (dragging ? "cursor-grabbing" : "cursor-grab") : "cursor-zoom-in",
-						)}
-						onDoubleClick={onDoubleClick}
-						onPointerDown={onPointerDown}
-						onPointerMove={onPointerMove}
-						onPointerUp={endDrag}
-						onPointerCancel={endDrag}
+						ref={layerRef}
+						style={{ transformOrigin: "0 0", willChange: "transform" }}
+						className={cn("absolute top-0 left-0", !ready && "opacity-0")}
 					>
 						<img
 							ref={imgRef}
 							src={src}
 							alt={alt}
 							draggable={false}
-							style={imgStyle}
 							onContextMenu={onContextMenu}
-							className={cn(
-								"m-auto block shrink-0 rounded-md select-none",
-								imgStyle
-									? "max-w-none"
-									: surface
-										? "h-auto w-auto max-h-[calc(100dvh-7.25rem)] max-w-[calc(100vw-4.25rem)] object-contain sm:max-h-[calc(100dvh-8.25rem)] sm:max-w-[calc(100vw-5.75rem)]"
-										: "h-auto w-auto max-h-[calc(100dvh-5rem)] max-w-[calc(100vw-2rem)] object-contain sm:max-h-[calc(100dvh-6rem)] sm:max-w-[calc(100vw-3.5rem)]",
-							)}
+							onLoad={(e) => {
+								const el = e.currentTarget;
+								if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+									const size = { width: el.naturalWidth, height: el.naturalHeight };
+									naturalRef.current = size;
+									setNatural(size);
+									fitToViewport(size, true);
+								}
+							}}
+							className="block max-w-none rounded-md select-none"
 						/>
+						{natural && (annotations.length > 0 || draft) ? (
+							<svg
+								aria-hidden
+								viewBox={`0 0 ${natural.width} ${natural.height}`}
+								width={natural.width}
+								height={natural.height}
+								className="pointer-events-none absolute inset-0 size-full overflow-visible"
+							>
+								{annotations.map((ann, idx) => (
+									<AnnotationSvg key={idx} ann={ann} />
+								))}
+								{draft ? <AnnotationSvg ann={draft} /> : null}
+							</svg>
+						) : null}
 					</div>
-					<ScrollBar orientation="horizontal" />
-				</ScrollArea>
+				</div>
+
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<div className="flex flex-wrap items-center gap-2">
+						<ToggleGroup
+							variant="outline"
+							size="sm"
+							spacing={0}
+							value={[tool]}
+							onValueChange={(next) => {
+								const picked = next[0] as AnnotationTool | undefined;
+								if (picked) setTool(picked);
+							}}
+							aria-label="Lightbox tool"
+						>
+							<ToggleGroupItem value="pan" aria-label="Pan and zoom" title="Pan & zoom (V)">
+								<HandIcon />
+							</ToggleGroupItem>
+							<ToggleGroupItem value="rect" aria-label="Rectangle" title="Draw rectangle (R)">
+								<SquareIcon />
+							</ToggleGroupItem>
+							<ToggleGroupItem value="arrow" aria-label="Arrow" title="Draw arrow (A)">
+								<ArrowUpRightIcon />
+							</ToggleGroupItem>
+							<ToggleGroupItem value="draw" aria-label="Freehand draw" title="Freehand draw (D)">
+								<PencilIcon />
+							</ToggleGroupItem>
+						</ToggleGroup>
+
+						{showPalette ? (
+							<>
+								<Separator orientation="vertical" className="h-5" />
+								<div className="flex items-center gap-1" role="radiogroup" aria-label="Annotation color">
+									{ANNOTATION_COLORS.map((c) => {
+										const active = color === c.value;
+										return (
+											<button
+												key={c.id}
+												type="button"
+												role="radio"
+												aria-checked={active}
+												aria-label={c.label}
+												title={c.label}
+												onClick={() => setColor(c.value)}
+												className={cn(
+													"flex size-6 items-center justify-center rounded-full outline-none focus-visible:ring-1 focus-visible:ring-ring",
+													active && "ring-1 ring-ring",
+												)}
+											>
+												<span className="size-3.5 rounded-full border border-foreground/20" style={{ backgroundColor: c.value }} />
+											</button>
+										);
+									})}
+								</div>
+							</>
+						) : null}
+
+						{annotations.length > 0 ? (
+							<>
+								<Separator orientation="vertical" className="h-5" />
+								<div className="flex items-center gap-1">
+									<Button
+										variant="ghost"
+										size="icon-xs"
+										aria-label="Undo annotation"
+										title="Undo (⌘Z)"
+										onClick={() => setAnnotations((prev) => prev.slice(0, -1))}
+									>
+										<Undo2Icon />
+									</Button>
+									<Button
+										variant="ghost"
+										size="icon-xs"
+										aria-label="Clear annotations"
+										title="Clear annotations"
+										onClick={() => setAnnotations([])}
+									>
+										<Trash2Icon />
+									</Button>
+								</div>
+							</>
+						) : null}
+					</div>
+
+					<div className="flex items-center gap-1.5">
+						<Button variant="ghost" size="xs" disabled={!ready || busy !== null} onClick={() => void handleCopy()}>
+							{copied ? <CheckIcon data-icon="inline-start" /> : <CopyIcon data-icon="inline-start" />}
+							{copied ? "Copied" : "Copy"}
+						</Button>
+						{onAttach ? (
+							<Button
+								variant={annotations.length > 0 ? "default" : "secondary"}
+								size="xs"
+								disabled={!ready || busy !== null}
+								onClick={() => void handleAttach()}
+							>
+								<PaperclipIcon data-icon="inline-start" />
+								{annotations.length > 0 ? "Attach annotated" : "Attach"}
+							</Button>
+						) : null}
+					</div>
+				</div>
 			</DialogContent>
 		</Dialog>
 	);
 }
 
-/** Clickable image that opens enlarged in a zoomable lightbox dialog. */
+/** Clickable image that opens enlarged in a zoomable, annotatable lightbox dialog. */
 export function ImageLightboxTrigger({
 	src,
 	alt = "",
@@ -344,6 +746,9 @@ export function ImageLightboxTrigger({
 	draggable,
 	imageClassName,
 	onContextMenu,
+	resolveSourceBlob,
+	onCopy,
+	onAttach,
 }: {
 	src: string;
 	alt?: string;
@@ -351,6 +756,9 @@ export function ImageLightboxTrigger({
 	draggable?: boolean;
 	imageClassName?: string;
 	onContextMenu?: React.MouseEventHandler<HTMLImageElement>;
+	resolveSourceBlob?: () => Promise<Blob>;
+	onCopy?: (blob: Blob) => Promise<void>;
+	onAttach?: (file: File) => Promise<void>;
 }) {
 	const [open, setOpen] = useState(false);
 	return (
@@ -363,7 +771,16 @@ export function ImageLightboxTrigger({
 			>
 				<img className={imageClassName} src={src} alt={alt} draggable={draggable} onContextMenu={onContextMenu} />
 			</button>
-			<LightboxDialog open={open} onOpenChange={setOpen} src={src} alt={alt} onContextMenu={onContextMenu} />
+			<LightboxDialog
+				open={open}
+				onOpenChange={setOpen}
+				src={src}
+				alt={alt}
+				onContextMenu={onContextMenu}
+				resolveSourceBlob={resolveSourceBlob}
+				onCopy={onCopy}
+				onAttach={onAttach}
+			/>
 		</>
 	);
 }

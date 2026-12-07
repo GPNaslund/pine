@@ -19,6 +19,7 @@ const meta = {
 		alt: "Changes panel — 3 states",
 		imageClassName: "block max-h-80 max-w-full cursor-zoom-in rounded-md border",
 		draggable: false,
+		onAttach: async () => {},
 	},
 	parameters: { layout: "padded" },
 } satisfies Meta<typeof ImageLightboxTrigger>;

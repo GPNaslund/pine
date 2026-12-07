@@ -150,6 +150,8 @@ export const MermaidBlock = memo(function MermaidBlock({
 	incomplete = false,
 	fallback,
 	className,
+	onCopy,
+	onAttach,
 }: {
 	code: string;
 	language?: string;
@@ -158,6 +160,8 @@ export const MermaidBlock = memo(function MermaidBlock({
 	/** Rendered when an auto-detected unlabeled fence fails to parse as Mermaid. */
 	fallback?: ReactNode;
 	className?: string;
+	onCopy?: (blob: Blob) => Promise<void>;
+	onAttach?: (file: File) => Promise<void>;
 }) {
 	const themeKey = useSyncExternalStore(subscribeTheme, getThemeKey, () => "dark");
 	const cacheKey = `${themeKey}\0${code}`;
@@ -262,7 +266,7 @@ export const MermaidBlock = memo(function MermaidBlock({
 				</div>
 			)}
 
-			{url ? <LightboxDialog open={open} onOpenChange={setOpen} src={url} alt={file || "Mermaid diagram"} title={file || "Diagram"} surface /> : null}
+			{url ? <LightboxDialog open={open} onOpenChange={setOpen} src={url} alt={file || "Mermaid diagram"} title={file || "Diagram"} surface onCopy={onCopy} onAttach={onAttach} /> : null}
 		</CodeBlock>
 	);
 });

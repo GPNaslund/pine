@@ -55,7 +55,7 @@ import { mediaKind, store } from "./model.ts";
 import { SHELLS } from "./runnable.ts";
 import { baseName, errText, localAddress, short } from "./text.ts";
 import { contextMenu } from "@/components/page-menu";
-import { onMediaContextMenu } from "./media-menu.ts";
+import { lightboxActions, onMediaContextMenu } from "./media-menu.ts";
 
 interface HastNode {
 	type: string;
@@ -221,9 +221,21 @@ export const MEDIA = {
 	cap: "mt-1 block text-xs text-faint",
 };
 
-/** Clickable image that opens enlarged in a zoomable lightbox dialog. */
+/** Clickable image that opens enlarged in a zoomable, annotatable lightbox dialog. */
 export function ImageLightbox({ src, alt = "", ariaLabel, draggable }: { src: string; alt?: string; ariaLabel?: string; draggable?: boolean }) {
-	return <ImageLightboxTrigger src={src} alt={alt} ariaLabel={ariaLabel} draggable={draggable} imageClassName={MEDIA.image} onContextMenu={onMediaContextMenu("image", src)} />;
+	const where = useContext(WhereContext);
+	const actions = lightboxActions(src, where);
+	return (
+		<ImageLightboxTrigger
+			src={src}
+			alt={alt}
+			ariaLabel={ariaLabel}
+			draggable={draggable}
+			imageClassName={MEDIA.image}
+			onContextMenu={onMediaContextMenu("image", src)}
+			{...actions}
+		/>
+	);
 }
 
 function Player({ kind, src, alt, sound }: { kind: "image" | "video" | "audio"; src: string; alt: string; sound?: { id?: string; name: string; bytes: () => Promise<ArrayBuffer>; auto?: Heard } }) {
@@ -411,11 +423,16 @@ function useCodeLines(code: string, language: string, incomplete: boolean): Reac
  * still being written it waits.
  */
 function AnswerCode({ code, language, file }: { code: string; language: string; file?: string }) {
+	const where = useContext(WhereContext);
 	const incomplete = useIsCodeFenceIncomplete();
 	if (language === "diff" || language === "patch") return <DiffBlock text={code} language={language} file={file} />;
-	if (isMermaidLanguage(language)) return <MermaidBlock code={code} language={language} file={file} incomplete={incomplete} />;
+	if (isMermaidLanguage(language)) {
+		const { onCopy, onAttach } = lightboxActions("", where);
+		return <MermaidBlock code={code} language={language} file={file} incomplete={incomplete} onCopy={onCopy} onAttach={onAttach} />;
+	}
 	if ((language === "" || language === "flowchart") && looksLikeMermaid(code)) {
-		return <MermaidBlock code={code} language="mermaid" file={file} incomplete={incomplete} fallback={<HighlightedCode code={code} language={language} file={file} />} />;
+		const { onCopy, onAttach } = lightboxActions("", where);
+		return <MermaidBlock code={code} language="mermaid" file={file} incomplete={incomplete} onCopy={onCopy} onAttach={onAttach} fallback={<HighlightedCode code={code} language={language} file={file} />} />;
 	}
 	return <HighlightedCode code={code} language={language} file={file} />;
 }

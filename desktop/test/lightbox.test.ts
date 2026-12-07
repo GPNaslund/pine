@@ -1,95 +1,78 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clampZoom, DOUBLE_TAP_ZOOM, MAX_ZOOM, MIN_ZOOM, stepZoom, toggleZoom, ZOOM_STEPS, zoomScrollOffset } from "../src/lib/lightbox.ts";
+import {
+	annotatedFilename,
+	arrowHeadPoints,
+	clampPointToImage,
+	DOUBLE_TAP_ZOOM,
+	isMeaningfulAnnotation,
+	lightboxZoomBounds,
+	normalizeRect,
+	strokeWidthForImage,
+	toggleRelZoom,
+	ZOOM_STEPS,
+} from "../src/lib/lightbox.ts";
+import { stepZoom } from "../src/lib/pan-zoom.ts";
 
-test("clampZoom bounds finite values and falls back to 1 for non-finite input", () => {
-	assert.equal(clampZoom(0.1), MIN_ZOOM);
-	assert.equal(clampZoom(99), MAX_ZOOM);
-	assert.equal(clampZoom(2.25), 2.25);
-	assert.equal(clampZoom(Number.NaN), 1);
-	assert.equal(clampZoom(Number.POSITIVE_INFINITY), 1);
+test("lightboxZoomBounds supports 50% zoom-out and at least 6x fit or 4x native zoom-in", () => {
+	const wideMobile = lightboxZoomBounds(0.15);
+	assert.ok(Math.abs(wideMobile.min - 0.075) < 1e-6);
+	assert.equal(wideMobile.max, 4);
+
+	const smallDesktop = lightboxZoomBounds(1);
+	assert.equal(smallDesktop.min, 0.5);
+	assert.equal(smallDesktop.max, 6);
 });
 
-test("stepZoom advances cleanly through discrete steps from both exact and continuous zoom levels", () => {
-	let z: number = MIN_ZOOM;
-	for (const expected of ZOOM_STEPS.slice(1)) {
-		z = stepZoom(z, "in");
-		assert.equal(z, expected);
-	}
-	assert.equal(stepZoom(MAX_ZOOM, "in"), MAX_ZOOM);
-
-	// Continuous pinch value between 1.5 and 2 steps cleanly to 2 going in and 1.5 going out.
-	assert.equal(stepZoom(1.73, "in"), 2);
-	assert.equal(stepZoom(1.73, "out"), 1.5);
-	assert.equal(stepZoom(MIN_ZOOM, "out"), MIN_ZOOM);
+test("toggleRelZoom switches between 1x fit and zoomed-in", () => {
+	assert.equal(toggleRelZoom(1), DOUBLE_TAP_ZOOM);
+	assert.equal(toggleRelZoom(0.75), DOUBLE_TAP_ZOOM);
+	assert.equal(toggleRelZoom(1.5), 1);
+	assert.equal(toggleRelZoom(DOUBLE_TAP_ZOOM), 1);
+	assert.equal(stepZoom(1.73, ZOOM_STEPS, "in"), 2);
+	assert.equal(stepZoom(1.73, ZOOM_STEPS, "out"), 1.5);
 });
 
-test("toggleZoom switches between fit (1x) and zoomed-in", () => {
-	assert.equal(toggleZoom(1), DOUBLE_TAP_ZOOM);
-	assert.equal(toggleZoom(0.75), DOUBLE_TAP_ZOOM);
-	assert.equal(toggleZoom(1.5), 1);
-	assert.equal(toggleZoom(DOUBLE_TAP_ZOOM), 1);
-	assert.equal(toggleZoom(1, 3), 3);
+test("annotation geometry helpers normalize rectangles, clamp coordinates, and size strokes", () => {
+	assert.deepEqual(normalizeRect({ x: 300, y: 200 }, { x: 100, y: 50 }), { x: 100, y: 50, width: 200, height: 150 });
+	assert.deepEqual(clampPointToImage({ x: -12, y: 950 }, { width: 800, height: 600 }), { x: 0, y: 600 });
+
+	// Wide Retina screenshot fitted at 0.15x needs thicker native-pixel stroke (~20px) so it reads ~3px on screen.
+	const wideStroke = strokeWidthForImage({ width: 2400, height: 900 }, 0.15);
+	assert.ok(wideStroke >= 18 && wideStroke <= 22);
+
+	// Small 220×160 image at 1x stays crisp at ~3px.
+	assert.equal(strokeWidthForImage({ width: 220, height: 160 }, 1), 3);
+
+	// Horizontal arrow pointing right has symmetric arrowhead wings behind the tip.
+	const [left, right] = arrowHeadPoints(0, 100, 100, 100, 4);
+	assert.ok(left.x < 100 && right.x < 100);
+	assert.ok(Math.abs(left.x - right.x) < 1e-6);
+	assert.ok(Math.abs((left.y + right.y) / 2 - 100) < 1e-6);
 });
 
-test("zoomScrollOffset keeps the focal image point pinned during pinch/wheel zoom", () => {
-	// Image at 716px in a 358px viewport, scrolled by 100px; user pinches at x = 250 from 2x to 3x (1074px).
-	// Fraction along image: (100 + 250) / 716 = 0.4888268...
-	const scrollAfter = zoomScrollOffset({
-		contentBefore: 716,
-		contentAfter: 1074,
-		viewportBefore: 358,
-		viewportAfter: 358,
-		scrollBefore: 100,
-		focalInViewport: 250,
-		recenter: false,
-	});
-	// The pixel under x = 250 after zoom must match the same fraction of the enlarged image.
-	assert.ok(Math.abs((scrollAfter + 250) / 1074 - 350 / 716) < 1e-6);
-});
-
-test("zoomScrollOffset centers the tapped region when expanding from fit-to-viewport to zoomed", () => {
-	// Wide image on mobile: 358px at 1x, user double-taps near the middle-right (x = 250 -> u = 0.698).
-	// Image grows to 895px (2.5x); scroll centers u in the 358px viewport.
-	const scrollAfter = zoomScrollOffset({
-		contentBefore: 358,
-		contentAfter: 895,
-		viewportBefore: 358,
-		viewportAfter: 358,
-		scrollBefore: 0,
-		focalInViewport: 250,
-		recenter: true,
-	});
-	const expected = (250 / 358) * 895 - 358 / 2;
-	assert.ok(Math.abs(scrollAfter - expected) < 1e-6);
-});
-
-test("zoomScrollOffset clamps to [0, maxScroll] and returns 0 when content fits inside viewport", () => {
-	// Tall expansion where wide image height (268px) still fits inside the expanded 760px viewport.
+test("isMeaningfulAnnotation filters accidental tiny clicks and accepts real shapes", () => {
+	assert.equal(isMeaningfulAnnotation({ kind: "rect", color: "#ef4444", strokeWidth: 3, x: 10, y: 10, width: 1, height: 2 }), false);
+	assert.equal(isMeaningfulAnnotation({ kind: "rect", color: "#ef4444", strokeWidth: 3, x: 10, y: 10, width: 20, height: 10 }), true);
+	assert.equal(isMeaningfulAnnotation({ kind: "arrow", color: "#ef4444", strokeWidth: 3, x1: 5, y1: 5, x2: 6, y2: 6 }), false);
+	assert.equal(isMeaningfulAnnotation({ kind: "arrow", color: "#ef4444", strokeWidth: 3, x1: 5, y1: 5, x2: 40, y2: 20 }), true);
+	assert.equal(isMeaningfulAnnotation({ kind: "draw", color: "#ef4444", strokeWidth: 3, points: [{ x: 1, y: 1 }] }), false);
 	assert.equal(
-		zoomScrollOffset({
-			contentBefore: 134,
-			contentAfter: 268,
-			viewportBefore: 134,
-			viewportAfter: 760,
-			scrollBefore: 0,
-			focalInViewport: 67,
-			recenter: true,
+		isMeaningfulAnnotation({
+			kind: "draw",
+			color: "#ef4444",
+			strokeWidth: 3,
+			points: [
+				{ x: 0, y: 0 },
+				{ x: 10, y: 10 },
+			],
 		}),
-		0,
+		true,
 	);
+});
 
-	// Tapping far right edge clamps at maxScroll = 895 - 358 = 537.
-	assert.equal(
-		zoomScrollOffset({
-			contentBefore: 358,
-			contentAfter: 895,
-			viewportBefore: 358,
-			viewportAfter: 358,
-			scrollBefore: 0,
-			focalInViewport: 355,
-			recenter: true,
-		}),
-		537,
-	);
+test("annotatedFilename produces safe PNG names", () => {
+	assert.equal(annotatedFilename("Changes panel — 3 states.png"), "changes-panel-3-states-annotated.png");
+	assert.equal(annotatedFilename(""), "image-annotated.png");
+	assert.equal(annotatedFilename(undefined), "image-annotated.png");
 });
