@@ -315,7 +315,7 @@ export const AgentWithGroups: Story = {
 	...side,
 	render: () => (
 		<Side
-			view={{ scope: ["books"], group: "agent", filters: [] }}
+			view={{ scope: ["books"], group: ["agent"], filters: [] }}
 			conversations={{
 				main: [said("main", 2), said("release notes", 5), said("the okapi invoice", 30, { pinned: true })],
 				scout: [said("main", 1)],
@@ -377,7 +377,7 @@ export const AgentRenamed: Story = {
 /** An agent that has no line in the list (by time) is renamed at the picker. */
 export const AgentRenamedAtPicker: Story = {
 	...side,
-	render: () => <Side conversations={MANY} view={{ scope: [], group: "time", filters: [] }} editing={{ id: "books", what: "rename" }} />,
+	render: () => <Side conversations={MANY} view={{ scope: [], group: ["time"], filters: [] }} editing={{ id: "books", what: "rename" }} />,
 	play: async () => {
 		await waitFor(() => expect(document.querySelector("[data-slot=sidebar-header] [data-field=rename]")).not.toBeNull());
 	},
@@ -395,7 +395,7 @@ export const LensAllWorking: Story = {
 /** By time: Pinned, then each day, every row with its agent's avatar. */
 export const LensAllByTime: Story = {
 	...side,
-	render: () => <Side conversations={MANY} working={["books:vat 2026"]} view={{ scope: [], group: "time", filters: [] }} />,
+	render: () => <Side conversations={MANY} working={["books:vat 2026"]} view={{ scope: [], group: ["time"], filters: [] }} />,
 	play: async () => {
 		await waitFor(() => expect(document.querySelector("[data-slot=lens-section][data-section=pinned]")).not.toBeNull());
 		await expect(document.querySelectorAll("[data-slot=lens-list] [data-slot=sidebar-menu-item][data-session]")).toHaveLength(12);
@@ -405,7 +405,7 @@ export const LensAllByTime: Story = {
 /** In one list, the newest first: no header but Pinned's, each row with its agent's avatar. */
 export const LensAllOneList: Story = {
 	...side,
-	render: () => <Side conversations={MANY} view={{ scope: [], group: "none", filters: [] }} />,
+	render: () => <Side conversations={MANY} view={{ scope: [], group: ["none"], filters: [] }} />,
 	play: async () => {
 		await waitFor(() => expect(document.querySelectorAll("[data-slot=lens-list] [data-slot=sidebar-menu-item][data-session]")).toHaveLength(12));
 		await expect([...document.querySelectorAll("[data-slot=lens-section][data-state]")].map((s) => s.getAttribute("data-section"))).toEqual(["pinned"]);
@@ -416,7 +416,7 @@ export const LensAllOneList: Story = {
 /** By time with Today folded: its rows are put away, the other days stay open. */
 export const LensAllFolded: Story = {
 	...side,
-	render: () => <Side conversations={MANY} view={{ scope: [], group: "time", filters: [] }} folded={["all:today"]} />,
+	render: () => <Side conversations={MANY} view={{ scope: [], group: ["time"], filters: [] }} folded={["all:today"]} />,
 	play: async () => {
 		await waitFor(() => expect(document.querySelector("[data-slot=lens-section][data-section=today]")).toHaveAttribute("data-state", "closed"));
 		await expect(document.querySelector("[data-slot=lens-section][data-section=today] [data-session]")).toBeNull();
@@ -427,7 +427,7 @@ export const LensAllFolded: Story = {
 /** By folder: each folder's line with its conversations (including worktree conversations directly under it), then what works in no folder. */
 export const LensAllByFolder: Story = {
 	...side,
-	render: () => <Side conversations={MANY} view={{ scope: [], group: "folder", filters: [] }} />,
+	render: () => <Side conversations={MANY} view={{ scope: [], group: ["folder"], filters: [] }} />,
 	play: async ({ userEvent }) => {
 		await waitFor(() => expect(document.querySelectorAll("[data-slot=project]")).toHaveLength(3));
 		await expect(document.querySelectorAll("[data-slot=project] [data-project-action=new]")).toHaveLength(3);
@@ -446,6 +446,26 @@ export const LensAllByFolder: Story = {
 	},
 };
 
+/** Multi-level grouping: Folder › Time nests time buckets under each project and under No folder. */
+export const LensAllByFolderThenTime: Story = {
+	...side,
+	render: () => <Side conversations={MANY} view={{ scope: [], group: ["folder", "time"], filters: [] }} />,
+	play: async () => {
+		await waitFor(() => expect(document.querySelectorAll("[data-slot=project]")).toHaveLength(3));
+		await expect(document.querySelector('[data-slot=lens-list]')).toHaveAttribute("data-group-by", "folder,time");
+	},
+};
+
+/** Multi-level grouping: Agent › Folder keeps each agent's own header line with its folders nested underneath. */
+export const LensAllByAgentThenFolder: Story = {
+	...side,
+	render: () => <Side conversations={MANY} view={{ scope: [], group: ["agent", "folder"], filters: [] }} />,
+	play: async () => {
+		await waitFor(() => expect(document.querySelectorAll("[data-slot=agent-section]")).toHaveLength(3));
+		await expect(document.querySelector('[data-slot=lens-list]')).toHaveAttribute("data-group-by", "agent,folder");
+	},
+};
+
 // What the Automations lens loads, answered here as the daemon would.
 const SOURCES = [
 	{ name: "inbox", scope: "global", type: "mail", trust: "untrusted", running: true, subscribers: ["main", "books"], topic: "inbox", last: { ts: Date.now() - 20_000, topic: "inbox" }, events: 12 },
@@ -455,14 +475,14 @@ const SCHEDULES = [{ name: "morning", scope: "global", when: "0 7 * * *", cron: 
 const ROUTES = [{ name: "invoices", on: ["inbox"], agent: "books", of: "books" }];
 const LISTED: Record<string, unknown> = { "/sources": SOURCES, "/schedules": SCHEDULES, "/routes": ROUTES };
 
-const automations = (group: "kind" | "agent" | "none"): Story => ({
+const automations = (group: "kind" | "agent" | "none" | Array<"kind" | "agent" | "none">): Story => ({
 	...side,
 	beforeEach: () => {
 		const call = window.pine.call;
 		window.pine.call = async (_method, url) => (url in LISTED ? { ok: true, status: 200, data: LISTED[url] } : call(_method, url));
 		return () => void (window.pine.call = call);
 	},
-	render: () => <Side lens="automations" conversations={MANY} view={{ scope: [], group, filters: [] }} />,
+	render: () => <Side lens="automations" conversations={MANY} view={{ scope: [], group: Array.isArray(group) ? group : [group], filters: [] }} />,
 });
 
 /** Automations by kind: sources, schedules, routes, then the conversations they woke. */
@@ -470,6 +490,14 @@ export const LensAutomations: Story = {
 	...automations("kind"),
 	play: async () => {
 		await waitFor(() => expect([...document.querySelectorAll("[data-slot=lens-section]")].map((s) => s.getAttribute("data-section"))).toEqual(["source", "schedule", "route", "woke"]));
+	},
+};
+
+/** Automations by kind then agent: nested agent sections inside each automation kind. */
+export const LensAutomationsByKindThenAgent: Story = {
+	...automations(["kind", "agent"]),
+	play: async () => {
+		await waitFor(() => expect(document.querySelector("[data-slot=lens-list]")).toHaveAttribute("data-group-by", "kind,agent"));
 	},
 };
 
@@ -578,7 +606,7 @@ export const SidebarScrollbarHidesOnShrink: Story = {
 				...MANY,
 				main: [...MANY.main, said("a conversation whose title is far too long to fit inside the sidebar without truncating", 4)],
 			}}
-			view={{ scope: [], group: "time", filters: [] }}
+			view={{ scope: [], group: ["time"], filters: [] }}
 		/>
 	),
 	play: async ({ userEvent }) => {

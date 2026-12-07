@@ -47,7 +47,8 @@ export const FILTER_LABEL: Record<Filter, string> = { unread: "Unread", working:
  * filters that are on. Which agents are shown (`scope`) is shared across every lens.
  */
 export interface LensView {
-	group?: GroupBy;
+	/** Ordered list of active group-by levels when the owner chose other than the scope's default. */
+	group?: GroupBy[];
 	/** How the conversations are ordered, where the owner chose (the Agents lens): one order for the whole list, in every grouping. */
 	sort?: Sort;
 	filters: Filter[];
@@ -132,10 +133,58 @@ export function defaultGroupBy(lens: Lens, scope: string[] = []): GroupBy {
 /** Automations has no Agent sections for one agent alone: it draws by kind then, and keeps the choice for a wider scope. */
 const agentOffered = (lens: Lens, scope: string[]) => lens === "all" || scope.length !== 1;
 
-/** The group-by a lens draws with. */
-export function groupByOf(lens: Lens, scope: string[], group?: GroupBy): GroupBy {
-	const chosen = group ?? defaultGroupBy(lens, scope);
-	return chosen === "agent" && !agentOffered(lens, scope) ? GROUP_BY[lens][0] : chosen;
+/** Whether two group-by lists carry the exact same levels in the same order. */
+export function sameGroupBy(a: readonly GroupBy[], b: readonly GroupBy[]): boolean {
+	return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+/** Normalizes a raw list of group-by levels for a lens: keeps only valid options, deduplicates in order, and keeps `none` exclusive. */
+export function normalizeGroupBy(lens: Lens, raw: readonly GroupBy[]): GroupBy[] {
+	const allowed = GROUP_BY[lens] as readonly GroupBy[];
+	const out: GroupBy[] = [];
+	for (const g of raw) {
+		if (!allowed.includes(g)) continue;
+		if (g === "none") return ["none"];
+		if (!out.includes(g)) out.push(g);
+	}
+	return out;
+}
+
+/** Parses a persisted group-by string ("folder" or "folder,time") into normalized levels for `lens`. */
+export function parseGroupBy(lens: Lens, raw: string | undefined): GroupBy[] | undefined {
+	if (!raw) return undefined;
+	const parsed = normalizeGroupBy(lens, raw.split(",") as GroupBy[]);
+	return parsed.length ? parsed : undefined;
+}
+
+/** Serializes group-by levels for window-layout / localStorage persistence ("folder" or "folder,time"). */
+export function formatGroupBy(groups: readonly GroupBy[]): string {
+	return groups.join(",");
+}
+
+/** Toggles a group-by option via modifier-click: appends as a sub-level, removes if already active (falling back to `none` when removing the last), and keeps `none` exclusive. */
+export function toggleGroupByIn(current: readonly GroupBy[], picked: GroupBy, allowed: readonly GroupBy[]): GroupBy[] {
+	if (!allowed.includes(picked)) return [...current];
+	if (picked === "none") return ["none"];
+	const active = current.filter((g) => g !== "none" && allowed.includes(g));
+	if (active.includes(picked)) {
+		const rest = active.filter((g) => g !== picked);
+		return rest.length ? rest : ["none"];
+	}
+	return [...active, picked];
+}
+
+/** The ordered group-by levels a lens draws with now. Always non-empty. */
+export function groupBysOf(lens: Lens, scope: string[], group?: GroupBy | readonly GroupBy[]): GroupBy[] {
+	const raw = Array.isArray(group) ? group : group ? [group] : [];
+	const chosen = raw.length ? normalizeGroupBy(lens, raw) : [defaultGroupBy(lens, scope)];
+	const filtered = chosen.filter((g) => g !== "agent" || agentOffered(lens, scope));
+	return filtered.length ? filtered : [GROUP_BY[lens][0]];
+}
+
+/** The primary (outermost) group-by a lens draws with. */
+export function groupByOf(lens: Lens, scope: string[], group?: GroupBy | readonly GroupBy[]): GroupBy {
+	return groupBysOf(lens, scope, group)[0];
 }
 
 /**
@@ -271,11 +320,6 @@ export function timeSections(entries: Entry[], now: number, order: EntryOrder = 
 	return out;
 }
 
-/** One list in the order given (the newest first without one), without a label; nothing when there is nothing. */
-export function oneList(entries: Entry[], order: EntryOrder = newestFirst): EntrySection[] {
-	return entries.length ? [{ key: "all", entries: [...entries].sort(order) }] : [];
-}
-
 /** A conversation in an agent's list, and how many steps it stands under the one it was branched from. */
 export interface Threaded {
 	c: Conversation;
@@ -283,7 +327,7 @@ export interface Threaded {
 }
 
 /** The conversations in their order, with each branch right under the one it was made from, newest first. */
-function threaded(rows: Conversation[]): Threaded[] {
+export function threaded(rows: Conversation[]): Threaded[] {
 	const names = new Set(rows.map((c) => c.session));
 	const kids = new Map<string, Conversation[]>();
 	for (const c of rows) {
@@ -351,18 +395,137 @@ export function agentBody(rows: Conversation[], grouping: GroupList, titleOf: (s
 
 export const isEmptyBody = (body: AgentBody) => !body.head.length && !body.groups.length && !body.rest.length;
 
-/** A section of the Agents lens: rows across agents (Time, None), or one agent's body (Agent). By folder, see `folderView`. */
-export type ConversationSection = EntrySection | { key: string; agent: string; body: AgentBody };
+/** A node in the unified conversation grouping tree (1, 2, or 3 levels, or flat `"none"`). */
+export type ConversationNode =
+	| { kind: "none"; key: string; entries: Entry[]; children?: ConversationNode[] }
+	| { kind: "agent"; key: string; agent: string; entries: Entry[]; children?: ConversationNode[] }
+	| { kind: "group"; key: string; agent: string; group?: string; entries: Entry[]; children?: ConversationNode[] }
+	| { kind: "folder"; key: string; project?: Project; entries: Entry[]; children?: ConversationNode[] }
+	| { kind: "time"; key: string; day: Day; label: string; entries: Entry[]; children?: ConversationNode[] };
+
+const nestKey = (prefix: string, part: string) => (prefix ? `${prefix}/${part}` : part);
 
 /**
- * The Agents lens's sections by agent, by time or in one list. `entries` are those in scope that pass the filters and are not pinned;
- * `order` the agents in scope in section order, and `bodyOf` an agent's body with the filters applied. Empty sections
- * are left out.
+ * Recursively partitions `entries` according to an ordered list of group-by levels (`agent`, `folder`, `time`, `none`).
+ * One path for single-level and multi-level groupings alike. When `sole` is set (single-agent scope), `"agent"`
+ * partitions by that agent's manual conversation groups (`Groups`).
  */
-export function conversationSections(group: GroupBy, input: { entries: Entry[]; now: number; order: string[]; bodyOf: (agent: string) => AgentBody; sorted?: EntryOrder }): ConversationSection[] {
-	if (group === "agent") return input.order.map((agent) => ({ key: `agent:${agent}`, agent, body: input.bodyOf(agent) })).filter((s) => !isEmptyBody(s.body));
-	if (group === "none") return oneList(input.entries, input.sorted);
-	return timeSections(input.entries, input.now, input.sorted);
+export function conversationTree(
+	levels: readonly GroupBy[],
+	entries: Entry[],
+	input: {
+		now: number;
+		order: string[];
+		sole?: string;
+		filtered?: boolean;
+		groupsOf?: (agent: string) => GroupList;
+		pins: ReadonlySet<string>;
+		sort?: Sort;
+		titleOf?: (e: Entry) => string;
+		nameOf?: (folder: string) => string;
+		entryOrder?: EntryOrder;
+	},
+): ConversationNode[] {
+	const sort = input.sort ?? DEFAULT_SORT;
+	const titleOf = input.titleOf ?? ((e: Entry) => e.c.session);
+	const nameOf = input.nameOf ?? ((folder: string) => folder);
+	const entryOrder = input.entryOrder ?? compareBy<Entry>(sort, (e) => e.c.last, titleOf);
+	const split = (remaining: readonly GroupBy[], items: Entry[], prefix: string): ConversationNode[] => {
+		const [head, ...rest] = remaining;
+		if (!head) return [];
+		if (head === "none") return items.length ? [{ kind: "none", key: prefix || "all", entries: [...items].sort(entryOrder) }] : [];
+		if (head === "agent") {
+			if (input.sole) {
+				const grouping = input.groupsOf?.(input.sole) ?? { order: "recent", groups: [] };
+				const names = grouping.groups.map((g) => g.name);
+				const nameSet = new Set(names);
+				const byGroup = new Map<string, Entry[]>(names.map((n) => [n, []]));
+				const latestByGroup = new Map<string, number>(names.map((n) => [n, -1]));
+				const loose: Entry[] = [];
+				for (const e of items) {
+					if (e.c.group && nameSet.has(e.c.group)) {
+						byGroup.get(e.c.group)!.push(e);
+						if (e.c.last > (latestByGroup.get(e.c.group) ?? -1)) latestByGroup.set(e.c.group, e.c.last);
+					} else {
+						loose.push(e);
+					}
+				}
+				const orderedNames = [...names].sort(compareBy<string>(sort, (n) => latestByGroup.get(n) ?? -1, (n) => n));
+				const keepEmpty = !input.filtered && !rest.length && !prefix;
+				const out: ConversationNode[] = [];
+				for (const name of orderedNames) {
+					const bucket = [...byGroup.get(name)!].sort(entryOrder);
+					if (!bucket.length && !keepEmpty) continue;
+					const key = nestKey(prefix, `group:${name}`);
+					out.push({ kind: "group", key, agent: input.sole, group: name, entries: bucket, ...(rest.length ? { children: split(rest, bucket, key) } : {}) });
+				}
+				if (loose.length) {
+					const bucket = [...loose].sort(entryOrder);
+					const key = nestKey(prefix, "ungrouped");
+					out.push({ kind: "group", key, agent: input.sole, group: undefined, entries: bucket, ...(rest.length ? { children: split(rest, bucket, key) } : {}) });
+				}
+				return out;
+			}
+			const keepEmpty = !input.filtered && !rest.length && !prefix;
+			const out: ConversationNode[] = [];
+			for (const agent of input.order) {
+				const bucket = items.filter((e) => e.agent === agent).sort(entryOrder);
+				if (!bucket.length && !(keepEmpty && (input.groupsOf?.(agent).groups.length ?? 0) > 0)) continue;
+				const key = nestKey(prefix, `agent:${agent}`);
+				out.push({ kind: "agent", key, agent, entries: bucket, ...(rest.length ? { children: split(rest, bucket, key) } : {}) });
+			}
+			return out;
+		}
+		if (!items.length) return [];
+		if (head === "folder") {
+			const fv = folderView(items, { filters: [], standing: () => undefined, pins: input.pins, sort, titleOf, nameOf });
+			const out: ConversationNode[] = [];
+			for (const project of fv.projects) {
+				const key = nestKey(prefix, projectKey(project.folder));
+				out.push({ kind: "folder", key, project, entries: project.entries, ...(rest.length ? { children: split(rest, project.entries, key) } : {}) });
+			}
+			if (fv.loose.length) {
+				const key = nestKey(prefix, "no-folder");
+				out.push({ kind: "folder", key, project: undefined, entries: fv.loose, ...(rest.length ? { children: split(rest, fv.loose, key) } : {}) });
+			}
+			return out;
+		}
+		if (head === "time") {
+			return timeSections(items, input.now, entryOrder).map((sec) => {
+				const key = nestKey(prefix, sec.key);
+				return { kind: "time" as const, key, day: sec.key as Day, label: sec.label ?? sec.key, entries: sec.entries, ...(rest.length ? { children: split(rest, sec.entries, key) } : {}) };
+			});
+		}
+		return [];
+	};
+	return split(levels, entries, "");
+}
+
+/** Section keys along a conversation's path in `conversationTree`, from outermost to innermost. */
+export function revealSectionKeys(groups: readonly GroupBy[], agent: string, c: Conversation | undefined, sole: boolean, now: number): string[] {
+	const folder = c?.worktree?.repo ?? c?.folder;
+	const keys: string[] = [];
+	let prefix = "";
+	for (const g of groups) {
+		const part =
+			g === "agent"
+				? sole
+					? c?.group
+						? `group:${c.group}`
+						: "ungrouped"
+					: `agent:${agent}`
+				: g === "folder"
+					? folder
+						? projectKey(folder)
+						: "no-folder"
+					: g === "time"
+						? dayOf(c?.last ?? 0, now)
+						: "";
+		if (!part) continue;
+		prefix = nestKey(prefix, part);
+		keys.push(prefix);
+	}
+	return keys;
 }
 
 // ---- projects -------------------------------------------------------------------------------------------
@@ -512,30 +675,37 @@ export function ownersOf(a: Automation, main: string): string[] {
 
 export const automationKey = (a: Automation) => (a.kind === "source" ? `source:${a.source.scope}:${a.source.name}` : a.kind === "schedule" ? `schedule:${a.schedule.scope}:${a.schedule.name}` : `route:${a.route.name}`);
 
-/** A section of the Automations lens: a kind's, an agent's (`EVERY` for what is for all of them), or the one list. */
+/** A section of the Automations lens: a kind's, an agent's (`EVERY` for what is for all of them), or the one list (optionally nested via `children`). */
 export interface AutomationSection {
 	key: string;
 	kind?: AutomationKind;
 	agent?: string;
 	items: Automation[];
+	children?: AutomationSection[];
 }
 
 /**
- * The Automations lens's sections for its group-by. What is for every agent is in every scope; With errors keeps the
+ * The Automations lens's sections for its group-by (single or nested). What is for every agent is in every scope; With errors keeps the
  * sources that fail. By agent, what is for all agents comes first, and a source subscribed by several agents is under
  * each. Empty sections are left out.
  */
-export function automationSections(group: GroupBy, lists: AutomationLists, input: { scope: string[]; order: string[]; filters: readonly Filter[]; main: string }): AutomationSection[] {
+export function automationSections(group: GroupBy | readonly GroupBy[], lists: AutomationLists, input: { scope: string[]; order: string[]; filters: readonly Filter[]; main: string }): AutomationSection[] {
 	const all: Automation[] = [...lists.sources.map((source) => ({ kind: "source" as const, source })), ...lists.schedules.map((schedule) => ({ kind: "schedule" as const, schedule })), ...lists.routes.map((route) => ({ kind: "route" as const, route }))];
 	const errors = input.filters.includes("errors");
 	const items = all.filter((a) => (!errors || (a.kind === "source" && sourceFailing(a.source))) && ownersOf(a, input.main).some((who) => who === EVERY || inScope(input.scope, who)));
-	const sections: AutomationSection[] =
-		group === "agent"
-			? [EVERY, ...input.order].map((agent) => ({ key: `agent:${agent}`, agent, items: items.filter((a) => ownersOf(a, input.main).includes(agent)) }))
-			: group === "none"
-				? [{ key: "all", items }]
-				: AUTOMATION_KINDS.map((kind) => ({ key: kind, kind, items: items.filter((a) => a.kind === kind) }));
-	return sections.filter((s) => s.items.length > 0);
+	const levels = Array.isArray(group) ? group : [group];
+	const split = (remaining: readonly GroupBy[], list: Automation[], prefix: string): AutomationSection[] => {
+		const [head, ...rest] = remaining;
+		if (!head || head === "none") return list.length ? [{ key: prefix || "all", items: list }] : [];
+		const buckets: AutomationSection[] =
+			head === "agent"
+				? [EVERY, ...input.order].map((agent) => ({ key: nestKey(prefix, `agent:${agent}`), agent, items: list.filter((a) => ownersOf(a, input.main).includes(agent)) }))
+				: AUTOMATION_KINDS.map((kind) => ({ key: nestKey(prefix, kind), kind, items: list.filter((a) => a.kind === kind) }));
+		return buckets
+			.filter((s) => s.items.length > 0)
+			.map((s) => (rest.length ? { ...s, children: split(rest, s.items, s.key) } : s));
+	};
+	return split(levels, items, "");
 }
 
 export interface Target {
@@ -648,13 +818,14 @@ export interface WorkSection {
 	kind?: WorkKind;
 	agent?: string;
 	items: WorkItem[];
+	children?: WorkSection[];
 }
 
 /**
- * The Work lens's sections for its group-by: boards, step lists, goals and swarms.
+ * The Work lens's sections for its group-by (single or nested): boards, step lists, goals and swarms.
  * Global boards appear in every scope. `active` and `needs` narrow the list when enabled.
  */
-export function workSections(group: GroupBy, lists: WorkLists, input: { scope: string[]; order: string[]; filters: readonly Filter[] }): WorkSection[] {
+export function workSections(group: GroupBy | readonly GroupBy[], lists: WorkLists, input: { scope: string[]; order: string[]; filters: readonly Filter[] }): WorkSection[] {
 	const all: WorkItem[] = [
 		...lists.boards.map((board) => ({ kind: "board" as const, board })),
 		...lists.todos.filter((t) => t.items.length > 0).map((todos) => ({ kind: "todos" as const, todos })),
@@ -669,11 +840,17 @@ export function workSections(group: GroupBy, lists: WorkLists, input: { scope: s
 		if (needs && !workNeeds(w)) return false;
 		return true;
 	});
-	const sections: WorkSection[] =
-		group === "agent"
-			? [EVERY, ...input.order].map((agent) => ({ key: `agent:${agent}`, agent, items: items.filter((w) => workOwners(w).includes(agent)) }))
-			: group === "none"
-				? [{ key: "all", items }]
-				: WORK_KINDS.map((kind) => ({ key: kind, kind, items: items.filter((w) => w.kind === kind) }));
-	return sections.filter((s) => s.items.length > 0);
+	const levels = Array.isArray(group) ? group : [group];
+	const split = (remaining: readonly GroupBy[], list: WorkItem[], prefix: string): WorkSection[] => {
+		const [head, ...rest] = remaining;
+		if (!head || head === "none") return list.length ? [{ key: prefix || "all", items: list }] : [];
+		const buckets: WorkSection[] =
+			head === "agent"
+				? [EVERY, ...input.order].map((agent) => ({ key: nestKey(prefix, `agent:${agent}`), agent, items: list.filter((w) => workOwners(w).includes(agent)) }))
+				: WORK_KINDS.map((kind) => ({ key: nestKey(prefix, kind), kind, items: list.filter((w) => w.kind === kind) }));
+		return buckets
+			.filter((s) => s.items.length > 0)
+			.map((s) => (rest.length ? { ...s, children: split(rest, s.items, s.key) } : s));
+	};
+	return split(levels, items, "");
 }

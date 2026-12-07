@@ -1,5 +1,5 @@
 import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderIcon, GitBranchIcon, PlusIcon, StarIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DropdownMenuCheckboxItem } from "@/components/ui/dropdown-menu";
@@ -27,13 +27,14 @@ import { LensSection } from "./section.tsx";
  * conversation in it — with an "As worktree" option for git repositories — and More). Its right click and More are
  * the folder's menu.
  */
-function ProjectLine({ project }: { project: Project }) {
+export function ProjectLine({ project, sectionKey, children }: { project: Project; sectionKey?: string; children?: ReactNode }) {
 	const s = store;
-	const key = projectKey(project.folder);
+	const pinKey = projectKey(project.folder);
+	const key = sectionKey ?? pinKey;
 	const open = s.sectionOpen(key);
 	const own = baseName(project.folder);
 	const name = s.projectName(project.folder);
-	const pinned = s.lensPins.has(key);
+	const pinned = s.lensPins.has(pinKey);
 	// Where it lies: the folders above it; under a name of the owner's, the whole path, since the name no longer says the last part.
 	const within = name === own ? tilde(project.folder).slice(0, -own.length).replace(/\/+$/, "") : tilde(project.folder);
 	const mark = sectionStanding(s.entriesStanding(projectEntries(project)), open);
@@ -49,7 +50,7 @@ function ProjectLine({ project }: { project: Project }) {
 		: "@[190px]/row:pr-10 @[190px]/row:group-has-data-[sidebar=menu-action]/menu-item:pr-10 group-hover/menu-item:pr-14! group-focus-within/menu-item:pr-14! max-md:pr-14!";
 	const [asWorktree, setAsWorktree] = useState(s.worktreeByDefault);
 	const [coloring, setColoring] = useState(false);
-	const color = s.sectionColor(key);
+	const color = s.sectionColor(pinKey);
 	const fresh = (agent: string) => s.openFolder(project.folder, agent, false, true);
 	const inWorktree = (agent: string) => s.openFolder(project.folder, agent, true);
 	const start = (agent: string, worktree: boolean) => s.openFolder(project.folder, agent, worktree, true);
@@ -81,7 +82,7 @@ function ProjectLine({ project }: { project: Project }) {
 		if (picked === "rename") await s.renameProject(project.folder);
 		if (picked === "own-name") s.nameProject(project.folder);
 		if (picked === "color") setColoring(true);
-		if (picked === "pin") s.toggleLensPin(key);
+		if (picked === "pin") s.toggleLensPin(pinKey);
 	};
 	return (
 		<Collapsible
@@ -102,7 +103,7 @@ function ProjectLine({ project }: { project: Project }) {
 		>
 			<SidebarMenu>
 				<SidebarMenuItem className="@container/row" onContextMenu={(e) => (e.preventDefault(), void menu())}>
-					<SectionColorPicker label={name} color={color} open={coloring} onOpenChange={setColoring} onChange={(next) => s.setSectionColor(key, next)} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-1 left-2 size-6" />} />
+					<SectionColorPicker label={name} color={color} open={coloring} onOpenChange={setColoring} onChange={(next) => s.setSectionColor(pinKey, next)} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-1 left-2 size-6" />} />
 					{/* Room for its buttons with the pointer or the keyboard on the line, aligned to the conversation rows' right rail. */}
 					<CollapsibleTrigger render={<SidebarMenuButton data-slot="project-line" className={pad} title={`${project.folder}: ${plural(project.count, "conversation")}${gitSummary ? ` · ${gitSummary}` : ""}`} />}>
 						{open ? (
@@ -146,7 +147,7 @@ function ProjectLine({ project }: { project: Project }) {
 				</SidebarMenuItem>
 			</SidebarMenu>
 			<CollapsibleContent data-rail={s.sidebarLayout !== "flush" || undefined} className={cn("flex flex-col", treeRail(s.sidebarLayout))}>
-				{project.entries.length ? <EntryRows label={`Conversations in ${name}`} entries={project.entries} /> : null}
+				{children ?? (project.entries.length ? <EntryRows label={`Conversations in ${name}`} entries={project.entries} /> : null)}
 			</CollapsibleContent>
 		</Collapsible>
 	);

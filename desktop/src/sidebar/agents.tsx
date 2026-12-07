@@ -1,4 +1,5 @@
 import { Listbox } from "@ui-sdk/react/listbox";
+import type { ReactNode } from "react";
 import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderInputIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { cn } from "cn";
@@ -27,11 +28,12 @@ import { agentRail, conversationItems, conversationPicked, ConversationRow, Conv
  * tree rail, each with its branches. Its right click and More are the group's menu. Folded, its line shows what its
  * conversations call for; open, only that one waits, since its rows show the rest.
  */
-function ConversationGroup({ agent, name, rows }: { agent: string; name: string; rows: Threaded[] }) {
+export function ConversationGroup({ agent, name, rows, sectionKey, children }: { agent: string; name: string; rows: Threaded[]; sectionKey?: string; children?: ReactNode }) {
 	const s = store;
-	const key = groupSectionKey(agent, name);
-	const folded = s.folded.has(key);
-	const color = s.sectionColor(key);
+	const colorKey = groupSectionKey(agent, name);
+	const folded = sectionKey ? !s.sectionOpen(sectionKey) : s.folded.has(colorKey);
+	const toggle = () => (sectionKey ? s.toggleSection(sectionKey) : s.toggleGroupFold(agent, name));
+	const color = s.sectionColor(colorKey);
 	const [coloring, setColoring] = useState(false);
 	const drop = useDrop(agent, name);
 	const standing = sectionStanding(s.standing(agent, rows.map((r) => r.c.session)), !folded);
@@ -57,11 +59,11 @@ function ConversationGroup({ agent, name, rows }: { agent: string; name: string;
 	return (
 		<Collapsible
 			open={!folded}
-			onOpenChange={() => s.toggleGroupFold(agent, name)}
+			onOpenChange={toggle}
 			render={
 				<div
 					data-slot="conversation-group"
-					data-section={key}
+					data-section={sectionKey ?? colorKey}
 					data-state={folded ? "closed" : "open"}
 					data-section-tinted={color ? "" : undefined}
 					style={sectionTintStyle(color)}
@@ -73,7 +75,7 @@ function ConversationGroup({ agent, name, rows }: { agent: string; name: string;
 			<SidebarMenu>
 				{/* The group is picked up by its line, and takes its conversations along: onto another group, out of any (the agent's line), onto Pinned. */}
 				<SidebarMenuItem onContextMenu={(e) => (e.preventDefault(), void menu())} draggable onDragStart={(e) => startDrag(e, held, name, name)} onDragEnd={endDrag}>
-					<SectionColorPicker label={name} color={color} open={coloring} onOpenChange={setColoring} onChange={(next) => s.setSectionColor(key, next)} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-1 left-2 size-6" />} />
+					<SectionColorPicker label={name} color={color} open={coloring} onOpenChange={setColoring} onChange={(next) => s.setSectionColor(colorKey, next)} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-1 left-2 size-6" />} />
 					{/* Room for both buttons with the pointer or the keyboard on the line (see the agent's line). */}
 					<CollapsibleTrigger render={<SidebarMenuButton className="group-hover/menu-item:pr-14! group-focus-within/menu-item:pr-14! max-md:pr-14!" title={`${name}: ${count === 1 ? "1 conversation" : `${count} conversations`}, kept even when unused`} />}>
 						{folded ? <ChevronRightIcon className="text-faint" /> : <ChevronDownIcon className="text-faint" />}
@@ -86,9 +88,11 @@ function ConversationGroup({ agent, name, rows }: { agent: string; name: string;
 				</SidebarMenuItem>
 			</SidebarMenu>
 			<CollapsibleContent className={treeRail(s.sidebarLayout, true)}>
-				<Listbox aria-label={`Conversations in ${name}`} className="outline-none" {...LISTBOX} {...rowsPick()} render={<SidebarMenu />}>
-					{rows.map(({ c, depth }) => <ConversationRow key={c.session} agent={agent} c={c} depth={depth} />)}
-				</Listbox>
+				{children ?? (
+					<Listbox aria-label={`Conversations in ${name}`} className="outline-none" {...LISTBOX} {...rowsPick()} render={<SidebarMenu />}>
+						{rows.map(({ c, depth }) => <ConversationRow key={c.session} agent={agent} c={c} depth={depth} />)}
+					</Listbox>
+				)}
 			</CollapsibleContent>
 		</Collapsible>
 	);
@@ -141,11 +145,11 @@ function Conversations({ a }: { a: AgentInfo }) {
  *
  * `sessions` are the conversations the filters keep, where a filter is on: the line's mark counts those alone.
  */
-export function AgentSection({ a, sessions }: { a: AgentInfo; sessions?: string[] }) {
+export function AgentSection({ a, sessions, children }: { a: AgentInfo; sessions?: string[]; children?: ReactNode }) {
 	const s = store;
 	const { setOpenMobile } = useSidebar();
 	const key = agentSectionKey(a.id);
-	const only = s.soleConversation(a.id);
+	const only = children ? undefined : s.soleConversation(a.id);
 	const open = s.sectionOpen(key);
 	const color = s.sectionColor(key);
 	const standing = s.standing(a.id, sessions);
@@ -225,7 +229,7 @@ export function AgentSection({ a, sessions }: { a: AgentInfo; sessions?: string[
 		<Collapsible open={open} onOpenChange={() => s.toggleSection(key)} render={<div data-slot="agent-section" data-section={key} data-agent={a.id} data-state={open ? "open" : "closed"} data-section-tinted={color ? "" : undefined} style={sectionTintStyle(color)} className="flex flex-col" />}>
 			{line}
 			<CollapsibleContent data-rail={s.sidebarLayout !== "flush" || undefined} className={cn("flex flex-col gap-1", agentRail(s.sidebarLayout))}>
-				<Conversations a={a} />
+				{children ?? <Conversations a={a} />}
 			</CollapsibleContent>
 		</Collapsible>
 	);
