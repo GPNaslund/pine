@@ -560,6 +560,25 @@ function General() {
 					<ThemePicker />
 					{s.windowAppearance && materialsFor(s.platform).length ? <WindowBackdropField /> : null}
 					{s.windowAppearance && materialsFor(s.platform).length ? <WindowOpacityField /> : null}
+					<Field orientation="responsive" data-find="sidebar-layout">
+						<FieldContent>
+							<FieldLabel htmlFor={`${field}-sidebar-layout`}>Sidebar layout</FieldLabel>
+							<FieldDescription>Indent conversations under folders and agents along a curved or straight tree rail, or keep them flush-left for wider titles.</FieldDescription>
+						</FieldContent>
+						<Control>
+							<Choose
+								id={`${field}-sidebar-layout`}
+								row
+								value={s.sidebarLayout}
+								items={[
+									{ value: "curved", label: "Curved rail" },
+									{ value: "tree", label: "Straight rail" },
+									{ value: "flush", label: "Flush" },
+								]}
+								onChange={(sidebarLayout) => void setPref({ sidebarLayout })}
+							/>
+						</Control>
+					</Field>
 					{toolCalls ? <SettingRow s={toolCalls} reload={settings.reload} /> : null}
 					<Field orientation="horizontal" data-find="question-cards">
 						<FieldContent>

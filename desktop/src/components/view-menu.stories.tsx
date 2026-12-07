@@ -22,6 +22,12 @@ const SORTS = [
 	{ value: "name", label: "Name" },
 ];
 
+const LAYOUTS = [
+	{ value: "curved", label: "Curved rail" },
+	{ value: "tree", label: "Straight rail" },
+	{ value: "flush", label: "Flush" },
+];
+
 type Args = Parameters<typeof Menu<string, string, string>>[0];
 
 const meta = {
@@ -39,6 +45,7 @@ function Held(args: Args) {
 	const [active, setActive] = useState(args.active);
 	const [by, setBy] = useState("last");
 	const [up, setUp] = useState(false);
+	const [layout, setLayout] = useState("curved");
 	return (
 		<SidebarProvider className="min-h-0 w-64">
 			<SidebarMenu>
@@ -50,6 +57,7 @@ function Held(args: Args) {
 						sort={{ options: SORTS, by, up, onBy: setBy, onUp: setUp }}
 						active={active}
 						onToggle={(v) => (args.onToggle(v), setActive(active.includes(v) ? active.filter((x) => x !== v) : [...active, v]))}
+						layout={{ options: LAYOUTS, value: layout, onChange: setLayout }}
 						atDefault={group === "agent" && by === "last" && !up && active.length === 0}
 						onReset={() => (args.onReset(), setGroup("agent"), setBy("last"), setUp(false), setActive([]))}
 					/>
@@ -62,12 +70,13 @@ function Held(args: Args) {
 /** At its defaults: grouped by agent, the last used first, no filter on. */
 export const ViewMenu: Story = {};
 
-/** Open: Group by, Sort by and Show each say what they are at, and Reset to defaults has nothing to do. */
+/** Open: Group by, Sort by, Show and Layout each say what they are at, and Reset to defaults has nothing to do. */
 export const ViewMenuOpen: Story = {
 	play: async ({ canvas, userEvent }) => {
 		await userEvent.click(canvas.getByRole("button"));
 		const body = within(document.body);
 		await expect(await body.findByRole("menuitem", { name: /Group by/ })).toHaveTextContent("Agent");
+		await expect(body.getByRole("menuitem", { name: /Layout/ })).toHaveTextContent("Curved rail");
 		await expect(body.getByRole("menuitem", { name: "Reset to defaults" })).toHaveAttribute("aria-disabled", "true");
 	},
 };
