@@ -2561,7 +2561,7 @@ export class AgentManager {
 		const tip = (await worktrees.status(tree)).head;
 		const r = await worktrees.merge(tree, how, message);
 		this.gitCache = undefined;
-		if (r.how === "squash") this.kv.set(`worktree:${agentId}:${key}`, { ...tree, squashed: tip });
+		if (tip) this.kv.set(`worktree:${agentId}:${key}`, { ...tree, ...(r.how === "squash" ? { squashed: tip } : {}), mergedCommit: tip });
 		this.log.info(`${tree.branch} of the conversation ${key} of ${agentId} was merged into ${tree.base} (${r.how}, ${r.commits} commit${r.commits === 1 ? "" : "s"})`);
 		return r;
 	}
@@ -2817,6 +2817,7 @@ export class AgentManager {
 						: s.dirty > 0
 							? await uncommittedDiffStat(r.tree.path).catch(() => undefined)
 							: undefined;
+				const merged = s.gone ? false : await worktrees.wasMerged(r.tree, s).catch(() => false);
 				trees[`${r.agent}:${r.session}`] = {
 					branch: r.tree.branch,
 					base: r.tree.base,
@@ -2825,7 +2826,7 @@ export class AgentManager {
 					dirty: s.dirty,
 					...(stat && stat.added > 0 ? { added: stat.added } : {}),
 					...(stat && stat.removed > 0 ? { removed: stat.removed } : {}),
-					...(s.merged && s.head !== r.tree.from ? { merged: true } : {}),
+					...(merged ? { merged: true } : {}),
 					...(s.gone ? { gone: true } : {}),
 				};
 			}),
