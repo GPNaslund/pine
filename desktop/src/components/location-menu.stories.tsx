@@ -44,15 +44,15 @@ const dirty: WorktreeInfo = {
 
 function Head(props: LocationMenuProps) {
 	return (
-		<div className="flex h-10 max-w-xl items-center gap-2 rounded-xl border bg-background pr-2 pl-4 text-xs">
+		<div className="flex h-10 max-w-xl items-center gap-2 rounded-xl border bg-background px-2 text-xs">
 			<Breadcrumb className="min-w-0 shrink">
-				<BreadcrumbList className="flex-nowrap">
-					<BreadcrumbItem className="min-w-0">
-						<BreadcrumbPage className="truncate">new conversation</BreadcrumbPage>
-					</BreadcrumbItem>
-					<BreadcrumbSeparator />
-					<BreadcrumbItem className="min-w-0">
+				<BreadcrumbList className="flex-nowrap text-xs">
+					<BreadcrumbItem className="max-w-56 shrink-0">
 						<Menu {...props} />
+					</BreadcrumbItem>
+					<BreadcrumbSeparator className="shrink-0" />
+					<BreadcrumbItem className="min-w-0 shrink">
+						<BreadcrumbPage className="truncate">new conversation</BreadcrumbPage>
 					</BreadcrumbItem>
 				</BreadcrumbList>
 			</Breadcrumb>
