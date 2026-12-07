@@ -4,7 +4,7 @@
 // does not load pine's code into its own process. It asks the `pine service` command, which
 // answers with one line of JSON: where the daemon listens and its token. When that command had to
 // start the daemon it stays alive as the daemon, and this file keeps it as a child.
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -59,15 +59,90 @@ export function started(file: string, args: string[], platform: string = process
 	return { file: [file, ...args].map(quoted).join(" "), args: [], shell: true };
 }
 
-const run = (file: string, args: string[], opts: { timeout?: number; env?: NodeJS.ProcessEnv } = {}) =>
+const MAX_RUN_BYTES = 4 * 1024 * 1024;
+const ENV_MARKER_CMD = "printf '\\n__PINE_ENV__\\n'; env; printf '__PINE_END__\\n'";
+const ENV_DONE = /__PINE_ENV__\r?\n[\s\S]*?__PINE_END__\r?\n/;
+
+function killTree(child: ChildProcess, detached: boolean): void {
+	// On POSIX, a detached child leads its own process group: killing -pid ends an interactive shell
+	// (which ignores SIGTERM by POSIX rule) along with any subcommand it started.
+	if (detached && child.pid) {
+		try {
+			process.kill(-child.pid, "SIGKILL");
+			return;
+		} catch {
+			// Process group already gone; fall through to the child itself.
+		}
+	}
+	try {
+		child.kill("SIGKILL");
+	} catch {
+		// Already gone.
+	}
+}
+
+const run = (
+	file: string,
+	args: string[],
+	opts: { timeout?: number; env?: NodeJS.ProcessEnv; until?: RegExp; settleMs?: number } = {},
+) =>
 	new Promise<{ code: number; out: string }>((resolve) => {
 		const how = started(file, args);
-		execFile(how.file, how.args, { timeout: opts.timeout ?? 8000, env: opts.env, maxBuffer: 4 * 1024 * 1024, shell: how.shell, windowsHide: true }, (err, stdout) => resolve({ code: err ? 1 : 0, out: String(stdout) }));
+		const detached = process.platform !== "win32";
+		let child: ChildProcess;
+		try {
+			child = spawn(how.file, how.args, {
+				env: opts.env,
+				// Close stdin (/dev/null) so profile prompts (oh-my-zsh, compinit, read) get EOF at once.
+				// Detached on POSIX also drops any controlling tty (/dev/tty) and isolates the process group.
+				stdio: ["ignore", "pipe", "ignore"],
+				detached,
+				shell: how.shell,
+				windowsHide: true,
+			});
+		} catch {
+			return resolve({ code: 1, out: "" });
+		}
+		let out = "";
+		let bytes = 0;
+		let settled = false;
+		let grace: ReturnType<typeof setTimeout> | undefined;
+		const finish = (code: number, detachPipes = false) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			if (grace) clearTimeout(grace);
+			if (detachPipes) {
+				child.stdout?.destroy();
+				child.unref();
+			}
+			resolve({ code, out });
+		};
+		const timer = setTimeout(() => {
+			killTree(child, detached);
+			finish(1, true);
+		}, opts.timeout ?? 8000);
+		child.stdout?.on("error", () => {});
+		child.stdout?.on("data", (d: Buffer) => {
+			if (settled) return;
+			if (bytes < MAX_RUN_BYTES) {
+				const slice = bytes + d.length > MAX_RUN_BYTES ? d.subarray(0, MAX_RUN_BYTES - bytes) : d;
+				out += slice.toString("utf8");
+				bytes += slice.length;
+			}
+			if (!grace && opts.until?.test(out)) {
+				// All expected output has arrived. Give the child a moment to exit cleanly, then resolve
+				// anyway so a background helper (gitstatusd, ssh-agent) holding stdout open cannot stall boot.
+				grace = setTimeout(() => finish(0, true), opts.settleMs ?? 150);
+			}
+		});
+		child.on("error", () => finish(1));
+		child.on("close", (code) => finish(code === 0 ? 0 : 1));
 	});
 
 /** The shell the owner logs in with: $SHELL, else the account's (Linux), else zsh, a Mac's own. */
-function loginShell(): string {
-	if (process.env.SHELL && fs.existsSync(process.env.SHELL)) return process.env.SHELL;
+function loginShell(env: NodeJS.ProcessEnv = process.env): string {
+	if (env.SHELL && fs.existsSync(env.SHELL)) return env.SHELL;
 	if (process.platform === "darwin") return "/bin/zsh";
 	try {
 		const own = os.userInfo().shell;
@@ -76,6 +151,42 @@ function loginShell(): string {
 		// no entry for this user
 	}
 	return "/bin/sh";
+}
+
+function parseLoginEnv(out: string): NodeJS.ProcessEnv | undefined {
+	const body = /__PINE_ENV__\r?\n([\s\S]*?)__PINE_END__/.exec(out)?.[1];
+	if (!body) return undefined;
+	const env: NodeJS.ProcessEnv = {};
+	let last = "";
+	for (const line of body.replace(/\r?\n$/, "").split(/\r?\n/)) {
+		const at = line.indexOf("=");
+		if (at > 0 && /^[A-Za-z_][A-Za-z0-9_]*$/.test(line.slice(0, at))) env[(last = line.slice(0, at))] = line.slice(at + 1);
+		else if (last) env[last] += `\n${line}`; // a value of several lines
+	}
+	return env;
+}
+
+/**
+ * Reads the owner's login shell environment without ever hanging on interactive prompts, ignored
+ * SIGTERM, or background daemons that inherit stdout. Tries an interactive login shell first
+ * (.zprofile + .zshrc / .bash_profile + .bashrc), then falls back to a non-interactive login
+ * shell (-lc) if interactive startup times out or fails, and finally to `baseEnv`.
+ */
+export async function readLoginEnv(
+	opts: { shell?: string; timeoutMs?: number; fallbackTimeoutMs?: number; baseEnv?: NodeJS.ProcessEnv } = {},
+): Promise<NodeJS.ProcessEnv> {
+	const base = opts.baseEnv ?? process.env;
+	if (process.platform === "win32") return { ...base };
+	const shell = opts.shell ?? loginShell(base);
+	const probe = async (flag: "-ilc" | "-lc", timeout: number): Promise<NodeJS.ProcessEnv | undefined> => {
+		// Between two marks, so that whatever a profile prints does not get in the way.
+		// Without the app's open files (fds.ts): whatever the profile leaves running (ssh-agent) would hold them.
+		const [file, ...args] = withoutFds([shell, flag, ENV_MARKER_CMD]);
+		const { out } = await run(file, args, { timeout, env: base, until: ENV_DONE });
+		return parseLoginEnv(out);
+	};
+	const env = (await probe("-ilc", opts.timeoutMs ?? 5000)) ?? (await probe("-lc", opts.fallbackTimeoutMs ?? 3000));
+	return env ? { ...base, ...env } : { ...base };
 }
 
 let shellEnv: Promise<NodeJS.ProcessEnv> | undefined;
@@ -87,24 +198,7 @@ let shellEnv: Promise<NodeJS.ProcessEnv> | undefined;
  * environment a terminal would have.
  */
 export function loginEnv(): Promise<NodeJS.ProcessEnv> {
-	shellEnv ??= (async () => {
-		if (process.platform === "win32") return { ...process.env };
-		const shell = loginShell();
-		// Between two marks, so that whatever a profile prints does not get in the way.
-		// Without the app's open files (fds.ts): whatever the profile leaves running (ssh-agent) would hold them.
-		const [file, ...args] = withoutFds([shell, "-ilc", "printf '\\n__PINE_ENV__\\n'; env; printf '__PINE_END__\\n'"]);
-		const { out } = await run(file, args, { timeout: 6000 });
-		const body = /__PINE_ENV__\n([\s\S]*?)__PINE_END__/.exec(out)?.[1];
-		if (!body) return { ...process.env };
-		const env: NodeJS.ProcessEnv = {};
-		let last = "";
-		for (const line of body.split("\n")) {
-			const at = line.indexOf("=");
-			if (at > 0 && /^[A-Za-z_][A-Za-z0-9_]*$/.test(line.slice(0, at))) env[(last = line.slice(0, at))] = line.slice(at + 1);
-			else if (last) env[last] += `\n${line}`; // a value of several lines
-		}
-		return { ...process.env, ...env };
-	})();
+	shellEnv ??= readLoginEnv();
 	return shellEnv;
 }
 
