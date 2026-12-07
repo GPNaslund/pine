@@ -28,7 +28,8 @@ import { agoText, sizeText } from "./cleanup.ts";
 import { CLEANUP_TITLES, cleanupValue } from "./admin.ts";
 import { type ReviewEntry, reviewTask } from "./agents.ts";
 import { cleanDesignFile, type DesignPreset, formatDesignStatus, isDesignPreset, slugifyWorkspaceName } from "./design.ts";
-import { ensureDesignWorkspace, listDesignWorkspaces, readDesignWorkspace, resolveWorkspaceDir, syncWorkspaceFrames } from "./design-store.ts";
+import { isDesignExportFormat } from "./design-export.ts";
+import { ensureDesignWorkspace, exportWorkspaceFrameFile, listDesignWorkspaces, readDesignWorkspace, resolveWorkspaceDir, saveWorkspaceExport, syncWorkspaceFrames } from "./design-store.ts";
 import { cleanName, errText, matchesAny, parseDuration, programName, safeName, since, truncate } from "./util.ts";
 
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
@@ -1226,13 +1227,15 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 				name: "design",
 				label: "Design pane",
 				description:
-					'Open or inspect the interactive Design pane for design workspaces in your designs folder (agents/<your-id>/designs/<workspace>/). Each workspace is a folder containing HTML artboards and/or reference image frames displayed side-by-side on one infinite canvas. Write HTML/CSS files (using :root CSS variables for theme tokens and optional <meta name="pine-artboard" content="WxH" data-label="Name">) or images into a workspace folder, then call design with action "open" (passing workspace and optional file/files) to show them side by side. Call action "list" to see existing workspaces and your exact designs directory path. Call action "status" to read the open workspace, frames, currently selected element (selector, lines, HTML, styles), and pinned annotations. Call action "clear_pins" after applying annotations.',
+					'Open, inspect, or export artboards in the interactive Design pane (agents/<your-id>/designs/<workspace>/). Each workspace is a folder containing HTML artboards and/or reference image frames displayed side-by-side on one infinite canvas. Write HTML/CSS files (using :root CSS variables for theme tokens and optional <meta name="pine-artboard" content="WxH" data-label="Name">) or images into a workspace folder, then call design with action "open" (passing workspace and optional file/files) to show them side by side. Call action "list" to see existing workspaces and your exact designs directory path. Call action "status" to read the open workspace, frames, currently selected element (selector, lines, HTML, styles), and pinned annotations. Call action "export" (with format "pdf" or "png" and optional workspace/file/scale) to render an HTML artboard offline into exports/<name>.pdf or exports/<name>.png inside the workspace. Call action "clear_pins" after applying annotations.',
 				parameters: Type.Object({
-					action: Type.Union([Type.Literal("open"), Type.Literal("status"), Type.Literal("list"), Type.Literal("clear_pins"), Type.Literal("close")], { description: '"open", "status", "list", "clear_pins", or "close"' }),
-					workspace: Type.Optional(Type.String({ description: 'Workspace slug or name inside your designs folder (for "open"), e.g. "gnosis-flyer". Omit to use the currently open workspace.' })),
-					file: Type.Optional(Type.String({ description: 'Relative path of an HTML or image frame inside the workspace to focus/add (for "open"), e.g. "index.html", "landscape.html", or "mood-1.png"' })),
+					action: Type.Union([Type.Literal("open"), Type.Literal("status"), Type.Literal("list"), Type.Literal("export"), Type.Literal("clear_pins"), Type.Literal("close")], { description: '"open", "status", "list", "export", "clear_pins", or "close"' }),
+					workspace: Type.Optional(Type.String({ description: 'Workspace slug or name inside your designs folder (for "open" or "export"), e.g. "gnosis-flyer". Omit to use the currently open workspace.' })),
+					file: Type.Optional(Type.String({ description: 'Relative path of an HTML or image frame inside the workspace to focus/add/export, e.g. "index.html", "landscape.html", or "mood-1.png"' })),
 					files: Type.Optional(Type.Array(Type.String(), { description: 'Relative paths of multiple HTML or image frames inside the workspace to register and display side by side (for "open")' })),
 					preset: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("desktop"), Type.Literal("tablet"), Type.Literal("mobile"), Type.Literal("flyer-a4"), Type.Literal("flyer-letter"), Type.Literal("square"), Type.Literal("story"), Type.Literal("slide")], { description: "Viewport or print format preset for the focused frame" })),
+					format: Type.Optional(Type.Union([Type.Literal("pdf"), Type.Literal("png")], { description: 'Output format for "export": "pdf" or "png"' })),
+					scale: Type.Optional(Type.Number({ description: 'Pixel scale factor for PNG "export" (1–4, default 2)' })),
 					ids: Type.Optional(Type.Array(Type.String(), { description: 'Pin IDs to clear (for "clear_pins"); leave out to clear all pins' })),
 				}),
 				execute: async (_id, p) => {
@@ -1270,6 +1273,22 @@ export function pineTools(manager: AgentManager, agent: AgentConfig, live: Live,
 						const cleared = cur.pins.length - nextPins.length;
 						manager.setDesign(agent.id, session, { pins: nextPins }, "agent");
 						return ok(cleared ? `Cleared ${cleared} pinned annotation${cleared === 1 ? "" : "s"}.` : "No matching pins to clear.");
+					}
+					if (p.action === "export") {
+						if (!isDesignExportFormat(p.format)) throw new Error('format must be "pdf" or "png"');
+						const cur = manager.designOf(agent.id, session);
+						const wsSlug = typeof p.workspace === "string" && p.workspace.trim() ? p.workspace.trim() : cur.workspace;
+						if (!wsSlug) throw new Error("workspace is required when no design workspace is open");
+						const ws = readDesignWorkspace(designsRoot, wsSlug);
+						if (!ws) throw new Error(`no such design workspace: ${wsSlug}`);
+						const targetFile = p.file ? cleanDesignFile(p.file) : (cur.workspace === ws.slug && cur.activeFile ? cur.activeFile : ws.frames.find((f) => f.kind === "html")?.file);
+						if (!targetFile) throw new Error(`no HTML frame found in workspace "${ws.slug}"`);
+						const rendered = await exportWorkspaceFrameFile(designsRoot, ws.slug, targetFile, p.format, {
+							scale: typeof p.scale === "number" ? p.scale : undefined,
+						});
+						if (!rendered) throw new Error(`HTML design file not found: ${targetFile}`);
+						const saved = await saveWorkspaceExport(designsRoot, ws.slug, targetFile, p.format, rendered.bytes);
+						return ok(`Exported ${targetFile} as ${p.format.toUpperCase()} (${rendered.bytes.length} bytes) to ${saved.path}`);
 					}
 					// action === "open"
 					const cur = manager.designOf(agent.id, session);
