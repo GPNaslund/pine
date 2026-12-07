@@ -1,19 +1,17 @@
 // Where the owner writes: the message, the files that go with it, and under it what the
 // conversation runs on (folder, model, reasoning, mode), each a click away.
 import { Combobox as ComboboxPrimitive } from "@base-ui/react";
-import { ArchiveIcon, ArrowUpIcon, ChevronDownIcon, ClockIcon, CrosshairIcon, EyeIcon, FolderIcon, MapPinIcon, MicIcon, PlusIcon, ShieldCheckIcon, ShieldIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArchiveIcon, ArrowUpIcon, ClockIcon, CrosshairIcon, EyeIcon, MapPinIcon, MicIcon, PlusIcon, ShieldCheckIcon, SquareIcon, XIcon } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Attachment as Chip, AttachmentAction, AttachmentActions, AttachmentGroup, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from "@/components/ui/attachment";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Combobox, ComboboxContent, ComboboxGroup, ComboboxItem, ComboboxList, useComboboxAnchor } from "@/components/ui/combobox";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
+import { ComposerFooterBar, DraftLoopStrip } from "@/components/composer-footer-bar";
 import { fileIconOf } from "@/components/file-icon";
 import { HoverTooltip } from "@/components/hover-tooltip";
-import { ModelEffortPicker } from "@/components/model-effort-picker";
-import { contextMenu } from "@/components/page-menu";
 import { QuoteChip, QuoteReply } from "@/components/quote-chip";
 import { StashChip } from "@/components/stash-chip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -22,10 +20,9 @@ import type { ComposerCardSlot } from "@/components/question-card";
 import { useMediaQuery } from "usehooks-ts";
 import { api } from "./api.ts";
 import { bridge } from "./bridge.ts";
-import { SHOW_IN } from "./FileActions.tsx";
 import { COMMANDS, runSlash } from "./commands.ts";
 import { type Attachment, attachmentMention, store, type Tab, useModel, useSignal } from "./model.ts";
-import { baseName, enterInsertsNewline, MODES, shortcut, size, submitsOnEnter, tilde } from "./text.ts";
+import { enterInsertsNewline, shortcut, size, submitsOnEnter } from "./text.ts";
 import { activeSkillsFor, isSkillInvocation, isSkillSubmenu, searchSkillsForSlash, skillCommandEntry, suggestSkills } from "../../src/skill-suggest.ts";
 
 const MAX_FILE = 20 * 1024 * 1024;
@@ -470,22 +467,14 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 		area.current?.focus();
 	};
 
-	const mode = store.modeOf(tab);
 	const paused = store.bypassPaused(tab);
 	const tainted = store.taints.get(`${tab.agent}:${tab.session}`);
 	const untrusted = tab.session.endsWith("~u");
 	const goal = tab.goal && tab.goal.status !== "met" ? tab.goal : undefined;
 	const swarm = tab.swarm && (tab.swarm.status === "paused" || tab.swarm.status === "limit") ? tab.swarm : undefined;
 
-	const currentModel = store.modelOf(tab);
-	const thinking = store.thinkingOf(tab);
-	// A menu's popup lies elsewhere on the page but inside the Input Group's addon for React, so a
-	// click in it would reach the addon's own handler (a click there puts focus into the input) and
-	// take focus from the button the menu gives it back to.
-	const inMenu = (e: React.MouseEvent) => e.stopPropagation();
-
-	// shadcn's Prompt Input pattern: an Input Group with the files above the text and the tools
-	// under it; the reasoning and the mode are the Model Selector pattern's menus.
+	// shadcn's Prompt Input pattern: an Input Group with attachments above and actions below;
+	// folder, checkout, model/effort, and security mode live in the permanent ComposerFooterBar underneath.
 	return (
 		<>
 			{goal && goal.status !== "active" ? (
@@ -527,6 +516,7 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 					<AlertDescription>{voice === "starting" ? "" : "speak · ↩ when you are done · esc to discard"}{voiceNote ? ` · ${voiceNote}` : ""}</AlertDescription>
 				</Alert>
 			) : null}
+			<DraftLoopStrip tab={tab} />
 			{/* The files are pine's own (`attach`: its limits, a folder opened instead, base64 for the daemon).
 			    Not a form: the web client's page runs in a frame that may not submit one (no `allow-forms`,
 			    AGENTS.md rule 10), so the Send button sends by its click and Enter by `onKey`. */}
@@ -691,9 +681,21 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 					>
 						<ComboboxPrimitive.Input
 							ref={area as unknown as React.Ref<HTMLInputElement>}
-							render={<InputGroupTextarea rows={1} enterKeyHint={newlineByDefault ? "enter" : undefined} className="max-h-48 p-3 leading-snug" />}
+							render={<InputGroupTextarea rows={1} enterKeyHint={newlineByDefault ? "enter" : undefined} className="max-h-48 p-3 leading-snug placeholder:text-faint" />}
 							data-above={card?.secret ? "secret" : card?.type ? "typed" : undefined}
-							placeholder={card?.placeholder && (card.type || card.secret) ? card.placeholder : tab.busy ? `Say something to ${tab.agent} while it works…` : `Message ${tab.agent} · / for commands · @ for files`}
+							placeholder={
+								card?.placeholder && (card.type || card.secret)
+									? card.placeholder
+									: tab.draftSetup?.loop === "goal"
+										? "What should the agent achieve? It works until a judge says the goal is met"
+										: tab.draftSetup?.loop === "swarm"
+											? "Describe the job for sub-agents to split, execute, and verify…"
+											: tab.draftSetup?.loop === "board-task"
+												? `First task for ${tab.agent}'s board…`
+												: tab.busy
+												? `Say something to ${tab.agent} while it works…`
+												: `Message ${tab.agent} · / for commands · @ for files`
+							}
 							onChange={(e) => {
 								// A key that types ends the listening: what was heard stays, and nothing more is put into the input.
 								if (voice !== "off") endVoice(true);
@@ -722,105 +724,11 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 							</ComboboxList>
 						</ComboboxContent>
 					</Combobox>
-					{/* Principled progressive disclosure across `@container/bar` widths:
-					    each control hides its label and chevron at the exact same breakpoint where its button
-					    becomes icon-only, so labels never collapse into 1-letter fragments and chevrons never orphan.
-					    < @xs (320px): wraps onto two rows inside the input; @xs–@sm: compact 28px icons on one row;
-					    @sm: full 32px icons; @md: +Model · Reasoning; @lg: +Folder; @2xl: +Mode; @[46rem]: +Tainted label. */}
 					<InputGroupAddon align="block-end" className="@container/bar min-w-0 justify-between gap-x-2 gap-y-1.5 @max-xs/bar:flex-wrap @max-sm/bar:gap-x-1.5 @max-sm/bar:px-2">
 						<div className="flex min-w-0 flex-1 items-center gap-1 @max-xs/bar:basis-full @max-xs/bar:flex-wrap @max-sm/bar:gap-0.5">
 							<HoverTooltip>
 								<TooltipTrigger render={<InputGroupButton size="icon-sm" variant="outline" className="rounded-full @max-sm/bar:size-7" onClick={() => picker.current?.click()} aria-label="Attach files (or drop them here)" />}><PlusIcon /></TooltipTrigger>
 								<TooltipContent>Attach files (or drop them here)</TooltipContent>
-							</HoverTooltip>
-							<ModelEffortPicker
-								agent={tab.agent}
-								model={currentModel}
-								defaultModel={info?.model}
-								modelOverride={Boolean(tab.model)}
-								thinking={thinking}
-								defaultThinking={info?.thinking}
-								thinkingOverride={Boolean(tab.reasoning)}
-								loadModels={() => store.attempt(() => api.models())}
-								onPickModel={(next) => void store.setSessionModel(tab, next, { quiet: true })}
-								onPickThinking={(level) => void store.setReasoning(tab, level, { quiet: true })}
-								onConnectModel={() => void store.connectModel()}
-								onClickContent={inMenu}
-							/>
-							<DropdownMenu>
-								<HoverTooltip>
-									<TooltipTrigger render={<DropdownMenuTrigger render={<InputGroupButton size="sm" className="@max-2xl/bar:size-8 @max-2xl/bar:px-0! @max-sm/bar:size-7" variant={mode === "bypass" && !paused ? "destructive" : "ghost"} aria-label={`Mode: ${mode}${paused ? " (paused)" : ""}, how much this agent does without asking`} />} />}>
-										<ShieldIcon data-icon="inline-start" />
-										<span className="@max-2xl/bar:hidden">{mode}{paused ? " (paused)" : ""}</span>
-										<ChevronDownIcon data-icon="inline-end" className="@max-2xl/bar:hidden" />
-									</TooltipTrigger>
-									<TooltipContent>Mode: {mode}{paused ? " (paused)" : ""}{tab.mode ? ` (for this conversation; ${tab.agent}'s default is ${info?.mode ?? "auto"})` : ""}, how much this agent does without asking</TooltipContent>
-								</HoverTooltip>
-								<DropdownMenuContent side="top" className="w-80" onClick={inMenu}>
-									<DropdownMenuGroup>
-										<DropdownMenuLabel>Mode for this conversation</DropdownMenuLabel>
-										<DropdownMenuRadioGroup value={mode} onValueChange={(next: string) => void store.setMode(tab, next)}>
-											{MODES.map((m) => (
-												<DropdownMenuRadioItem key={m.value} value={m.value} closeOnClick>
-													<span className="flex flex-col">
-														{m.label}
-														<span className="text-muted-foreground">{m.about}</span>
-													</span>
-												</DropdownMenuRadioItem>
-											))}
-										</DropdownMenuRadioGroup>
-									</DropdownMenuGroup>
-									{tainted && !untrusted ? (
-										<>
-											<DropdownMenuSeparator />
-											<DropdownMenuGroup>
-												<DropdownMenuItem data-action="untaint" onClick={() => void store.untaint(tab.agent, tab.session)}>
-													<ShieldCheckIcon />
-													<span className="flex flex-col">
-														Trust thread
-														<span className="text-muted-foreground">Clear the outside-content mark ({tainted})</span>
-													</span>
-												</DropdownMenuItem>
-											</DropdownMenuGroup>
-										</>
-									) : null}
-								</DropdownMenuContent>
-							</DropdownMenu>
-							<HoverTooltip>
-								<TooltipTrigger
-									render={
-										<InputGroupButton
-											size="sm"
-											className="min-w-0 shrink max-w-36 @max-lg/bar:size-8 @max-lg/bar:shrink-0 @max-lg/bar:px-0! @max-sm/bar:size-7"
-											data-control="folder"
-											onClick={() => void store.pickFolder(tab)}
-											onContextMenu={(e) => {
-												const dir = tab.folder ?? tab.workspace;
-												const branch = store.branchOf(tab);
-												if (!dir && !branch) return;
-												e.preventDefault();
-												const showIn = SHOW_IN[store.platform] ?? SHOW_IN.darwin;
-												void contextMenu([
-													...(branch ? [{ id: "copy-branch", label: "Copy Branch" }] : []),
-													...(dir ? [{ id: "copy-path", label: "Copy Path" }] : []),
-													...(!store.remote && dir ? [{ id: "reveal", label: showIn }] : []),
-													{ id: "sep", label: "", separator: true },
-													{ id: "change", label: "Change Folder…" },
-												]).then((picked) => {
-													if (picked === "copy-branch" && branch) void store.copyText(branch, `Copied ${branch}.`);
-													else if (picked === "copy-path" && dir) void store.copyText(dir, "Copied the path.");
-													else if (picked === "reveal" && dir) void bridge.reveal(dir);
-													else if (picked === "change") void store.pickFolder(tab);
-												});
-											}}
-											aria-label={tab.folder ? `Works in ${tab.folder}` : "Where this conversation works: the agent's workspace or one of your folders"}
-										/>
-									}
-								>
-									<FolderIcon data-icon="inline-start" />
-									<span className="truncate @max-lg/bar:hidden">{tab.folder ? baseName(tab.folder) : "workspace"}</span>
-								</TooltipTrigger>
-								<TooltipContent>{tab.folder ? `Works in ${tab.folder}` : "Where this conversation works: the agent's workspace or one of your folders"}</TooltipContent>
 							</HoverTooltip>
 							{tainted ? (
 								<div className="flex shrink-0 items-center gap-1 @max-sm/bar:gap-0.5" data-mark="tainted">
@@ -903,8 +811,8 @@ export function Composer({ tab, host }: { tab: Tab; host?: ComposerCardSlot }) {
 					</InputGroupAddon>
 				</InputGroup>
 			</div>
+			<ComposerFooterBar tab={tab} />
 			<input ref={picker} type="file" multiple hidden onChange={(e) => (void attach(tab, [...(e.target.files ?? [])]), (e.target.value = ""))} />
-			{tab.folder && !tab.items.length ? <div className="px-1 text-faint text-xs">{tab.agent}'s tools start in {tilde(tab.folder)} and can read and change the files there.</div> : null}
 		</>
 	);
 }

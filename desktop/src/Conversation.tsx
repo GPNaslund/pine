@@ -12,6 +12,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "@/components/ui/attachment";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { AgentFacts } from "@/components/agent-facts";
+import { AgentPicker } from "@/components/agent-picker";
 import { ModelNotice } from "@/components/model-notice";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -1074,6 +1075,7 @@ function WelcomeBadgesSkeleton({ count = 3 }: { count?: number }) {
 
 function WelcomeCard({ tab }: { tab: Tab }) {
 	useModel(store);
+	useModel(tab);
 	const info = store.agent(tab.agent);
 	const [has, setHas] = useState<AgentDetail>();
 	// Whether the detail was asked for and answered (or refused), so the badges' places are held until then.
@@ -1103,17 +1105,39 @@ function WelcomeCard({ tab }: { tab: Tab }) {
 	const counts: Array<[string, number]> = h ? [["skill", h.skills.length], ["event source", h.sources.length], ["schedule", h.schedules.length], ["MCP server", h.servers.length], ["conversation", h.conversations.length]] : [];
 	return (
 		<Empty data-quote-source="welcome">
-			<EmptyHeader>
+			<EmptyHeader className="w-full max-w-lg">
 				<EmptyMedia>
 					<AgentAvatar agent={{ id: tab.agent, color: info?.color, initials: info?.initials, main: info?.main }} size="lg" />
 				</EmptyMedia>
 				<EmptyTitle>
-					<h1 data-slot="welcome-name">{tab.agent}</h1>
+					{tab.isDraft ? (
+						<h1 data-slot="welcome-name">
+							<AgentPicker
+								agents={store.agents}
+								scope={[tab.agent]}
+								onPick={(next) => next[0] && store.setDraftAgent(tab, next[0])}
+								showActivity={false}
+								multiple={false}
+								showNewAgent={false}
+								side="bottom"
+								align="center"
+								tooltip="Switch agent before sending the first message"
+								trigger={
+									<Button variant="ghost" size="sm" data-control="agent" aria-label={`Agent: ${tab.agent}. Click to switch agent`}>
+										<span>{tab.agent}</span>
+										<ChevronDownIcon data-icon="inline-end" />
+									</Button>
+								}
+							/>
+						</h1>
+					) : (
+						<h1 data-slot="welcome-name">{tab.agent}</h1>
+					)}
 				</EmptyTitle>
 				{/* A long path is broken where the line ends, not pushed out of it. */}
 				<EmptyDescription className="wrap-anywhere">{info?.description || "One of your agents."}</EmptyDescription>
 			</EmptyHeader>
-			<EmptyContent>
+			<EmptyContent className="max-w-2xl">
 				<div className="flex flex-wrap justify-center gap-1.5">
 					{info ? <AgentFacts agent={{ ...info, model: store.modelOf(tab), thinking: store.thinkingOf(tab), mode: store.modeOf(tab) }} mainId={store.agents.find((a) => a.main)?.id} pick={{ model: () => void store.pickModel(tab), reasoning: () => void store.pickReasoning(tab), mode: () => void store.pickMode(tab) }} /> : null}
 					{asked === tab.agent ? counts.filter(([, n]) => n > 0).map(([what, n]) => <Badge variant="outline" key={what}><b>{n}</b>{n === 1 ? what : `${what}s`}</Badge>) : <WelcomeBadgesSkeleton count={2} />}
@@ -1128,9 +1152,9 @@ function WelcomeCard({ tab }: { tab: Tab }) {
 						onSetup={!tab.model && info?.ownModel && store.agents.some((a) => !a.modelProblem) ? () => void store.useDefaultModel(tab.agent) : () => store.openModelSetup(tab.agent)}
 					/>
 				) : null}
-				{/* The way on to what the card only names: the agent's own page, where its model, mode, tools and instructions are changed. */}
-				<Button variant="outline" size="sm" data-slot="agent-settings" onClick={() => store.openSettings("agents", tab.agent)}><SettingsIcon data-icon="inline-start" />Agent settings</Button>
 			</EmptyContent>
+			{/* The way on to what the card only names: the agent's own page, where its model, mode, tools and instructions are changed. */}
+			<Button variant="outline" size="sm" data-slot="agent-settings" onClick={() => store.openSettings("agents", tab.agent)}><SettingsIcon data-icon="inline-start" />Agent settings</Button>
 		</Empty>
 	);
 }
@@ -2028,7 +2052,7 @@ export function Conversation({ tab }: { tab: Tab }) {
 					{chat ? <ScrollMemory tab={tab} root={scroller} initial={savedScroll} /> : null}
 				</MessageScrollerProvider>
 			)}
-			<div className="flex min-h-0 flex-col px-4 pb-4">
+			<div className="flex min-h-0 flex-col px-4 pb-2">
 				<div className="relative mx-auto flex min-h-0 w-full max-w-3xl flex-col gap-2">
 					{/* What is asked comes first (a sign-in's choice, then the agent's questions); pine's own step in "Onboarding" is there when nothing is. */}
 					<QuestionCardHost.Provider value={slot}>

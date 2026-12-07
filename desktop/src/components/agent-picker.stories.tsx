@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, fn, waitFor, within } from "storybook/test";
-import { PaletteIcon, PencilLineIcon } from "lucide-react";
+import { ChevronDownIcon, PaletteIcon, PencilLineIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { CommandGroup, CommandItem } from "@/components/ui/command";
 import { SidebarMenu, SidebarMenuItem, SidebarProvider } from "@/components/ui/sidebar";
 import { toggledIn } from "../lenses.ts";
@@ -47,7 +48,7 @@ function Held(args: Parameters<typeof Picker>[0]) {
 		<SidebarProvider className="min-h-0 w-64">
 			<SidebarMenu>
 				<SidebarMenuItem>
-					<Picker {...args} scope={scope} onPick={(to) => (args.onPick(to), setScope(to))} onToggle={(id) => (args.onToggle(id), setScope(toggledIn(scope, id)))} />
+					<Picker {...args} scope={scope} onPick={(to) => (args.onPick(to), setScope(to))} onToggle={(id) => (args.onToggle?.(id), setScope(toggledIn(scope, id)))} />
 				</SidebarMenuItem>
 			</SidebarMenu>
 		</SidebarProvider>
@@ -97,16 +98,16 @@ export const AgentPickerOpen: Story = {
 	},
 };
 
-/** The trailing button adds an agent and leaves the picker open; ⌘Return takes the highlighted one away again. */
+/** ⌘-click adds an agent and leaves the picker open; ⌘Return takes the highlighted one away again. */
 export const AgentPickerToggle: Story = {
 	args: { scope: ["main"], standing: STANDING },
 	play: async ({ canvas, userEvent, args }) => {
 		await userEvent.click(canvas.getByRole("button", { name: /Pick others/ }));
 		const body = within(document.body);
-		// The button shows on the row the pointer is over.
 		const coder = await body.findByRole("option", { name: /coder/ });
-		await userEvent.hover(coder);
-		await userEvent.click(within(coder).getByRole("button", { name: "Add coder" }));
+		await userEvent.keyboard("{Meta>}");
+		await userEvent.click(coder);
+		await userEvent.keyboard("{/Meta}");
 		await expect(args.onToggle).toHaveBeenCalledWith("coder");
 		await expect(args.onPick).not.toHaveBeenCalled();
 		await waitFor(() => expect(document.querySelector("[data-slot=agent-option][data-agent=coder]")).toHaveAttribute("data-checked", "true"));
@@ -130,5 +131,41 @@ export const AgentPickerMany: Story = {
 		await expect(document.querySelector("[data-action=new-agent]")).not.toBeNull();
 		await userEvent.keyboard("5");
 		await waitFor(() => expect(scrollbar()).toBeNull());
+	},
+};
+
+/** Single-select mode (used on the draft welcome card): mutualized Popover > Command with search, without multi-select. */
+export const AgentPickerSingleMenu: Story = {
+	args: {
+		agents: AGENTS,
+		scope: ["scout"],
+		showActivity: false,
+		multiple: false,
+		showNewAgent: false,
+	},
+	render: (args) => {
+		const [scope, setScope] = useState(args.scope);
+		const current = scope[0] ?? "main";
+		return (
+			<Picker
+				{...args}
+				scope={scope}
+				onPick={(to) => (args.onPick(to), setScope(to))}
+				trigger={
+					<Button variant="ghost" size="sm" data-control="agent" aria-label={`Agent: ${current}. Click to switch agent`}>
+						<span>{current}</span>
+						<ChevronDownIcon data-icon="inline-end" />
+					</Button>
+				}
+			/>
+		);
+	},
+	play: async ({ canvas, userEvent, args }) => {
+		await userEvent.click(canvas.getByRole("button", { name: /Agent: scout/ }));
+		const body = within(document.body);
+		await body.findByRole("combobox");
+		const coder = await body.findByRole("option", { name: /coder/ });
+		await userEvent.click(coder);
+		await expect(args.onPick).toHaveBeenCalledWith(["coder"]);
 	},
 };

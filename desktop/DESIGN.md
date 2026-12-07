@@ -191,7 +191,7 @@ changes them everywhere at once.
 | A click on a line with a chevron (an agent, a folder, a worktree, a group, a title) | It folds what is under it. It never opens or starts anything |
 | An agent with only its own conversation | One line, without a chevron: there is nothing to fold, so the line is that conversation and a click opens it |
 | A click on a row | It opens that conversation, or that automation |
-| A plus | A new conversation in that place: with that agent, in that group, in that folder (on a git repository folder, with an "As worktree" option checked by default per Settings > General; never "add to") |
+| A plus | A new conversation draft in that place: with that agent, in that group, or in that folder (in a git repository, defaults to a worktree per Settings > General and switches between Local and Worktree right in the draft's footer bar; never "add to") |
 | More (`⋯`), shown with the pointer or the keyboard on a line or a row | That thing's menu, and the same menu as its right click. Nothing is reachable by right click alone |
 | A thing's menu | The same wherever the thing shows (an agent on its line, in the picker, as the picker), and never missing in one grouping or scope |
 | A star | Pinned by the owner. Nothing else carries one |
@@ -199,7 +199,7 @@ changes them everywhere at once.
 | A drag (a conversation, the selection, a group by its line) | Moves what is held to where it is dropped: into a group, out of one, onto Pinned, to another agent (which asks first). A place that takes it shows the stock ring while it is over it, the list scrolls along at its edges, and what a drag does the menu does too |
 | The tab in front | The side bar shows it: its agent, its row unfolded, highlighted and in sight. The list never moves for what is already in sight, nor under a click in the list itself |
 | Pinned, the first section | The pinned conversations, in every grouping. A way to them: the list below is complete, and pinning takes a conversation from nowhere |
-| With whom something is started, where the place does not say | With the one agent shown; else a menu of the agents, at the button or as a submenu of the item. Never a dialog, and never an agent the owner cannot see. A dialog is only for what is typed (a name) or confirmed |
+| With whom something is started, where the place does not say | Opens the unified draft screen (defaulting to the one agent shown, else the active agent or main, switchable on the empty screen before sending) or the automation form dialog directly with its agent selector inside |
 | An option of a menu | Offered only where it does something: no way to group by what there is one of |
 | How the list is shown (the agents shown, grouping, order, filters), a fold, a pin, a name the owner gave | Kept with the window: the side bar comes back as it was left. What is not at its default lights the menu's button, and Reset to defaults undoes it |
 | The order (Sort by) | One for the whole list, in every grouping. Nothing has an order of its own |

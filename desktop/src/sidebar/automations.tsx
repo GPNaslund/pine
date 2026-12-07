@@ -1,6 +1,7 @@
 import { ClockIcon, FolderIcon, type LucideIcon, MailIcon, RadarIcon, RssIcon, SendIcon, WaypointsIcon, ZapIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { SidebarGroup, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { contextMenu, type MenuEntry } from "@/components/page-menu";
 import { StatusMark } from "@/components/status-mark";
@@ -10,7 +11,7 @@ import { store, useModel } from "../model.ts";
 import { ago, oneLine, shortAgo, until } from "../text.ts";
 import { changed, goTo, LISTS, openThing, routeSaid, sourcePlace, whenShort } from "../things.ts";
 import { useLoad } from "../use-load.ts";
-import { AddButton, AddMenu, ForAgent } from "./add-menu.tsx";
+import { AddButton, LensNewMenu, oneAgent } from "./add-menu.tsx";
 import { ConversationsSkeleton, EntryRows, LensEmpty } from "./rows.tsx";
 import { AgentLabel, LensSection } from "./section.tsx";
 
@@ -49,12 +50,22 @@ export function automationsEmpty() {
 	return { empty, unfilteredEmpty };
 }
 
-function AutomationItems() {
+export function AutomationItems() {
+	const defaultAgent = () => oneAgent()?.id;
 	return (
 		<>
-			<ForAgent action="source" icon={RadarIcon} label="New source" asks every onPick={(agent) => openThing({ kind: "source", agent })} />
-			<ForAgent action="schedule" icon={ClockIcon} label="New schedule" asks every onPick={(agent) => openThing({ kind: "schedule", agent })} />
-			<ForAgent action="route" icon={WaypointsIcon} label="New route" asks every onPick={(agent) => openThing({ kind: "route", agent })} />
+			<DropdownMenuItem data-lens-action="source" onClick={() => openThing({ kind: "source", defaultAgent: defaultAgent() })}>
+				<RadarIcon />
+				New source
+			</DropdownMenuItem>
+			<DropdownMenuItem data-lens-action="schedule" onClick={() => openThing({ kind: "schedule", defaultAgent: defaultAgent() })}>
+				<ClockIcon />
+				New schedule
+			</DropdownMenuItem>
+			<DropdownMenuItem data-lens-action="route" onClick={() => openThing({ kind: "route", defaultAgent: defaultAgent() })}>
+				<WaypointsIcon />
+				New route
+			</DropdownMenuItem>
 		</>
 	);
 }
@@ -63,9 +74,9 @@ const NewAutomationButton = () => <AddButton action="new-automation" label="New 
 
 export function AutomationsNew() {
 	return (
-		<AddMenu label="New automation">
+		<LensNewMenu label="New automation" disabled={store.loadingWorkspace}>
 			<AutomationItems />
-		</AddMenu>
+		</LensNewMenu>
 	);
 }
 

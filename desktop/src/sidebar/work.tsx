@@ -1,6 +1,7 @@
 import { ClipboardListIcon, ListChecksIcon, type LucideIcon, TargetIcon, UsersIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { SidebarGroup, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { contextMenu, type MenuEntry } from "@/components/page-menu";
 import { StatusMark } from "@/components/status-mark";
@@ -11,7 +12,7 @@ import { store, useModel, WORK } from "../model.ts";
 import type { Standing } from "../standing.ts";
 import { oneLine, plural } from "../text.ts";
 import { useLoad } from "../use-load.ts";
-import { AddButton, AddMenu, ForAgent } from "./add-menu.tsx";
+import { AddButton, LensNewMenu } from "./add-menu.tsx";
 import { ConversationsSkeleton, LensEmpty } from "./rows.tsx";
 import { AgentLabel, LensSection } from "./section.tsx";
 
@@ -36,34 +37,21 @@ export function workEmpty() {
 	return { empty, unfilteredEmpty };
 }
 
-async function startLoop(kind: "goal" | "swarm", agent?: string) {
-	const id = agent ?? (await store.whichAgent(`New ${kind} with`));
-	if (!id) return;
-	const placeholder = kind === "goal" ? "What should the agent achieve? It works until a judge says the goal is met" : "What job should sub-agents split and verify?";
-	const objective = await store.pick({ title: `New ${kind} for ${id}`, items: [], free: true, placeholder });
-	if (!objective?.trim()) return;
-	await store.newConversation(id);
-	if (store.active?.kind === "chat") await (kind === "goal" ? store.setGoal(store.active, objective.trim()) : store.setSwarm(store.active, objective.trim()));
-	WORK.touch();
-}
-
-async function startBoardTask(agent?: string) {
-	const id = agent ?? (await store.whichAgent("New board task for"));
-	if (!id) return;
-	const text = await store.pick({ title: `New board task for ${id}`, items: [], free: true, placeholder: "First task for the board" });
-	if (!text?.trim()) return;
-	const posted = await store.attempt(() => api.boardPost({ agent: id, session: "main" }, text.trim()));
-	if (!posted) return;
-	WORK.touch();
-	await store.openBoard({ id: posted.board, scope: "local", agent: id, session: "main", name: "", counts: { open: 1, taken: 0, done: 0, failed: 0, blocked: 0, notes: 0 } });
-}
-
-function WorkItems() {
+export function WorkItems() {
 	return (
 		<>
-			<ForAgent action="goal" icon={TargetIcon} label="New goal" asks onPick={(agent) => void startLoop("goal", agent)} />
-			<ForAgent action="swarm" icon={UsersIcon} label="New swarm" asks onPick={(agent) => void startLoop("swarm", agent)} />
-			<ForAgent action="board-task" icon={ClipboardListIcon} label="New board task" asks onPick={(agent) => void startBoardTask(agent)} />
+			<DropdownMenuItem data-work-action="goal" onClick={() => void store.openGoalDraft()}>
+				<TargetIcon />
+				New goal
+			</DropdownMenuItem>
+			<DropdownMenuItem data-work-action="swarm" onClick={() => void store.openSwarmDraft()}>
+				<UsersIcon />
+				New swarm
+			</DropdownMenuItem>
+			<DropdownMenuItem data-work-action="board-task" onClick={() => void store.openBoardTaskDraft()}>
+				<ClipboardListIcon />
+				New board task
+			</DropdownMenuItem>
 		</>
 	);
 }
@@ -72,9 +60,9 @@ const NewWorkButton = () => <AddButton action="new-work" label="New work"><WorkI
 
 export function WorkNew() {
 	return (
-		<AddMenu label="New work">
+		<LensNewMenu label="New work" disabled={store.loadingWorkspace}>
 			<WorkItems />
-		</AddMenu>
+		</LensNewMenu>
 	);
 }
 
