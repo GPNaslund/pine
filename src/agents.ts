@@ -2919,10 +2919,21 @@ export class AgentManager {
 	// when it has not been used for cleanup.conversationDays (the agent's own, else pine's). Pinned ones, ones open in a tab, ones
 	// subscribed to something and each agent's main conversation stay.
 
+	/** A key with "~" that exists, as it is: pine made it (sessionKey turns "~" into "_"), no name can. */
+	private kept(agentId: string, name: string): string | undefined {
+		return name.includes("~") && this.tasks.sessions(agentId).some((s) => s.session === name) ? name : undefined;
+	}
+
+	/** A conversation's key to read it, close its tab or remove it. Nothing runs or is set up under a "~" key by its name. */
+	existingKey(name: string, agentId: string): string {
+		return this.kept(agentId, cleanName(name)) ?? this.conversationKey(name, agentId);
+	}
+
 	/** The session keys a conversation's name stands for: its own and the one outside content is handled in. */
-	private keysOf(session: string): string[] {
-		if (session.endsWith("~u")) return [`${sessionKey(session.slice(0, -2))}~u`];
-		return [sessionKey(session), `${sessionKey(session)}~u`];
+	private keysOf(agentId: string, session: string): string[] {
+		if (session.endsWith("~u")) return [`${this.kept(agentId, session.slice(0, -2)) ?? sessionKey(session.slice(0, -2))}~u`];
+		const key = this.kept(agentId, session) ?? sessionKey(session);
+		return [key, `${key}~u`];
 	}
 
 	private pinned(): string[] {
@@ -3258,7 +3269,7 @@ export class AgentManager {
 	async removeGroup(agentId: string, wanted: string): Promise<{ group: string; removed: string[]; kept: string[]; unsubscribed: string[]; sources: string[]; servers: string[]; worktrees: string[] }> {
 		const name = this.groupNamed(agentId, wanted);
 		const members = this.groupMembers(agentId, name);
-		const busy = members.filter((m) => this.keysOf(m).some((k) => this.lives.get(`${agentId}:${k}`)?.current));
+		const busy = members.filter((m) => this.keysOf(agentId, m).some((k) => this.lives.get(`${agentId}:${k}`)?.current));
 		if (busy.length) throw new Error(`${busy.join(", ")} ${busy.length === 1 ? "is" : "are"} working; stop ${busy.length === 1 ? "it" : "them"} first, then remove the group`);
 		const out = { group: name, removed: [] as string[], kept: [] as string[], unsubscribed: [] as string[], sources: [] as string[], servers: [] as string[], worktrees: [] as string[] };
 		for (const m of members) {
@@ -3360,7 +3371,7 @@ export class AgentManager {
 	said(agentId: string, name: string, last = 10, before?: number): { session: string; total: number; entries: Array<{ n: number; kind: "message" | "answer"; text: string; tools: string[] }>; outside?: string } {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`there is no agent "${agentId}". Agents: ${Object.keys(this.cfg.agents).join(", ")}`);
-		const session = this.conversationKey(name);
+		const session = this.existingKey(name, agentId);
 		const dir = path.join(agent.dir, "sessions", session);
 		const all: Array<{ kind: "message" | "answer"; text: string; tools: string[] }> = [];
 		for (const m of this.readBranchMessages(dir)) {
@@ -3414,9 +3425,9 @@ export class AgentManager {
 	 */
 	async showTab(agentId: string, name: string, open: boolean): Promise<{ changed: boolean; unsubscribed: string[] }> {
 		if (!this.cfg.agents[agentId]) throw new Error(`unknown agent "${agentId}"`);
-		const session = sessionKey(name);
+		const session = this.kept(agentId, name) ?? sessionKey(name);
 		const ui = this.uiTabs();
-		const at = ui.tabs.findIndex((t) => t.agent === agentId && sessionKey(t.session) === session);
+		const at = ui.tabs.findIndex((t) => t.agent === agentId && (t.session === session || sessionKey(t.session) === session));
 		if (open) {
 			if (at >= 0) return { changed: false, unsubscribed: [] };
 			// At the end, and the tab the owner is in stays the one they are in.
@@ -3436,7 +3447,7 @@ export class AgentManager {
 	async removeSession(agentId: string, session: string): Promise<{ removed: boolean; unsubscribed: string[]; sources: string[]; servers: string[]; worktree?: string }> {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
-		const keys = this.keysOf(session);
+		const keys = this.keysOf(agentId, session);
 		for (const key of keys) if (this.lives.get(`${agentId}:${key}`)?.current) throw new Error(`the conversation ${session} of ${agentId} is working; stop it first`);
 		const own = !session.endsWith("~u");
 		const unsubscribed = own ? ((await this.sources?.closeSession(agentId, keys[0])) ?? []) : [];
@@ -3563,7 +3574,7 @@ export class AgentManager {
 		for (let i = 0; i < 50 && working(); i++) await sleep(100);
 		if (working()) throw new Error(`${agentId} is still working and did not stop. Try again in a moment`);
 		const unsubscribed: string[] = [];
-		for (const c of this.conversations(agentId)) if (this.keysOf(c.session)[0] !== "main") unsubscribed.push(...(await this.removeSession(agentId, c.session)).unsubscribed);
+		for (const c of this.conversations(agentId)) if (this.keysOf(agentId, c.session)[0] !== "main") unsubscribed.push(...(await this.removeSession(agentId, c.session)).unsubscribed);
 		// Then what the agent has as such, in its main conversation.
 		unsubscribed.push(...((await this.sources?.closeSession(agentId, "main")) ?? []));
 		for (const name of Object.keys(agent.sources)) await this.sources?.remove(agentId, name);
@@ -3611,7 +3622,7 @@ export class AgentManager {
 		if ([...this.running.values()].some((r) => r.task.agent === from) || open.some((t) => t.agent === from) || [...this.creating.keys(), ...this.lanes.keys()].some(ours) || this.goals.judgingFor(from)) throw new Error(`${from} is working; rename it when it is done`);
 		const waiting = open.filter((t) => t.meta.notify?.agent === from).map((t) => t.agent);
 		if (waiting.length) throw new Error(`${[...new Set(waiting)].join(", ")} ${waiting.length === 1 ? "is" : "are"} working on something for ${from}; rename it when that is done`);
-		const keys = [...new Set(["main", ...this.conversations(from).map((c) => this.keysOf(c.session)[0])])].flatMap((k) => [`${from}:${k}`, `${from}:${k}~u`]);
+		const keys = [...new Set(["main", ...this.conversations(from).map((c) => this.keysOf(from, c.session)[0])])].flatMap((k) => [`${from}:${k}`, `${from}:${k}~u`]);
 		if (keys.some((k) => this.programs.list(k).length || this.programs.running(k).length)) throw new Error(`${from} left programs running in a conversation; stop them first (they are listed beside it), then rename it`);
 		for (const live of [...this.lives.values()]) if (live.agent.id === from) await this.dispose(live);
 		await this.sources?.detach(from);
@@ -3910,8 +3921,9 @@ export class AgentManager {
 		if (!target) throw new Error(`unknown agent "${toAgent}"`);
 		if (agentId === toAgent) throw new Error(`that conversation is with ${toAgent} already`);
 		if (session.endsWith("~u")) throw new Error("this conversation holds what came from outside and stays where it is");
+		if (session.includes("~")) throw new Error("this thread is held to a stricter mode and stays where it is; remove it, or go on with it through delegate");
 		const from = sessionKey(session);
-		for (const key of this.keysOf(session)) if (this.lives.get(`${agentId}:${key}`)?.current) throw new Error(`the conversation ${from} of ${agentId} is working; move it when it is done`);
+		for (const key of this.keysOf(agentId, session)) if (this.lives.get(`${agentId}:${key}`)?.current) throw new Error(`the conversation ${from} of ${agentId} is working; move it when it is done`);
 		if (this.worktreeOf(agentId, from)) throw new Error(`the conversation ${from} works in a worktree of ${agentId}'s; merge or discard the worktree first`);
 		const rows = this.tasks.list({ agent: agentId, session: from, limit: 1000 }).reverse();
 		if (rows.some((t) => t.status === "pending" || t.status === "running")) throw new Error(`the conversation ${from} of ${agentId} still has work to do; move it when it is done`);

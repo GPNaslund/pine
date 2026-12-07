@@ -3039,10 +3039,10 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 		};
 		const named = (v: unknown, a: AgentConfig): string => {
 			if (typeof v !== "string" || !v.trim()) throw new Error('give "name": the conversation\'s name, as the conversations list has it');
-			return manager.conversationKey(v, a.id);
+			return manager.existingKey(v, a.id);
 		};
 		const of = (a: AgentConfig) => (a.id === agent.id ? "yours" : `of ${a.id}`);
-		const tabOn = (a: AgentConfig, key: string) => manager.uiTabs().tabs.some((t) => t.agent === a.id && manager.conversationKey(t.session) === key);
+		const tabOn = (a: AgentConfig, key: string) => manager.uiTabs().tabs.some((t) => t.agent === a.id && manager.existingKey(t.session, a.id) === key);
 		/** The conversation as the list has it; one that only has a tab so far has nothing said in it. */
 		const lookUp = (a: AgentConfig, key: string) => {
 			const all = manager.conversations(a.id);
@@ -3093,7 +3093,7 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 							return `- ${label}${a.id === agent.id && c.session === mine ? " (the one you are in)" : ""}: ${bits.filter(Boolean).join(" · ")}`;
 						});
 						// A tab that was opened and nothing said in it yet.
-						for (const t of manager.uiTabs().tabs) if (t.agent === a.id && !list.some((c) => c.session === manager.conversationKey(t.session))) rows.push(`- ${manager.conversationKey(t.session)}: open in a tab · nothing said in it yet`);
+						for (const t of manager.uiTabs().tabs) if (t.agent === a.id && !list.some((c) => c.session === manager.existingKey(t.session, a.id))) rows.push(`- ${manager.existingKey(t.session, a.id)}: open in a tab · nothing said in it yet`);
 						count += rows.length;
 						const groups = manager.groupList(a.id).groups;
 						const grouped = groups.length ? `\n  groups: ${groups.map((g) => `${g.name} (${g.conversations})`).join(", ")}` : "";
@@ -3144,6 +3144,8 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 					const a = whoseVisible(p.agent);
 					const key = named(p.name, a);
 					if (key.endsWith("~u")) throw new Error(`"${key}" holds what outside content started. It cannot be messaged with ask_conversation; use read_conversation to look at it.`);
+					// A run held to a stricter mode is kept under "~<mode>", which no name makes: a message sent there would start a new conversation beside it.
+					if (key.includes("~")) throw new Error(`"${key}" is a thread held to a stricter mode. It cannot be messaged with ask_conversation; use delegate with its thread name to go on with it, or read_conversation to look at it.`);
 					const mine = here();
 					if (a.id === agent.id && key === mine) throw new Error("that is the conversation you are in right now; answer directly instead of messaging yourself.");
 					const target = lookUp(a, key);
@@ -3224,6 +3226,8 @@ ${found.description}`, `this takes away something ${found.scope === "global" ? "
 						const inIt = a.id === agent.id && key === here();
 						// Everything that stands in the way is said before anything is changed.
 						if (p.tab !== true) lookUp(a, key);
+						// A run held to a stricter mode ("~safe") is looked at, its tab closed, or removed; nothing else is done to it by name.
+						if (key.includes("~") && !key.endsWith("~u") && (p.tab === true || rename || group !== undefined || typeof p.pinned === "boolean")) throw new Error(`"${key}" is a thread held to a stricter mode: read it, close its tab (tab: false) or remove it; it is not renamed, pinned, grouped or opened by name.`);
 						if (p.tab === true && key.endsWith("~u")) throw new Error(`"${key}" holds what outside content started. It is read, not opened as a tab: read_conversation shows what is in it.`);
 						if (p.tab === false && inIt) throw new Error("This is the conversation you are in, and the tab is your owner's to close (/close).");
 						const from = group !== undefined ? manager.conversations(a.id).find((c) => c.session === key)?.branch?.from : undefined;
