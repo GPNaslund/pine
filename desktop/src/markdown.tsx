@@ -33,13 +33,13 @@ export { CLEAN };
 import type { HighlightResult } from "@streamdown/code";
 import { defaultComponents, Streamdown, useIsCodeFenceIncomplete, type Components, type ControlsConfig, type ExtraProps } from "streamdown";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockLine, CodeBlockTitle } from "@/components/ui/code-block";
+import { ImageLightboxTrigger } from "@/components/image-lightbox";
 import { DiffBlock } from "@/components/diff-block";
 import { MermaidBlock } from "@/components/mermaid-block";
 import { PINE_CODE_THEME } from "@/lib/code-theme";
 import { isMermaidLanguage, looksLikeMermaid } from "@/lib/mermaid-safe";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Kbd } from "@/components/ui/kbd";
 import { ScrollContent } from "@/components/scroll-content";
@@ -221,17 +221,9 @@ export const MEDIA = {
 	cap: "mt-1 block text-xs text-faint",
 };
 
-/** Clickable image that opens enlarged in a lightbox dialog. */
+/** Clickable image that opens enlarged in a zoomable lightbox dialog. */
 export function ImageLightbox({ src, alt = "", ariaLabel, draggable }: { src: string; alt?: string; ariaLabel?: string; draggable?: boolean }) {
-	return (
-		<Dialog>
-			<DialogTrigger nativeButton={false} aria-label={ariaLabel} render={<img className={MEDIA.image} src={src} alt={alt} draggable={draggable} onContextMenu={onMediaContextMenu("image", src)} />} />
-			<DialogContent showCloseButton={false} className="flex max-h-11/12 w-auto max-w-11/12 flex-col items-center sm:max-w-11/12">
-				<DialogTitle className="sr-only">Enlarged picture</DialogTitle>
-				<DialogClose nativeButton={false} aria-label="Close the picture" render={<img src={src} alt="" className="min-h-0 max-w-full rounded-md object-contain" onContextMenu={onMediaContextMenu("image", src)} />} />
-			</DialogContent>
-		</Dialog>
-	);
+	return <ImageLightboxTrigger src={src} alt={alt} ariaLabel={ariaLabel} draggable={draggable} imageClassName={MEDIA.image} onContextMenu={onMediaContextMenu("image", src)} />;
 }
 
 function Player({ kind, src, alt, sound }: { kind: "image" | "video" | "audio"; src: string; alt: string; sound?: { id?: string; name: string; bytes: () => Promise<ArrayBuffer>; auto?: Heard } }) {
