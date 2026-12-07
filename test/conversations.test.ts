@@ -657,12 +657,24 @@ test("conversations: a ~safe thread is read, closed and removed by its key; othe
 	assert.match(out[0], /stricter/);
 	out = await main(call("set_conversation", { agent: "helper", name: key, rename: "Okapi talk" }), call("set_conversation", { agent: "helper", name: key, pinned: true }), call("set_conversation", { agent: "helper", name: key, group: "zoo" }), call("set_conversation", { agent: "helper", name: key, tab: true }));
 	for (const o of out) assert.match(o, /stricter/);
+	// Direct AgentManager calls (used by the control API / UIs) refuse too and leave state untouched.
+	await assert.rejects(h.pine.agents.renameSession("helper", key, "Okapi talk"), /stricter/);
+	assert.throws(() => h.pine.agents.pinSession("helper", key, true), /stricter/);
+	assert.throws(() => h.pine.agents.setGroup("helper", key, "zoo"), /stricter/);
+	await assert.rejects(h.pine.agents.branchSession("helper", key), /stricter/);
+	await assert.rejects(h.pine.agents.showTab("helper", key, true), /stricter/);
 	await assert.rejects(h.pine.agents.moveSession("helper", key, "main"), /stricter/);
 	assert.deepEqual(h.pine.agents.conversations("helper").map((c: any) => [c.session, c.name, c.pinned, c.group]), [[key, undefined, false, undefined]], "nothing changed");
 	assert.deepEqual(list(), [key], "and nothing new beside it");
 
+	// Closing a tab with the sanitized "_safe" name does not close the "~safe" tab.
+	h.pine.agents.saveUiTabs([{ agent: "main", session: "main" }, { agent: "helper", session: key }, { agent: "helper", session: "thread-okapi_safe" }], 0);
+	assert.equal((await h.pine.agents.showTab("helper", "thread-okapi_safe", false)).changed, true);
+	assert.deepEqual(h.pine.agents.uiTabs().tabs.map((x: any) => `${x.agent}:${x.session}`), ["main:main", `helper:${key}`]);
+	assert.equal((await h.pine.agents.showTab("helper", "thread-okapi_safe", false)).changed, false);
+	assert.deepEqual(h.pine.agents.uiTabs().tabs.map((x: any) => `${x.agent}:${x.session}`), ["main:main", `helper:${key}`]);
+
 	// Its tab closed, and removed, by the tools.
-	h.pine.agents.saveUiTabs([{ agent: "main", session: "main" }, { agent: "helper", session: key }], 0);
 	await main(call("set_conversation", { agent: "helper", name: key, tab: false }));
 	assert.deepEqual(h.pine.agents.uiTabs().tabs.map((x: any) => `${x.agent}:${x.session}`), ["main:main"]);
 	await main(call("remove_conversation", { agent: "helper", name: key }));

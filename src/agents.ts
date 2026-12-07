@@ -3137,6 +3137,7 @@ export class AgentManager {
 	/** Pin a conversation, so that it stays however long it is not used, or take the pin off. */
 	pinSession(agentId: string, session: string, on: boolean): boolean {
 		if (!this.cfg.agents[agentId]) throw new Error(`unknown agent "${agentId}"`);
+		if (session.includes("~") && !session.endsWith("~u")) throw new Error("this thread is held to a stricter mode and cannot be pinned");
 		const key = `${agentId}:${session}`;
 		const was = this.pinned();
 		this.kv.set("conversations:pinned", [...was.filter((x) => x !== key), ...(on ? [key] : [])]);
@@ -3218,6 +3219,7 @@ export class AgentManager {
 	setGroup(agentId: string, session: string, wanted: string | null | undefined): { session: string; group?: string; moved: string[] } {
 		if (!this.cfg.agents[agentId]) throw new Error(`unknown agent "${agentId}"`);
 		if (session.endsWith("~u")) throw new Error("this conversation holds what came from outside and is where the conversation it belongs to is; move that one");
+		if (session.includes("~")) throw new Error("this thread is held to a stricter mode and cannot be put into a group");
 		const key = sessionKey(session.trim());
 		const list = this.conversations(agentId);
 		const known = key === "main" || list.some((c) => c.session === key) || this.uiTabs().tabs.some((t) => t.agent === agentId && sessionKey(t.session) === key);
@@ -3426,8 +3428,11 @@ export class AgentManager {
 	async showTab(agentId: string, name: string, open: boolean): Promise<{ changed: boolean; unsubscribed: string[] }> {
 		if (!this.cfg.agents[agentId]) throw new Error(`unknown agent "${agentId}"`);
 		const session = this.kept(agentId, name) ?? sessionKey(name);
+		if (open && session.endsWith("~u")) throw new Error("this conversation holds what came from outside and cannot be opened as a tab");
+		if (open && session.includes("~")) throw new Error("this thread is held to a stricter mode and cannot be opened as a tab by name");
 		const ui = this.uiTabs();
-		const at = ui.tabs.findIndex((t) => t.agent === agentId && (t.session === session || sessionKey(t.session) === session));
+		const exact = ui.tabs.findIndex((t) => t.agent === agentId && t.session === session);
+		const at = exact >= 0 ? exact : ui.tabs.findIndex((t) => t.agent === agentId && !t.session.includes("~") && sessionKey(t.session) === session);
 		if (open) {
 			if (at >= 0) return { changed: false, unsubscribed: [] };
 			// At the end, and the tab the owner is in stays the one they are in.
@@ -3672,6 +3677,7 @@ export class AgentManager {
 		// this conversation's own key keeps it ("Login fix 🔐" to "Login fix 🔓" stays Login_fix), never a hashed one.
 		const other = this.namedKeys(agentId, name).find((k) => k !== a && !k.startsWith("thread-"));
 		if (from.endsWith("~u")) throw new Error("this conversation holds what came from outside and cannot be renamed");
+		if (from.includes("~")) throw new Error("this thread is held to a stricter mode and cannot be renamed");
 		if (a === "main") {
 			// Keep the internal key "main" so agent-scoped subscriptions, schedules and routes stay wired;
 			// store the display name in kv (`name:<agent>:main`).
@@ -3827,6 +3833,7 @@ export class AgentManager {
 		const agent = this.cfg.agents[agentId];
 		if (!agent) throw new Error(`unknown agent "${agentId}"`);
 		if (session.endsWith("~u")) throw new Error("this conversation holds what came from outside; branch the conversation it belongs to");
+		if (session.includes("~")) throw new Error("this thread is held to a stricter mode and cannot be branched");
 		const from = sessionKey(session);
 		if (this.lives.get(`${agentId}:${from}`)?.current) throw new Error(`the conversation ${from} of ${agentId} is working; branch it when it is done`);
 		const rows = this.tasks.list({ agent: agentId, session: from, limit: 1000 }).reverse();
