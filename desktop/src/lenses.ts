@@ -5,13 +5,13 @@ import { DEFAULT_LENS, isLens, LENSES, type Lens } from "../electron/window-layo
 export { DEFAULT_LENS, isLens, LENSES, type Lens };
 
 export const LENS_LABEL: Record<Lens, string> = {
-	all: "Agents",
+	all: "Conversations",
 	work: "Work",
 	automations: "Automations",
 };
 
 export const LENS_ABOUT: Record<Lens, string> = {
-	all: "Your agents and their conversations",
+	all: "Conversations by agent, folder or time",
 	work: "Boards, step lists, goals and swarms",
 	automations: "Sources, schedules and routes, and the conversations they wake",
 };

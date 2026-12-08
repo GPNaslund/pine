@@ -118,7 +118,7 @@ filters persist per window separately for All agents and each single agent):
 
 | Lens | Contents | Group by | Filters | Primary action |
 |---|---|---|---|---|
-| `Agents` | Agents and their conversations (default) | `Agent` (default; `Folder` when 1 agent), `Folder`, `Time`, `None` | `Unread`, `Working`, `Pinned` | `New conversation` (`⌘T`): lazy draft tab (asks which agent first when several are shown) |
+| `Conversations` | Conversations by agent, folder, or time (default) | `Agent` (default; `Folder` when 1 agent), `Folder`, `Time`, `None` | `Unread`, `Working`, `Pinned` | `New conversation` (`⌘T`): lazy draft tab (asks which agent first when several are shown) |
 | `Work` | Boards, step lists (`todos`), goals, and swarms | `Kind` (default), `Agent`, `None` | `Active`, `Needs you` | `New work`: Goal, Swarm, or Board task in the unified draft screen |
 | `Automations` | Sources, schedules, routes, and recently woken threads | `Kind` (default), `Agent`, `None` | `With errors` | `New automation`: opens Source, Schedule, or Route dialog directly (pre-fills scoped agent) |
 
