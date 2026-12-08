@@ -329,9 +329,9 @@ export function Sidebar() {
 	// same button and key.
 	return (
 		<SidebarRoot collapsible={isMobile ? "offcanvas" : "none"} className="w-full min-w-0 bg-transparent text-sm">
-			<SidebarHeader className={cn("h-12 flex-none flex-row items-center gap-1 pt-2.5 pr-2 pb-1.5 pl-window-buttons", !isMobile && "[-webkit-app-region:drag]")}>
+			<SidebarHeader className={cn("h-12 flex-none flex-row items-center gap-0.5 pt-2.5 pr-2 pb-1.5 pl-window-buttons", !isMobile && "[-webkit-app-region:drag]")}>
 				<SidebarAgentPicker picking={picking} setPicking={setPicking} calling={calling} onOpenCalling={(id) => void s.openCalling(id)} onClearUnread={() => s.clearUnread()} noDrag={!isMobile} />
-				<HoverTooltip><TooltipTrigger render={<SidebarTrigger className={cn("flex-none", !isMobile && "[-webkit-app-region:no-drag]")} aria-label="Hide the sidebar" />} /><TooltipContent side="bottom">Hide the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>
+				<HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className={cn("flex-none", !isMobile && "[-webkit-app-region:no-drag]")} aria-label="Hide the sidebar" />} /><TooltipContent side="bottom">Hide the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>
 			</SidebarHeader>
 			<SidebarHeader className="pt-0.5">
 				<LensHeader />

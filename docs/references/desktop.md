@@ -109,11 +109,11 @@ for you across connected machines.
 
 ### Sidebar lenses
 
-A dropdown switcher at the start of the search/toolbar row below the title bar switches between
-three lenses (sized on macOS so the search field begins flush with the agent picker above; agent
-filter scope persists across lenses, and per-lens grouping, sort, and filters persist per window
-separately for All agents and each single agent), beside the inline search field, the lens's
-primary `+` action, and the view menu:
+A dropdown switcher joined with the inline search field in a `ButtonGroup` below the title bar
+switches between three lenses (sized on macOS so the divider seam aligns flush with the agent picker
+above; agent filter scope persists across lenses, and per-lens grouping, sort, and filters persist
+per window separately for All agents and each single agent), beside the lens's primary `+` action
+and the view menu:
 
 | Lens | Contents | Group by | Filters | Primary action |
 |---|---|---|---|---|

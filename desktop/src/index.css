@@ -129,10 +129,10 @@
    where the bar keeps the scale's 2 of its own. */
 @theme inline {
 	--spacing-window-buttons: max(env(titlebar-area-x, 0px), calc(var(--spacing) * 2));
-	/* Minimum width for the lens dropdown in a `p-2` row with a `6px` (`1.5 * --spacing`) gap before Search, so Search
-	   begins at the exact `pl-window-buttons` edge where AgentPicker starts on macOS (clamps to 0 when there are no
-	   leading window buttons). */
-	--spacing-lens-align: max(0px, calc(env(titlebar-area-x, 0px) - var(--spacing) * 3.5));
+	/* Minimum width for the lens dropdown in a `p-2` row joined with Search in a `ButtonGroup`, so the 1px seam
+	   between them lands on the exact `pl-window-buttons` edge where AgentPicker starts on macOS (clamps to 0 when
+	   there are no leading window buttons). */
+	--spacing-lens-align: max(0px, calc(env(titlebar-area-x, 0px) - var(--spacing) * 2));
 }
 
 /* Room for the system's window controls at the end of a bar along the top (`pr-window-controls`): on Windows and

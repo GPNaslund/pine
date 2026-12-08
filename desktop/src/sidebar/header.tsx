@@ -2,6 +2,7 @@ import { FolderPlusIcon, GitBranchIcon, PaletteIcon, PencilLineIcon, SettingsIco
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { useResizeObserver } from "usehooks-ts";
 import { cn } from "cn";
+import { ButtonGroup } from "@/components/ui/button-group";
 import { CommandGroup, CommandItem } from "@/components/ui/command";
 import { Kbd } from "@/components/ui/kbd";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
@@ -94,9 +95,9 @@ export function SidebarAgentPicker({
 		s.setScope(scope);
 	};
 	const waiting = s.waitingForDaemon;
-	// Reserve room for the picker (avatar(s) + legible name + chevron) and the 6px gap before expanding the activity monitor.
+	// Reserve room for the picker (avatar(s) + legible name + chevron) and the 2px gap before expanding the activity monitor.
 	const pickerFloor = s.scope.length > 1 ? 156 : 140;
-	const activityBudget = width !== undefined ? Math.max(0, width - pickerFloor - 6) : undefined;
+	const activityBudget = width !== undefined ? Math.max(0, width - pickerFloor - 2) : undefined;
 	return (
 		<div ref={box} className={cn("relative flex min-w-0 flex-1 items-center", waiting && "pointer-events-none opacity-50")} inert={waiting || undefined}>
 			{edited && edit?.what === "color" ? <AgentAvatarPicker agent={edited} open onOpenChange={(now) => now || s.doneEditingAgent()} onChange={(c) => void s.colorAgent(edited.id, c)} onInitials={(i) => void s.initialsAgent(edited.id, i)} nativeButton={false} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-1 left-2 size-6" />} /> : null}
@@ -106,7 +107,7 @@ export function SidebarAgentPicker({
 					<AgentNameInput id={edited.id} className="h-8" onDone={(to) => ((focusPickerUntil = Date.now() + 3000), s.doneEditingAgent(), to && void s.renameAgent(edited.id, to))} />
 				</div>
 			) : (
-				<div className={cn("flex w-full min-w-0 flex-1 items-center gap-1.5", noDrag && "[-webkit-app-region:no-drag]")}>
+				<div className={cn("flex w-full min-w-0 flex-1 items-center gap-0.5", noDrag && "[-webkit-app-region:no-drag]")}>
 					<AgentPicker
 						variant="outline"
 						agents={s.agents}
@@ -155,9 +156,11 @@ function LensToolbar() {
 	return (
 		<SidebarMenu>
 			<SidebarMenuItem data-slot="lens-toolbar" className={cn("flex items-center gap-0.5", waiting && "pointer-events-none opacity-50")} inert={waiting || undefined}>
-				{/* Align SidebarSearch's left edge with AgentPicker above: 2s (header pl) + (titlebar-area-x - 3.5s) + 1s (mr-1) + 0.5s (gap-0.5) = titlebar-area-x. */}
-				<LensBar lens={lens} onChange={(next) => s.setLens(next)} className="mr-1 min-w-lens-align" />
-				<SidebarSearch />
+				{/* Joined ButtonGroup: 2s (header pl) + (titlebar-area-x - 2s) aligns the divider seam with AgentPicker's left edge above. */}
+				<ButtonGroup className="min-w-0 flex-1">
+					<LensBar lens={lens} onChange={(next) => s.setLens(next)} className="min-w-lens-align" />
+					<SidebarSearch />
+				</ButtonGroup>
 				<New />
 				<ViewMenu
 					groups={groupByOptions(lens, s.scope)}

@@ -213,10 +213,10 @@ function TopBarPreview({ width, scope, list, onOpen }: { width: number; scope: s
 	const box = useRef<HTMLDivElement>(null);
 	const { width: pillW } = useResizeObserver({ ref: box as RefObject<HTMLDivElement> });
 	const pickerFloor = scope.length > 1 ? 156 : 140;
-	const budget = pillW !== undefined ? Math.max(0, pillW - pickerFloor - 6) : undefined;
+	const budget = pillW !== undefined ? Math.max(0, pillW - pickerFloor - 2) : undefined;
 	return (
 		<div
-			className="relative flex h-12 items-center gap-1 rounded-lg border border-sidebar-border bg-sidebar pt-2.5 pr-2 pb-1.5"
+			className="relative flex h-12 items-center gap-0.5 rounded-lg border border-sidebar-border bg-sidebar pt-2.5 pr-2 pb-1.5"
 			style={{ width, paddingLeft: 76 }}
 		>
 			<div aria-hidden className="pointer-events-none absolute top-5 left-4 flex items-center gap-2">
@@ -224,7 +224,7 @@ function TopBarPreview({ width, scope, list, onOpen }: { width: number; scope: s
 				<span className="size-3 rounded-full bg-warn/75" />
 				<span className="size-3 rounded-full bg-primary/75" />
 			</div>
-			<div ref={box} className="flex min-w-0 flex-1 items-center gap-1.5">
+			<div ref={box} className="flex min-w-0 flex-1 items-center gap-0.5">
 				<AgentPicker
 					variant="outline"
 					agents={SAMPLE_AGENTS}
@@ -234,7 +234,7 @@ function TopBarPreview({ width, scope, list, onOpen }: { width: number; scope: s
 				/>
 				<Row calling={list} onOpen={onOpen} availableWidth={budget} />
 			</div>
-			<Button variant="ghost" size="icon-sm" className="flex-none" aria-label="Hide the sidebar">
+			<Button variant="ghost" size="icon" className="flex-none" aria-label="Hide the sidebar">
 				<PanelLeftIcon />
 			</Button>
 		</div>

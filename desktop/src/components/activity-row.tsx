@@ -117,7 +117,7 @@ export function ActivityRow({
 
 	const dragClass = noDrag ? "[-webkit-app-region:no-drag]" : undefined;
 
-	// Single active agent: one borderless ghost button that jumps straight to it.
+	// Single active agent: 32px icon button aligned directly over the `+` button in the toolbar below.
 	if (sorted.length === 1) {
 		const { agent, standing } = sorted[0];
 		const label = `${agent.id} · ${STANDING_WORD[standing]}`;
@@ -127,11 +127,12 @@ export function ActivityRow({
 					render={
 						<Button
 							variant="ghost"
+							size="icon"
 							data-slot="activity-row"
 							data-activity-layout="unstacked"
 							data-standing={standing}
 							aria-label={label}
-							className={cn("h-8 shrink-0 px-1", dragClass, className)}
+							className={cn("shrink-0", dragClass, className)}
 							onClick={() => onOpen(agent.id)}
 						/>
 					}
@@ -155,7 +156,7 @@ export function ActivityRow({
 				data-slot="activity-row"
 				data-activity-layout={layout.mode}
 				data-standing={sorted[0].standing}
-				className={cn("inline-flex h-8 shrink-0 items-center px-0.5", dragClass, className)}
+				className={cn("inline-flex h-8 shrink-0 items-center px-1", dragClass, className)}
 			>
 				{stacked ? (
 					<AvatarGroup className="isolate -space-x-1.5">

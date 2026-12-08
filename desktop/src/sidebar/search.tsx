@@ -48,7 +48,7 @@ export function SidebarSearch() {
 	};
 
 	return (
-		<InputGroup data-slot="search-header" className="min-w-0 flex-1">
+		<InputGroup data-slot="search-header" className="min-w-0 flex-1 focus-within:z-10">
 			<InputGroupAddon>
 				<SearchIcon />
 			</InputGroupAddon>
