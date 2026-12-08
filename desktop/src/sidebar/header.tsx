@@ -54,7 +54,7 @@ export function SidebarActivity({
 	const { width } = useResizeObserver({ ref: box as RefObject<HTMLDivElement> });
 	const waiting = s.waitingForDaemon;
 	return (
-		<div ref={box} className={cn("flex min-w-0 flex-1 items-center", waiting && "pointer-events-none opacity-50")} inert={waiting || undefined}>
+		<div ref={box} className={cn("flex min-w-0 flex-1 items-center justify-end", waiting && "pointer-events-none opacity-50")} inert={waiting || undefined}>
 			<ActivityRow calling={calling} onOpen={onOpenCalling} onClearUnread={onClearUnread} availableWidth={width} noDrag={noDrag} />
 		</div>
 	);
