@@ -1,14 +1,71 @@
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { cloneElement, type ReactElement, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Kbd } from "@/components/ui/kbd";
 import { SidebarMenuButton } from "@/components/ui/sidebar";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { AgentAvatar } from "@/components/agent-avatar";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { store } from "../model.ts";
 
+// With whom something is started, where the place does not say: one way in the whole side bar. With one agent shown
+// it is that agent, and nothing is asked. With several it is a menu of them at the button: never an agent picked
+// unseen.
+
 /** The one agent something started from the side bar is with, when only one is shown (or there is only one). */
 export const oneAgent = () => store.soleAgent() ?? (store.scopedAgents().length === 1 ? store.scopedAgents()[0] : undefined);
+
+/** The agents shown, as the items of a menu, the ones with something going on first. */
+export function AgentItems({ onPick }: { onPick: (agent: string) => void }) {
+	return (
+		<>
+			{store.agentsActivityFirst().map((a) => (
+				<DropdownMenuItem key={a.id} data-agent={a.id} onClick={() => onPick(a.id)}>
+					<AgentAvatar agent={a} size="xs" />
+					{a.id}
+				</DropdownMenuItem>
+			))}
+		</>
+	);
+}
+
+/**
+ * A button that starts something with an agent (`render`: a side-bar button, `children` its content). With one agent
+ * shown it starts it with that one; with several it opens a menu of them under `label`. `tooltip` says what it does,
+ * for the agent it is for or for none, and `kbd` its shortcut.
+ */
+export function StartWith({ render, label, tooltip, kbd, onPick, children }: { render: ReactElement<{ onClick?: () => void }>; label: string; tooltip: (agent?: string) => string; kbd?: string; onPick: (agent: string) => void; children: ReactNode }) {
+	const one = oneAgent();
+	if (one) {
+		return (
+			<HoverTooltip>
+				<TooltipTrigger render={cloneElement(render, { onClick: () => onPick(one.id) })}>{children}</TooltipTrigger>
+				<TooltipContent side="bottom">
+					{tooltip(one.id)}
+					{kbd ? <Kbd>{kbd}</Kbd> : null}
+				</TooltipContent>
+			</HoverTooltip>
+		);
+	}
+	return (
+		<DropdownMenu>
+			<HoverTooltip>
+				<TooltipTrigger render={<DropdownMenuTrigger render={render} />}>{children}</TooltipTrigger>
+				<TooltipContent side="bottom">
+					{tooltip()}
+					{kbd ? <Kbd>{kbd}</Kbd> : null}
+				</TooltipContent>
+			</HoverTooltip>
+			<DropdownMenuContent align="end" className="w-fit min-w-48">
+				<DropdownMenuGroup>
+					<DropdownMenuLabel>{label}</DropdownMenuLabel>
+					<AgentItems onPick={onPick} />
+				</DropdownMenuGroup>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
 
 /** What a lens starts, where there are several kinds of it: an icon button beside the picker, and a menu of the kinds. */
 export function AddMenu({ label, disabled, children }: { label: string; disabled?: boolean; children: ReactNode }) {

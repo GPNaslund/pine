@@ -136,9 +136,9 @@ function Conversations({ a }: { a: AgentInfo }) {
 
 /**
  * An agent in the list by agent: its line, then its conversations. The line folds them and is the agent itself: its
- * avatar, its name and what it is for, what its conversations call for, and its own buttons (a new conversation, a
- * folder to open, More). Its right click and More are the agent's menu (`agentItems`); from it the name turns into a
- * field on the line and the color opens over the avatar. A conversation dropped on the line leaves its group.
+ * avatar, its name and what it is for, what its conversations call for, and its own buttons (a new conversation,
+ * More). Its right click and More are the agent's menu (`agentItems`); from it the name turns into a field on the
+ * line and the avatar's colors open over the avatar. A conversation dropped on the line leaves its group.
  *
  * An agent that has only its own conversation, and no group, is one line: the line is that conversation. A click
  * opens it, it shows what that conversation's row would (its mark, when it was last used), it has no chevron since
@@ -153,7 +153,6 @@ export function AgentSection({ a, sessions, children }: { a: AgentInfo; sessions
 	const key = agentSectionKey(a.id);
 	const only = children ? undefined : s.soleConversation(a.id);
 	const open = s.sectionOpen(key);
-	const color = s.sectionColor(key);
 	const standing = s.standing(a.id, sessions);
 	const mark = only ? standing : sectionStanding(standing, open);
 	const editing = s.editingAgent?.id === a.id ? s.editingAgent.what : undefined;
@@ -183,7 +182,6 @@ export function AgentSection({ a, sessions, children }: { a: AgentInfo; sessions
 		<SidebarMenu>
 			<SidebarMenuItem {...drop} className={DROP_TARGET} onContextMenu={(e) => (e.preventDefault(), void menu())}>
 				<AgentAvatarPicker agent={a} open={editing === "color"} onOpenChange={(now) => now || s.doneEditingAgent()} onChange={(c) => void s.colorAgent(a.id, c)} onInitials={(i) => void s.initialsAgent(a.id, i)} nativeButton={false} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-1 left-2 size-6" />} />
-				<SectionColorPicker label={a.id} color={color} open={editing === "tint"} onOpenChange={(now) => now || s.doneEditingAgent()} onChange={(c) => s.setSectionColor(key, c)} trigger={<span aria-hidden tabIndex={-1} className="pointer-events-none absolute top-1 left-2 size-6" />} />
 				{editing === "rename" ? (
 					<div className="flex h-8 items-center gap-2 px-2">
 						<AgentAvatar agent={a} size="sm" />
@@ -214,7 +212,7 @@ export function AgentSection({ a, sessions, children }: { a: AgentInfo; sessions
 	if (only) {
 		const subs = s.subtasksOf(a.id, only.session);
 		return (
-			<div data-slot="agent-section" data-section={key} data-agent={a.id} data-only="" data-section-tinted={color ? "" : undefined} style={sectionTintStyle(color)} className="flex flex-col">
+			<div data-slot="agent-section" data-section={key} data-agent={a.id} data-only="" className="flex flex-col">
 				{line}
 				{subs.length ? (
 					<div className={agentRail(s.sidebarLayout, true, true)}>
@@ -227,7 +225,7 @@ export function AgentSection({ a, sessions, children }: { a: AgentInfo; sessions
 		);
 	}
 	return (
-		<Collapsible open={open} onOpenChange={() => s.toggleSection(key)} render={<div data-slot="agent-section" data-section={key} data-agent={a.id} data-state={open ? "open" : "closed"} data-section-tinted={color ? "" : undefined} style={sectionTintStyle(color)} className="flex flex-col" />}>
+		<Collapsible open={open} onOpenChange={() => s.toggleSection(key)} render={<div data-slot="agent-section" data-section={key} data-agent={a.id} data-state={open ? "open" : "closed"} className="flex flex-col" />}>
 			{line}
 			<CollapsibleContent data-rail={s.sidebarLayout !== "flush" || undefined} className={cn("flex flex-col gap-1", agentRail(s.sidebarLayout))}>
 				<WideSlot value={s.sidebarLayout === "flush"}>{children ?? <Conversations a={a} />}</WideSlot>

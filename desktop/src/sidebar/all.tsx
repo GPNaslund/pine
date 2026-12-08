@@ -1,45 +1,35 @@
-import { FolderInputIcon, MessageSquareIcon, MessageSquarePlusIcon, PlusIcon } from "lucide-react";
+import { MessageSquareIcon, MessageSquarePlusIcon, PlusIcon } from "lucide-react";
 import { type RefObject, useEffect, useRef } from "react";
 import { Listbox } from "@ui-sdk/react/listbox";
 import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/kbd";
 import { SidebarGroup, SidebarMenu, SidebarMenuButton } from "@/components/ui/sidebar";
-import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { HoverTooltip } from "@/components/hover-tooltip";
 import { type ConversationNode, threaded } from "../lenses.ts";
 import { LISTBOX } from "../lists.tsx";
 import { store } from "../model.ts";
 import { shortcut } from "../text.ts";
-import { oneAgent } from "./add-menu.tsx";
-import { pickFolder } from "./agent-menu.ts";
+import { oneAgent, StartWith } from "./add-menu.tsx";
 import { AgentSection, ConversationGroup } from "./agents.tsx";
 import { DROP_TARGET, useDragScroll, useDrop, usePinDrop } from "./drag.ts";
 import { ProjectLine } from "./projects.tsx";
 import { ConversationRow, ConversationsSkeleton, EntryRows, isLastAtDepth, LensEmpty, rowsPick } from "./rows.tsx";
 import { AgentLabel, LensSection } from "./section.tsx";
 
-/** What the Agents lens starts from its toolbar: a new conversation draft and opening a folder. */
+/**
+ * What the Agents lens starts from its toolbar: a new conversation draft. With one agent shown it is with that agent;
+ * with several the button opens a menu of them first (`StartWith`), so no conversation starts with an agent unseen.
+ */
 export function AllNew() {
 	const s = store;
-	const one = oneAgent();
 	return (
-		<>
-			<HoverTooltip>
-				<TooltipTrigger render={<SidebarMenuButton data-lens-action="conversation" disabled={s.loadingWorkspace} className="w-8 flex-none" aria-label="New conversation" onClick={() => void s.openDraft()} />}>
-					<PlusIcon />
-				</TooltipTrigger>
-				<TooltipContent side="bottom">
-					New conversation
-					<Kbd>{shortcut("⌘T")}</Kbd>
-				</TooltipContent>
-			</HoverTooltip>
-			<HoverTooltip>
-				<TooltipTrigger render={<SidebarMenuButton data-lens-action="folder" disabled={s.loadingWorkspace} className="w-8 flex-none" aria-label="Open a folder" onClick={() => void pickFolder(one?.id)} />}>
-					<FolderInputIcon />
-				</TooltipTrigger>
-				<TooltipContent side="bottom">{one ? `Open a folder with ${one.id}` : "Open a folder"}</TooltipContent>
-			</HoverTooltip>
-		</>
+		<StartWith
+			render={<SidebarMenuButton data-lens-action="conversation" disabled={s.loadingWorkspace} className="w-8 flex-none" aria-label="New conversation" />}
+			label="New conversation with"
+			tooltip={(agent) => (agent ? `New conversation with ${agent}` : "New conversation: pick the agent")}
+			kbd={shortcut("⌘T")}
+			onPick={(agent) => void s.openDraft({ agent })}
+		>
+			<PlusIcon />
+		</StartWith>
 	);
 }
 

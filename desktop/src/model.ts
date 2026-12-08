@@ -746,13 +746,13 @@ export class Store extends Model {
 	scope: string[] = [...(storedSideView().shown ?? [])];
 	/** Each lens's group-by and filters (`LensView`), kept with the window like the agents shown: the side bar comes back as it was left. */
 	lensViews: Record<string, LensView> = storedLensViews(storedSideView());
-	/** The agent whose name, avatar, or section color is being changed in the side bar: on its own line where it has one, else at the picker (`agentLineShown`). */
-	editingAgent?: { id: string; what: "rename" | "color" | "tint" };
+	/** The agent whose name or avatar is being changed in the side bar: on its own line where it has one, else at the picker (`agentLineShown`). */
+	editingAgent?: { id: string; what: "rename" | "color" };
 	/** Pinned projects and worktrees, by folder ("project:<folder>", "worktree:<path>"). */
 	lensPins = new Set<string>(localJson("pine.lensPins", [] as string[], isStringArray));
 	/** The names the owner gave folders in the side bar, by folder; a folder without one goes by its own name (`projectName`). */
 	projectNames = new Map<string, string>(Object.entries(localJson("pine.projectNames", {} as Record<string, string>, isStringRecord)));
-	/** The colors the owner gave sidebar collapsible sections (folders, groups, agents), by section key (`#rrggbb`, clamped for readability). */
+	/** The colors the owner gave sidebar collapsible sections (folders and groups), by section key (`#rrggbb`, clamped for readability). */
 	sectionColors = new Map<string, string>(
 		Object.entries(localJson("pine.sectionColors", {} as Record<string, string>, isStringRecord))
 			.map(([k, v]) => [k, clampSectionColor(v)] as const)
@@ -2853,8 +2853,8 @@ export class Store extends Model {
 		return this.conversationTree().some((node) => node.kind === "agent" && node.agent === id);
 	}
 
-	/** Start changing an agent's name, avatar, or section color where the side bar shows it (`editingAgent`). */
-	editAgent(id: string, what: "rename" | "color" | "tint"): void {
+	/** Start changing an agent's name or avatar where the side bar shows it (`editingAgent`). */
+	editAgent(id: string, what: "rename" | "color"): void {
 		this.editingAgent = { id, what };
 		this.touch();
 	}

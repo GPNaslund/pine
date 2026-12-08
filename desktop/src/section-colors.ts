@@ -25,7 +25,7 @@ const PRESETS = new Set<string>(SECTION_COLORS.map((c) => c.hex));
 
 /** Key for a conversation group's section color (matches its fold key). */
 export const groupSectionKey = (agent: string, name: string): string => `${agent}:group:${name}`;
-/** Key for an agent's section color (matches its section key). */
+/** Key for an agent's section in the side bar (its fold key). */
 export const agentSectionKey = (agent: string): string => `agent:${agent}`;
 
 // OKLCH safety rails: caps saturation to avoid neon/garish tints, clamps lightness so pure black

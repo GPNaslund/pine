@@ -176,7 +176,7 @@ agent): after a restart the side bar is as you left it.
 
 | Lens | What it shows | Group by | Show only | Its toolbar starts |
 |---|---|---|---|---|
-| `Agents` | The agents shown, with their conversations | Agent (the default; Folder with one agent shown), Folder, Time, None | `Unread` (needs you, failed or a new answer), `Working`, `Pinned` | `New conversation` (`⌘T`): opens a lazy draft tab where you can optionally change the agent, folder, and Git worktree/base branch before sending |
+| `Agents` | The agents shown, with their conversations | Agent (the default; Folder with one agent shown), Folder, Time, None | `Unread` (needs you, failed or a new answer), `Working`, `Pinned` | `New conversation` (`⌘T`): opens a lazy draft tab where you can optionally change the agent, folder, and Git worktree/base branch before sending. With several agents shown the button first offers them, so no draft starts with an agent you did not see |
 | `Work` | Goals, swarms, boards, and step lists | `Kind` (the default), `Agent`, `None` | `Active`, `Needs you` | `New work`: starts a Goal, Swarm, or Board task in the same unified draft screen (switch mode or agent before sending) |
 | `Automations` | Sources, schedules and routes with whom each wakes, when a source last reported and when a schedule runs next; a click opens it. Recently woke, always last: the conversations they wake, the newest first | `Kind`: Sources, Schedules, Routes (the default). `Agent`: All agents first, then a source under each agent it wakes, a route under its agent or else main (not offered with one agent shown). `None` | `With errors`: sources that fail | `New automation`: opens the Source, Schedule, or Route dialog directly (pre-filling the scoped agent when one is shown, editable inside the dialog) |
 
@@ -270,7 +270,7 @@ for your answer, and an approval with no tab open opens the agent's main convers
 **With the keyboard.** In the side bar, Tab moves through the top bar (the activity row and the
 collapse button), the lens bar (arrows move, Enter or Space picks a lens), the agent picker, the
 toolbar, then the list: each line or title, then its rows. Arrows move and Enter opens. A row of tabs is one Tab stop (arrows, then Enter or Space). A row's
-buttons (`⋯`, the folder button) show on hover or keyboard focus, always in a narrow window, and are
+buttons (`⋯`, `+`) show on hover or keyboard focus, always in a narrow window, and are
 Tab stops after their row. The toolbar always shows.
 
 **A conversation.** An empty conversation shows its agent's summary: purpose, model, mode,
