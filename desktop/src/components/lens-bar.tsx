@@ -31,7 +31,7 @@ export function LensBar({ lens, onChange, className }: { lens: Lens; onChange: (
 									data-slot="lens-bar"
 									data-lens={lens}
 									aria-label={`Sidebar view: ${LENS_LABEL[lens]}. Switch view`}
-									className={cn("h-8 shrink-0 justify-center gap-0.5 px-1.5", className)}
+									className={cn("h-8 shrink-0 justify-center gap-1 pl-2 pr-1.5", className)}
 								/>
 							}
 						/>
