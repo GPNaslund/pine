@@ -32,14 +32,14 @@ export function LensBar({ lens, onChange, className }: { lens: Lens; onChange: (
 									data-slot="lens-bar"
 									data-lens={lens}
 									aria-label={`Sidebar view: ${LENS_LABEL[lens]}. Switch view`}
-									className={cn("h-8 shrink-0 justify-center gap-1.5 px-2", className)}
+									className={cn("h-8 shrink-0 justify-center gap-0.5 px-1.5", className)}
 								/>
 							}
 						/>
 					}
 				>
 					<ActiveIcon />
-					<ChevronDownIcon className="size-3.5 text-muted-foreground" />
+					<ChevronDownIcon className="size-3 text-muted-foreground" />
 				</TooltipTrigger>
 				<TooltipContent side="bottom">{`${LENS_LABEL[lens]}: ${LENS_ABOUT[lens]}`}</TooltipContent>
 			</HoverTooltip>

@@ -40,7 +40,8 @@ import { Logo } from "@/components/logo";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AgentAvatar } from "@/components/agent-avatar";
-import { LensHeader, SidebarAgentPicker } from "./sidebar/header.tsx";
+import { ActivityRow } from "@/components/activity-row";
+import { LensHeader, SidebarActivity } from "./sidebar/header.tsx";
 import { LENS_VIEW, Title } from "./sidebar/index.tsx";
 import { WorkItems } from "./sidebar/work.tsx";
 import { AutomationItems } from "./sidebar/automations.tsx";
@@ -259,7 +260,6 @@ export function Sidebar() {
 	const update = s.updatePhase;
 	const older = s.service.status === "ready" && s.service.olderThan ? s.service : undefined;
 	const { isMobile } = useSidebar();
-	const [picking, setPicking] = useState(false);
 	const calling = s.activity();
 	const { Body } = LENS_VIEW[s.lens];
 	const sideScroll = useRef<HTMLDivElement>(null);
@@ -330,7 +330,7 @@ export function Sidebar() {
 	return (
 		<SidebarRoot collapsible={isMobile ? "offcanvas" : "none"} className="w-full min-w-0 bg-transparent text-sm">
 			<SidebarHeader className={cn("h-12 flex-none flex-row items-center gap-0.5 pt-2.5 pr-2 pb-1.5 pl-window-buttons", !isMobile && "[-webkit-app-region:drag]")}>
-				<SidebarAgentPicker picking={picking} setPicking={setPicking} calling={calling} onOpenCalling={(id) => void s.openCalling(id)} onClearUnread={() => s.clearUnread()} noDrag={!isMobile} />
+				<SidebarActivity calling={calling} onOpenCalling={(id) => void s.openCalling(id)} onClearUnread={() => s.clearUnread()} noDrag={!isMobile} />
 				<HoverTooltip><TooltipTrigger render={<SidebarTrigger size="icon" className={cn("flex-none", !isMobile && "[-webkit-app-region:no-drag]")} aria-label="Hide the sidebar" />} /><TooltipContent side="bottom">Hide the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>
 			</SidebarHeader>
 			<SidebarHeader className="pt-0.5">
@@ -929,6 +929,7 @@ function GroupBar({ g, sides, column }: { g: dock.Group; sides: dock.Sides; colu
 			className={cn("flex flex-none items-center gap-1 text-sm", sides.top ? "h-12 pt-2.5 pb-1.5 [-webkit-app-region:drag]" : "h-9", lead && "pl-window-buttons", tail && s.platform !== "darwin" && "pr-window-controls")}
 		>
 			{lead ? <HoverTooltip><TooltipTrigger render={<SidebarTrigger className="shrink-0 [-webkit-app-region:no-drag]" aria-label="Show the sidebar" />} /><TooltipContent side="bottom">Show the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip> : null}
+			{lead ? <ActivityRow calling={s.activity()} onOpen={(id) => void s.openCalling(id)} onClearUnread={() => s.clearUnread()} availableWidth={96} noDrag /> : null}
 			{lead && s.connecting ? <ConnectingPill /> : null}
 			<TabRow items={items} group={g.id} front={g.front} noDrag={sides.top} />
 			{talks || !items.length ? (
@@ -962,6 +963,7 @@ export function TitleBar() {
 	return (
 		<header className={cn("flex h-12 flex-none items-center gap-1 pt-2.5 pb-1.5 text-sm [-webkit-app-region:drag]", s.platform === "darwin" ? "pr-1.5" : "pr-window-controls", !column && "pl-window-buttons")}>
 			{column ? null : <HoverTooltip><TooltipTrigger render={<SidebarTrigger className="shrink-0 [-webkit-app-region:no-drag]" aria-label="Show the sidebar" />} /><TooltipContent side="bottom">Show the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>}
+			{column ? null : <ActivityRow calling={s.activity()} onOpen={(id) => void s.openCalling(id)} onClearUnread={() => s.clearUnread()} availableWidth={76} noDrag />}
 			{!column && s.connecting ? <ConnectingPill /> : null}
 			<TabRow items={s.ordered.map((t) => t.item)} front={s.active?.item} noDrag />
 			<div className="flex shrink-0 items-center">

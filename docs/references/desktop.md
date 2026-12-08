@@ -96,24 +96,25 @@ On Linux and Windows, `Ctrl` replaces `⌘` in all shortcuts. Drop a folder onto
 `Pine <folder>` to open a conversation in that folder. The app badge counts conversations waiting
 for you across connected machines.
 
-- **Top bar**: Left side holds the window drag bar with the **agent picker** and a borderless,
-  responsive **activity monitor** beside it (`!` needs you > `×` failed > green new answer > pulsing grey
-  working > queued: spaced unstacked when room allows, stacked when tighter, and collapsing to `+N`
-  with an **Activity** grid popover — including a one-click **Clear new** action when unread answers
-  are present — only when overflowing) filling between the window buttons and
-  the sidebar collapse button (`⌘B`), with the top drag strip above the controls. Right of the tab
-  bar sits the **window menu (`☰`)** opening **Code panel** (`⌥⌘B`), **View** (`⇧⌘O`), **Events**,
-  **Files**, **Settings** (`⌘,`), and **Manual** (plus app menus on Linux/Windows).
+- **Top bar**: Left side holds the window drag bar with the borderless, responsive **activity
+  monitor** (`!` needs you > `×` failed > green new answer > pulsing grey working > queued: spaced
+  unstacked when room allows, stacked when tighter, and collapsing to `+N` with an **Activity** grid
+  popover — including a one-click **Clear new** action when unread answers are present — only when
+  overflowing) between the window buttons and the sidebar collapse button (`⌘B`), with open drag
+  space beside it. When the sidebar is collapsed, a compact width-capped activity monitor stays
+  visible beside the show-sidebar button so active agents remain reachable without crowding tabs.
+  Right of the tab bar sits the **window menu (`☰`)** opening **Code panel**
+  (`⌥⌘B`), **View** (`⇧⌘O`), **Events**, **Files**, **Settings** (`⌘,`), and **Manual** (plus app
+  menus on Linux/Windows).
 - **Sidebar footer**: Displays update notices, older-pine warnings, and the environment/machine
   switcher (adapts to sidebar width). View and Manual live in `☰`, not the footer.
 
 ### Sidebar lenses
 
-A dropdown switcher joined with the inline search field in a `ButtonGroup` below the title bar
-switches between three lenses (sized on macOS so the divider seam aligns flush with the agent picker
-above; agent filter scope persists across lenses, and per-lens grouping, sort, and filters persist
-per window separately for All agents and each single agent), beside the lens's primary `+` action
-and the view menu:
+One compact toolbar row below the title bar holds the **lens dropdown** joined with the **agent
+picker** (`ButtonGroup`), followed by a **search popover** (`🔍`), the lens's primary `+` action,
+and the **view menu** (agent filter scope persists across lenses, and per-lens grouping, sort, and
+filters persist per window separately for All agents and each single agent):
 
 | Lens | Contents | Group by | Filters | Primary action |
 |---|---|---|---|---|

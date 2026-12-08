@@ -60,7 +60,7 @@ export function AgentPicker({ agents, scope, standing, onPick, onToggle, onMenu,
 				variant="outline"
 				data-slot="agent-picker"
 				data-scope={scope.join(" ")}
-				className={cn("min-w-0 flex-1 justify-start gap-1.5 px-2 font-normal", noDrag && "[-webkit-app-region:no-drag]")}
+				className={cn("min-w-0 flex-1 shrink justify-start gap-1.5 px-1.5 font-normal", noDrag && "[-webkit-app-region:no-drag]")}
 				aria-label={ariaLabel}
 				onContextMenu={onContextMenu}
 			>

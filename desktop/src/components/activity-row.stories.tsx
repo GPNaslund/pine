@@ -209,11 +209,9 @@ const VARIATION_ROWS: Array<{ label: string; scope: string[]; calling: CallingAg
 
 const VARIATION_WIDTHS = [240, 280, 340, 420] as const;
 
-function TopBarPreview({ width, scope, list, onOpen }: { width: number; scope: string[]; list: CallingAgent[]; onOpen: (id: string) => void }) {
+function TopBarPreview({ width, list, onOpen }: { width: number; scope: string[]; list: CallingAgent[]; onOpen: (id: string) => void }) {
 	const box = useRef<HTMLDivElement>(null);
-	const { width: pillW } = useResizeObserver({ ref: box as RefObject<HTMLDivElement> });
-	const pickerFloor = scope.length > 1 ? 156 : 140;
-	const budget = pillW !== undefined ? Math.max(0, pillW - pickerFloor - 2) : undefined;
+	const { width: avail } = useResizeObserver({ ref: box as RefObject<HTMLDivElement> });
 	return (
 		<div
 			className="relative flex h-12 items-center gap-0.5 rounded-lg border border-sidebar-border bg-sidebar pt-2.5 pr-2 pb-1.5"
@@ -224,15 +222,8 @@ function TopBarPreview({ width, scope, list, onOpen }: { width: number; scope: s
 				<span className="size-3 rounded-full bg-warn/75" />
 				<span className="size-3 rounded-full bg-primary/75" />
 			</div>
-			<div ref={box} className="flex min-w-0 flex-1 items-center gap-0.5">
-				<AgentPicker
-					variant="outline"
-					agents={SAMPLE_AGENTS}
-					scope={scope}
-					onPick={() => {}}
-					onNewAgent={() => {}}
-				/>
-				<Row calling={list} onOpen={onOpen} availableWidth={budget} />
+			<div ref={box} className="flex min-w-0 flex-1 items-center">
+				<Row calling={list} onOpen={onOpen} availableWidth={avail} />
 			</div>
 			<Button variant="ghost" size="icon" className="flex-none" aria-label="Hide the sidebar">
 				<PanelLeftIcon />

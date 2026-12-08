@@ -305,11 +305,13 @@ export const OneAgentShown: Story = {
 	render: () => <Side conversations={{ main: [said("main", 2)], scout: [said("main", 0)] }} working={["scout:main"]} />,
 	play: async () => {
 		const topBar = document.querySelector<HTMLElement>("[data-slot=sidebar-header]")!;
-		const picker = await waitFor(() => topBar.querySelector<HTMLElement>("[data-slot=agent-picker]")!);
+		const toolbar = document.querySelector<HTMLElement>("[data-slot=lens-toolbar]")!;
+		const picker = await waitFor(() => toolbar.querySelector<HTMLElement>("[data-slot=agent-picker]")!);
+		const activity = await waitFor(() => topBar.querySelector<HTMLElement>("[data-slot=activity-row]")!);
 		await expect(picker).toHaveAttribute("data-scope", "main");
-		await expect(topBar.querySelector("[data-slot=activity-row] [data-activity=scout]")).toHaveAttribute("data-standing", "working");
-		await expect(picker.getBoundingClientRect().top - topBar.getBoundingClientRect().top).toBeGreaterThanOrEqual(8);
-		await expect(document.querySelector("[data-slot=lens-toolbar] [data-slot=sidebar-search]")).not.toBeNull();
+		await expect(activity.querySelector("[data-activity=scout]")).toHaveAttribute("data-standing", "working");
+		await expect(activity.getBoundingClientRect().top - topBar.getBoundingClientRect().top).toBeGreaterThanOrEqual(8);
+		await expect(toolbar.querySelector("[data-slot=search-trigger]")).not.toBeNull();
 		await expect(document.querySelectorAll("[data-slot=lens-list] [data-slot=sidebar-menu-item][data-session]")).toHaveLength(1);
 	},
 };
@@ -662,6 +664,8 @@ export const SidebarSearch: Story = {
 	},
 	play: async ({ userEvent }) => {
 		await expect(document.querySelector("[data-slot=lens-toolbar] [data-slot=lens-bar]")).not.toBeNull();
+		const trigger = await waitFor(() => document.querySelector<HTMLButtonElement>("[data-slot=search-trigger]")!);
+		await userEvent.click(trigger);
 		const input = await waitFor(() => document.querySelector<HTMLInputElement>("[data-slot=sidebar-search]")!);
 		await userEvent.type(input, "vat");
 		// Matches books by title and scout by message content, while main (outside agent picker scope) stays hidden.
@@ -688,13 +692,18 @@ export const SidebarAtMinWidth: Story = {
 	play: async () => {
 		const picker = await waitFor(() => document.querySelector<HTMLElement>("[data-slot=agent-picker]")!);
 		const group = await waitFor(() => picker.querySelector<HTMLElement>("[data-slot=avatar-group]")!);
-		const chevron = picker.querySelector<SVGElement>("svg:last-of-type")!;
+		const chevron = picker.querySelector<SVGElement>(":scope > svg:last-of-type")!;
+		const toolbar = document.querySelector<HTMLElement>("[data-slot=lens-toolbar]")!;
+		const viewMenu = toolbar.querySelector<HTMLElement>("[data-slot=view-menu]")!;
 		const pickerRect = picker.getBoundingClientRect();
 		const groupRect = group.getBoundingClientRect();
 		const chevronRect = chevron.getBoundingClientRect();
+		const toolbarRect = toolbar.getBoundingClientRect();
+		const viewRect = viewMenu.getBoundingClientRect();
 		await expect(chevronRect.width).toBeGreaterThan(0);
 		await expect(chevronRect.left).toBeGreaterThanOrEqual(groupRect.right);
 		await expect(chevronRect.right).toBeLessThanOrEqual(pickerRect.right);
+		await expect(viewRect.right).toBeLessThanOrEqual(toolbarRect.right + 1);
 	},
 };
 
