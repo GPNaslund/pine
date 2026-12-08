@@ -20,7 +20,7 @@ import { placeOf } from "./snapshots.ts";
 import type { Kv, TaskStore } from "./store.ts";
 import type { Boards } from "./boards.ts";
 import type { ReplyTarget } from "./types.ts";
-import { errText, type Logger, matchesAny, onPath, parseDuration, resolvePath } from "./util.ts";
+import { errText, type Logger, matchesAny, onPath, parseDuration, resolvePath, validateWhen } from "./util.ts";
 import { addedModels, addProviderModel, addServerModel, changeServerModel, checkContext, checkModelChange, checkServerModelRemoval, isModelId, isModelServer, listModelServers, lookAt, type ModelChange, piDefaults, type ProviderModel, removeServerModel, serverKey, serverModel, suggestModel } from "./models.ts";
 import type { AgentManager } from "./agents.ts";
 
@@ -551,7 +551,7 @@ export function checkAgentId(cfg: PineConfig, id: string): void {
 }
 
 /** The prefixes of what pine stores per conversation as "<prefix>:<agent>:<conversation>". */
-const BY_CONVERSATION = ["taint", "keep", "folder", "group", "worktree", "todos", "design", "turns", "undone", "prefix", "note", "branch", "visited", "goal", "swarm", "bookmarks", "name", "model", "thinking", "mode"];
+const BY_CONVERSATION = ["taint", "keep", "folder", "group", "worktree", "todos", "design", "turns", "undone", "prefix", "note", "branch", "visited", "goal", "swarm", "bookmarks", "name", "model", "thinking", "mode", "chrome"];
 
 /**
  * Give an agent another id, and with it everything that carries its name, so that nothing is
@@ -846,6 +846,7 @@ export function checkRoute(cfg: PineConfig, input: RouteInput, models: string[],
 	}
 	const when = object(input.when, "when");
 	if (when) {
+		validateWhen(when);
 		entry.when = when;
 		lines.push(`only when ${JSON.stringify(when)}`);
 	}

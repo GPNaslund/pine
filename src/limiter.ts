@@ -105,8 +105,8 @@ export class Slot {
 
 	/** Give the place up while `fn` runs (a delegated task, sub-agents), then take one again before returning. */
 	async suspend<T>(fn: () => Promise<T>): Promise<T> {
+		while (this.reacquiring) await this.reacquiring;
 		this.waiters++;
-		if (this.reacquiring) await this.reacquiring;
 		if (this.held && !this.done) {
 			this.held = false;
 			this.limiter.free();
@@ -115,7 +115,7 @@ export class Slot {
 			return await fn();
 		} finally {
 			this.waiters--;
-			if (this.waiters === 0 && !this.held && !this.done) {
+			if (this.waiters === 0 && !this.held && !this.done && !this.reacquiring) {
 				// A run that already started goes ahead of runs that have not.
 				this.reacquiring = this.limiter.take(this.priority + 1000).then(() => {
 					this.held = true;
@@ -123,7 +123,7 @@ export class Slot {
 					if (this.done) this.release();
 				});
 			}
-			if (this.reacquiring) await this.reacquiring;
+			while (this.reacquiring) await this.reacquiring;
 		}
 	}
 
