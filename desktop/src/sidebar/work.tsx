@@ -12,7 +12,7 @@ import { store, useModel, WORK } from "../model.ts";
 import type { Standing } from "../standing.ts";
 import { oneLine, plural } from "../text.ts";
 import { useLoad } from "../use-load.ts";
-import { AddButton, LensNewMenu } from "./add-menu.tsx";
+import { AddButton, AddMenu } from "./add-menu.tsx";
 import { ConversationsSkeleton, LensEmpty } from "./rows.tsx";
 import { AgentLabel, LensSection } from "./section.tsx";
 
@@ -60,9 +60,9 @@ const NewWorkButton = () => <AddButton action="new-work" label="New work"><WorkI
 
 export function WorkNew() {
 	return (
-		<LensNewMenu label="New work" disabled={store.loadingWorkspace}>
+		<AddMenu label="New work" disabled={store.loadingWorkspace}>
 			<WorkItems />
-		</LensNewMenu>
+		</AddMenu>
 	);
 }
 

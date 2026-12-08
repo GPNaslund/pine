@@ -1,8 +1,9 @@
 import { cn } from "cn";
 import { type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { useResizeObserver } from "usehooks-ts";
-import { ChevronsUpDownIcon, PlusIcon } from "lucide-react";
+import { ChevronsUpDownIcon, PlusIcon, SquareCheckIcon, SquareIcon } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SCROLL_LIST_CLASS, ScrollContent } from "@/components/scroll-content";
@@ -84,7 +85,7 @@ export function AgentPicker({ agents, scope, standing, onPick, onToggle, onMenu,
 								<CommandGroup heading="Agents">
 									{multiple ? (
 										<CommandItem value="all agents" data-slot="agent-option" data-checked={scope.length === 0} onSelect={() => (close(), onPick([]))}>
-											<BotsIcon />
+											<Avatar size="sm"><AvatarFallback><BotsIcon /></AvatarFallback></Avatar>
 											<span className="min-w-0 flex-1 truncate">All agents</span>
 										</CommandItem>
 									) : null}
@@ -117,12 +118,6 @@ export function AgentPicker({ agents, scope, standing, onPick, onToggle, onMenu,
 										New agent…
 									</CommandItem>
 								</CommandGroup>
-							</>
-						) : null}
-						{multiple && onToggle && agents.length > 1 ? (
-							<>
-								<CommandSeparator alwaysRender />
-								<div className="px-3 py-2 text-xs text-muted-foreground">{macKeys() ? "⌘-click to combine" : "Ctrl-click to combine"}</div>
 							</>
 						) : null}
 					</CommandList>
@@ -206,10 +201,16 @@ function fittingAvatars(row: HTMLElement | null, label: HTMLElement | null, widt
 }
 
 /**
- * An agent in the picker: clicking selects it alone and closes the picker; ⌘-click (Ctrl elsewhere)
- * or ⌘Return toggles it in the multi-agent scope while keeping the picker open, matching ViewMenu.
+ * An agent in the picker. When `onToggle` is given, its trailing button, a check box (a plus is a new thing
+ * everywhere in the side bar, never this), adds it to what the side bar shows or takes it away, without closing
+ * the picker: shown where the row is hovered or highlighted, and always on a touch screen, where it takes the
+ * place of the stock check. It is no stop of the Tab key, and keeps the keyboard in the field, so that cmdk's
+ * keys work on.
  */
 function AgentRow({ agent, standing, picked, onPick, onToggle, onMenu }: { agent: PickerAgent; standing?: Standing; picked: boolean; onPick: () => void; onToggle?: () => void; onMenu?: () => void }) {
+	const [over, setOver] = useState(false);
+	const label = picked ? `Stop showing ${agent.id}` : `Show ${agent.id} too`;
+	const toggle = (e: MouseEvent) => (e.stopPropagation(), onToggle?.());
 	return (
 		<CommandItem
 			value={agent.id}
@@ -219,12 +220,29 @@ function AgentRow({ agent, standing, picked, onPick, onToggle, onMenu }: { agent
 			data-checked={picked}
 			onSelect={onPick}
 			// cmdk takes the row's click for itself: with the key held, it is caught on the way down.
-			onClickCapture={onToggle ? (e) => held(e) && (e.stopPropagation(), onToggle()) : undefined}
+			onClickCapture={onToggle ? (e) => held(e) && toggle(e) : undefined}
 			onContextMenu={onMenu && ((e) => (e.preventDefault(), onMenu()))}
+			className={onToggle ? "hover:*:[svg]:last:hidden data-selected:*:[svg]:last:hidden pointer-coarse:*:[svg]:last:hidden" : undefined}
 		>
-			<AgentAvatar agent={agent} size="xs" />
+			<AgentAvatar agent={agent} size="sm" />
 			<span className="min-w-0 flex-1 truncate">{agent.id}</span>
 			{standing ? <StatusMark standing={standing} /> : null}
+			{onToggle ? (
+				<Button
+					variant={over ? "outline" : "ghost"}
+					size="icon-xs"
+					tabIndex={-1}
+					aria-label={label}
+					data-scope-toggle={agent.id}
+					className="hidden group-hover/command-item:inline-flex group-data-selected/command-item:inline-flex pointer-coarse:inline-flex"
+					onPointerEnter={() => setOver(true)}
+					onPointerLeave={() => setOver(false)}
+					onPointerDown={(e) => e.preventDefault()}
+					onClick={toggle}
+				>
+					{picked ? <SquareCheckIcon /> : <SquareIcon />}
+				</Button>
+			) : null}
 		</CommandItem>
 	);
 }

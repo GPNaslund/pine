@@ -1,11 +1,12 @@
-import { ClipboardListIcon, type LucideIcon, MessageSquareIcon, SearchIcon, ZapIcon } from "lucide-react";
+import { ClipboardListIcon, type LucideIcon, SearchIcon, ZapIcon } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { BotsIcon } from "@/components/bots-icon";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { isLens, type Lens, LENS_ABOUT, LENS_LABEL, LENSES } from "../lenses.ts";
 
 const LENS_ICON: Record<Lens, LucideIcon> = {
-	all: MessageSquareIcon,
+	all: BotsIcon,
 	work: ClipboardListIcon,
 	automations: ZapIcon,
 	search: SearchIcon,

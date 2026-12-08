@@ -1,9 +1,9 @@
-import { MessageSquareIcon, MessageSquarePlusIcon, PlusIcon } from "lucide-react";
+import { FolderInputIcon, MessageSquareIcon, MessageSquarePlusIcon, PlusIcon } from "lucide-react";
 import { type RefObject, useEffect, useRef } from "react";
 import { Listbox } from "@ui-sdk/react/listbox";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
-import { SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
+import { SidebarGroup, SidebarMenu, SidebarMenuButton } from "@/components/ui/sidebar";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { type ConversationNode, threaded } from "../lenses.ts";
@@ -11,28 +11,35 @@ import { LISTBOX } from "../lists.tsx";
 import { store } from "../model.ts";
 import { shortcut } from "../text.ts";
 import { oneAgent } from "./add-menu.tsx";
+import { pickFolder } from "./agent-menu.ts";
 import { AgentSection, ConversationGroup } from "./agents.tsx";
 import { DROP_TARGET, useDragScroll, useDrop, usePinDrop } from "./drag.ts";
 import { ProjectLine } from "./projects.tsx";
 import { ConversationRow, ConversationsSkeleton, EntryRows, isLastAtDepth, LensEmpty, rowsPick } from "./rows.tsx";
 import { AgentLabel, LensSection } from "./section.tsx";
 
-/** Primary CTA directly below LensBar for the Agents lens: opens the unified lazy draft screen. */
+/** What the Agents lens starts from its toolbar: a new conversation draft and opening a folder. */
 export function AllNew() {
 	const s = store;
+	const one = oneAgent();
 	return (
-		<SidebarMenuItem>
+		<>
 			<HoverTooltip>
-				<TooltipTrigger render={<SidebarMenuButton data-lens-action="conversation" disabled={s.loadingWorkspace} onClick={() => void s.openDraft()} />}>
+				<TooltipTrigger render={<SidebarMenuButton data-lens-action="conversation" disabled={s.loadingWorkspace} className="w-8 flex-none" aria-label="New conversation" onClick={() => void s.openDraft()} />}>
 					<PlusIcon />
-					<span>New conversation</span>
 				</TooltipTrigger>
-				<TooltipContent side="right">
+				<TooltipContent side="bottom">
 					New conversation
 					<Kbd>{shortcut("⌘T")}</Kbd>
 				</TooltipContent>
 			</HoverTooltip>
-		</SidebarMenuItem>
+			<HoverTooltip>
+				<TooltipTrigger render={<SidebarMenuButton data-lens-action="folder" disabled={s.loadingWorkspace} className="w-8 flex-none" aria-label="Open a folder" onClick={() => void pickFolder(one?.id)} />}>
+					<FolderInputIcon />
+				</TooltipTrigger>
+				<TooltipContent side="bottom">{one ? `Open a folder with ${one.id}` : "Open a folder"}</TooltipContent>
+			</HoverTooltip>
+		</>
 	);
 }
 

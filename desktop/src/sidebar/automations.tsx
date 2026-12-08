@@ -11,7 +11,7 @@ import { store, useModel } from "../model.ts";
 import { ago, oneLine, shortAgo, until } from "../text.ts";
 import { changed, goTo, LISTS, openThing, routeSaid, sourcePlace, whenShort } from "../things.ts";
 import { useLoad } from "../use-load.ts";
-import { AddButton, LensNewMenu, oneAgent } from "./add-menu.tsx";
+import { AddButton, AddMenu, oneAgent } from "./add-menu.tsx";
 import { ConversationsSkeleton, EntryRows, LensEmpty } from "./rows.tsx";
 import { AgentLabel, LensSection } from "./section.tsx";
 
@@ -74,9 +74,9 @@ const NewAutomationButton = () => <AddButton action="new-automation" label="New 
 
 export function AutomationsNew() {
 	return (
-		<LensNewMenu label="New automation" disabled={store.loadingWorkspace}>
+		<AddMenu label="New automation" disabled={store.loadingWorkspace}>
 			<AutomationItems />
-		</LensNewMenu>
+		</AddMenu>
 	);
 }
 

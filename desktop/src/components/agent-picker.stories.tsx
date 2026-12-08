@@ -98,22 +98,20 @@ export const AgentPickerOpen: Story = {
 	},
 };
 
-/** ⌘-click adds an agent and leaves the picker open; ⌘Return takes the highlighted one away again. */
+/** Adding another agent with the row's button leaves the picker open; ⌘Return takes the highlighted one away again. */
 export const AgentPickerToggle: Story = {
 	args: { scope: ["main"], standing: STANDING },
 	play: async ({ canvas, userEvent, args }) => {
 		await userEvent.click(canvas.getByRole("button", { name: /Pick others/ }));
 		const body = within(document.body);
-		const coder = await body.findByRole("option", { name: /coder/ });
-		await userEvent.keyboard("{Meta>}");
-		await userEvent.click(coder);
-		await userEvent.keyboard("{/Meta}");
+		await body.findByRole("combobox");
+		await userEvent.click(body.getByRole("button", { name: "Show coder too", hidden: true }));
 		await expect(args.onToggle).toHaveBeenCalledWith("coder");
 		await expect(args.onPick).not.toHaveBeenCalled();
-		await waitFor(() => expect(document.querySelector("[data-slot=agent-option][data-agent=coder]")).toHaveAttribute("data-checked", "true"));
+		await waitFor(() => expect(body.getByRole("button", { name: "Stop showing coder", hidden: true })).toBeDefined());
 		await userEvent.keyboard("coder");
 		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
-		await waitFor(() => expect(document.querySelector("[data-slot=agent-option][data-agent=coder]")).toHaveAttribute("data-checked", "false"));
+		await waitFor(() => expect(body.getByRole("button", { name: "Show coder too", hidden: true })).toBeDefined());
 		await expect(body.queryByRole("combobox")).not.toBeNull();
 	},
 };

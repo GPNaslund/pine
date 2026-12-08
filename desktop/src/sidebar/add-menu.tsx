@@ -2,27 +2,28 @@ import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
+import { SidebarMenuButton } from "@/components/ui/sidebar";
+import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { HoverTooltip } from "@/components/hover-tooltip";
 import { store } from "../model.ts";
 
 /** The one agent something started from the side bar is with, when only one is shown (or there is only one). */
 export const oneAgent = () => store.soleAgent() ?? (store.scopedAgents().length === 1 ? store.scopedAgents()[0] : undefined);
 
-/** Primary lens creation menu rendered directly below the sidebar toolbar (Work / Automations). */
-export function LensNewMenu({ label, disabled, children }: { label: string; disabled?: boolean; children: ReactNode }) {
+/** What a lens starts, where there are several kinds of it: an icon button beside the picker, and a menu of the kinds. */
+export function AddMenu({ label, disabled, children }: { label: string; disabled?: boolean; children: ReactNode }) {
 	return (
-		<SidebarMenuItem>
-			<DropdownMenu>
-				<DropdownMenuTrigger render={<SidebarMenuButton data-actions="lens" disabled={disabled} />}>
+		<DropdownMenu>
+			<HoverTooltip>
+				<TooltipTrigger render={<DropdownMenuTrigger render={<SidebarMenuButton data-actions="lens" disabled={disabled} className="w-8 flex-none" aria-label={label} />} />}>
 					<PlusIcon />
-					<span className="min-w-0 flex-1 truncate">{label}</span>
-					<ChevronDownIcon className="ml-auto" />
-				</DropdownMenuTrigger>
-				<DropdownMenuContent align="start" className="w-(--anchor-width) min-w-52">
-					<DropdownMenuGroup>{children}</DropdownMenuGroup>
-				</DropdownMenuContent>
-			</DropdownMenu>
-		</SidebarMenuItem>
+				</TooltipTrigger>
+				<TooltipContent side="bottom">{label}</TooltipContent>
+			</HoverTooltip>
+			<DropdownMenuContent align="end" className="w-fit min-w-56">
+				<DropdownMenuGroup>{children}</DropdownMenuGroup>
+			</DropdownMenuContent>
+		</DropdownMenu>
 	);
 }
 
