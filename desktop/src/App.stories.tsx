@@ -633,7 +633,8 @@ export const SidebarScrollbarHidesOnShrink: Story = {
 			await userEvent.click(trigger);
 		}
 		await waitFor(() => expect(scrollbar()).not.toBeNull());
-		await userEvent.click(document.querySelector("[data-slot=lens-bar] [data-lens=automations]")!);
+		await userEvent.click(document.querySelector("[data-slot=lens-bar]")!);
+		await userEvent.click(await waitFor(() => document.querySelector<HTMLElement>("[role=menuitemradio][data-lens=automations]")!));
 		await waitFor(() => expect(document.querySelector("[data-slot=lens-empty]")).not.toBeNull());
 		await waitFor(() => expect(viewport.scrollHeight).toBeLessThanOrEqual(viewport.clientHeight));
 		await waitFor(() => expect(scrollbar()).toBeNull());
@@ -660,7 +661,7 @@ export const SidebarSearch: Story = {
 		return el;
 	},
 	play: async ({ userEvent }) => {
-		await expect(document.querySelector("[data-slot=lens-bar] [data-lens=search]")).toBeNull();
+		await expect(document.querySelector("[data-slot=lens-toolbar] [data-slot=lens-bar]")).not.toBeNull();
 		const input = await waitFor(() => document.querySelector<HTMLInputElement>("[data-slot=sidebar-search]")!);
 		await userEvent.type(input, "vat");
 		// Matches books by title and scout by message content, while main (outside agent picker scope) stays hidden.

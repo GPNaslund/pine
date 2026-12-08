@@ -40,7 +40,6 @@ import { Logo } from "@/components/logo";
 import { HoverTooltip } from "@/components/hover-tooltip";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AgentAvatar } from "@/components/agent-avatar";
-import { LensBar } from "@/components/lens-bar";
 import { LensHeader, SidebarAgentPicker } from "./sidebar/header.tsx";
 import { LENS_VIEW, Title } from "./sidebar/index.tsx";
 import { WorkItems } from "./sidebar/work.tsx";
@@ -335,7 +334,6 @@ export function Sidebar() {
 				<HoverTooltip><TooltipTrigger render={<SidebarTrigger className={cn("flex-none", !isMobile && "[-webkit-app-region:no-drag]")} aria-label="Hide the sidebar" />} /><TooltipContent side="bottom">Hide the sidebar<Kbd>{shortcut("⌘B")}</Kbd></TooltipContent></HoverTooltip>
 			</SidebarHeader>
 			<SidebarHeader className="pt-0.5">
-				<LensBar lens={s.lens} onChange={(lens) => s.setLens(lens)} />
 				<LensHeader />
 			</SidebarHeader>
 			<SidebarContent ref={sideScroll}>

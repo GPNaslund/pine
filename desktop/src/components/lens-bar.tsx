@@ -1,5 +1,8 @@
-import { ClipboardListIcon, type LucideIcon, ZapIcon } from "lucide-react";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ChevronDownIcon, ClipboardListIcon, type LucideIcon, ZapIcon } from "lucide-react";
+import { useState } from "react";
+import { cn } from "cn";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { BotsIcon } from "@/components/bots-icon";
 import { HoverTooltip } from "@/components/hover-tooltip";
@@ -11,25 +14,51 @@ const LENS_ICON: Record<Lens, LucideIcon> = {
 	automations: ZapIcon,
 };
 
-export function LensBar({ lens, onChange }: { lens: Lens; onChange: (lens: Lens) => void }) {
+export function LensBar({ lens, onChange, className }: { lens: Lens; onChange: (lens: Lens) => void; className?: string }) {
+	const [open, setOpen] = useState(false);
 	const picked = (value: string) => {
 		if (isLens(value)) onChange(value);
 	};
+	const ActiveIcon = LENS_ICON[lens];
 	return (
-		<Tabs data-slot="lens-bar" data-lens={lens} value={lens} onValueChange={picked} className="w-full">
-			<TabsList aria-label="What the side bar lists" className="w-full p-0">
-				{LENSES.map((l) => {
-					const Icon = LENS_ICON[l];
-					return (
-						<HoverTooltip key={l}>
-							<TooltipTrigger render={<TabsTrigger value={l} data-lens={l} aria-label={LENS_LABEL[l]} className="h-full min-w-7 rounded-lg px-0" />}>
-								<Icon />
-							</TooltipTrigger>
-							<TooltipContent side="bottom">{`${LENS_LABEL[l]}: ${LENS_ABOUT[l]}`}</TooltipContent>
-						</HoverTooltip>
-					);
-				})}
-			</TabsList>
-		</Tabs>
+		<DropdownMenu open={open} onOpenChange={setOpen}>
+			<HoverTooltip disabled={open}>
+				<TooltipTrigger
+					render={
+						<DropdownMenuTrigger
+							render={
+								<Button
+									variant="outline"
+									data-slot="lens-bar"
+									data-lens={lens}
+									aria-label={`Sidebar view: ${LENS_LABEL[lens]}. Switch view`}
+									className={cn("h-8 shrink-0 justify-center gap-1.5 px-2", className)}
+								/>
+							}
+						/>
+					}
+				>
+					<ActiveIcon />
+					<ChevronDownIcon className="size-3.5 text-muted-foreground" />
+				</TooltipTrigger>
+				<TooltipContent side="bottom">{`${LENS_LABEL[lens]}: ${LENS_ABOUT[lens]}`}</TooltipContent>
+			</HoverTooltip>
+			<DropdownMenuContent align="start" side="bottom" className="min-w-60">
+				<DropdownMenuRadioGroup value={lens} onValueChange={picked}>
+					{LENSES.map((l) => {
+						const Icon = LENS_ICON[l];
+						return (
+							<DropdownMenuRadioItem key={l} value={l} data-lens={l} className="items-start py-1.5">
+								<Icon className="mt-0.5 text-muted-foreground" />
+								<div className="flex min-w-0 flex-1 flex-col">
+									<span className="font-medium leading-snug">{LENS_LABEL[l]}</span>
+									<span className="text-xs leading-snug text-muted-foreground">{LENS_ABOUT[l]}</span>
+								</div>
+							</DropdownMenuRadioItem>
+						);
+					})}
+				</DropdownMenuRadioGroup>
+			</DropdownMenuContent>
+		</DropdownMenu>
 	);
 }

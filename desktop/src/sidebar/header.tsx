@@ -11,6 +11,7 @@ import { AgentAvatar } from "@/components/agent-avatar";
 import { AgentAvatarPicker, AgentNameInput } from "@/components/agent-identity";
 import { AgentPicker } from "@/components/agent-picker";
 import { HoverTooltip } from "@/components/hover-tooltip";
+import { LensBar } from "@/components/lens-bar";
 import { contextMenu } from "@/components/page-menu";
 import { ViewMenu } from "@/components/view-menu";
 import type { AgentInfo } from "../api.ts";
@@ -141,7 +142,7 @@ export function LensHeader() {
 	);
 }
 
-/** The sidebar search field beside the lens's own actions (new, view menu) on one line. */
+/** The lens switcher, sidebar search field, and lens actions (new, view menu) on one line. */
 function LensToolbar() {
 	const s = store;
 	const lens = s.lens;
@@ -154,6 +155,8 @@ function LensToolbar() {
 	return (
 		<SidebarMenu>
 			<SidebarMenuItem data-slot="lens-toolbar" className={cn("flex items-center gap-0.5", waiting && "pointer-events-none opacity-50")} inert={waiting || undefined}>
+				{/* Align SidebarSearch's left edge with AgentPicker above: 2s (header pl) + (titlebar-area-x - 3.5s) + 1s (mr-1) + 0.5s (gap-0.5) = titlebar-area-x. */}
+				<LensBar lens={lens} onChange={(next) => s.setLens(next)} className="mr-1 min-w-lens-align" />
 				<SidebarSearch />
 				<New />
 				<ViewMenu
