@@ -5472,26 +5472,51 @@ export class Store extends Model {
 		if (dir) await this.openDraft({ agent: activeDir ? front?.agent : undefined, folder: dir, worktree: true });
 	}
 
+	/** Per-conversation property generations so stale async follow-ups cannot overwrite newer model, reasoning, or mode changes. */
+	private propGen = new Map<string, { write: number; follow: number }>();
+
+	private propState(kind: "model" | "thinking" | "mode", agent: string, session: string): { write: number; follow: number } {
+		const key = `${kind}:${agent}:${session}`;
+		let state = this.propGen.get(key);
+		if (!state) {
+			state = { write: 0, follow: 0 };
+			this.propGen.set(key, state);
+		}
+		return state;
+	}
+
 	/** What a conversation's tabs show of its model, as the daemon says now. */
 	private async followModel(agent: string, session: string): Promise<void> {
+		const epoch = this.loadEpoch;
+		const gen = this.propState("model", agent, session);
+		const follow = ++gen.follow;
+		const write = gen.write;
 		const res = await api.sessionModel(agent, session).catch(() => undefined);
-		if (!res) return;
+		if (!res || epoch !== this.loadEpoch || gen.follow !== follow || gen.write !== write) return;
 		for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent && t.session === session) ((t.model = res.override), (t.modelProblem = res.modelProblem), t.touch());
 		await this.refreshConversations(agent);
 	}
 
 	/** What a conversation's tabs show of its reasoning level, as the daemon says now. */
 	private async followThinking(agent: string, session: string): Promise<void> {
+		const epoch = this.loadEpoch;
+		const gen = this.propState("thinking", agent, session);
+		const follow = ++gen.follow;
+		const write = gen.write;
 		const res = await api.sessionThinking(agent, session).catch(() => undefined);
-		if (!res) return;
+		if (!res || epoch !== this.loadEpoch || gen.follow !== follow || gen.write !== write) return;
 		for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent && t.session === session) ((t.reasoning = res.override), t.touch());
 		await this.refreshConversations(agent);
 	}
 
 	/** What a conversation's tabs show of its mode, as the daemon says now. */
 	private async followMode(agent: string, session: string): Promise<void> {
+		const epoch = this.loadEpoch;
+		const gen = this.propState("mode", agent, session);
+		const follow = ++gen.follow;
+		const write = gen.write;
 		const res = await api.sessionMode(agent, session).catch(() => undefined);
-		if (!res) return;
+		if (!res || epoch !== this.loadEpoch || gen.follow !== follow || gen.write !== write) return;
 		for (const t of this.tabs) if (t.kind === "chat" && t.agent === agent && t.session === session) ((t.mode = res.override), (t.pauseNoted = false), t.touch());
 		await this.refreshConversations(agent);
 		await this.refreshTaints();
@@ -6179,19 +6204,34 @@ export class Store extends Model {
 				this.placed.set(key, res.group ?? setup.group);
 			}
 			if (tab.model) {
+				const gen = this.propState("model", tab.agent, tab.session);
+				const write = ++gen.write;
 				const res = await api.setModel(tab.agent, tab.model, tab.session);
 				attachedModel = true;
-				tab.model = res.override;
+				if (gen.write === write) {
+					gen.follow++;
+					tab.model = res.override;
+				}
 			}
 			if (tab.reasoning) {
+				const gen = this.propState("thinking", tab.agent, tab.session);
+				const write = ++gen.write;
 				const res = await api.setThinking(tab.agent, tab.reasoning, tab.session);
 				attachedReasoning = true;
-				tab.reasoning = res.override;
+				if (gen.write === write) {
+					gen.follow++;
+					tab.reasoning = res.override;
+				}
 			}
 			if (tab.mode) {
+				const gen = this.propState("mode", tab.agent, tab.session);
+				const write = ++gen.write;
 				const res = await api.setMode(tab.agent, tab.mode, tab.session);
 				attachedMode = true;
-				tab.mode = res.override;
+				if (gen.write === write) {
+					gen.follow++;
+					tab.mode = res.override;
+				}
 			}
 		} catch (e) {
 			await rollback();
@@ -6529,10 +6569,15 @@ export class Store extends Model {
 			this.touch();
 			return true;
 		}
+		const gen = this.propState("model", tab.agent, tab.session);
+		const write = ++gen.write;
 		const res = await this.attempt(() => api.setModel(tab.agent, model, tab.session));
 		if (!res) return false;
-		tab.model = res.override;
-		tab.modelProblem = undefined;
+		if (gen.write === write) {
+			gen.follow++;
+			tab.model = res.override;
+			tab.modelProblem = undefined;
+		}
 		if (!opts?.quiet) tab.note(res.override ? `This conversation now uses ${res.override}. Other conversations of ${tab.agent} keep their own models.` : `This conversation uses ${tab.agent}'s default model (${res.model ?? info.model}) again.`);
 		tab.touch();
 		this.touch();
@@ -6580,9 +6625,14 @@ export class Store extends Model {
 			this.touch();
 			return;
 		}
+		const gen = this.propState("thinking", tab.agent, tab.session);
+		const write = ++gen.write;
 		const res = await this.attempt(() => api.setThinking(tab.agent, next, tab.session));
 		if (!res) return;
-		tab.reasoning = res.override;
+		if (gen.write === write) {
+			gen.follow++;
+			tab.reasoning = res.override;
+		}
 		const effective = res.thinking ?? res.level ?? info.thinking;
 		if (!opts?.quiet) tab.note(res.override ? `This conversation now reasons at "${res.override}". Other conversations of ${tab.agent} keep their own reasoning levels.` : `This conversation uses ${tab.agent}'s default reasoning (${effective}) again.`);
 		tab.touch();
@@ -6635,10 +6685,15 @@ export class Store extends Model {
 				return void this.active?.touch();
 			}
 		}
+		const gen = this.propState("mode", t.agent, t.session);
+		const write = ++gen.write;
 		const res = await this.attempt(() => api.setMode(t.agent, nextMode, t.session, anyway));
 		if (!res) return;
-		t.mode = res.override;
-		t.pauseNoted = false;
+		if (gen.write === write) {
+			gen.follow++;
+			t.mode = res.override;
+			t.pauseNoted = false;
+		}
 		const effective = res.mode;
 		const more: Record<string, string> = {
 			bypass: "The agent no longer asks for approval, and the shell and file tools can reach your whole account and the network.",
