@@ -358,15 +358,18 @@ export async function changes(root: string, from: { since?: string } = {}): Prom
 		const known = new Set(tracked.map((f) => f.path));
 		files.splice(0, files.length, ...tracked, ...files.filter((f) => !known.has(f.path)));
 	}
-	const hasHead = (await git(repo.top, ["rev-parse", "--verify", "--quiet", "HEAD"])).code === 0;
+	const more = files.length > 300;
+	const shown = files.slice(0, 300);
+	const hasHead = !since && (await git(repo.top, ["rev-parse", "--verify", "--quiet", "HEAD"])).code === 0;
 	const counts = await git(repo.top, ["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", ...(since ? ["--no-renames", since] : hasHead ? ["HEAD"] : []), "--", root]);
+	const byPath = new Map(shown.map((f) => [f.path, f]));
 	for (const line of counts.out.split("\0")) {
 		const m = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
-		const file = m && files.find((f) => f.path === m[3]);
+		const file = m && byPath.get(m[3]);
 		if (m && file && m[1] !== "-") Object.assign(file, { added: Number(m[1]), removed: Number(m[2]) });
 	}
 	// A new file has no counts from git; its lines are all new.
-	for (const f of files) {
+	for (const f of shown) {
 		if (f.status !== "?" || f.path.endsWith("/")) continue;
 		try {
 			const full = inside(repo.top, f.path);
@@ -378,7 +381,7 @@ export async function changes(root: string, from: { since?: string } = {}): Prom
 			// gone since
 		}
 	}
-	return { repo: true, branch: repo.branch, top: repo.top, files: files.slice(0, 300), more: files.length > 300 };
+	return { repo: true, branch: repo.branch, top: repo.top, files: shown, more };
 }
 
 /** The diff of one file against the last commit (or `since`). A file git does not know yet is shown as all new. */
@@ -394,7 +397,7 @@ export async function diffOf(root: string, file: string, from: { since?: string 
 	if (!isInside(top, target) && target !== top) return undefined;
 	const rel = path.relative(top, target);
 	if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return undefined;
-	const hasHead = (await git(repo.top, ["rev-parse", "--verify", "--quiet", "HEAD"])).code === 0;
+	const hasHead = !from.since && (await git(repo.top, ["rev-parse", "--verify", "--quiet", "HEAD"])).code === 0;
 	let r = await git(repo.top, ["diff", "--no-ext-diff", "--no-textconv", ...(from.since ? ["--no-renames", from.since] : hasHead ? ["HEAD"] : []), "--", rel]);
 	if (!r.out.trim()) {
 		try {
